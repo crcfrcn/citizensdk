@@ -6,70 +6,265 @@ use std::panic::catch_unwind;
 use std::panic::AssertUnwindSafe;
 use std::ptr;
 
-use crate::types::AccountId32;
-use crate::types::BlockFinality;
-use crate::types::ChainIdentity;
-use crate::types::ExecutionConclusion;
-use crate::types::ExportedChainState;
-use crate::types::ExtrinsicWatchEvent;
-use crate::types::Hash32;
-use crate::types::Modules;
-use crate::types::SignedExtrinsic;
-use crate::types::UnverifiedReason;
-use crate::types::VerifiedBlockRef;
-use crate::types::MAX_RUNTIME_API_ARGUMENT_BYTES;
-use crate::types::MAX_RUNTIME_API_METHOD_BYTES;
-use crate::types::MAX_STORAGE_BATCH_KEY_BYTES;
-use crate::types::MAX_STORAGE_KEYS_PAGE_LIMIT;
-use crate::types::MAX_STORAGE_KEY_BYTES;
+use crate::chain::AccountId32;
+use crate::chain::BlockFinality;
+use crate::chain::ChainIdentity;
+use crate::transaction::ExecutionConclusion;
+use crate::chain::ExportedChainState;
+use crate::transaction::ExtrinsicWatchEvent;
+use crate::chain::Hash32;
+use crate::capability::Modules;
+use crate::transaction::SignedExtrinsic;
+use crate::transaction::UnverifiedReason;
+use crate::chain::VerifiedBlockRef;
+use crate::chain::MAX_RUNTIME_API_ARGUMENT_BYTES;
+use crate::chain::MAX_RUNTIME_API_METHOD_BYTES;
+use crate::chain::MAX_STORAGE_BATCH_KEY_BYTES;
+use crate::chain::MAX_STORAGE_KEYS_PAGE_LIMIT;
+use crate::chain::MAX_STORAGE_KEY_BYTES;
 use futures_util::FutureExt;
 use futures_util::StreamExt;
 
-pub mod types;
+pub mod value;
 
 // 同一产品内直接接入原smoldot；这些模块不提供第二套公开门面。
 #[cfg(all(test, feature = "chain"))]
-#[path = "../../tests/abi/account_nonce_contract.rs"]
-pub(crate) mod account_nonce_contract;
-#[cfg(all(test, feature = "chain"))]
-#[path = "../../tests/abi/baseline_lifecycle_contract.rs"]
-pub(crate) mod baseline_lifecycle_contract;
-#[cfg(all(test, feature = "chain"))]
-#[path = "../../tests/abi/verified_chain_client_contract.rs"]
-pub(crate) mod verified_chain_client_contract;
+pub(crate) mod account_nonce_contract {
+//! 验证类型化账户nonce读取的生命周期和准确best锚点要求。
 
-pub(crate) mod capabilities;
+use crate::chain::client::SmoldotProviderConfig;
+use crate::chain::client::SmoldotVerifiedChainClient;
+use crate::chain::AccountId32;
+use crate::chain::AccountNonceSource;
+use crate::error::ContractErrorCode;
+use crate::chain::FinalizedBlockRef;
+use crate::chain::Hash32;
+use crate::chain::VerifiedBlockRef;
+
+const CHAIN_SPEC: &str = include_str!("../../../chain/chainspec.json");
+
+fn require_ok<T, E>(result: Result<T, E>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(_) => panic!("{context}"),
+    }
+}
+
+fn require_err<T, E>(result: Result<T, E>, context: &str) -> E {
+    match result {
+        Err(error) => error,
+        Ok(_) => panic!("{context}"),
+    }
+}
+
+fn assert_nonce_source<T: AccountNonceSource>() {}
+
+#[test]
+fn concrete_provider_and_arc_projection_implement_nonce_contract() {
+    assert_nonce_source::<SmoldotVerifiedChainClient>();
+    let config = require_ok(
+        SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK nonce test", "1.0.0"),
+        "bundled chainspec must be valid",
+    );
+    let provider = require_ok(
+        SmoldotVerifiedChainClient::new(config),
+        "provider runtime must construct",
+    );
+    let _source = std::sync::Arc::clone(&provider) as std::sync::Arc<dyn AccountNonceSource>;
+}
+
+#[test]
+fn nonce_reads_require_running_lifecycle_and_a_best_anchor() {
+    let config = require_ok(
+        SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK nonce test", "1.0.0"),
+        "bundled chainspec must be valid",
+    );
+    let provider = require_ok(
+        SmoldotVerifiedChainClient::new(config),
+        "provider runtime must construct",
+    );
+    let account = AccountId32::from_bytes([0x11; 32]);
+    let best = VerifiedBlockRef::best(Hash32::from_bytes([0x22; 32]), 9);
+    let not_running = require_err(
+        futures::executor::block_on(provider.account_next_index(account, best)),
+        "created provider must not return nonce",
+    );
+    assert_eq!(not_running.code(), ContractErrorCode::NotReady);
+
+    let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0x22; 32]), 9);
+    let wrong_finality = require_err(
+        futures::executor::block_on(provider.account_next_index(account, finalized.verified())),
+        "finalized anchor must not be relabelled as best",
+    );
+    assert_eq!(wrong_finality.code(), ContractErrorCode::InvalidArgument);
+}
+
+}
+#[cfg(all(test, feature = "chain"))]
+pub(crate) mod lifecycle {
+//! 通过真实smoldot验证离线启动、恢复、导出和停止的生命周期基线。
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use crate::chain::client::ProviderLifecycle;
+use crate::chain::client::SmoldotProviderConfig;
+use crate::chain::client::SmoldotVerifiedChainClient;
+use crate::chain::ChainIdentity;
+use crate::chain::ExportedChainState;
+use crate::chain::FinalizedBlockRef;
+use crate::chain::Hash32;
+use crate::transaction::SignedExtrinsic;
+use crate::chain::VerifiedChainClient;
+use crate::chain::CITIZENCHAIN_GENESIS_HASH;
+use futures::StreamExt;
+
+const CHAIN_SPEC: &str = include_str!("../../../chain/chainspec.json");
+const LIGHT_SYNC_STATE: &str = include_str!("../../../chain/light_sync_state.json");
+const SAMPLE_ROUNDS: usize = 20;
+
+fn offline_chain_spec() -> String {
+    let mut spec: serde_json::Value = serde_json::from_str(CHAIN_SPEC).expect("baseline chainspec");
+    spec["bootNodes"] = serde_json::json!([]);
+    spec["lightSyncState"] = serde_json::from_str(LIGHT_SYNC_STATE).expect("baseline light state");
+    spec.to_string()
+}
+
+fn provider() -> Arc<SmoldotVerifiedChainClient> {
+    SmoldotVerifiedChainClient::new(
+        SmoldotProviderConfig::try_new(
+            offline_chain_spec(),
+            "CitizenSDK offline baseline",
+            "1.0.0",
+        )
+        .expect("baseline provider config"),
+    )
+    .expect("baseline provider")
+}
+
+#[test]
+fn offline_start_restore_export_stop_baseline() {
+    let mut create_samples = Vec::with_capacity(SAMPLE_ROUNDS);
+    let mut start_samples = Vec::with_capacity(SAMPLE_ROUNDS);
+    let mut export_sizes = Vec::with_capacity(SAMPLE_ROUNDS);
+    let mut stop_samples = Vec::with_capacity(SAMPLE_ROUNDS);
+    let mut restore_samples = Vec::with_capacity(SAMPLE_ROUNDS);
+
+    for _ in 0..SAMPLE_ROUNDS {
+        let started = Instant::now();
+        let provider = provider();
+        create_samples.push(started.elapsed().as_nanos());
+        assert_eq!(
+            provider.lifecycle().expect("created lifecycle"),
+            ProviderLifecycle::Created
+        );
+
+        let started = Instant::now();
+        provider
+            .drive(provider.start())
+            .expect("baseline executor")
+            .expect("offline provider start");
+        start_samples.push(started.elapsed().as_nanos());
+        assert_eq!(
+            provider.lifecycle().expect("running lifecycle"),
+            ProviderLifecycle::Running
+        );
+
+        let state = provider
+            .drive(provider.export_state())
+            .expect("baseline export executor")
+            .expect("baseline export");
+        export_sizes.push(state.database().len());
+        assert_eq!(state.identity(), &ChainIdentity::citizenchain());
+
+        let started = Instant::now();
+        provider.stop().expect("offline provider stop");
+        stop_samples.push(started.elapsed().as_nanos());
+        assert_eq!(
+            provider.lifecycle().expect("stopped lifecycle"),
+            ProviderLifecycle::Stopped
+        );
+        // 使用本轮真实导出的数据库恢复另一个真实smoldot实例，保持离线创世身份。
+        let restored = self::provider();
+        let started = Instant::now();
+        restored
+            .drive(restored.import_state(state))
+            .unwrap()
+            .unwrap();
+        restored.drive(restored.start()).unwrap().unwrap();
+        restore_samples.push(started.elapsed().as_nanos());
+        assert_eq!(restored.lifecycle().unwrap(), ProviderLifecycle::Running);
+        restored.stop().unwrap();
+    }
+
+    for (name, samples) in [
+        ("create", create_samples),
+        ("start", start_samples),
+        ("restore", restore_samples),
+        ("stop", stop_samples),
+    ] {
+        let mut sorted = samples;
+        sorted.sort_unstable();
+        println!("sdk-baseline smoldot_offline operation={name} rounds={SAMPLE_ROUNDS} p50_ns={} p95_ns={} max_ns={} export_bytes={export_sizes:?}",
+            sorted[SAMPLE_ROUNDS / 2 - 1], sorted[(SAMPLE_ROUNDS * 95).div_ceil(100) - 1], sorted[SAMPLE_ROUNDS - 1]);
+    }
+}
+
+#[test]
+fn import_and_prestart_watch_keep_existing_fail_closed_lifecycle() {
+    let provider = provider();
+    let finalized = FinalizedBlockRef::from_parts(CITIZENCHAIN_GENESIS_HASH, 0);
+    let state = ExportedChainState::try_new(
+        ChainIdentity::citizenchain(),
+        1,
+        finalized,
+        br#"{"genesisHash":"citizenchain"}"#.to_vec(),
+    )
+    .expect("baseline imported state");
+    let first = futures::executor::block_on(provider.import_state(state.clone()))
+        .expect("baseline first import");
+    let second = futures::executor::block_on(provider.import_state(state))
+        .expect("baseline idempotent import");
+    assert_eq!(first.finalized(), finalized);
+    assert_eq!(second.finalized(), finalized);
+
+    let extrinsic = SignedExtrinsic::try_new(vec![0x04, 0x84]).expect("baseline extrinsic");
+    let mut watch = provider.watch_extrinsic(extrinsic);
+    let first = futures::executor::block_on(watch.next());
+    assert!(first.is_some_and(|result| result.is_err()));
+    assert!(futures::executor::block_on(watch.next()).is_none());
+
+    assert_eq!(
+        provider.lifecycle().expect("created lifecycle"),
+        ProviderLifecycle::Created
+    );
+    assert_eq!(
+        ChainIdentity::citizenchain().genesis_hash(),
+        Hash32::from_bytes(CITIZENCHAIN_GENESIS_HASH.into_bytes())
+    );
+}
+
+}
+#[cfg(all(test, feature = "chain"))]
+#[path = "../../tests/abi/verified.rs"]
+pub(crate) mod verified;
+
+pub(crate) mod capability;
 #[cfg(feature = "chain")]
-pub(crate) mod chain_monitor;
-pub(crate) mod dart;
+pub(crate) mod monitor;
 pub(crate) mod error;
 pub(crate) mod events;
-pub(crate) mod handles;
 pub(crate) mod ownership;
-pub(crate) mod qr_abi;
+pub mod qr;
 pub(crate) mod requests;
-pub use crate::store::CitizenSdkSqlValue;
-pub use crate::store::CitizenSdkStoreV1;
-pub use crate::store::CitizenSdkStoresV1;
-pub(crate) mod transaction_abi;
-pub(crate) mod wallet_abi;
 
-pub use crate::abi::types::*;
-pub use crate::host::decode_host_error_code;
-pub use crate::host::empty_bytes_view;
-pub use crate::host::validate_bool_result_v1;
-pub use crate::host::validate_bytes_result_v1;
-pub use crate::host::validate_host_bytes_result;
-pub use crate::host::validate_host_status_result;
-pub use crate::host::validate_mutable_dek_view;
-pub use crate::host::validate_secret_vault_v1;
-pub use crate::host::validate_status_result_v1;
-pub use crate::host::validate_vault_availability_result_v1;
-pub use qr_abi::*;
-pub use wallet_abi::citizensdk_encode_signing_payload;
-pub use wallet_abi::CitizenSdkPrivateKeyReceiverV1;
+use crate::abi::value::CitizenSdkStoresV1;
+pub mod transaction;
+pub mod wallet;
 
-use crate::runtime::NativeRuntime;
+use crate::abi::value::*;
+
+use crate::runtime::Runtime;
 use error::clear_last_error;
 use error::last_error;
 use error::set_last_error;
@@ -162,7 +357,7 @@ pub extern "C" fn citizensdk_accept_request_sequence(
     handle: CitizenSdkHandle,
     request_sequence: u64,
 ) -> i32 {
-    ffi_status(|| handles::get(handle)?.accept_request_sequence(request_sequence))
+    ffi_status(|| crate::abi::ownership::get_instance(handle)?.accept_request_sequence(request_sequence))
 }
 
 /// 有宿主仓储时先恢复稳定快照；失败先收敛，不进入begin或启动provider。
@@ -242,7 +437,7 @@ pub extern "C" fn citizensdk_abi_version() -> u32 {
 
 #[no_mangle]
 pub extern "C" fn citizensdk_ss58_prefix() -> u16 {
-    crate::types::CITIZEN_SS58_PREFIX
+    crate::wallet::model::CITIZEN_SS58_PREFIX
 }
 
 /// 校验账户文本；输出为 NULL 时只校验。
@@ -264,14 +459,14 @@ pub unsafe extern "C" fn citizensdk_ss58_decode(
     input: CitizenSdkBytesView,
     output: *mut CitizenSdkAccountId,
 ) -> i32 {
-    decode_account(input, output, 64, crate::types::parse_citizen_ss58_address)
+    decode_account(input, output, 64, crate::wallet::model::parse_citizen_ss58_address)
 }
 
 unsafe fn decode_account(
     input: CitizenSdkBytesView,
     output: *mut CitizenSdkAccountId,
     limit: usize,
-    decode: impl FnOnce(&str) -> crate::types::ContractResult<AccountId32>,
+    decode: impl FnOnce(&str) -> crate::error::ContractResult<AccountId32>,
 ) -> i32 {
     ffi_status(|| {
         let bytes = copy_view(input, "account", limit)?;
@@ -317,7 +512,7 @@ pub unsafe extern "C" fn citizensdk_ss58_encode(
         buffer,
         capacity,
         out_required,
-        crate::types::citizen_ss58_address,
+        crate::wallet::model::citizen_ss58_address,
     )
 }
 
@@ -348,7 +543,7 @@ pub extern "C" fn citizensdk_create_options_size() -> u32 {
 #[no_mangle]
 pub extern "C" fn citizensdk_validate_modules(modules: u32) -> i32 {
     ffi_status(|| {
-        crate::capabilities::validate_modules(modules)
+        crate::capability::validate_modules(modules)
             .map(|_| ())
             .map_err(FfiError::from)
     })
@@ -370,10 +565,10 @@ pub unsafe extern "C" fn citizensdk_create(
     out_handle: *mut CitizenSdkHandle,
 ) -> i32 {
     ffi_status(|| {
-        let modules = crate::capabilities::validate_modules(modules)?;
+        let modules = crate::capability::validate_modules(modules)?;
         require_output(out_handle, "out_handle")?;
         let options = read_versioned(options, "create options")?;
-        let stores = crate::store::Stores::new(config)?;
+        let stores = crate::store::sqlite::Stores::new(config)?;
         create_instance(&options, modules, stores, out_handle)
     })
 }
@@ -382,11 +577,11 @@ pub unsafe extern "C" fn citizensdk_create(
 pub(crate) unsafe fn create_instance(
     options: &CitizenSdkCreateOptions,
     modules: Modules,
-    store: crate::store::Stores,
+    store: crate::store::sqlite::Stores,
     out_handle: *mut CitizenSdkHandle,
 ) -> FfiResult<()> {
     require_output(out_handle, "out_handle")?;
-    crate::capabilities::validate_modules(modules.bits())?;
+    crate::capability::validate_modules(modules.bits())?;
     let combined_chain_spec = if modules.contains(Modules::CHAIN) {
         let manifest = copy_view(
             options.asset_manifest,
@@ -400,7 +595,7 @@ pub(crate) unsafe fn create_instance(
             MAX_ABI_INPUT_BYTES,
         )?;
         Some(
-            crate::assets::verify_assets(&manifest, &chain_spec, &light_state)?.combined_chain_spec,
+            crate::chain::assets::verify_assets(&manifest, &chain_spec, &light_state)?.combined_chain_spec,
         )
     } else {
         for view in [
@@ -418,8 +613,8 @@ pub(crate) unsafe fn create_instance(
     };
     let system_name = optional_utf8(options.system_name, "system_name", "CitizenSDK")?;
     let system_version = optional_utf8(options.system_version, "system_version", "1.0.0")?;
-    let handle = handles::reserve_handle()?;
-    let runtime = NativeRuntime::new_with_modules(
+    let handle = crate::abi::ownership::reserve_instance()?;
+    let runtime = Runtime::new_with_modules(
         handle,
         combined_chain_spec,
         system_name,
@@ -427,7 +622,7 @@ pub(crate) unsafe fn create_instance(
         modules,
         store,
     )?;
-    handles::insert(runtime)?;
+    crate::abi::ownership::insert_instance(runtime)?;
     ptr::write(out_handle, handle);
     Ok(())
 }
@@ -455,7 +650,7 @@ pub unsafe extern "C" fn citizensdk_verify_signature(
         }
         #[cfg(feature = "signing")]
         {
-            use crate::types::{AccountId32, AccountSignature};
+            use {crate::chain::AccountId32, crate::sign::AccountSignature};
             if account_id.is_null() {
                 return Err(FfiError::invalid("account_id is null"));
             }
@@ -477,16 +672,16 @@ pub unsafe extern "C" fn citizensdk_verify_signature(
 /// concurrently destroyed by another host thread.
 pub unsafe extern "C" fn citizensdk_destroy(handle: CitizenSdkHandle) -> i32 {
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.shutdown()?;
         // Shutdown has already rejected every outstanding request/result and
         // joined callbacks. Only after that commit point may teardown discard
         // uncommitted recovery-phrase sessions owned by this instance.
-        wallet_abi::drop_prepared_for_owner(handle);
-        transaction_abi::drop_prepared_for_owner(handle);
+        wallet::drop_prepared_for_owner(handle);
+        transaction::drop_prepared_for_owner(handle);
         #[cfg(feature = "qr")]
-        qr_abi::drop_sessions_for_owner(handle);
-        handles::remove(handle, &runtime)
+        qr::drop_sessions_for_owner(handle);
+        crate::abi::ownership::remove_instance(handle, &runtime)
     })
 }
 
@@ -501,7 +696,7 @@ pub unsafe extern "C" fn citizensdk_set_event_callback(
     callback: CitizenSdkEventCallback,
     context: *mut std::ffi::c_void,
 ) -> i32 {
-    ffi_status(|| handles::get(handle)?.set_event_callback(callback, context))
+    ffi_status(|| crate::abi::ownership::get_instance(handle)?.set_event_callback(callback, context))
 }
 
 #[no_mangle]
@@ -516,8 +711,8 @@ pub unsafe extern "C" fn citizensdk_get_capabilities(
 ) -> i32 {
     ffi_status(|| {
         validate_output_versioned(out_snapshot, "capability snapshot")?;
-        let runtime = handles::get(handle)?;
-        let snapshot = capabilities::snapshot_to_abi(&runtime.capability_snapshot()?);
+        let runtime = crate::abi::ownership::get_instance(handle)?;
+        let snapshot = capability::snapshot_to_abi(&runtime.capability_snapshot()?);
         ptr::write(out_snapshot, snapshot);
         Ok(())
     })
@@ -534,10 +729,10 @@ pub unsafe extern "C" fn citizensdk_get_lifecycle(
 ) -> i32 {
     ffi_status(|| {
         require_output(out_lifecycle, "out_lifecycle")?;
-        let lifecycle = handles::get(handle)?.engine().lifecycle()?;
+        let lifecycle = crate::abi::ownership::get_instance(handle)?.engine().lifecycle()?;
         ptr::write(
             out_lifecycle,
-            capabilities::lifecycle_to_abi(lifecycle) as u32,
+            capability::lifecycle_to_abi(lifecycle) as u32,
         );
         Ok(())
     })
@@ -550,7 +745,7 @@ pub unsafe extern "C" fn citizensdk_get_lifecycle(
 /// `handle` must be live, and the callback/context previously registered for
 /// it must remain valid until unsubscription succeeds.
 pub unsafe extern "C" fn citizensdk_subscribe_capability_changes(handle: CitizenSdkHandle) -> i32 {
-    ffi_status(|| handles::get(handle)?.subscribe_capability_changes())
+    ffi_status(|| crate::abi::ownership::get_instance(handle)?.subscribe_capability_changes())
 }
 
 #[no_mangle]
@@ -562,7 +757,7 @@ pub unsafe extern "C" fn citizensdk_subscribe_capability_changes(handle: Citizen
 pub unsafe extern "C" fn citizensdk_unsubscribe_capability_changes(
     handle: CitizenSdkHandle,
 ) -> i32 {
-    ffi_status(|| handles::get(handle)?.stop_capability_subscription())
+    ffi_status(|| crate::abi::ownership::get_instance(handle)?.stop_capability_subscription())
 }
 
 #[no_mangle]
@@ -587,7 +782,7 @@ pub unsafe extern "C" fn citizensdk_start(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             accept_and_write_lifecycle(runtime, out_request_id, |runtime, _, _| {
                 let step = Cell::new(if runtime.uses_host_services() {
@@ -707,7 +902,7 @@ pub unsafe extern "C" fn citizensdk_stop(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             accept_and_write_lifecycle(runtime, out_request_id, |runtime, request_id, _| {
                 // A host-composed graceful stop persists one exact exported
@@ -757,7 +952,7 @@ pub unsafe extern "C" fn citizensdk_cancel_request(
     handle: CitizenSdkHandle,
     request_id: CitizenSdkRequestId,
 ) -> i32 {
-    ffi_status(|| handles::get(handle)?.request_cancel(request_id))
+    ffi_status(|| crate::abi::ownership::get_instance(handle)?.request_cancel(request_id))
 }
 
 #[no_mangle]
@@ -771,7 +966,7 @@ pub unsafe extern "C" fn citizensdk_refresh_capabilities(
     out_request_id: *mut CitizenSdkRequestId,
 ) -> i32 {
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         accept_and_write(runtime, out_request_id, |runtime, _, _| {
             let _ = runtime.refresh_provider_capabilities()?;
             Ok(ResultPayload::Empty)
@@ -801,7 +996,7 @@ pub unsafe extern "C" fn citizensdk_get_best_head(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             accept_and_write(runtime, out_request_id, |runtime, _, _| {
                 runtime.refresh_provider_capabilities()?;
@@ -834,7 +1029,7 @@ pub unsafe extern "C" fn citizensdk_get_finalized_head(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             accept_and_write(runtime, out_request_id, |runtime, _, _| {
                 runtime.refresh_provider_capabilities()?;
@@ -863,7 +1058,7 @@ pub unsafe extern "C" fn citizensdk_get_sync_status(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         accept_and_write(runtime, out_request_id, |runtime, _, _| {
             runtime.refresh_provider_capabilities()?;
@@ -892,7 +1087,7 @@ pub unsafe extern "C" fn citizensdk_get_finalized_block_at(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         accept_and_write(runtime, out_request_id, move |runtime, _, _| {
             runtime.refresh_provider_capabilities()?;
@@ -922,7 +1117,7 @@ pub unsafe extern "C" fn citizensdk_resolve_finalized_block(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         let hash = Hash32::from_bytes(copy_fixed_32(hash_32, "block hash")?);
         accept_and_write(runtime, out_request_id, move |runtime, _, _| {
@@ -952,7 +1147,7 @@ pub unsafe extern "C" fn citizensdk_get_block_header_at(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         let block = block_from_abi(read_versioned(block, "block")?)?;
         accept_and_write(runtime, out_request_id, move |runtime, _, _| {
@@ -982,7 +1177,7 @@ pub unsafe extern "C" fn citizensdk_get_block_body_at(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         let block = block_from_abi(read_versioned(block, "block")?)?;
         accept_and_write(runtime, out_request_id, move |runtime, _, _| {
@@ -1012,7 +1207,7 @@ pub unsafe extern "C" fn citizensdk_get_system_events_at(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         let block = block_from_abi(read_versioned(block, "block")?)?
             .require_finalized()
@@ -1042,7 +1237,7 @@ pub unsafe extern "C" fn citizensdk_decode_system_events(
         ffi_status(|| {
             let metadata = copy_view(metadata, "runtime metadata", 8 * 1024 * 1024)?;
             let events = copy_view(events, "System.Events", MAX_ABI_INPUT_BYTES)?;
-            let decoded = crate::system_events::decode_system_events(&metadata, &events)?;
+            let decoded = crate::chain::codec::decode_system_events(&metadata, &events)?;
             copy_to_host(decoded, output, capacity, out_required)
         })
     }
@@ -1073,7 +1268,7 @@ pub unsafe extern "C" fn citizensdk_hash_extrinsic(
         if bytes.is_empty() {
             return Err(FfiError::invalid("extrinsic is empty"));
         }
-        let hash = crate::types::blake2b::<32>(&bytes);
+        let hash = crate::chain::blake2b::<32>(&bytes);
         ptr::copy_nonoverlapping(hash.as_ptr(), out_hash_32, hash.len());
         Ok(())
     })
@@ -1103,7 +1298,7 @@ pub unsafe extern "C" fn citizensdk_get_storage_at(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             let block = block_from_abi(read_versioned(block, "block")?)?;
             let key = copy_view(key, "storage key", MAX_STORAGE_KEY_BYTES)?;
@@ -1144,7 +1339,7 @@ pub unsafe extern "C" fn citizensdk_get_storage_batch_at(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             let block = block_from_abi(read_versioned(block, "block")?)?;
             if key_count == 0 || key_count > 1024 || keys.is_null() {
@@ -1200,7 +1395,7 @@ pub unsafe extern "C" fn citizensdk_get_storage_keys_paged(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         let block = block_from_abi(read_versioned(block, "block")?)?
             .require_finalized()
@@ -1264,7 +1459,7 @@ pub unsafe extern "C" fn citizensdk_call_runtime_api(
     });
     #[cfg(feature = "chain")]
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.provider()?;
         let block = block_from_abi(read_versioned(block, "block")?)?;
         let method = String::from_utf8(copy_view(
@@ -1310,7 +1505,7 @@ pub unsafe extern "C" fn citizensdk_get_runtime_context_at(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             let block = block_from_abi(read_versioned(block, "block")?)?;
             accept_and_write(runtime, out_request_id, move |runtime, _, _| {
@@ -1345,7 +1540,7 @@ pub unsafe extern "C" fn citizensdk_submit_extrinsic(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             let extrinsic = signed_extrinsic(extrinsic)?;
             accept_and_write(runtime, out_request_id, move |runtime, _, _| {
@@ -1382,7 +1577,7 @@ pub unsafe extern "C" fn citizensdk_watch_extrinsic(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             let extrinsic = signed_extrinsic(extrinsic)?;
             accept_and_write_watch(
@@ -1452,7 +1647,7 @@ pub unsafe extern "C" fn citizensdk_verify_transaction_at(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             let block = block_from_abi(read_versioned(block, "block")?)?;
             let extrinsic = signed_extrinsic(extrinsic)?;
@@ -1492,7 +1687,7 @@ pub unsafe extern "C" fn citizensdk_export_state(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             accept_and_write(runtime, out_request_id, |runtime, _, _| {
                 runtime.refresh_provider_capabilities()?;
@@ -1533,7 +1728,7 @@ pub unsafe extern "C" fn citizensdk_import_state(
     #[cfg(feature = "chain")]
     {
         ffi_status(|| {
-            let runtime = handles::get(handle)?;
+            let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             let finalized = block_from_abi(read_versioned(finalized, "finalized block")?)?
                 .require_finalized()?;
@@ -2013,7 +2208,7 @@ pub unsafe extern "C" fn citizensdk_result_get_exported_state(
 pub unsafe extern "C" fn citizensdk_result_release(result: CitizenSdkResultHandle) -> i32 {
     ffi_status(|| {
         let owned = ownership::get(result)?;
-        let runtime = handles::get(owned.owner)?;
+        let runtime = crate::abi::ownership::get_instance(owned.owner)?;
         let _released = ownership::release(result)?;
         runtime.result_released();
         Ok(())
@@ -2060,13 +2255,13 @@ pub(crate) fn ffi_status(operation: impl FnOnce() -> FfiResult<()>) -> i32 {
 }
 
 pub(crate) unsafe fn accept_and_write<F>(
-    runtime: std::sync::Arc<NativeRuntime>,
+    runtime: std::sync::Arc<Runtime>,
     out_request_id: *mut CitizenSdkRequestId,
     operation: F,
 ) -> FfiResult<()>
 where
     F: FnOnce(
-            &std::sync::Arc<NativeRuntime>,
+            &std::sync::Arc<Runtime>,
             CitizenSdkRequestId,
             Option<requests::RequestCancellation>,
         ) -> FfiResult<ResultPayload>
@@ -2080,13 +2275,13 @@ where
 }
 
 pub(crate) unsafe fn accept_and_write_exclusive<F>(
-    runtime: std::sync::Arc<NativeRuntime>,
+    runtime: std::sync::Arc<Runtime>,
     out_request_id: *mut CitizenSdkRequestId,
     operation: F,
 ) -> FfiResult<()>
 where
     F: FnOnce(
-            &std::sync::Arc<NativeRuntime>,
+            &std::sync::Arc<Runtime>,
             CitizenSdkRequestId,
             Option<requests::RequestCancellation>,
         ) -> FfiResult<ResultPayload>
@@ -2100,13 +2295,13 @@ where
 }
 
 pub(crate) unsafe fn accept_and_write_lifecycle<F>(
-    runtime: std::sync::Arc<NativeRuntime>,
+    runtime: std::sync::Arc<Runtime>,
     out_request_id: *mut CitizenSdkRequestId,
     operation: F,
 ) -> FfiResult<()>
 where
     F: FnOnce(
-            &std::sync::Arc<NativeRuntime>,
+            &std::sync::Arc<Runtime>,
             CitizenSdkRequestId,
             Option<requests::RequestCancellation>,
         ) -> FfiResult<ResultPayload>
@@ -2126,13 +2321,13 @@ where
 }
 
 pub(crate) unsafe fn accept_and_write_watch<F>(
-    runtime: std::sync::Arc<NativeRuntime>,
+    runtime: std::sync::Arc<Runtime>,
     out_request_id: *mut CitizenSdkRequestId,
     operation: F,
 ) -> FfiResult<()>
 where
     F: FnOnce(
-            &std::sync::Arc<NativeRuntime>,
+            &std::sync::Arc<Runtime>,
             CitizenSdkRequestId,
             Option<requests::RequestCancellation>,
         ) -> FfiResult<ResultPayload>
@@ -2443,11 +2638,11 @@ pub(crate) mod tests;
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_attach(
     handle: CitizenSdkHandle,
-    callback: dart::ValueCallback,
-    post: dart::Post,
+    callback: crate::abi::value::ValueCallback,
+    post: crate::abi::value::Post,
     port: i64,
 ) -> i32 {
-    ffi_status(|| handles::get(handle)?.attach_value_callback(callback, post, port))
+    ffi_status(|| crate::abi::ownership::get_instance(handle)?.attach_value_callback(callback, post, port))
 }
 /// job只在当前调用线程同步执行；内部仍调用原有类型化C ABI，不另行解释业务。
 /// # Safety
@@ -2459,17 +2654,17 @@ pub unsafe extern "C" fn citizensdk_invoke(
     context: *mut std::ffi::c_void,
 ) -> i32 {
     ffi_status(|| {
-        let runtime = handles::get(handle)?;
+        let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.ensure_value_callback()?;
         let job = job.ok_or_else(|| FfiError::invalid("foreign request job missing"))?;
-        dart::scope(handle, || {
+        crate::abi::events::scope(handle, || {
             let code = job(context);
             if code == 0 {
                 Ok(())
             } else {
                 Err(FfiError::new(
-                    crate::host::decode_host_error_code(code)
-                        .unwrap_or(crate::abi::types::CitizenSdkErrorCode::Internal),
+                    crate::abi::value::decode_host_error_code(code)
+                        .unwrap_or(crate::abi::value::CitizenSdkErrorCode::Internal),
                     "native request rejected",
                 ))
             }
@@ -2482,5 +2677,5 @@ pub unsafe extern "C" fn citizensdk_invoke(
 /// 绑定须在此调用成功前保有登记的发送函数和VM，不得先卸载其代码。
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_detach(handle: CitizenSdkHandle) -> i32 {
-    ffi_status(|| handles::get(handle)?.detach_value_callback())
+    ffi_status(|| crate::abi::ownership::get_instance(handle)?.detach_value_callback())
 }

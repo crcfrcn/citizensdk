@@ -1,11 +1,16 @@
 //! 验证既有平台数据库布局互通、系统元数据保留及额外结构拒绝。
 
-use citizensdk::{abi, store, types};
+use citizensdk::{abi, chain, error, sign, store, transaction};
 mod db;
-use citizensdk::store::Connection;
+use citizensdk::store::sqlite::Connection;
 use citizensdk::store::PublicStore;
-use citizensdk::store::Value;
-use citizensdk::types::*;
+use citizensdk::store::sqlite::Value;
+use citizensdk::{
+    chain::{ChainIdentity, ExportedChainState, FinalizedBlockRef, Hash32},
+    error::ContractResult,
+    transaction::{HistoryTransactionStatus, TransactionHistoryIndex, TransactionHistoryMutation},
+    store::contract::{TransactionHistoryStore, ChainDatabaseSnapshot, ChainDatabaseStore, WalletProfileStore},
+};
 use futures::executor::block_on;
 
 #[test]
@@ -18,7 +23,7 @@ fn android_system_metadata_is_preserved_and_extra_business_objects_still_fail() 
         .unwrap();
     conn.execute("INSERT INTO android_metadata VALUES('en_US')", &[])
         .unwrap();
-    citizensdk::store::initialize(&mut *conn, true).unwrap();
+    citizensdk::store::schema::initialize(&mut *conn, true).unwrap();
     assert_eq!(
         conn.query("SELECT locale FROM android_metadata", &[], 1, 1024)
             .unwrap()[0]
@@ -28,13 +33,13 @@ fn android_system_metadata_is_preserved_and_extra_business_objects_still_fail() 
     );
     conn.execute("CREATE TABLE sqlitex_extra(value)", &[])
         .unwrap();
-    assert!(citizensdk::store::initialize(&mut *conn, true).is_err());
+    assert!(citizensdk::store::schema::initialize(&mut *conn, true).is_err());
 }
 
 #[test]
 fn unavailable_android_pragma_is_distinct_from_a_failed_or_weakened_setting() {
-    use citizensdk::store::{Row, Value};
-    use citizensdk::types::ContractResult;
+    use {citizensdk::store::sqlite::Row, citizensdk::store::sqlite::Value};
+    use citizensdk::error::ContractResult;
     struct Older<'a>(&'a mut dyn Connection);
     impl Connection for Older<'_> {
         fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
@@ -79,8 +84,8 @@ fn unavailable_android_pragma_is_distinct_from_a_failed_or_weakened_setting() {
     }
     let db = db::Db::open();
     let mut conn = db.0.lock().unwrap();
-    citizensdk::store::initialize(&mut Older(&mut *conn), true).unwrap();
-    assert!(citizensdk::store::initialize(&mut Older(&mut *conn), false).is_err());
+    citizensdk::store::schema::initialize(&mut Older(&mut *conn), true).unwrap();
+    assert!(citizensdk::store::schema::initialize(&mut Older(&mut *conn), false).is_err());
 }
 
 #[test]
@@ -98,14 +103,14 @@ fn existing_schema_and_cshr_records_are_read_without_rewrite() {
             .unwrap(),
         ),
     );
-    let encoded = citizensdk::store::encode_chain_database_snapshot(&snapshot).unwrap();
+    let encoded = citizensdk::store::codec::encode_chain_database_snapshot(&snapshot).unwrap();
     {
         let mut conn = db.0.lock().unwrap();
         conn.execute("PRAGMA auto_vacuum=INCREMENTAL", &[]).unwrap();
-        for sql in citizensdk::store::STATEMENTS {
+        for sql in citizensdk::store::schema::STATEMENTS {
             conn.execute(sql, &[]).unwrap();
         }
-        conn.execute("PRAGMA user_version=2", &[]).unwrap();
+        conn.execute("PRAGMA user_version=3", &[]).unwrap();
         conn.execute(
             "INSERT INTO chain VALUES(1,?)",
             &[Value::Blob(encoded.clone())],
@@ -120,7 +125,7 @@ fn existing_schema_and_cshr_records_are_read_without_rewrite() {
     let rows =
         db.0.lock()
             .unwrap()
-            .query("SELECT data FROM chain", &[], 1, 524288)
+            .query("SELECT record_data FROM chain", &[], 1, 524288)
             .unwrap();
     assert_eq!(rows[0].bytes(0, 524288).unwrap(), encoded);
 }
@@ -140,14 +145,14 @@ fn records_written_by_rust_are_readable_as_the_existing_cshr_sql_layout() {
     let rows =
         db.0.lock()
             .unwrap()
-            .query("SELECT execution_id, data FROM entry", &[], 1, 33554432)
+            .query("SELECT execution_id, record_data FROM entry", &[], 1, 33554432)
             .unwrap();
     assert_eq!(
         rows[0].text(0, 32).unwrap(),
         "03000000000000000000000000000000"
     );
     assert_eq!(
-        citizensdk::store::decode_transaction_execution_record(rows[0].bytes(1, 33554432).unwrap())
+        citizensdk::store::codec::decode_transaction_execution_record(rows[0].bytes(1, 33554432).unwrap())
             .unwrap(),
         record
     );
@@ -155,8 +160,8 @@ fn records_written_by_rust_are_readable_as_the_existing_cshr_sql_layout() {
 
 #[test]
 fn physical_tables_and_columns_are_exact_and_have_no_derived_keys() {
-    use citizensdk::store::Format;
-    use citizensdk::store::SecureStore;
+    use citizensdk::store::secure::Format;
+    use citizensdk::store::secure::SecureStore;
     for format in [
         None,
         Some(Format::Device),
@@ -195,18 +200,18 @@ fn physical_tables_and_columns_are_exact_and_have_no_derived_keys() {
                 .map(|r| r.text(1, 64).unwrap())
                 .collect::<Vec<_>>();
             let columns: &[&str] = match table {
-                "chain" => &["id", "data"],
-                "wallet" => &["wallet_index", "data"],
-                "runtime" => &["block_hash", "data"],
-                "history" => &["id", "state_rev"],
+                "chain" => &["state_id", "record_data"],
+                "wallet" => &["wallet_index", "record_data"],
+                "runtime" => &["block_hash", "record_data"],
+                "history" => &["state_id", "state_rev"],
                 "entry" => &[
                     "execution_id",
                     "created_at",
                     "retention_terminal",
                     "chain_terminal",
-                    "data",
+                    "record_data",
                 ],
-                "secret" => &["key", "data"],
+                "secret" => &["record_key", "record_data"],
                 "generation" => &[
                     "wallet_index",
                     "key_generation",
@@ -244,4 +249,61 @@ fn physical_tables_and_columns_are_exact_and_have_no_derived_keys() {
             }
         }
     }
+}
+
+#[test]
+fn old_database_versions_are_rejected_without_migration() {
+    for version in [1, 2] {
+        let db = db::Db::open();
+        {
+            let mut connection = db.0.lock().unwrap();
+            connection.execute("CREATE TABLE chain(id INTEGER PRIMARY KEY, data BLOB NOT NULL)", &[]).unwrap();
+            connection.execute(&format!("PRAGMA user_version={version}"), &[]).unwrap();
+            assert!(citizensdk::store::schema::initialize(&mut *connection, false).is_err());
+            assert_eq!(connection.query("PRAGMA user_version", &[], 1, 64).unwrap()[0].integer(0,0,3).unwrap(),version);
+            assert_eq!(connection.query("SELECT count(*) FROM pragma_table_info('chain') WHERE name IN ('id','data')", &[], 1, 64).unwrap()[0].integer(0,0,2).unwrap(),2);
+        }
+    }
+    let db = db::Db::open();
+    {
+        let mut connection=db.0.lock().unwrap();
+        connection.execute("CREATE TABLE wallet(wallet_index INTEGER PRIMARY KEY, data BLOB NOT NULL)",&[]).unwrap();
+        connection.execute("PRAGMA user_version=1",&[]).unwrap();
+    }
+    let store=citizensdk::store::secure::SecureStore::with_format(db.clone(),citizensdk::store::secure::Format::Device);
+    assert!(block_on(WalletProfileStore::load(&store)).is_err());
+    assert_eq!(db.0.lock().unwrap().query("PRAGMA user_version",&[],1,64).unwrap()[0].integer(0,0,2).unwrap(),1);
+}
+
+#[test]
+fn peer_commit_between_schema_reads_is_not_an_old_database() {
+    use citizensdk::store::sqlite::Row;
+    struct Interleaved<'a> { connection: &'a mut dyn Connection, peer: &'a db::Db, committed: bool }
+    impl Connection for Interleaved<'_> {
+        fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> { self.connection.execute(sql,values) }
+        fn query(&mut self, sql: &str, values: &[Value], rows: usize, bytes: usize) -> ContractResult<Vec<Row>> {
+            let result=self.connection.query(sql,values,rows,bytes)?;
+            if sql == "PRAGMA user_version" && !self.committed {
+                self.committed=true;
+                citizensdk::store::schema::initialize(&mut *self.peer.0.lock().unwrap(),false)?;
+            }
+            Ok(result)
+        }
+        fn scan(&mut self,sql:&str,values:&[Value],rows:usize,bytes:usize,visitor:&mut dyn FnMut(&Row)->ContractResult<bool>) -> ContractResult<()> { self.connection.scan(sql,values,rows,bytes,visitor) }
+        fn begin(&mut self) -> ContractResult<()> { self.connection.begin() }
+        fn end(&mut self,commit:bool) -> ContractResult<()> { self.connection.end(commit) }
+        fn wal(&mut self) -> ContractResult<()> { self.connection.wal() }
+    }
+    let directory=std::env::temp_dir().join(format!("citizensdk-schema-read-{}",std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path=std::ffi::CString::new(directory.join("state.sqlite3").to_str().unwrap()).unwrap();
+    {
+        let first=db::Db::named(&path); let peer=db::Db::named(&path);
+        let mut connection=first.0.lock().unwrap();
+        let mut interleaved=Interleaved {connection:&mut *connection,peer:&peer,committed:false};
+        citizensdk::store::schema::initialize(&mut interleaved,false).unwrap();
+        assert!(interleaved.committed);
+        assert_eq!(connection.query("PRAGMA user_version",&[],1,64).unwrap()[0].integer(0,0,10).unwrap(),3);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }

@@ -4,6 +4,7 @@
 #define CITIZENSDK_H
 
 #include "citizensdk_types.h"
+#include <stddef.h>
 
 #if defined(_WIN32) && defined(CITIZENSDK_SHARED)
 #if defined(CITIZENSDK_BUILDING)
@@ -88,6 +89,16 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_verify_signature(
  * The SDK owns expiry time. No platform decodes QR_V1 wire fields itself.
  * QR_V1码型及用途允许集由Core唯一解释；冷导入只允许账户码，
  * 用户与转账码型按各自用途保留；码型只允许1至5，用途只允许1至5、7、8。 */
+/* Public text-only UR transport. Each scanner/player owns and closes its handle.
+ * step packet: status, progress/animated, UTF-8 bytes. A negative result below -1
+ * is the required capacity; retrying does not advance the encoder/decoder.
+ * Handle zero reads the shared display profile. No signing operation is exposed. */
+CITIZENSDK_API uint32_t citizensdk_qr_transport_open(uint32_t mode, const uint8_t *input, size_t length);
+CITIZENSDK_API intptr_t citizensdk_qr_transport_step(uint32_t handle, const uint8_t *input, size_t length, uint8_t *output, size_t capacity);
+CITIZENSDK_API void citizensdk_qr_transport_close(uint32_t handle);
+/* Clear only the instance's image/text fragment buffer, never signing sessions. */
+CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_reset_scan(citizensdk_handle_t handle);
+
 CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_parse(
     citizensdk_handle_t handle, citizensdk_bytes_view_t text, uint32_t purpose,
     uint8_t *output, uint64_t output_capacity, uint64_t *out_required);
@@ -555,8 +566,8 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_verify_transaction_at(
     citizensdk_bytes_view_t signed_extrinsic, const uint8_t *submitted_hash_32,
     citizensdk_request_id_t *out_request_id);
 
-/* Host-backed export persists the same stable snapshot before completion;
- * legacy session export remains non-durable. */
+/* 配置宿主存储时，导出在完成前持久化同一稳定快照；
+ * 未配置宿主存储时，只返回当前会话的快照，不写入持久存储。 */
 CITIZENSDK_API citizensdk_error_code_t
 citizensdk_export_state(citizensdk_handle_t handle,
                         citizensdk_request_id_t *out_request_id);

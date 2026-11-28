@@ -18,7 +18,7 @@ fn private_table_has_exact_layout_and_rejects_invalid_inputs_without_admission()
     let mut request_id = 92;
     let mut table = CitizenSdkPrivateKeyReceiverV1 {
         struct_size: 8,
-        abi_version: crate::abi::CITIZENSDK_ABI_VERSION,
+        abi_version: crate::abi::value::CITIZENSDK_ABI_VERSION,
         context: ptr::null_mut(),
         receive: None,
         settled: None,
@@ -40,12 +40,12 @@ fn private_table_has_exact_layout_and_rejects_invalid_inputs_without_admission()
             invalid
         );
         table.struct_size = size_of::<CitizenSdkPrivateKeyReceiverV1>() as u32;
-        table.abi_version = crate::abi::CITIZENSDK_ABI_VERSION + 1;
+        table.abi_version = crate::abi::value::CITIZENSDK_ABI_VERSION + 1;
         assert_eq!(
             citizensdk_private_key_open(0, &account, &table, &mut view_id, &mut request_id),
             CitizenSdkErrorCode::Unsupported as i32
         );
-        table.abi_version = crate::abi::CITIZENSDK_ABI_VERSION;
+        table.abi_version = crate::abi::value::CITIZENSDK_ABI_VERSION;
         assert_eq!(
             citizensdk_private_key_open(0, &account, &table, &mut view_id, &mut request_id),
             invalid
@@ -84,11 +84,7 @@ mod operations {
     // 仅在测试中要求定时器及预期错误成立；生产 ABI 不以 panic 处理业务错误。
     #![allow(clippy::expect_used)]
 
-    use super::{
-        citizensdk_encode_signing_payload, claim_prepared_wallet, copy_pair, encode_payload,
-        lock_prepared_wallets, next_prepared_wallet_handle, require_prepared_owner, secret_utf8,
-        u128_from_abi, u128_to_abi, wallet_profile_to_abi, wallet_word_count, PreparedWalletSlot,
-    };
+    use super::{citizensdk_encode_signing_payload, claim_prepared_wallet, copy_pair, encode_payload, lock_prepared_wallets, next_prepared_wallet_handle, require_prepared_owner, secret_utf8, u128_from_abi, u128_to_abi, wallet_profile_to_abi, wallet_word_count, PreparedWalletSlot};
 
     #[test]
     fn pure_payload_abi_rejects_duplicate_fields_and_short_output_without_writes() {
@@ -154,22 +150,18 @@ mod operations {
         );
         assert_eq!(output, [0xa5; 3]);
     }
-    use crate::abi::types::{
-        CitizenSdkBytesView, CitizenSdkDefaultAccountChangeInfo, CitizenSdkErrorCode,
-        CitizenSdkExternalSignerTransport, CitizenSdkSigningOutcomeInfo,
-        CitizenSdkSigningOutcomeStatus, CitizenSdkU128, CitizenSdkWalletSignMode,
-        CitizenSdkWalletStateAccountInfo, CitizenSdkWalletStateInfo, CitizenSdkWalletWordCount,
-    };
-    use crate::types::{
-        citizen_ss58_address, AccountId32, ColdWalletAccount, Hash32, SigningCompletion,
-        Sr25519Signature, WalletState,
+    use crate::abi::value::{CitizenSdkBytesView, CitizenSdkDefaultAccountChangeInfo, CitizenSdkErrorCode, CitizenSdkExternalSignerTransport, CitizenSdkSigningOutcomeInfo, CitizenSdkSigningOutcomeStatus, CitizenSdkU128, CitizenSdkWalletSignMode, CitizenSdkWalletStateAccountInfo, CitizenSdkWalletStateInfo, CitizenSdkWalletWordCount};
+    use crate::{
+        wallet::model::{citizen_ss58_address, ColdWalletAccount, WalletState},
+        chain::{AccountId32, Hash32},
+        sign::{SigningCompletion, Sr25519Signature},
     };
     use std::sync::Arc;
 
     #[test]
     #[cfg(feature = "wallet")]
     fn headless_input_validation_checks_abi_and_returns_only_typed_facts() {
-        use crate::abi::types::CitizenSdkWalletInputValidationV1;
+        use crate::abi::value::CitizenSdkWalletInputValidationV1;
         use std::mem::{offset_of, size_of};
 
         assert_eq!(size_of::<CitizenSdkWalletInputValidationV1>(), 16);
@@ -223,10 +215,7 @@ mod operations {
 
     #[test]
     fn signing_and_default_change_results_preflight_and_project_each_variant_exactly() {
-        use crate::abi::ownership::{
-            DefaultAccountChangePayload, ExternalSigningPending, OwnedResult, ResultPayload,
-            SigningOutcomePayload,
-        };
+        use crate::abi::ownership::{DefaultAccountChangePayload, ExternalSigningPending, OwnedResult, ResultPayload, SigningOutcomePayload};
 
         let account = AccountId32::from_bytes([0x31; 32]);
         let payload_hash = Hash32::from_bytes([0x32; 32]);
@@ -378,41 +367,41 @@ mod operations {
         crate::abi::ownership::release(completed_default).unwrap();
     }
 
-    fn chain_query_runtime() -> Arc<crate::runtime::NativeRuntime> {
-        let assets = crate::assets::verify_assets(
+    fn chain_query_runtime() -> Arc<crate::runtime::Runtime> {
+        let assets = crate::chain::assets::verify_assets(
             include_bytes!("../../../chain/manifest.json"),
             include_bytes!("../../../chain/chainspec.json"),
             include_bytes!("../../../chain/light_sync_state.json"),
         )
         .expect("chain assets");
-        let runtime = crate::runtime::NativeRuntime::new(
-            crate::abi::handles::reserve_handle().expect("handle"),
+        let runtime = crate::runtime::Runtime::new(
+            crate::abi::ownership::reserve_instance().expect("handle"),
             assets.combined_chain_spec,
             "CitizenSDK-query-test".to_owned(),
             "2.0.0".to_owned(),
         )
         .expect("真实SQLite链查询实例");
-        crate::abi::handles::insert(Arc::clone(&runtime)).expect("instance registry");
+        crate::abi::ownership::insert_instance(Arc::clone(&runtime)).expect("instance registry");
         runtime
     }
 
     unsafe extern "C" fn chain_query_event(
         context: *mut std::ffi::c_void,
-        event: *const crate::abi::types::CitizenSdkEvent,
+        event: *const crate::abi::value::CitizenSdkEvent,
     ) {
         // 测试持有 channel 到 dispatcher 关闭；只复制公开完成事件，不借用事件指针。
         let sender = unsafe {
-            &*context.cast::<std::sync::mpsc::Sender<crate::abi::types::CitizenSdkEvent>>()
+            &*context.cast::<std::sync::mpsc::Sender<crate::abi::value::CitizenSdkEvent>>()
         };
         let event = unsafe { *event };
-        if event.event_type == crate::abi::types::CitizenSdkEventType::RequestCompleted as u32 {
+        if event.event_type == crate::abi::value::CitizenSdkEventType::RequestCompleted as u32 {
             let _ = sender.send(event);
         }
     }
 
     #[test]
     fn chain_query_inputs_and_static_genesis_are_validated_without_starting_provider() {
-        use crate::abi::types::CitizenSdkAccountId;
+        use crate::abi::value::CitizenSdkAccountId;
         let runtime = chain_query_runtime();
         let handle = runtime.handle();
         let mut genesis = [0xa5; 33];
@@ -425,7 +414,7 @@ mod operations {
             );
             assert_eq!(
                 &genesis[..32],
-                crate::types::ChainIdentity::citizenchain()
+                crate::chain::ChainIdentity::citizenchain()
                     .genesis_hash()
                     .as_bytes()
             );
@@ -497,12 +486,12 @@ mod operations {
     #[test]
     fn empty_batch_is_accepted_but_cannot_bypass_engine_running_gate() {
         let runtime = chain_query_runtime();
-        let (sender, receiver) = std::sync::mpsc::channel::<crate::abi::types::CitizenSdkEvent>();
+        let (sender, receiver) = std::sync::mpsc::channel::<crate::abi::value::CitizenSdkEvent>();
         let mut sender = Box::new(sender);
         runtime
             .set_event_callback(
                 Some(chain_query_event),
-                (&mut *sender as *mut std::sync::mpsc::Sender<crate::abi::types::CitizenSdkEvent>)
+                (&mut *sender as *mut std::sync::mpsc::Sender<crate::abi::value::CitizenSdkEvent>)
                     .cast(),
             )
             .expect("callback");
@@ -541,12 +530,12 @@ mod operations {
     #[test]
     fn finite_batch_admission_rejects_cancel_and_close_until_request_and_result_drain() {
         let runtime = chain_query_runtime();
-        let (sender, receiver) = std::sync::mpsc::channel::<crate::abi::types::CitizenSdkEvent>();
+        let (sender, receiver) = std::sync::mpsc::channel::<crate::abi::value::CitizenSdkEvent>();
         let mut sender = Box::new(sender);
         runtime
             .set_event_callback(
                 Some(chain_query_event),
-                (&mut *sender as *mut std::sync::mpsc::Sender<crate::abi::types::CitizenSdkEvent>)
+                (&mut *sender as *mut std::sync::mpsc::Sender<crate::abi::value::CitizenSdkEvent>)
                     .cast(),
             )
             .expect("callback");
@@ -614,10 +603,8 @@ mod operations {
         use crate::abi::ownership;
         use crate::abi::ownership::OwnedResult;
         use crate::abi::ownership::ResultPayload;
-        use crate::abi::types::CitizenSdkAccountBalanceInfo;
-        use crate::types::{
-            AccountId32, ChainIdentity, FinalizedAccountBalance, FinalizedBlockRef,
-        };
+        use crate::abi::value::CitizenSdkAccountBalanceInfo;
+        use crate::chain::{AccountId32, ChainIdentity, FinalizedAccountBalance, FinalizedBlockRef};
         let block = FinalizedBlockRef::from_parts(Hash32::from_bytes([0xaa; 32]), 77);
         let first = FinalizedAccountBalance::try_new(
             &ChainIdentity::citizenchain(),
@@ -758,7 +745,7 @@ mod operations {
         }
         // 安全边界：仅合成输入，缓冲覆盖整个同步调用；无效输入通过原因而非秘密回显。
         unsafe {
-            let mut validation = crate::abi::types::CitizenSdkWalletInputValidationV1::default();
+            let mut validation = crate::abi::value::CitizenSdkWalletInputValidationV1::default();
             for accepted in [b"".as_slice(), b"abcdef"] {
                 assert_eq!(
                     super::citizensdk_validate_wallet_input(1, view(accepted), 0, &mut validation),
@@ -896,8 +883,8 @@ mod operations {
         use crate::abi::ownership;
         use crate::abi::ownership::OwnedResult;
         use crate::abi::ownership::ResultPayload;
-        use crate::abi::types::CitizenSdkWalletDiagnosticInfoV1;
-        use crate::types::WalletRecord;
+        use crate::abi::value::CitizenSdkWalletDiagnosticInfoV1;
+        use crate::wallet::model::WalletRecord;
         use std::mem::{offset_of, size_of};
 
         assert_eq!(size_of::<CitizenSdkWalletDiagnosticInfoV1>(), 80);
@@ -935,7 +922,7 @@ mod operations {
         let result = ownership::insert(OwnedResult::success(
             71,
             ResultPayload::WalletState(Box::new(
-                crate::WalletStateSnapshot::from_state(&state).unwrap(),
+                crate::wallet::WalletStateSnapshot::from_state(&state).unwrap(),
             )),
         ))
         .unwrap();
@@ -980,7 +967,7 @@ mod operations {
                 ),
                 (0, 1, 0)
             );
-            let mut cleanup = crate::abi::types::CitizenSdkAccountId { bytes: [0xa5; 32] };
+            let mut cleanup = crate::abi::value::CitizenSdkAccountId { bytes: [0xa5; 32] };
             assert_ne!(
                 super::citizensdk_wallet_state_get_diagnostic_cleanup_account(
                     result,
@@ -1124,7 +1111,7 @@ mod operations {
         let result = ownership::insert(OwnedResult::success(
             0,
             ResultPayload::WalletState(Box::new(
-                crate::WalletStateSnapshot::from_state(&state).unwrap(),
+                crate::wallet::WalletStateSnapshot::from_state(&state).unwrap(),
             )),
         ))
         .expect("钱包状态 result");
@@ -1269,8 +1256,9 @@ mod operations {
     #[test]
     fn wallet_metadata_result_projection_is_atomic_and_rejects_wrong_or_released_handles() {
         use crate::abi::ownership::{self, OwnedResult, ResultPayload};
-        use crate::types::{
-            SecretOwner, SecretRef, VaultGeneration, WalletAccount, WalletOrigin, WalletProfile,
+        use crate::{
+            wallet::vault::{SecretOwner, SecretRef, VaultGeneration},
+            wallet::model::{WalletAccount, WalletOrigin, WalletProfile},
         };
         let account_id = AccountId32::from_bytes([0xe7; 32]);
         let generation = VaultGeneration::from_bytes([1; 16]);
@@ -1306,7 +1294,7 @@ mod operations {
         let result = ownership::insert(OwnedResult::success(
             0,
             ResultPayload::WalletState(Box::new(
-                crate::WalletStateSnapshot::from_state(&state).unwrap(),
+                crate::wallet::WalletStateSnapshot::from_state(&state).unwrap(),
             )),
         ))
         .unwrap();
@@ -1439,7 +1427,7 @@ mod operations {
             let operation = async move {
                 assert!(observed.load(Ordering::Acquire));
                 // 模拟已经在持久提交边界内完成：必须排空并返回实际成功。
-                Ok::<_, crate::EngineError>(7)
+                Ok::<_, crate::error::EngineError>(7)
             };
             assert_eq!(
                 super::add_accounts_or_cancellation(operation, Some(cancellation), flag)

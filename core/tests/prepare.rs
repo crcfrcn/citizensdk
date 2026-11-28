@@ -6,12 +6,12 @@ use subxt_core::ext::codec::{Decode, Encode};
 #[test]
 fn sdk_v16_messages_and_both_pq_envelopes_match_actual_frame_runtime() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("mldsa-runtime-v16.json")).unwrap();
+        serde_json::from_str(include_str!("mldsa.json")).unwrap();
     let bytes = |name: &str| hex::decode(fixture[name].as_str().unwrap()).unwrap();
     let metadata = decode_metadata_strict(&bytes("metadata")).unwrap();
     let genesis: [u8; 32] = bytes("genesis").try_into().unwrap();
     let (explicit, implicit) =
-        crate::metadata::native_extension_bytes(&metadata, genesis, 0, 0, 7).unwrap();
+        crate::chain::codec::native_extension_bytes(&metadata, genesis, 0, 0, 7).unwrap();
     assert_eq!(explicit, bytes("extensions"));
     let call = bytes("call");
     let mut review = call.clone();
@@ -50,9 +50,9 @@ fn sdk_v16_messages_and_both_pq_envelopes_match_actual_frame_runtime() {
         bytes("sr_extrinsic")
     );
     assert!(crate::sign::verify(
-        crate::types::AccountId32::from_bytes(sr_account),
+        crate::chain::AccountId32::from_bytes(sr_account),
         &mldsa::review_message(&sr_account, &review),
-        crate::types::AccountSignature::from_bytes(sr_signature)
+        crate::sign::AccountSignature::from_bytes(sr_signature)
     )
     .unwrap());
 }
@@ -94,7 +94,7 @@ fn assert_contract_code(error: EngineError, expected: ContractErrorCode) {
 
 #[test]
 fn v5_persisted_transactions_revalidate_authentication_and_reject_tampering() {
-    use crate::types::*;
+    use {crate::chain::AccountId32, crate::chain::ChainIdentity, crate::chain::ExportedChainState, crate::chain::FinalizedBlockRef, crate::chain::Hash32, crate::chain::RuntimeContext, crate::chain::RuntimeVersion, crate::chain::StateImportReceipt, crate::chain::VerifiedBlockRef, crate::chain::VerifiedChainClient, crate::transaction::ExtrinsicWatchEvent, crate::transaction::SignedExtrinsic, crate::transaction::SubmittedExtrinsic, crate::transaction::TransactionExecutionId, crate::transaction::HistoryTransactionStatus, crate::transaction::TransactionExecutionRecord, crate::ContractFuture, crate::ContractStream};
     use futures::executor::block_on;
     struct KeyClient {
         block: VerifiedBlockRef,
@@ -154,7 +154,7 @@ fn v5_persisted_transactions_revalidate_authentication_and_reject_tampering() {
     }
     block_on(async {
         let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("mldsa-runtime-v16.json")).unwrap();
+            serde_json::from_str(include_str!("mldsa.json")).unwrap();
         let bytes = |name: &str| hex::decode(fixture[name].as_str().unwrap()).unwrap();
         let block = VerifiedBlockRef::best(Hash32::from_bytes([0x41; 32]), 2);
         let context =
@@ -187,9 +187,9 @@ fn v5_persisted_transactions_revalidate_authentication_and_reject_tampering() {
             TransactionExecutionRecord::try_new(
                 TransactionExecutionId::try_new([1; 16]).unwrap(),
                 AccountId32::from_bytes(signer),
-                Hash32::from_bytes(crate::types::blake2_256(&call).unwrap()),
+                Hash32::from_bytes(crate::sign::blake2_256(&call).unwrap()),
                 call,
-                Hash32::from_bytes(crate::types::blake2_256(&extrinsic).unwrap()),
+                Hash32::from_bytes(crate::sign::blake2_256(&extrinsic).unwrap()),
                 SignedExtrinsic::try_new(extrinsic).unwrap(),
                 block,
                 context.version(),
@@ -240,11 +240,11 @@ fn v5_persisted_transactions_revalidate_authentication_and_reject_tampering() {
 
 #[test]
 fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
-    use crate::types::{citizen_ss58_address, ColdWalletAccount, WalletState};
-    use crate::wallet_service::WalletStateSnapshot;
+    use crate::wallet::model::{citizen_ss58_address, ColdWalletAccount, WalletState};
+    use crate::wallet::WalletStateSnapshot;
     // 沿用call9金标的结构；仅在内存同步现行Identity名称，不改历史原件或版本。
     let metadata = hex::decode(
-        include_str!("citizenchain-revive-v15-metadata.hex")
+        include_str!("revive.hex")
             .trim()
             .trim_start_matches("0x"),
     )
@@ -286,11 +286,11 @@ fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
         let request = serde_json::json!({"op":"call","pallet":"Identity","method":"self_rebind_cid_account_id",
             "args":{"kind":"sequence","value":[{"kind":"bytes","value":b"CN583-CTZN2-763721825-2026"},
                 {"kind":"integer","value":revision.to_string()},{"kind":"bytes","value":vec![1u8;64]}]}});
-        let call = crate::metadata::chain_codec(&metadata, &serde_json::to_vec(&request).unwrap())
+        let call = crate::chain::codec::chain_codec(&metadata, &serde_json::to_vec(&request).unwrap())
             .unwrap();
         let mut registry = PreparedTransactionRegistry::default();
         let id = registry.reserve(target).unwrap();
-        let block = crate::types::VerifiedBlockRef::best(Hash32::from_bytes([3; 32]), 42);
+        let block = crate::chain::VerifiedBlockRef::best(Hash32::from_bytes([3; 32]), 42);
         let identity = ChainIdentity::citizenchain();
         let mut prepared = PreparedTransaction {
             summary: PreparedTransactionSummary::try_new(
@@ -301,14 +301,14 @@ fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
                     .hash()
                     .unwrap(),
                 block,
-                crate::types::RuntimeVersion::new(0, 0),
+                crate::chain::RuntimeVersion::new(0, 0),
                 1,
             )
             .unwrap(),
             identity: identity.clone(),
             runtime_context: RuntimeContext::try_new(
                 block,
-                crate::types::RuntimeVersion::new(0, 0),
+                crate::chain::RuntimeVersion::new(0, 0),
                 metadata.clone(),
             )
             .unwrap(),

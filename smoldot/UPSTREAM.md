@@ -6,10 +6,10 @@
 - 收编基线提交：`f471baac1f0fa821569c42ebb14c4f8533ba77ad`
 - CitizenSDK 产品快照：`smoldot/lib`与`smoldot/light-base`
 
-`net`是CitizenSDK自有适配层，不属于上游smoldot快照。它只能依赖
+SDK自有适配层位于`core/src/chain`，不属于上游smoldot快照。它依赖
 上述收编源码并实现 `VerifiedChainClient`，不能把上游 JSON-RPC 任意透传成产品公共 API。
-SDK自有边界测试位于`net/tests`，由该crate直接编译，并显式读取所属上游源码。
-上游按标准Cargo模块路径保存，自有crate采用标准`src`；不再依赖构建时目录重排。
+SDK自有边界测试位于`core/tests/abi`，由根`citizensdk`包编译，并显式读取所属上游源码。
+上游按标准Cargo模块路径保存，SDK根Cargo包直接使用`core/src/lib.rs`；不依赖构建时目录重排。
 源码、manifest与原锁不因归位改变，正式Flutter绑定经产品C ABI调用。
 
 本目录不保存 `.git`、构建产物或临时 patch，CI/Release 也不联网拉取上游源码。GMB

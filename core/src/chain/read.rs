@@ -9,40 +9,41 @@ use std::future::Future;
 use std::num::NonZero;
 use std::sync::Arc;
 
-use crate::types::validated_finalized_block_range_len;
-use crate::types::AccountId32;
-use crate::types::AccountNonce;
-use crate::types::AccountNonceSource;
-use crate::types::BlockFinality;
-use crate::types::ChainIdentity;
-use crate::types::ChainSyncStatus;
-use crate::types::ContractError;
-use crate::types::ContractErrorCode;
-use crate::types::ContractFuture;
-use crate::types::ContractResult;
-use crate::types::ContractStream;
-use crate::types::ExportedChainState;
-use crate::types::ExtrinsicWatchEvent;
-use crate::types::FinalizedBlockRef;
-use crate::types::Hash32;
-use crate::types::RuntimeContext;
-use crate::types::RuntimeVersion;
-use crate::types::SignedExtrinsic;
-use crate::types::StateImportReceipt;
-use crate::types::SubmittedExtrinsic;
-use crate::types::VerifiedBlockHeader;
-use crate::types::VerifiedBlockRef;
-use crate::types::VerifiedChainClient;
-use crate::types::MAX_FINALIZED_BLOCKS_PER_BATCH;
-use crate::types::MAX_HEADER_DIGEST_BYTES;
-use crate::types::MAX_RUNTIME_API_ARGUMENT_BYTES;
-use crate::types::MAX_RUNTIME_API_METHOD_BYTES;
-use crate::types::MAX_RUNTIME_API_OUTPUT_BYTES;
-use crate::types::MAX_STORAGE_BATCH_KEYS;
-use crate::types::MAX_STORAGE_BATCH_KEY_BYTES;
-use crate::types::MAX_STORAGE_KEYS_PAGE_BYTES;
-use crate::types::MAX_STORAGE_KEYS_PAGE_LIMIT;
-use crate::types::MAX_STORAGE_KEY_BYTES;
+use crate::chain::validated_finalized_block_range_len;
+use crate::chain::AccountId32;
+use crate::chain::AccountNonce;
+use crate::chain::AccountNonceSource;
+use crate::chain::BlockFinality;
+use crate::chain::context::{MAX_RUNTIME_CONTEXTS, MAX_RUNTIME_CONTEXT_BYTES};
+use crate::chain::ChainIdentity;
+use crate::chain::ChainSyncStatus;
+use crate::error::ContractError;
+use crate::error::ContractErrorCode;
+use crate::ContractFuture;
+use crate::error::ContractResult;
+use crate::ContractStream;
+use crate::chain::ExportedChainState;
+use crate::transaction::ExtrinsicWatchEvent;
+use crate::chain::FinalizedBlockRef;
+use crate::chain::Hash32;
+use crate::chain::RuntimeContext;
+use crate::chain::RuntimeVersion;
+use crate::transaction::SignedExtrinsic;
+use crate::chain::StateImportReceipt;
+use crate::transaction::SubmittedExtrinsic;
+use crate::chain::VerifiedBlockHeader;
+use crate::chain::VerifiedBlockRef;
+use crate::chain::VerifiedChainClient;
+use crate::chain::MAX_FINALIZED_BLOCKS_PER_BATCH;
+use crate::chain::MAX_HEADER_DIGEST_BYTES;
+use crate::chain::MAX_RUNTIME_API_ARGUMENT_BYTES;
+use crate::chain::MAX_RUNTIME_API_METHOD_BYTES;
+use crate::chain::MAX_RUNTIME_API_OUTPUT_BYTES;
+use crate::chain::MAX_STORAGE_BATCH_KEYS;
+use crate::chain::MAX_STORAGE_BATCH_KEY_BYTES;
+use crate::chain::MAX_STORAGE_KEYS_PAGE_BYTES;
+use crate::chain::MAX_STORAGE_KEYS_PAGE_LIMIT;
+use crate::chain::MAX_STORAGE_KEY_BYTES;
 use futures_channel::mpsc;
 use futures_util::StreamExt;
 use serde_json::json;
@@ -54,13 +55,13 @@ use smoldot_light::ChainFinalizedBlocksSnapshot;
 use smoldot_light::ChainRuntimeContextSnapshot;
 use smoldot_light::ChainStorageValuesSnapshot;
 
-use crate::chain::contract_error;
-use crate::chain::provider_error;
-use crate::chain::rpc::subscription_result;
-use crate::chain::RunningProvider;
-use crate::chain::SmoldotVerifiedChainClient;
-use crate::chain::CHAIN_STATE_FORMAT_VERSION;
-use crate::chain::MAX_CHAIN_DATABASE_BYTES;
+use crate::chain::client::contract_error;
+use crate::chain::client::provider_error;
+use crate::chain::client::rpc::subscription_result;
+use crate::chain::client::RunningProvider;
+use crate::chain::client::SmoldotVerifiedChainClient;
+use crate::chain::state::CHAIN_STATE_FORMAT_VERSION;
+use crate::chain::state::MAX_CHAIN_DATABASE_BYTES;
 
 const MAX_WATCH_EVENTS: usize = 32;
 
@@ -84,11 +85,6 @@ fn send_watch_event(
         }
     }
 }
-
-// 缓存只包含本运行实例通过smoldot证明验证的结果；不接收宿主持久记录。
-// 条数、总字节、在途块和等待者均有界；不同块的网络读取互不串行化。
-const MAX_RUNTIME_CONTEXTS: usize = 64;
-const MAX_RUNTIME_CONTEXT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RUNTIME_WAITERS: usize = 256;
 type RuntimeContextKey = ([u8; 32], u64);
 type RuntimeContextResult = ContractResult<Arc<RuntimeContext>>;
@@ -244,11 +240,11 @@ async fn cached_runtime_context(
     let read = cache.lock().begin(block)?;
     let context = match read {
         RuntimeContextRead::Ready(context) => {
-            transaction_diagnostic("runtime_context_cache_hit", std::time::Duration::ZERO);
+            crate::transaction::diagnostic::elapsed("runtime_context_cache_hit", std::time::Duration::ZERO);
             context
         }
         RuntimeContextRead::Wait(receiver) => {
-            transaction_diagnostic("runtime_context_join", std::time::Duration::ZERO);
+            crate::transaction::diagnostic::elapsed("runtime_context_join", std::time::Duration::ZERO);
             receiver.await.map_err(|_| {
                 contract_error(ContractErrorCode::Unavailable, "Runtime读取结果丢失")
             })??
@@ -259,7 +255,7 @@ async fn cached_runtime_context(
                 key: runtime_context_key(block),
                 finished: false,
             };
-            transaction_diagnostic("runtime_context_fetch", std::time::Duration::ZERO);
+            crate::transaction::diagnostic::elapsed("runtime_context_fetch", std::time::Duration::ZERO);
             let result = load.await.and_then(|context| {
                 if runtime_context_key(context.block()) != runtime_context_key(block) {
                     return Err(contract_error(
@@ -603,7 +599,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
                     "Runtime结果来自旧实例",
                 ));
             }
-            transaction_diagnostic("runtime_context_total", started.elapsed());
+            crate::transaction::diagnostic::elapsed("runtime_context_total", started.elapsed());
             Ok(context)
         })
     }
@@ -1565,7 +1561,7 @@ async fn parse_watch_event(
         }
         "invalid" => {
             let error = validate_transaction_watch_error(map.get("error"), "invalid")?;
-            transaction_diagnostic(
+            crate::transaction::diagnostic::elapsed(
                 transaction_invalid_category(error),
                 std::time::Duration::ZERO,
             );
@@ -1608,21 +1604,6 @@ fn transaction_invalid_category(error: &str) -> &'static str {
         "Invalid transaction: BadMandatory" => "invalid_bad_mandatory",
         "Invalid transaction: MandatoryDispatch" => "invalid_mandatory_dispatch",
         _ => "invalid_other",
-    }
-}
-
-/// 仅定向真机进程启用；禁止启用上游全量日志，避免把交易哈希带入输出。
-fn transaction_diagnostic(stage: &'static str, elapsed: std::time::Duration) {
-    if std::env::var_os("CITIZENSDK_TRANSACTION_DIAGNOSTICS").as_deref()
-        == Some(std::ffi::OsStr::new("1"))
-    {
-        let at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |value| value.as_millis());
-        eprintln!(
-            "CITIZENSDK_TX_DIAG at_ms={at_ms} stage={stage} elapsed_us={}",
-            elapsed.as_micros()
-        );
     }
 }
 
@@ -1795,7 +1776,7 @@ fn account_nonce_from_snapshot(
     }
 
     let observed = VerifiedBlockRef::best(
-        crate::types::Hash32::from_bytes(snapshot.block_hash),
+        crate::chain::Hash32::from_bytes(snapshot.block_hash),
         snapshot.block_number,
     );
     if observed != at_best {
@@ -1814,5 +1795,128 @@ fn account_nonce_from_snapshot(
 }
 
 #[cfg(test)]
-#[path = "../../tests/abi/nonce.rs"]
-mod nonce_tests;
+mod nonce_tests {
+//! 验证nonce结果的账户和准确区块绑定及错误类别保留。
+
+use super::*;
+use crate::chain::FinalizedBlockRef;
+use crate::chain::Hash32;
+
+fn account(byte: u8) -> AccountId32 {
+    AccountId32::from_bytes([byte; 32])
+}
+
+fn snapshot(account_id: AccountId32, hash: u8, number: u64) -> ChainAccountNonceSnapshot {
+    ChainAccountNonceSnapshot {
+        account_id: account_id.as_bytes().to_vec(),
+        block_number: number,
+        block_hash: [hash; 32],
+        nonce: 17,
+    }
+}
+
+#[test]
+fn matching_snapshot_preserves_account_block_and_nonce() {
+    let account_id = account(1);
+    let best = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
+    let nonce = account_nonce_from_snapshot(account_id, best, snapshot(account_id, 0xaa, 42));
+    let Ok(nonce) = nonce else {
+        panic!("matching typed nonce snapshot must be accepted");
+    };
+    assert_eq!(nonce.account_id(), account_id);
+    assert_eq!(nonce.best_block(), best);
+    assert_eq!(nonce.value(), 17);
+}
+
+#[test]
+fn snapshot_rejects_wrong_account_hash_and_number() {
+    let account_id = account(1);
+    let best = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
+
+    let Err(wrong_account) =
+        account_nonce_from_snapshot(account_id, best, snapshot(account(2), 0xaa, 42))
+    else {
+        panic!("different account must fail closed");
+    };
+    assert_eq!(wrong_account.code(), ContractErrorCode::Integrity);
+
+    let Err(wrong_hash) =
+        account_nonce_from_snapshot(account_id, best, snapshot(account_id, 0xbb, 42))
+    else {
+        panic!("same-height hash drift must fail closed");
+    };
+    assert_eq!(wrong_hash.code(), ContractErrorCode::Conflict);
+
+    let Err(wrong_number) =
+        account_nonce_from_snapshot(account_id, best, snapshot(account_id, 0xaa, 43))
+    else {
+        panic!("different best height must fail closed");
+    };
+    assert_eq!(wrong_number.code(), ContractErrorCode::Conflict);
+}
+
+#[test]
+fn middle_b_snapshot_is_rejected_even_if_outer_view_returns_to_a() {
+    let account_id = account(1);
+    let outer_a = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
+    // 调用前后都可能观察到 A；唯一可信事实仍是 runtime call 自带的中间 B 身份。
+    let middle_b = snapshot(account_id, 0xbb, 43);
+    let Err(error) = account_nonce_from_snapshot(account_id, outer_a, middle_b) else {
+        panic!("A→B→A 中间快照不得被外层 A 采样洗白");
+    };
+    assert_eq!(error.code(), ContractErrorCode::Conflict);
+}
+
+#[test]
+fn finalized_request_is_never_relabelled_as_best() {
+    let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0xaa; 32]), 42);
+    let Err(error) = require_best_request(finalized.verified()) else {
+        panic!("finalized nonce request must fail");
+    };
+    assert_eq!(error.code(), ContractErrorCode::InvalidArgument);
+}
+
+#[test]
+fn matching_snapshot_preserves_zero_and_maximum_runtime_nonce() {
+    let account_id = account(1);
+    let best = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
+    // 固定Runtime复用不能引入nonce缓存、自增或零值替代。
+    for value in [0, u64::from(u32::MAX)] {
+        let mut observed = snapshot(account_id, 0xaa, 42);
+        observed.nonce = value;
+        let Ok(nonce) = account_nonce_from_snapshot(account_id, best, observed) else {
+            panic!("准确快照的合法nonce边界必须保留");
+        };
+        assert_eq!(nonce.value(), value);
+    }
+}
+
+#[test]
+fn nonce_admission_errors_keep_their_categories_and_network_diagnostics() {
+    for (error, code) in [
+        (
+            ChainAccountNonceError::InvalidArgument,
+            ContractErrorCode::InvalidArgument,
+        ),
+        (
+            ChainAccountNonceError::NotReady,
+            ContractErrorCode::NotReady,
+        ),
+        (
+            ChainAccountNonceError::Conflict,
+            ContractErrorCode::Conflict,
+        ),
+        (
+            ChainAccountNonceError::Integrity,
+            ContractErrorCode::Integrity,
+        ),
+    ] {
+        assert_eq!(nonce_error(error).code(), code);
+    }
+    let message = "proof_network=3 network_remote_couldnt_answer=3";
+    let error = nonce_error(ChainAccountNonceError::Runtime(message.into()));
+    assert_eq!(error.code(), ContractErrorCode::Network);
+    assert_eq!(error.message(), message);
+}
+
+}

@@ -361,6 +361,86 @@ class Bindings {
         )
       >();
 
+  int citizensdk_qr_transport_open(
+    int mode,
+    ffi.Pointer<ffi.Uint8> input,
+    int length,
+  ) {
+    return _citizensdk_qr_transport_open(mode, input, length);
+  }
+
+  late final _citizensdk_qr_transport_openPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Uint32 Function(ffi.Uint32, ffi.Pointer<ffi.Uint8>, ffi.Size)
+        >
+      >('citizensdk_qr_transport_open');
+  late final _citizensdk_qr_transport_open = _citizensdk_qr_transport_openPtr
+      .asFunction<int Function(int, ffi.Pointer<ffi.Uint8>, int)>();
+
+  int citizensdk_qr_transport_step(
+    int handle,
+    ffi.Pointer<ffi.Uint8> input,
+    int length,
+    ffi.Pointer<ffi.Uint8> output,
+    int capacity,
+  ) {
+    return _citizensdk_qr_transport_step(
+      handle,
+      input,
+      length,
+      output,
+      capacity,
+    );
+  }
+
+  late final _citizensdk_qr_transport_stepPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.IntPtr Function(
+            ffi.Uint32,
+            ffi.Pointer<ffi.Uint8>,
+            ffi.Size,
+            ffi.Pointer<ffi.Uint8>,
+            ffi.Size,
+          )
+        >
+      >('citizensdk_qr_transport_step');
+  late final _citizensdk_qr_transport_step = _citizensdk_qr_transport_stepPtr
+      .asFunction<
+        int Function(
+          int,
+          ffi.Pointer<ffi.Uint8>,
+          int,
+          ffi.Pointer<ffi.Uint8>,
+          int,
+        )
+      >();
+
+  void citizensdk_qr_transport_close(int handle) {
+    return _citizensdk_qr_transport_close(handle);
+  }
+
+  late final _citizensdk_qr_transport_closePtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Uint32)>>(
+        'citizensdk_qr_transport_close',
+      );
+  late final _citizensdk_qr_transport_close = _citizensdk_qr_transport_closePtr
+      .asFunction<void Function(int)>();
+
+  int citizensdk_qr_reset_scan(int handle) {
+    return _citizensdk_qr_reset_scan(handle);
+  }
+
+  late final _citizensdk_qr_reset_scanPtr =
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(citizensdk_handle_t)
+        >
+      >('citizensdk_qr_reset_scan');
+  late final _citizensdk_qr_reset_scan = _citizensdk_qr_reset_scanPtr
+      .asFunction<int Function(int)>();
+
   int citizensdk_qr_parse(
     int handle,
     citizensdk_bytes_view_t text,

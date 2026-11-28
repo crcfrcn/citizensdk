@@ -1,7 +1,7 @@
 // 声明共用值模型、调用外壳及凭据字节的编解码接口。
 
-#ifndef CITIZENSDK_VALUE_HPP
-#define CITIZENSDK_VALUE_HPP
+#ifndef VALUE_HPP
+#define VALUE_HPP
 
 #if defined(_WIN32) // 系统差异
 #include <flutter/encodable_value.h>

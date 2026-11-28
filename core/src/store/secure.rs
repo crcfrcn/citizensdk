@@ -1,31 +1,42 @@
 //! 钱包目录与密文的唯一持久化实现；不接收明文秘密。
 use crate::store::codec;
-use crate::store::codec_error as decode_error;
+use crate::store::codec_error;
 use crate::store::error;
 use crate::store::integrity;
 use crate::store::invalid;
 use crate::store::schema;
-use crate::store::transaction_recover;
-use crate::store::Connection;
-use crate::store::Database;
-use crate::store::Value;
-use crate::types::*;
+use crate::store::sqlite::transaction_recover;
+use crate::store::sqlite::Connection;
+use crate::store::sqlite::Database;
+use crate::store::sqlite::Value;
+use crate::{
+    chain::AccountId32,
+    error::{ContractErrorCode, ContractResult},
+    wallet::vault::SecretRef,
+    wallet::model::WalletState,
+    store::contract::{EncryptedSecretBlobSnapshot, EncryptedSecretBlobState, EncryptedSecretBlobStore, WalletProfileStore},
+    ContractFuture,
+};
 use std::sync::Mutex;
+pub(crate) const VERSION: i64 = 2;
 pub(crate) const DEVICE: &[&str]=&[
-    "CREATE TABLE IF NOT EXISTS wallet (wallet_index INTEGER PRIMARY KEY CHECK(wallet_index = 0), data BLOB NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS secret (key TEXT PRIMARY KEY, data BLOB NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS wallet (wallet_index INTEGER PRIMARY KEY CHECK(wallet_index = 0), record_data BLOB NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS secret (record_key TEXT PRIMARY KEY, record_data BLOB NOT NULL)",
     "CREATE TABLE IF NOT EXISTS generation (wallet_index INTEGER NOT NULL, key_generation BLOB NOT NULL, key_state INTEGER NOT NULL, operation_id BLOB NOT NULL, PRIMARY KEY(wallet_index,key_generation))",
 ];
+const WALLET: &str = "CREATE TABLE IF NOT EXISTS wallet (wallet_index INTEGER PRIMARY KEY CHECK(wallet_index = 0), record_data BLOB NOT NULL CHECK(typeof(record_data) = 'blob' AND length(record_data) <= 1048576))";
+const SECRET: &str = "CREATE TABLE IF NOT EXISTS secret (record_key TEXT PRIMARY KEY, record_data BLOB NOT NULL CHECK(typeof(record_data) = 'blob' AND length(record_data) <= 65536))";
+const GENERATION: &str = "CREATE TABLE IF NOT EXISTS generation (wallet_index INTEGER NOT NULL CHECK(typeof(wallet_index) = 'integer' AND wallet_index >= 0), key_generation BLOB NOT NULL CHECK(typeof(key_generation) = 'blob' AND length(key_generation) = 16), key_state INTEGER NOT NULL CHECK(typeof(key_state) = 'integer' AND key_state IN (1,2)), operation_id BLOB NOT NULL CHECK(typeof(operation_id) = 'blob' AND length(operation_id) = 16), PRIMARY KEY(wallet_index,key_generation))";
 pub(crate) const TPM: &[&str]=&[
-    "CREATE TABLE IF NOT EXISTS wallet (wallet_index INTEGER PRIMARY KEY CHECK(wallet_index = 0), data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) <= 1048576))",
-    "CREATE TABLE IF NOT EXISTS secret (key TEXT PRIMARY KEY, data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) <= 65536))",
-    "CREATE TABLE IF NOT EXISTS generation (wallet_index INTEGER NOT NULL CHECK(typeof(wallet_index) = 'integer' AND wallet_index >= 0), key_generation BLOB NOT NULL CHECK(typeof(key_generation) = 'blob' AND length(key_generation) = 16), key_state INTEGER NOT NULL CHECK(typeof(key_state) = 'integer' AND key_state IN (1,2)), operation_id BLOB NOT NULL CHECK(typeof(operation_id) = 'blob' AND length(operation_id) = 16), PRIMARY KEY(wallet_index,key_generation))",
+    WALLET,
+    SECRET,
+    GENERATION,
     "CREATE TABLE IF NOT EXISTS object (wallet_index INTEGER NOT NULL, key_generation BLOB NOT NULL, public_blob BLOB NOT NULL CHECK(typeof(public_blob) = 'blob' AND length(public_blob) BETWEEN 1 AND 8192), private_blob BLOB NOT NULL CHECK(typeof(private_blob) = 'blob' AND length(private_blob) BETWEEN 1 AND 8192), object_name BLOB NOT NULL CHECK(typeof(object_name) = 'blob' AND length(object_name) = 34), auth_salt BLOB NOT NULL CHECK(typeof(auth_salt) = 'blob' AND length(auth_salt) = 16), PRIMARY KEY(wallet_index,key_generation), FOREIGN KEY(wallet_index,key_generation) REFERENCES generation(wallet_index,key_generation))",
 ];
 pub(crate) const CNG: &[&str]=&[
-    "CREATE TABLE IF NOT EXISTS wallet (wallet_index INTEGER PRIMARY KEY CHECK(wallet_index = 0), data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) <= 1048576))",
-    "CREATE TABLE IF NOT EXISTS secret (key TEXT PRIMARY KEY, data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) <= 65536))",
-    "CREATE TABLE IF NOT EXISTS generation (wallet_index INTEGER NOT NULL CHECK(typeof(wallet_index) = 'integer' AND wallet_index >= 0), key_generation BLOB NOT NULL CHECK(typeof(key_generation) = 'blob' AND length(key_generation) = 16), key_state INTEGER NOT NULL CHECK(typeof(key_state) = 'integer' AND key_state IN (1,2)), operation_id BLOB NOT NULL CHECK(typeof(operation_id) = 'blob' AND length(operation_id) = 16), PRIMARY KEY(wallet_index,key_generation))",
+    WALLET,
+    SECRET,
+    GENERATION,
     "CREATE TABLE IF NOT EXISTS object (wallet_index INTEGER NOT NULL, key_generation BLOB NOT NULL, public_blob BLOB NOT NULL CHECK(typeof(public_blob) = 'blob' AND length(public_blob) BETWEEN 281 AND 288), object_name BLOB NOT NULL CHECK(typeof(object_name) = 'blob' AND length(object_name) BETWEEN 1 AND 1024), PRIMARY KEY(wallet_index,key_generation), FOREIGN KEY(wallet_index,key_generation) REFERENCES generation(wallet_index,key_generation))",
 ];
 
@@ -87,7 +98,7 @@ impl<D: Database> SecureStore<D> {
                 schema::initialize_schema(
                     conn,
                     self.format.statements(),
-                    1,
+                    VERSION,
                     0,
                     cfg!(target_os = "android"),
                     true,
@@ -104,7 +115,7 @@ impl<D: Database> SecureStore<D> {
 }
 fn wallet(conn: &mut dyn Connection) -> ContractResult<WalletState> {
     let rows = conn.query(
-        "SELECT data FROM wallet WHERE wallet_index = 0",
+        "SELECT record_data FROM wallet WHERE wallet_index = 0",
         &[],
         1,
         1048576,
@@ -112,7 +123,7 @@ fn wallet(conn: &mut dyn Connection) -> ContractResult<WalletState> {
     let Some(row) = rows.first() else {
         return Ok(WalletState::empty());
     };
-    let state = codec::decode_wallet_state(row.bytes(0, 1048576)?).map_err(decode_error)?;
+    let state = codec::decode_wallet_state(row.bytes(0, 1048576)?).map_err(codec_error)?;
     Ok(state)
 }
 fn encrypted(
@@ -120,7 +131,7 @@ fn encrypted(
     reference: SecretRef,
 ) -> ContractResult<EncryptedSecretBlobSnapshot> {
     let rows = conn.query(
-        "SELECT data FROM secret WHERE key = ?",
+        "SELECT record_data FROM secret WHERE record_key = ?",
         &[Value::Text(crate::store::secret(reference))],
         1,
         65536,
@@ -129,7 +140,7 @@ fn encrypted(
         return Ok(EncryptedSecretBlobSnapshot::empty());
     };
     let state = codec::decode_encrypted_secret_blob_snapshot(reference, row.bytes(0, 65536)?)
-        .map_err(decode_error)?;
+        .map_err(codec_error)?;
     Ok(state)
 }
 impl<D: Database> WalletProfileStore for SecureStore<D> {
@@ -148,7 +159,7 @@ impl<D: Database> WalletProfileStore for SecureStore<D> {
                     "wallet revision changed or exhausted",
                 ));
             }
-            let record = codec::encode_wallet_state(&next).map_err(decode_error)?;
+            let record = codec::encode_wallet_state(&next).map_err(codec_error)?;
             if record.len() > 1048576 {
                 return Err(invalid("wallet record too large"));
             }
@@ -163,7 +174,7 @@ impl<D: Database> WalletProfileStore for SecureStore<D> {
                             ));
                         }
                         conn.execute(
-                            "INSERT OR REPLACE INTO wallet(wallet_index, data) VALUES(0, ?)",
+                            "INSERT OR REPLACE INTO wallet(wallet_index, record_data) VALUES(0, ?)",
                             &[Value::Blob(record)],
                         )?;
                         Ok(next)
@@ -199,9 +210,9 @@ impl<D: Database> EncryptedSecretBlobStore for SecureStore<D> {
                         let candidate = current.try_advance(next)?;
                         let record =
                             codec::encode_encrypted_secret_blob_snapshot(reference, &candidate)
-                                .map_err(decode_error)?;
+                                .map_err(codec_error)?;
                         conn.execute(
-                            "INSERT OR REPLACE INTO secret(key, data) VALUES(?, ?)",
+                            "INSERT OR REPLACE INTO secret(record_key, record_data) VALUES(?, ?)",
                             &[
                                 Value::Text(crate::store::secret(reference)),
                                 Value::Blob(record),
@@ -225,7 +236,7 @@ impl<D: Database> EncryptedSecretBlobStore for SecureStore<D> {
                 let mut present = false;
                 let mut count = 0;
                 conn.scan(
-                    "SELECT data FROM secret LIMIT 65537",
+                    "SELECT record_data FROM secret LIMIT 65537",
                     &[],
                     65537,
                     65536,
@@ -240,7 +251,7 @@ impl<D: Database> EncryptedSecretBlobStore for SecureStore<D> {
                         // SQL只保存原封套；同一codec解码出属主与单向状态，不保存修订副本。
                         let (reference, snapshot) =
                             codec::decode_encrypted_secret_blob(row.bytes(0, 65536)?)
-                                .map_err(decode_error)?;
+                                .map_err(codec_error)?;
                         present =
                             reference.account_id() == account && snapshot.envelope().is_some();
                         Ok(present)

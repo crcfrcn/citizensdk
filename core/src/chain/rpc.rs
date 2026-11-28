@@ -14,8 +14,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::types::ContractErrorCode;
-use crate::types::ContractResult;
+use crate::error::ContractErrorCode;
+use crate::error::ContractResult;
 use parking_lot::Mutex;
 use serde_json::json;
 use serde_json::Value;
@@ -25,10 +25,10 @@ use tokio::sync::broadcast;
 use tokio::sync::oneshot;
 
 // 运输层沿用节点所属的唯一客户端类型，不再重复声明平台类型。
-use crate::chain::contract_error;
-use crate::chain::provider_error;
-use crate::chain::NativeClient;
-use crate::chain::WssPlatform;
+use crate::chain::client::contract_error;
+use crate::chain::client::provider_error;
+use crate::chain::client::NativeClient;
+use crate::chain::client::WssPlatform;
 
 type PendingResponses = Arc<tokio::sync::Mutex<HashMap<String, oneshot::Sender<Value>>>>;
 
@@ -48,7 +48,7 @@ pub(crate) struct Rpc {
 struct FinalizedWorkers {
     stopping: bool,
     active: usize,
-    failure: Option<crate::types::ContractError>,
+    failure: Option<crate::error::ContractError>,
 }
 
 /// 租约活到取消 RPC 的真实响应结束，receiver 关闭不代表服务已经排空。
@@ -57,7 +57,7 @@ impl FinalizedWorkerLease {
     pub(crate) fn stopping(&self) -> bool {
         self.0.lock().stopping
     }
-    pub(crate) fn fail(&self, error: crate::types::ContractError) {
+    pub(crate) fn fail(&self, error: crate::error::ContractError) {
         self.0.lock().failure = Some(error);
     }
 }
@@ -339,5 +339,35 @@ pub(crate) fn subscription_result<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../tests/abi/rpc.rs"]
-mod tests;
+mod tests {
+//! 验证RPC订阅准确匹配及请求标识耗尽后不复用。
+
+use super::*;
+
+#[test]
+fn notification_filter_requires_exact_subscription() {
+    let notification = json!({
+        "jsonrpc": "2.0",
+        "method": "author_extrinsicUpdate",
+        "params": {"subscription": "7", "result": {"inBlock": "0x00"}}
+    });
+    assert!(subscription_result(&notification, "7").is_some());
+    assert!(subscription_result(&notification, "8").is_none());
+}
+
+#[test]
+fn request_id_exhaustion_is_permanent_and_never_wraps_to_zero() {
+    let next = AtomicU64::new(u64::MAX - 1);
+    assert_eq!(reserve_request_number(&next).ok(), Some(u64::MAX - 1));
+    assert_eq!(next.load(Ordering::Relaxed), u64::MAX);
+
+    for _ in 0..2 {
+        let Err(error) = reserve_request_number(&next) else {
+            panic!("exhausted request id counter must remain fail closed");
+        };
+        assert_eq!(error.code(), ContractErrorCode::Internal);
+        assert_eq!(next.load(Ordering::Relaxed), u64::MAX);
+    }
+}
+
+}

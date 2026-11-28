@@ -1,6 +1,7 @@
 // 通过同一C接口验证C++句柄、用途拒绝及失败时输出保持。
 
 #include "citizensdk.h"
+#include "../../cpp/input.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -67,5 +68,32 @@ int main() {
   assert(citizensdk_destroy(sdk) == CITIZENSDK_OK);
   assert(citizensdk_destroy(sdk) == CITIZENSDK_ERROR_INVALID_HANDLE);
   assert(citizensdk_get_lifecycle(sdk, &lifecycle) == CITIZENSDK_ERROR_INVALID_HANDLE);
+  // 桌面相机适配器独立恢复真实UR；接收完成可复用，关闭幂等且不能继续收帧。
+  {
+    citizen_sdk::QrReceiver receiver;
+    const std::string raw = "ordinary-account-code";
+    assert(receiver.receive(reinterpret_cast<const uint8_t *>(raw.data()), raw.size()) ==
+           citizen_sdk::Bytes(raw.begin(), raw.end()));
+    for (const auto &message : {std::string("public"), std::string(6000, 'x')}) {
+      auto encoder = citizensdk_qr_transport_open(1,
+          reinterpret_cast<const uint8_t *>(message.data()), message.size());
+      assert(encoder != 0);
+      citizen_sdk::Bytes restored;
+      for (size_t part = 0; part < 100 && restored.empty(); ++part) {
+        std::array<uint8_t, 2048> frame{};
+        const auto count = citizensdk_qr_transport_step(encoder, nullptr, 0, frame.data(), frame.size());
+        assert(count > 2 && static_cast<size_t>(count) <= frame.size());
+        restored = receiver.receive(frame.data() + 2, static_cast<size_t>(count) - 2);
+        if (restored.empty()) assert(receiver.receive(frame.data() + 2, static_cast<size_t>(count) - 2).empty());
+      }
+      assert(restored == citizen_sdk::Bytes(message.begin(), message.end()));
+      citizensdk_qr_transport_close(encoder);
+    }
+    receiver.close(); receiver.close();
+    bool rejected = false;
+    try { receiver.receive(reinterpret_cast<const uint8_t *>(raw.data()), raw.size()); }
+    catch (const citizen_sdk::HostError &error) { rejected = error.code() == CITIZENSDK_ERROR_CANCELLED; }
+    assert(rejected);
+  }
   std::puts("CitizenSDK C++ ABI passed");
 }

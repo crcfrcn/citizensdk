@@ -26,15 +26,15 @@ set_target_properties(citizensdk_core PROPERTIES
   IMPORTED_LOCATION "${CITIZENSDK_CORE_LIBRARY}"
 )
 
-set(CITIZENSDK_QR_IMAGE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(CITIZENSDK_QR_TESTS OFF CACHE BOOL "" FORCE)
 set(CITIZENSDK_DART_INCLUDE_DIR "$ENV{CITIZENSDK_FLUTTER_ROOT}/bin/cache/dart-sdk/include")
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../image"
-                 "${CMAKE_CURRENT_BINARY_DIR}/citizensdk-qr-image")
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../core/cpp"
+                 "${CMAKE_CURRENT_BINARY_DIR}/qr")
 
 add_library(citizensdk_jni SHARED
-  citizensdk_host_bridge.cpp
-  values.cpp
-  citizensdk_jni.cpp
+  host.cc
+  value.cc
+  jni.cc
 )
 target_compile_features(citizensdk_jni PRIVATE cxx_std_17)
 target_compile_options(citizensdk_jni PRIVATE
@@ -44,9 +44,8 @@ target_include_directories(citizensdk_jni PRIVATE
   "${CITIZENSDK_INTERNAL_INCLUDE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../image"
 )
-target_link_libraries(citizensdk_jni PRIVATE citizensdk_core CitizenSDK::QrImage android log)
+target_link_libraries(citizensdk_jni PRIVATE citizensdk_core CitizenSDK::Qr "$<LINK_LIBRARY:WHOLE_ARCHIVE,citizensdk_dart>" android log)
 
 set(CITIZENSDK_JNI_VERSION_SCRIPT
     "${CMAKE_CURRENT_BINARY_DIR}/citizensdk-jni.exports.map")

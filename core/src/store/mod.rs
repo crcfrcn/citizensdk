@@ -1,54 +1,39 @@
 //! 实现公开持久化、数据库键和错误转换，统一公开存储接口。
 #![deny(unsafe_code)]
-mod codec;
-mod schema;
-mod secure;
+pub mod codec;
+pub mod schema;
+pub mod secure;
 #[allow(unsafe_code)]
-mod sqlite;
-mod vault;
+pub mod sqlite;
+pub mod object;
 
-pub use codec::{
-    decode_chain_database_snapshot, decode_encrypted_secret_blob_snapshot, decode_host_record,
-    decode_runtime_context, decode_transaction_execution_record, decode_wallet_state,
-    encode_chain_database_snapshot, encode_encrypted_secret_blob_snapshot, encode_host_record,
-    encode_runtime_context, encode_transaction_execution_record, encode_wallet_state,
-    encrypted_secret_record_has_secret, DecodedHostRecord, HostCodecError, HostCodecErrorKind,
-    HostRecordDomain, HOST_RECORD_FORMAT_VERSION,
-};
-pub use schema::{initialize, STATEMENTS, VERSION};
-pub use secure::{Format, SecureStore};
-pub use sqlite::{
-    scalar, transaction, transaction_recover, CitizenSdkSqlValue, CitizenSdkStoreV1,
-    CitizenSdkStoresV1, Connection, Database, Job, Row, RowCallback, Value,
-};
-pub(crate) use sqlite::{Sqlite, Stores};
-pub use vault::{Key, Object, LIMIT};
+use {sqlite::scalar, sqlite::transaction, sqlite::transaction_recover, sqlite::Connection, sqlite::Database, sqlite::Row, sqlite::Value};
 
-use crate::types::ChainDatabaseSnapshot;
-use crate::types::ChainDatabaseStore;
-use crate::types::ContractErrorCode;
-use crate::types::ContractFuture;
-use crate::types::ContractResult;
-use crate::types::ExportedChainState;
-use crate::types::Hash32;
-use crate::types::RuntimeCacheStore;
-use crate::types::RuntimeContext;
-use crate::types::TransactionExecutionId;
-use crate::types::TransactionExecutionRecord;
-use crate::types::TransactionHistoryCursor;
-use crate::types::TransactionHistoryIndex;
-use crate::types::TransactionHistoryMutation;
-use crate::types::TransactionHistoryQueryKind;
-use crate::types::TransactionHistoryRecordBatch;
-use crate::types::TransactionHistoryRecordSnapshot;
-use crate::types::TransactionHistoryStore;
-use crate::types::MAX_PERSISTED_RUNTIME_CONTEXTS;
-use crate::types::MAX_TRANSACTION_HISTORY_PAGE_SIZE;
-use crate::types::MAX_TRANSACTION_HISTORY_RECORDS;
+use crate::store::contract::ChainDatabaseSnapshot;
+use crate::store::contract::ChainDatabaseStore;
+use crate::error::ContractErrorCode;
+use crate::ContractFuture;
+use crate::error::ContractResult;
+use crate::chain::ExportedChainState;
+use crate::chain::Hash32;
+use crate::store::contract::RuntimeCacheStore;
+use crate::chain::RuntimeContext;
+use crate::transaction::TransactionExecutionId;
+use crate::transaction::TransactionExecutionRecord;
+use crate::transaction::TransactionHistoryCursor;
+use crate::transaction::TransactionHistoryIndex;
+use crate::transaction::TransactionHistoryMutation;
+use crate::transaction::TransactionHistoryQueryKind;
+use crate::transaction::TransactionHistoryRecordBatch;
+use crate::transaction::TransactionHistoryRecordSnapshot;
+use crate::store::contract::TransactionHistoryStore;
+use crate::store::contract::MAX_PERSISTED_RUNTIME_CONTEXTS;
+use crate::transaction::MAX_TRANSACTION_HISTORY_PAGE_SIZE;
+use crate::transaction::MAX_TRANSACTION_HISTORY_RECORDS;
 use std::sync::Mutex;
 
 const HISTORY_BYTES: usize = 32 * 1024 * 1024;
-const RECORD_COLUMNS: &str = "execution_id, created_at, retention_terminal, chain_terminal, data";
+const RECORD_COLUMNS: &str = "execution_id, created_at, retention_terminal, chain_terminal, record_data";
 
 pub struct PublicStore<D: Database> {
     database: D,
@@ -99,7 +84,7 @@ fn integer(value: u64) -> ContractResult<Value> {
 
 fn chain_snapshot(connection: &mut dyn Connection) -> ContractResult<ChainDatabaseSnapshot> {
     let rows = connection.query(
-        "SELECT data FROM chain WHERE id = ?",
+        "SELECT record_data FROM chain WHERE state_id = ?",
         &[Value::Integer(1)],
         1,
         524288,
@@ -146,7 +131,7 @@ impl<D: Database> ChainDatabaseStore for PublicStore<D> {
                             ));
                         }
                         connection.execute(
-                            "INSERT OR REPLACE INTO chain(id, data) VALUES(?, ?)",
+                            "INSERT OR REPLACE INTO chain(state_id, record_data) VALUES(?, ?)",
                             &[Value::Integer(1), Value::Blob(encoded)],
                         )?;
                         Ok(next)
@@ -163,7 +148,7 @@ impl<D: Database> RuntimeCacheStore for PublicStore<D> {
         Box::pin(async move {
             self.run(|connection| {
                 let rows = connection.query(
-                    "SELECT data FROM runtime WHERE block_hash = ?",
+                    "SELECT record_data FROM runtime WHERE block_hash = ?",
                     &[Value::Text(crate::store::block(block))],
                     1,
                     8 * 1024 * 1024,
@@ -187,7 +172,7 @@ impl<D: Database> RuntimeCacheStore for PublicStore<D> {
                 return Err(invalid("runtime cache record is too large"));
             }
             self.run(|connection| transaction(connection,|connection| {
-                connection.execute("INSERT OR REPLACE INTO runtime(block_hash, data) VALUES(?, ?)",
+                connection.execute("INSERT OR REPLACE INTO runtime(block_hash, record_data) VALUES(?, ?)",
                     &[Value::Text(block(context.block().hash())),Value::Blob(record)])?;
                 connection.execute("DELETE FROM runtime WHERE rowid NOT IN (SELECT rowid FROM runtime ORDER BY rowid DESC LIMIT ?)",
                     &[Value::Integer(MAX_PERSISTED_RUNTIME_CONTEXTS as i64)])?;
@@ -211,7 +196,7 @@ impl<D: Database> RuntimeCacheStore for PublicStore<D> {
 }
 
 fn history_index(connection: &mut dyn Connection) -> ContractResult<TransactionHistoryIndex> {
-    let rows = connection.query("SELECT state_rev FROM history WHERE id = 1", &[], 1, 1024)?;
+    let rows = connection.query("SELECT state_rev FROM history WHERE state_id = 1", &[], 1, 1024)?;
     let revision = rows
         .first()
         .map(|row| row.integer(0, 1, i64::MAX))
@@ -415,14 +400,14 @@ impl<D: Database> TransactionHistoryStore for PublicStore<D> {
                         if let Some(current)=history_record(connection,record.execution_id())? { update_counts(&mut counts,&current,false)?; }
                         update_counts(&mut counts,record,true)?;
                         let _=TransactionHistoryIndex::try_new(current.revision(),counts[0],counts[1],counts[2],counts[3])?;
-                        connection.execute("INSERT OR REPLACE INTO entry(execution_id, created_at, retention_terminal, chain_terminal, data) VALUES(?, ?, ?, ?, ?)",
+                        connection.execute("INSERT OR REPLACE INTO entry(execution_id, created_at, retention_terminal, chain_terminal, record_data) VALUES(?, ?, ?, ?, ?)",
                             &[Value::Text(execution(record.execution_id())),integer(record.created_at_millis())?,Value::Integer(i64::from(record.status().is_retention_terminal())),
                               Value::Integer(i64::from(record.status().is_chain_terminal())),Value::Blob(encoded.clone())])?;
                     }
                     let next=mutation.next_index();
                     let computed=TransactionHistoryIndex::try_new(next.revision(),counts[0],counts[1],counts[2],counts[3])?;
                     if computed!=next { return Err(integrity("history mutation aggregate is inconsistent")); }
-                    connection.execute("INSERT OR REPLACE INTO history(id, state_rev) VALUES(1, ?)",
+                    connection.execute("INSERT OR REPLACE INTO history(state_id, state_rev) VALUES(1, ?)",
                         &[integer(next.revision())?])?;
                     Ok(next)
                 },|connection,_| transaction(connection,|connection| recovery_matches(connection,&mutation)))?;
@@ -440,7 +425,7 @@ impl<D: Database> TransactionHistoryStore for PublicStore<D> {
     }
 }
 
-use crate::types::ContractError;
+use crate::error::ContractError;
 
 pub fn error(code: ContractErrorCode, message: &'static str) -> ContractError {
     ContractError::new(code, message)
@@ -454,7 +439,7 @@ pub fn invalid(message: &'static str) -> ContractError {
     error(ContractErrorCode::InvalidArgument, message)
 }
 
-pub fn codec_error(value: crate::store::HostCodecError) -> ContractError {
+pub fn codec_error(value: crate::store::codec::HostCodecError) -> ContractError {
     error(value.contract_code(), value.message())
 }
 
@@ -496,7 +481,7 @@ pub fn parse_execution(value: &str) -> ContractResult<TransactionExecutionId> {
         .map_err(|_| crate::store::integrity("history key contains an invalid execution id"))
 }
 
-pub fn secret(reference: crate::types::SecretRef) -> String {
+pub fn secret(reference: crate::wallet::vault::SecretRef) -> String {
     format!(
         "{}:{}:{}:{}:{}",
         reference.wallet_index(),
@@ -506,3 +491,5 @@ pub fn secret(reference: crate::types::SecretRef) -> String {
         hex(reference.account_id().as_bytes())
     )
 }
+
+pub mod contract;

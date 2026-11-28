@@ -344,9 +344,7 @@ fn failure_stage_getter_accepts_only_ready_failed_results() {
 
 #[test]
 fn chain_sync_header_and_body_results_copy_exact_bounded_values() {
-    use crate::types::{
-        ChainSyncStatus, FinalizedBlockRef, VerifiedBlockBody, VerifiedBlockHeader,
-    };
+    use crate::chain::{ChainSyncStatus, FinalizedBlockRef, VerifiedBlockBody, VerifiedBlockHeader};
     use ownership::OwnedResult;
 
     let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0x22; 32]), 22);
@@ -466,7 +464,7 @@ fn unsupported_capabilities_are_not_present_as_exports() {
 
 #[test]
 fn watch_terminal_policy_does_not_confuse_network_loss_with_finality() {
-    let block = crate::types::FinalizedBlockRef::from_parts(Hash32::from_bytes([0x44; 32]), 44);
+    let block = crate::chain::FinalizedBlockRef::from_parts(Hash32::from_bytes([0x44; 32]), 44);
     assert!(watch_is_terminal(&ExtrinsicWatchEvent::Finalized { block }));
     assert!(watch_is_terminal(&ExtrinsicWatchEvent::Invalid));
     assert!(watch_is_terminal(&ExtrinsicWatchEvent::Usurped {

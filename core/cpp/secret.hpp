@@ -1,7 +1,7 @@
 // 表示钱包公开身份、硬件密封对象及可清零的敏感缓冲区。
 
-#ifndef CITIZENSDK_SECRET_HPP
-#define CITIZENSDK_SECRET_HPP
+#ifndef SECRET_HPP
+#define SECRET_HPP
 
 #include <array>
 #include <cstddef>
@@ -31,16 +31,16 @@ struct VaultObject final {
 
 void secure_zero(void *memory, std::size_t size) noexcept;
 
-class SensitiveBuffer final {
+class SensitiveBytes final {
 public:
-  SensitiveBuffer() = default;
-  explicit SensitiveBuffer(std::size_t size);
-  SensitiveBuffer(const uint8_t *bytes, std::size_t size);
-  SensitiveBuffer(const SensitiveBuffer &) = delete;
-  SensitiveBuffer &operator=(const SensitiveBuffer &) = delete;
-  SensitiveBuffer(SensitiveBuffer &&other) noexcept;
-  SensitiveBuffer &operator=(SensitiveBuffer &&other) noexcept;
-  ~SensitiveBuffer();
+  SensitiveBytes() = default;
+  explicit SensitiveBytes(std::size_t size);
+  SensitiveBytes(const uint8_t *bytes, std::size_t size);
+  SensitiveBytes(const SensitiveBytes &) = delete;
+  SensitiveBytes &operator=(const SensitiveBytes &) = delete;
+  SensitiveBytes(SensitiveBytes &&other) noexcept;
+  SensitiveBytes &operator=(SensitiveBytes &&other) noexcept;
+  ~SensitiveBytes();
 
   uint8_t *data() noexcept { return bytes_.data(); }
   const uint8_t *data() const noexcept { return bytes_.data(); }
@@ -67,9 +67,9 @@ inline void secure_zero(void *memory, std::size_t size) noexcept {
   }
 }
 
-inline SensitiveBuffer::SensitiveBuffer(std::size_t size) : bytes_(size, 0) {}
+inline SensitiveBytes::SensitiveBytes(std::size_t size) : bytes_(size, 0) {}
 
-inline SensitiveBuffer::SensitiveBuffer(const uint8_t *bytes,
+inline SensitiveBytes::SensitiveBytes(const uint8_t *bytes,
                                         std::size_t size) {
   if (size == 0)
     return;
@@ -79,13 +79,13 @@ inline SensitiveBuffer::SensitiveBuffer(const uint8_t *bytes,
   bytes_.assign(bytes, bytes + size);
 }
 
-inline SensitiveBuffer::SensitiveBuffer(SensitiveBuffer &&other) noexcept
+inline SensitiveBytes::SensitiveBytes(SensitiveBytes &&other) noexcept
     : bytes_(std::move(other.bytes_)) {
   other.clear();
 }
 
-inline SensitiveBuffer &
-SensitiveBuffer::operator=(SensitiveBuffer &&other) noexcept {
+inline SensitiveBytes &
+SensitiveBytes::operator=(SensitiveBytes &&other) noexcept {
   if (this != &other) {
     clear();
     bytes_ = std::move(other.bytes_);
@@ -94,9 +94,9 @@ SensitiveBuffer::operator=(SensitiveBuffer &&other) noexcept {
   return *this;
 }
 
-inline SensitiveBuffer::~SensitiveBuffer() { clear(); }
+inline SensitiveBytes::~SensitiveBytes() { clear(); }
 
-inline void SensitiveBuffer::clear() noexcept {
+inline void SensitiveBytes::clear() noexcept {
   secure_zero(bytes_.data(), bytes_.size());
   bytes_.clear();
   // shrink_to_fit is not a noexcept contract. Swapping releases the already

@@ -48,11 +48,27 @@ void main() {
     }
   });
 
+  test('金标metadata来源指向同目录真实文件及JSON字段', () {
+    for (final name in ['balance.json', 'transfer.json']) {
+      final vector = jsonDecode(File('core/tests/$name').readAsStringSync())
+          as Map<String, dynamic>;
+      final source = vector['source'] as Map<String, dynamic>;
+      final reference = (source['runtime_metadata'] as String).split('#');
+      final metadata = File('core/tests/${reference.first}');
+      expect(metadata.existsSync(), isTrue, reason: name);
+      expect(metadata.lengthSync(), greaterThan(0), reason: name);
+      if (reference.length == 2) {
+        final fields = jsonDecode(metadata.readAsStringSync()) as Map<String, dynamic>;
+        expect(fields.containsKey(reference[1]), isTrue, reason: name);
+      }
+    }
+  });
+
   test('启动清单 fixture 保持服务端共同消费的原有 wire 合同', () async {
     final wire =
         jsonDecode(
               await File(
-                'core/tests/abi/citizensdk_bootstrap_manifest.json',
+                'core/tests/abi/bootstrap.json',
               ).readAsString(),
             )
             as Map<String, dynamic>;

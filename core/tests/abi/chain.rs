@@ -714,7 +714,7 @@ fn transaction_watch_receiver_cancel_is_distinct_from_overflow() {
 // 只构造 provider，不启动、连接节点或发起交易。
 fn v5_broadcast_provider() -> std::sync::Arc<SmoldotVerifiedChainClient> {
     SmoldotVerifiedChainClient::new(
-        crate::chain::SmoldotProviderConfig::try_new(
+        crate::chain::client::SmoldotProviderConfig::try_new(
             include_str!("../../../chain/chainspec.json"),
             "V5 directed test",
             "1.0.0",
@@ -728,7 +728,7 @@ fn v5_broadcast_provider() -> std::sync::Arc<SmoldotVerifiedChainClient> {
 fn v5_provider_accepts_both_algorithms_and_keeps_lifecycle_closed() {
     let provider = v5_broadcast_provider();
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../mldsa-runtime-v16.json")).unwrap();
+        serde_json::from_str(include_str!("../mldsa.json")).unwrap();
     let mut cases: Vec<_> = ["sr_extrinsic", "first", "stored"]
         .into_iter()
         .map(|name| hex::decode(fixture[name].as_str().unwrap()).unwrap())
@@ -777,7 +777,7 @@ fn v5_provider_rejects_old_and_malformed_frames_without_starting_rpc() {
         assert!(futures::executor::block_on(stream.next()).is_none());
         assert_eq!(
             provider.lifecycle().unwrap(),
-            crate::chain::ProviderLifecycle::Created
+            crate::chain::client::ProviderLifecycle::Created
         );
         assert!(provider.lock_state().unwrap().running.is_none());
     }

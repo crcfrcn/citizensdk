@@ -1,6 +1,10 @@
 // 实现桌面平台受控资源创建、借用和生命周期释放。
 
-#include "citizen_sdk_qr_camera.hpp"
+#if defined(_WIN32) // 系统差异
+#include "../../windows/camera/camera.hpp"
+#else
+#include "../../linux/camera/camera.hpp"
+#endif
 #include "host.hpp"
 
 #include <algorithm>
@@ -951,11 +955,6 @@ citizensdk_error_code_t Host::close() {
       // A successful Core destroy guarantees its host-service borrows and
       // callbacks have ended. begin_close() has already rejected active service
       // leases and closed new service admission. The call lock now commits
-#if defined(_WIN32) // 系统差异
-      // resource retirement without ever waiting for a Win32 provider callback.
-#else  // 系统差异
-       // resource retirement without ever waiting for a GTK provider callback.
-#endif // 系统差异
       std::lock_guard<std::recursive_mutex> guard(call_lock_);
       services_retired_ = true;
       vault_.reset();
@@ -1086,10 +1085,7 @@ void Host::vault_retire(const WalletKey &key,
 } // namespace citizen_sdk::linux
 #endif // 系统差异
 
-#include "host.hpp"
 
-#include <exception>
-#include <limits>
 
 #if defined(_WIN32) // 系统差异
 namespace citizen_sdk::windows {

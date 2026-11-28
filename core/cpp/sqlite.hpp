@@ -1,13 +1,15 @@
 // 以共用SQLite适配连接Rust存储，封装平台金库记录访问。
 
-#ifndef CITIZENSDK_SQLITE_HPP
-#define CITIZENSDK_SQLITE_HPP
+#ifndef SQLITE_HPP
+#define SQLITE_HPP
 #include "citizensdk.h"
 #include "citizensdk_internal.h"
 #include "input.hpp"
 #include "secret.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -232,14 +234,45 @@ private:
   static citizensdk_error_code_t wal(void *p) noexcept {
     return protect([&] {
       auto &db = self(p);
-      Statement stmt;
-      check(sqlite3_prepare_v2(db.active_, "PRAGMA journal_mode=WAL", -1,
-                               &stmt.value, nullptr) == SQLITE_OK);
-      check(sqlite3_step(stmt.value) == SQLITE_ROW);
-      const auto *mode = sqlite3_column_text(stmt.value, 0);
-      check(mode && std::string(reinterpret_cast<const char *>(mode)) == "wal");
-      check(sqlite3_step(stmt.value) == SQLITE_DONE);
-      return CITIZENSDK_OK;
+      check(db.active_);
+      int budget = 0;
+      {
+        Statement stmt;
+        check(sqlite3_prepare_v2(db.active_, "PRAGMA busy_timeout", -1, &stmt.value, nullptr) == SQLITE_OK);
+        check(sqlite3_step(stmt.value) == SQLITE_ROW);
+        budget = sqlite3_column_int(stmt.value, 0);
+        check(budget >= 0 && sqlite3_step(stmt.value) == SQLITE_DONE);
+      }
+      struct Restore {
+        sqlite3 *database;
+        int timeout;
+        ~Restore() { sqlite3_busy_timeout(database, timeout); }
+      } restore{db.active_, budget};
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget);
+      // 每次退出尝试都先释放statement；仅WAL切换的BUSY使用剩余等待预算。
+      for (;;) {
+        const auto remaining = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count());
+        check(sqlite3_busy_timeout(db.active_, static_cast<int>(remaining)) == SQLITE_OK);
+        int code;
+        {
+          Statement stmt;
+          code = sqlite3_prepare_v2(db.active_, "PRAGMA journal_mode=WAL", -1, &stmt.value, nullptr);
+          if (code == SQLITE_OK) {
+            code = sqlite3_step(stmt.value);
+            check(code != SQLITE_DONE);
+            if (code == SQLITE_ROW) {
+              const auto *mode = sqlite3_column_text(stmt.value, 0);
+              check(mode && std::string(reinterpret_cast<const char *>(mode)) == "wal");
+              code = sqlite3_step(stmt.value);
+            }
+          }
+        }
+        if (code == SQLITE_DONE) return CITIZENSDK_OK;
+        check((code & 0xff) == SQLITE_BUSY && sqlite3_get_autocommit(db.active_) != 0 &&
+              std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
     });
   }
   std::filesystem::path directory_;

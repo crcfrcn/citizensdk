@@ -216,8 +216,6 @@ int routing() {
 }
 
 // 验证平台敏感缓冲区不可复制、移动后单一所有权并可显式清零。
-#include <array>
-#include <cassert>
 #include <type_traits>
 #include <utility>
 
@@ -229,20 +227,20 @@ int routing() {
 
 int sensitive() {
   using citizen_sdk::secure_zero;
-  using citizen_sdk::SensitiveBuffer;
+  using citizen_sdk::SensitiveBytes;
 
-  static_assert(!std::is_copy_constructible_v<SensitiveBuffer>);
-  static_assert(!std::is_copy_assignable_v<SensitiveBuffer>);
-  static_assert(std::is_nothrow_move_constructible_v<SensitiveBuffer>);
-  static_assert(std::is_nothrow_move_assignable_v<SensitiveBuffer>);
+  static_assert(!std::is_copy_constructible_v<SensitiveBytes>);
+  static_assert(!std::is_copy_assignable_v<SensitiveBytes>);
+  static_assert(std::is_nothrow_move_constructible_v<SensitiveBytes>);
+  static_assert(std::is_nothrow_move_assignable_v<SensitiveBytes>);
 
   std::array<uint8_t, 32> bytes{};
   bytes.fill(0xa5);
-  SensitiveBuffer first(bytes.data(), bytes.size());
+  SensitiveBytes first(bytes.data(), bytes.size());
   assert(first.size() == bytes.size());
   assert(first.data()[0] == 0xa5);
 
-  SensitiveBuffer second(std::move(first));
+  SensitiveBytes second(std::move(first));
   assert(first.empty());
   assert(second.size() == bytes.size());
   second.clear();
@@ -257,7 +255,6 @@ int sensitive() {
 #include "sqlite.hpp"
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -302,6 +299,20 @@ public:
 
 private:
   sqlite3 *db_{};
+};
+// 用真实SQLite authorizer抑制PRAGMA结果，验证不能仅凭DONE声称已启用WAL。
+class IgnoredWal final {
+  Connection connection_;
+public:
+  IgnoredWal(const std::filesystem::path &directory,const char *name):connection_(directory,name) {}
+  void close(){connection_.close();} void check(){connection_.check();}
+  template<class F> auto run(F function)->decltype(function(static_cast<sqlite3*>(nullptr))){
+    return connection_.run([&](sqlite3 *db){
+      assert(sqlite3_set_authorizer(db,+[](void*,int action,const char *name,const char*,const char*,const char*){return action==SQLITE_PRAGMA&&name&&std::strcmp(name,"journal_mode")==0?SQLITE_IGNORE:SQLITE_OK;},nullptr)==SQLITE_OK);
+      struct Reset {sqlite3 *db;~Reset(){sqlite3_set_authorizer(db,nullptr,nullptr);}} reset{db};
+      return function(db);
+    });
+  }
 };
 struct ResourceTest {
   citizensdk_store_v1_t config;
@@ -362,6 +373,15 @@ int resource() {
            CITIZENSDK_ERROR_STORAGE);
   }
   std::filesystem::remove_all(directory);
+  {
+    citizen_sdk::Database<IgnoredWal,citizen_sdk::HostError> db(directory);
+    auto config=db.config();
+    assert(config.run(config.context,+[](void *p){
+      const auto &value=*static_cast<citizensdk_store_v1_t*>(p);
+      assert(value.wal(value.context)==CITIZENSDK_ERROR_STORAGE);return CITIZENSDK_OK;
+    },&config)==CITIZENSDK_OK);
+  }
+  std::filesystem::remove_all(directory);
   return 0;
 }
 int metadata() {
@@ -404,7 +424,7 @@ int metadata() {
 }
 // 复用Windows所有者的同一平台无关状态合同，Apple/Linux不伪造WinBio API。
 #define CITIZENSDK_WBF_STATE_ONLY
-#include "../../windows/tests/citizen_sdk_user_auth_test.cc"
+#include "../../windows/security/auth.cc"
 #undef CITIZENSDK_WBF_STATE_ONLY
 int main() {
   return citizen_sdk::windows::UserAuthTest::ownership() || routing() ||

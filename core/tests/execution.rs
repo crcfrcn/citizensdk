@@ -6,7 +6,7 @@ use std::task::Context;
 use futures::task::noop_waker_ref;
 
 use super::TransactionExecutionCancellation;
-use crate::EngineError;
+use crate::error::EngineError;
 
 #[test]
 fn cancellation_wakes_an_in_flight_provider_wait() {

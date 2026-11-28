@@ -31,7 +31,7 @@ option(CITIZENSDK_WARNINGS_AS_ERRORS "Treat Windows Host warnings as errors" ON)
 
 # Flutter 只连接同版已安装 Host/Core，不能落入下方原生生产编译分支。
 if(TARGET flutter)
-  include(cmake/CitizenSDKFlutter.cmake)
+  include(cmake/flutter.cmake)
   return()
 endif()
 
@@ -73,30 +73,26 @@ set_target_properties(citizensdk_core PROPERTIES
 add_library(CitizenSDK::Core ALIAS citizensdk_core)
 
 # Windows 与其它四端使用相同的 SDK 窄包装和完整官方 ZXing-C++ 源码输入。
-add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../image"
-                 "${CMAKE_CURRENT_BINARY_DIR}/citizensdk-qr-image")
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../core/cpp"
+                 "${CMAKE_CURRENT_BINARY_DIR}/qr")
 
 set(CITIZENSDK_HOST_SOURCES
-  src/citizen_sdk_assets.cc
+  host/host.cc
   "${CMAKE_CURRENT_LIST_DIR}/../core/cpp/host.cc"
   "${CMAKE_CURRENT_LIST_DIR}/../core/cpp/resource.cc"
-  src/citizen_sdk_window.cc
-  src/citizen_sdk_directory.cc
-  src/citizen_sdk_secret_vault.cc
-  src/citizen_sdk_sqlite.cc
-  src/citizen_sdk_cng.cc
-  src/citizen_sdk_user_auth.cc
-  src/citizen_sdk_qr_camera.cc
+  security/security.cc
+  database/sqlite.cc
+  camera/camera.cc
 )
 
-add_library(citizensdk_host SHARED ${CITIZENSDK_HOST_SOURCES} cmake/citizensdk_host.def)
+add_library(citizensdk_host SHARED ${CITIZENSDK_HOST_SOURCES} cmake/host.def)
 add_library(CitizenSDK::Host ALIAS citizensdk_host)
 target_include_directories(citizensdk_host PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../core/cpp")
 
-# Flutter注册器的命名空间头只在生成目录提供；第一方实际源码归src。
+# Flutter注册器的命名空间头只在生成目录提供；第一方实际插件源码归flutter。
 set(_citizensdk_headers "${CMAKE_CURRENT_BINARY_DIR}/public/citizen_sdk")
 file(MAKE_DIRECTORY "${_citizensdk_headers}")
-configure_file("${CMAKE_CURRENT_LIST_DIR}/src/citizen_sdk_plugin.h" "${_citizensdk_headers}/citizen_sdk_plugin.h" COPYONLY)
+configure_file("${CMAKE_CURRENT_LIST_DIR}/flutter/citizen_sdk_plugin.h" "${_citizensdk_headers}/citizen_sdk_plugin.h" COPYONLY)
 target_include_directories(citizensdk_host PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/public>)
 
 target_compile_features(citizensdk_host PUBLIC cxx_std_17)
@@ -107,10 +103,10 @@ target_include_directories(citizensdk_host PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}>
   $<BUILD_INTERFACE:${CITIZENSDK_CORE_INCLUDE_DIR}>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-  PRIVATE src "${CITIZENSDK_INTERNAL_INCLUDE_DIR}" "${CITIZENSDK_SQLITE_INCLUDE_DIR}")
+  PRIVATE . "${CITIZENSDK_INTERNAL_INCLUDE_DIR}" "${CITIZENSDK_SQLITE_INCLUDE_DIR}")
 target_link_libraries(citizensdk_host PUBLIC
   "$<BUILD_INTERFACE:citizensdk_core>" "$<INSTALL_INTERFACE:CitizenSDK::Core>"
-  PRIVATE CitizenSDK::QrImage "${CITIZENSDK_SQLITE_ARCHIVE}" winbio ncrypt bcrypt tbs advapi32 user32 gdi32 comctl32 ntdll wtsapi32 mf mfplat mfreadwrite mfuuid ole32 windowscodecs)
+  PRIVATE CitizenSDK::Qr "$<LINK_LIBRARY:WHOLE_ARCHIVE,citizensdk_dart>" "${CITIZENSDK_SQLITE_ARCHIVE}" winbio ncrypt bcrypt tbs advapi32 user32 gdi32 comctl32 ntdll wtsapi32 mf mfplat mfreadwrite mfuuid ole32 windowscodecs)
 target_compile_options(citizensdk_host PRIVATE /W4 /permissive- /utf-8 /EHsc
   $<$<BOOL:${CITIZENSDK_WARNINGS_AS_ERRORS}>:/WX>)
 target_link_options(citizensdk_host PRIVATE /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA)
@@ -125,23 +121,24 @@ install(FILES "${CITIZENSDK_CORE_IMPORT_LIBRARY}" DESTINATION "${CMAKE_INSTALL_L
 install(FILES "${CITIZENSDK_CORE_INCLUDE_DIR}/citizensdk.h"
   "${CITIZENSDK_CORE_INCLUDE_DIR}/citizensdk_types.h"
   "${CITIZENSDK_CORE_INCLUDE_DIR}/citizensdk_host.h"
-  "${CMAKE_CURRENT_LIST_DIR}/../image/citizensdk_qr_image.h"
+  "${CMAKE_CURRENT_LIST_DIR}/../include/citizensdk_qr.h"
+  "${CMAKE_CURRENT_LIST_DIR}/../include/citizensdk_dart.h"
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 install(FILES "${CITIZENSDK_ASSET_DIR}/manifest.json" "${CITIZENSDK_ASSET_DIR}/chainspec.json"
   "${CITIZENSDK_ASSET_DIR}/light_sync_state.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/citizensdk/chain")
 set(CITIZENSDK_PACKAGE_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/Windows/cmake/CitizenSDK")
-configure_package_config_file(cmake/CitizenSDKConfig.cmake.in
+configure_package_config_file(cmake/config.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/CitizenSDKConfig.cmake"
   INSTALL_DESTINATION "${CITIZENSDK_PACKAGE_INSTALL_DIR}"
   PATH_VARS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_BINDIR CMAKE_INSTALL_DATADIR)
-configure_file(cmake/CitizenSDKConfigVersion.cmake.in
+configure_file(cmake/version.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/CitizenSDKConfigVersion.cmake" @ONLY)
 install(EXPORT CitizenSDKTargets FILE CitizenSDKTargets.cmake NAMESPACE CitizenSDK::
   DESTINATION "${CITIZENSDK_PACKAGE_INSTALL_DIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CitizenSDKConfig.cmake"
-  "${CMAKE_CURRENT_BINARY_DIR}/CitizenSDKConfigVersion.cmake" cmake/CitizenSDKDependencies.cmake
+  "${CMAKE_CURRENT_BINARY_DIR}/CitizenSDKConfigVersion.cmake" cmake/dependencies.cmake
   DESTINATION "${CITIZENSDK_PACKAGE_INSTALL_DIR}")
 if(CITIZENSDK_BUILD_TESTS)
   enable_testing()
-  add_subdirectory(tests)
+  add_subdirectory(consumer)
 endif()

@@ -28,6 +28,7 @@ qr = []
 chain = ["dep:blake2-rfc", "dep:bytes", "dep:http", "dep:http-body-util", "dep:hyper-rustls", "dep:hyper-util", "dep:parking_lot", "dep:rustls", "dep:smoldot-light", "dep:subxt-core", "dep:tokio", "dep:url"]
 
 [dependencies]
+qr-protocol = { path = "../citizenchain/crates/protocol", default-features = false, features = ["transport"] }
 mldsa = { path = "../citizenchain/runtime/transaction/mldsa", default-features = false, features = ["signing", "std", "ffi"] }
 aes = { version = "=0.8.4", features = ["zeroize"] }
 aes-gcm = { version = "=0.10.3", features = ["zeroize"] }
@@ -82,68 +83,36 @@ dbg_macro = "warn"
 todo = "warn"
 
 [[test]]
-name = "account_state"
-path = "core/tests/account_state.rs"
+name = "account"
+path = "core/tests/account.rs"
 
 [[test]]
-name = "baseline_resource_contract"
-path = "core/tests/baseline_resource_contract.rs"
+name = "resources"
+path = "core/tests/resources.rs"
 
 [[test]]
-name = "capabilities"
-path = "core/tests/capabilities.rs"
+name = "capability"
+path = "core/tests/capability.rs"
 
 [[test]]
-name = "chain_access"
-path = "core/tests/chain_access.rs"
+name = "access"
+path = "core/tests/access.rs"
 
 [[test]]
-name = "engine_boundary"
-path = "core/tests/engine_boundary.rs"
+name = "engine"
+path = "core/tests/engine.rs"
 
 [[test]]
-name = "runtime_context"
-path = "core/tests/runtime_context.rs"
+name = "immutability"
+path = "core/tests/immutability.rs"
 
 [[test]]
-name = "state_import"
-path = "core/tests/state_import.rs"
+name = "state"
+path = "core/tests/state.rs"
 
 [[test]]
-name = "transaction_outcome"
-path = "core/tests/transaction_outcome.rs"
-
-[[test]]
-name = "types_account_contract"
-path = "core/tests/types/account_contract.rs"
-
-[[test]]
-name = "types_capability_contract"
-path = "core/tests/types/capability_contract.rs"
-
-[[test]]
-name = "types_chain_contract"
-path = "core/tests/types/chain_contract.rs"
-
-[[test]]
-name = "types_secret_contract"
-path = "core/tests/types/secret_contract.rs"
-
-[[test]]
-name = "types_state_store_contract"
-path = "core/tests/types/state_store_contract.rs"
-
-[[test]]
-name = "types_transaction_build_contract"
-path = "core/tests/types/transaction_build_contract.rs"
-
-[[test]]
-name = "types_transaction_history_contract"
-path = "core/tests/types/transaction_history_contract.rs"
-
-[[test]]
-name = "types_transaction_prepare_contract"
-path = "core/tests/types/transaction_prepare_contract.rs"
+name = "outcome"
+path = "core/tests/outcome.rs"
 
 [[test]]
 name = "store_codec"
@@ -170,69 +139,33 @@ name = "store_vault"
 path = "core/tests/store/vault.rs"
 
 [[test]]
-name = "sign_substrate_vectors"
-path = "core/tests/sign/substrate_vectors.rs"
+name = "sign_vectors"
+path = "core/tests/sign/vectors.rs"
 
 [[test]]
-name = "sign_contract"
+name = "sign"
 path = "core/tests/sign/sign.rs"
 
 [[test]]
-name = "abi_abi_layout"
-path = "core/tests/abi/abi_layout.rs"
+name = "abi_surface"
+path = "core/tests/abi/surface.rs"
 
 [[test]]
-name = "abi_asset_boundary"
-path = "core/tests/abi/asset_boundary.rs"
+name = "abi_trust"
+path = "core/tests/abi/trust.rs"
 
 [[test]]
-name = "abi_capability_contract"
-path = "core/tests/abi/capability_contract.rs"
+name = "abi_capability"
+path = "core/tests/abi/capability.rs"
 
 [[test]]
-name = "abi_error_contract"
-path = "core/tests/abi/error_contract.rs"
+name = "abi_control"
+path = "core/tests/abi/control.rs"
 
 [[test]]
-name = "abi_event_contract"
-path = "core/tests/abi/event_contract.rs"
+name = "abi_qr"
+path = "core/tests/abi/qr.rs"
 
 [[test]]
-name = "abi_handle_contract"
-path = "core/tests/abi/handle_contract.rs"
-
-[[test]]
-name = "abi_ownership_contract"
-path = "core/tests/abi/ownership_contract.rs"
-
-[[test]]
-name = "abi_qr_abi_contract"
-path = "core/tests/abi/qr_abi_contract.rs"
-
-[[test]]
-name = "abi_request_contract"
-path = "core/tests/abi/request_contract.rs"
-
-[[test]]
-name = "abi_symbol_contract"
-path = "core/tests/abi/symbol_contract.rs"
-
-[[test]]
-name = "abi_wallet_abi_contract"
-path = "core/tests/abi/wallet_abi_contract.rs"
-
-[[test]]
-name = "abi_capability_boundary"
-path = "core/tests/abi/capability_boundary.rs"
-
-[[test]]
-name = "abi_light_client_boundary"
-path = "core/tests/abi/light_client_boundary.rs"
-
-[[test]]
-name = "abi_network_sync_boundary"
-path = "core/tests/abi/network_sync_boundary.rs"
-
-[[test]]
-name = "abi_state_runtime_boundary"
-path = "core/tests/abi/state_runtime_boundary.rs"
+name = "abi_boundary"
+path = "core/tests/abi/boundary.rs"

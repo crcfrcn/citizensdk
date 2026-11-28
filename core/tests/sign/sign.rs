@@ -2,13 +2,13 @@
 
 #![forbid(unsafe_code)]
 
-use citizensdk::types::ContractErrorCode;
-use citizensdk::types::ContractResult;
-use citizensdk::types::DerivationJunction;
-use citizensdk::types::SecretBuffer;
-use citizensdk::types::Sr25519PublicKey;
-use citizensdk::types::Sr25519Signature;
-use citizensdk::types::SR25519_SIGNING_CONTEXT;
+use citizensdk::error::ContractErrorCode;
+use citizensdk::error::ContractResult;
+use citizensdk::sign::DerivationJunction;
+use citizensdk::wallet::vault::SecretBuffer;
+use citizensdk::sign::Sr25519PublicKey;
+use citizensdk::sign::Sr25519Signature;
+use citizensdk::sign::SR25519_SIGNING_CONTEXT;
 
 use schnorrkel::signing_context;
 use schnorrkel::PublicKey;

@@ -1,14 +1,14 @@
 //! 验证Runtime上下文的迟到响应隔离、容量和当前best保留。
 
-use crate::types::ContractErrorCode;
-use crate::types::Hash32;
-use crate::types::RuntimeContext;
-use crate::types::RuntimeVersion;
-use crate::types::VerifiedBlockRef;
+use crate::error::ContractErrorCode;
+use crate::chain::Hash32;
+use crate::chain::RuntimeContext;
+use crate::chain::RuntimeVersion;
+use crate::chain::VerifiedBlockRef;
 
 use super::RuntimeContextCache;
 use super::MAX_RUNTIME_CONTEXTS;
-use crate::EngineError;
+use crate::error::EngineError;
 
 #[test]
 #[allow(clippy::expect_used)]

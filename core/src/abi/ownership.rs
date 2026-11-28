@@ -1,4 +1,6 @@
-//! 登记公开结果及受控资源的所有权，并限制借用和释放。
+//! 管理实例和结果的真实句柄、借用及释放所有权。
+
+// 登记公开结果及受控资源的所有权，并限制借用和释放。
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -8,29 +10,29 @@ use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::OnceLock;
 
-use crate::types::AccountNonce;
-use crate::types::ChainSyncStatus;
-use crate::types::ExecutionConclusion;
-use crate::types::ExportedChainState;
-use crate::types::ExtrinsicWatchEvent;
-use crate::types::FinalizedAccountBalance;
-use crate::types::Hash32;
-use crate::types::PreparedTransactionSummary;
-use crate::types::RuntimeContext;
-use crate::types::SigningCompletion;
-use crate::types::AccountSignature;
-use crate::types::TransactionExecutionCompleted;
-use crate::types::TransactionExecutionId;
-use crate::types::TransactionHistoryPage;
-use crate::types::VerifiedBlockBody;
-use crate::types::VerifiedBlockHeader;
-use crate::types::VerifiedBlockRef;
-use crate::types::WalletProfile;
-use crate::WalletStateSnapshot;
+use crate::chain::AccountNonce;
+use crate::chain::ChainSyncStatus;
+use crate::transaction::ExecutionConclusion;
+use crate::chain::ExportedChainState;
+use crate::transaction::ExtrinsicWatchEvent;
+use crate::chain::FinalizedAccountBalance;
+use crate::chain::Hash32;
+use crate::transaction::PreparedTransactionSummary;
+use crate::chain::RuntimeContext;
+use crate::sign::SigningCompletion;
+use crate::sign::AccountSignature;
+use crate::transaction::TransactionExecutionCompleted;
+use crate::transaction::TransactionExecutionId;
+use crate::transaction::TransactionHistoryPage;
+use crate::chain::VerifiedBlockBody;
+use crate::chain::VerifiedBlockHeader;
+use crate::chain::VerifiedBlockRef;
+use crate::wallet::model::WalletProfile;
+use crate::wallet::WalletStateSnapshot;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ExternalSigningPending {
-    pub(crate) account_id: crate::types::AccountId32,
+    pub(crate) account_id: crate::chain::AccountId32,
     pub(crate) payload_hash: Hash32,
     pub(crate) expires_at: u64,
     pub(crate) session_id: String,
@@ -46,7 +48,7 @@ pub(crate) enum SigningOutcomePayload {
 #[derive(Clone, Debug)]
 pub(crate) enum DefaultAccountChangePayload {
     Completed {
-        current_default_account_id: crate::types::AccountId32,
+        current_default_account_id: crate::chain::AccountId32,
         payload_hash: Hash32,
         committed_revision: u64,
     },
@@ -55,14 +57,14 @@ pub(crate) enum DefaultAccountChangePayload {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PreparedTransactionPayload {
-    pub(crate) handle: crate::abi::types::CitizenSdkPreparedTransactionHandle,
+    pub(crate) handle: crate::abi::value::CitizenSdkPreparedTransactionHandle,
     pub(crate) summary: PreparedTransactionSummary,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct TransactionExternalSigningPending {
     pub(crate) execution_id: TransactionExecutionId,
-    pub(crate) source_account_id: crate::types::AccountId32,
+    pub(crate) source_account_id: crate::chain::AccountId32,
     pub(crate) call_data_hash: Hash32,
     pub(crate) external: ExternalSigningPending,
 }
@@ -73,15 +75,15 @@ pub(crate) enum TransactionExecutionPayload {
     Completed(TransactionExecutionCompleted),
 }
 #[cfg(feature = "chain")]
-use crate::BestFeeSnapshot;
+use crate::chain::account::BestFeeSnapshot;
 
 use crate::abi::error::FfiError;
 use crate::abi::error::FfiResult;
-use crate::abi::types::CitizenSdkErrorCode;
-use crate::abi::types::CitizenSdkFailureStage;
-use crate::abi::types::CitizenSdkResultHandle;
-use crate::abi::types::CitizenSdkResultInfo;
-use crate::abi::types::CitizenSdkResultKind;
+use crate::abi::value::CitizenSdkErrorCode;
+use crate::abi::value::CitizenSdkFailureStage;
+use crate::abi::value::CitizenSdkResultHandle;
+use crate::abi::value::CitizenSdkResultInfo;
+use crate::abi::value::CitizenSdkResultKind;
 
 #[derive(Clone, Debug)]
 pub enum ResultPayload {
@@ -104,7 +106,7 @@ pub enum ResultPayload {
     PreparedWallet(u64),
     TransactionHistoryPage(TransactionHistoryPage),
     #[cfg(feature = "qr")]
-    QrReview(std::sync::Arc<crate::abi::qr_abi::QrReviewResult>),
+    QrReview(std::sync::Arc<crate::abi::qr::QrReviewResult>),
     #[cfg(feature = "qr")]
     QrSigned(String),
     WalletState(Box<WalletStateSnapshot>),
@@ -113,7 +115,7 @@ pub enum ResultPayload {
     ChainSyncStatus(ChainSyncStatus),
     BlockHeader(VerifiedBlockHeader),
     BlockBody(VerifiedBlockBody),
-    BlockRange(Vec<crate::types::FinalizedBlockRef>),
+    BlockRange(Vec<crate::chain::FinalizedBlockRef>),
     PreparedTransaction(PreparedTransactionPayload),
     TransactionExecution(TransactionExecutionPayload),
 }
@@ -490,5 +492,116 @@ fn next_nonzero(counter: &AtomicU64) -> FfiResult<u64> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/abi/ownership.rs"]
-mod tests;
+mod tests {
+// 验证结果句柄单次释放、永久耗尽和未完成预留回收。
+
+use std::sync::atomic::Ordering;
+
+use super::get;
+use super::insert;
+use super::release;
+use super::reserve_with;
+use super::OwnedResult;
+use super::ResultHandleAllocator;
+use super::ResultPayload;
+
+#[test]
+fn release_is_exactly_once_and_handles_are_not_reused() {
+    let first = insert(OwnedResult::success(1, ResultPayload::Empty))
+        .unwrap_or_else(|error| panic!("insert failed: {error:?}"));
+    let second = insert(OwnedResult::success(1, ResultPayload::Empty))
+        .unwrap_or_else(|error| panic!("insert failed: {error:?}"));
+    assert_ne!(first, second);
+    assert!(get(first).is_ok());
+    assert!(release(first).is_ok());
+    assert!(release(first).is_err());
+    assert!(release(second).is_ok());
+}
+
+#[test]
+fn exhaustion_is_reported_before_a_result_slot_is_reserved() {
+    let allocator = ResultHandleAllocator::new(u64::MAX);
+    for _ in 0..2 {
+        let error = reserve_with(77, &allocator)
+            .err()
+            .unwrap_or_else(|| panic!("exhausted result handle must fail"));
+        assert_eq!(error.code, crate::abi::value::CitizenSdkErrorCode::Internal);
+        assert_eq!(allocator.next.load(Ordering::SeqCst), u64::MAX);
+    }
+}
+
+#[test]
+fn dropped_reservation_removes_placeholder_without_reusing_handle() {
+    let allocator = ResultHandleAllocator::new(u64::MAX - 1);
+    let reservation = reserve_with(88, &allocator)
+        .unwrap_or_else(|error| panic!("last reservation failed: {error:?}"));
+    let handle = reservation.handle;
+    assert!(get(handle).is_err());
+    drop(reservation);
+    assert!(get(handle).is_err());
+    assert_eq!(allocator.next.load(Ordering::SeqCst), u64::MAX);
+    assert!(reserve_with(88, &allocator).is_err());
+}
+
+}
+use std::sync::Arc;
+use crate::abi::value::CitizenSdkHandle;
+use crate::runtime::Runtime;
+
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+static INSTANCES: OnceLock<Mutex<HashMap<CitizenSdkHandle, Arc<Runtime>>>> = OnceLock::new();
+
+fn instances() -> &'static Mutex<HashMap<CitizenSdkHandle, Arc<Runtime>>> {
+    INSTANCES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn reserve_instance() -> FfiResult<CitizenSdkHandle> {
+    NEXT_INSTANCE
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+            value.checked_add(1).filter(|next| *next != 0)
+        })
+        .map_err(|_| FfiError::internal("instance handle space is exhausted"))
+}
+
+pub fn insert_instance(runtime: Arc<Runtime>) -> FfiResult<()> {
+    let mut registry = instances()
+        .lock()
+        .map_err(|_| FfiError::internal("instance registry is poisoned"))?;
+    if registry.insert(runtime.handle(), runtime).is_some() {
+        return Err(FfiError::internal("instance handle collision"));
+    }
+    Ok(())
+}
+
+pub fn get_instance(handle: CitizenSdkHandle) -> FfiResult<Arc<Runtime>> {
+    if handle == 0 {
+        return Err(invalid_handle());
+    }
+    instances()
+        .lock()
+        .map_err(|_| FfiError::internal("instance registry is poisoned"))?
+        .get(&handle)
+        .cloned()
+        .ok_or_else(invalid_handle)
+}
+
+pub fn remove_instance(handle: CitizenSdkHandle, expected: &Arc<Runtime>) -> FfiResult<()> {
+    let mut registry = instances()
+        .lock()
+        .map_err(|_| FfiError::internal("instance registry is poisoned"))?;
+    let Some(current) = registry.get(&handle) else {
+        return Err(invalid_handle());
+    };
+    if !Arc::ptr_eq(current, expected) {
+        return Err(invalid_handle());
+    }
+    registry.remove(&handle);
+    Ok(())
+}
+
+fn invalid_handle() -> FfiError {
+    FfiError::new(
+        CitizenSdkErrorCode::InvalidHandle,
+        "CitizenSDK instance handle is invalid",
+    )
+}

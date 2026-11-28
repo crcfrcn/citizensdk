@@ -1,9 +1,13 @@
 // 声明桌面Flutter绑定的回复、私钥和二维码捕获资源接口。
 
-#ifndef CITIZENSDK_FLUTTER_HPP
-#define CITIZENSDK_FLUTTER_HPP
+#ifndef FLUTTER_HPP
+#define FLUTTER_HPP
 
-#include "citizen_sdk_flutter_environment.hpp"
+#if defined(_WIN32) // 系统差异
+#include "../../windows/flutter/environment.hpp"
+#else
+#include "../../linux/flutter/environment.hpp"
+#endif
 #include "environment.hpp"
 #include "value.hpp"
 #include <functional>

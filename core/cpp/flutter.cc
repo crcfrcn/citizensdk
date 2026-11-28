@@ -16,7 +16,7 @@
 #else               // 系统差异
 #include <cerrno>
 #endif // 系统差异
-#include "citizensdk_qr_image.h"
+#include "citizensdk_qr.h"
 #include "request.hpp"
 #include <exception>
 #include <limits>

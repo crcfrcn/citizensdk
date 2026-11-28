@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:typed_data' show ByteData, BytesBuilder, Endian;
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/services.dart' hide Size;
@@ -15,18 +15,18 @@ import 'package:flutter/widgets.dart' hide Size;
 
 import 'platform/bind.dart' as c;
 
-part 'account_codec.dart';
-part 'api/citizen_sdk.dart';
-part 'api/citizen_chain.dart';
-part 'api/citizen_sdk_wallet.dart';
-part 'api/citizen_transactions.dart';
-part 'api/citizen_qr.dart';
-part 'api/citizen_sdk_error.dart';
-part 'api/citizen_sdk_events.dart';
-part 'models/citizen_account.dart';
-part 'models/citizen_capability.dart';
-part 'models/citizen_chain_state.dart';
-part 'models/citizen_signing.dart';
-part 'models/citizen_transaction.dart';
-part 'models/citizen_wallet.dart';
+part 'models/account.dart';
+part 'api/sdk.dart';
+part 'api/chain.dart';
+part 'api/wallet.dart';
+part 'api/transaction.dart';
+part 'api/qr.dart';
+part 'api/error.dart';
+part 'api/events.dart';
+
+part 'models/capability.dart';
+part 'models/chain.dart';
+part 'models/signing.dart';
+part 'models/transaction.dart';
+part 'models/wallet.dart';
 part 'platform/memory.dart';

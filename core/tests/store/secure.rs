@@ -1,11 +1,17 @@
 //! 验证钱包密文条件更新、永久墓碑及不确定提交的准确回读。
 
-use citizensdk::{abi, store, types};
+use citizensdk::{abi, chain, error, sign, store, transaction};
 mod db;
-use citizensdk::store::Connection;
-use citizensdk::store::Format;
-use citizensdk::store::SecureStore;
-use citizensdk::types::*;
+use citizensdk::store::sqlite::Connection;
+use citizensdk::store::secure::Format;
+use citizensdk::store::secure::SecureStore;
+use citizensdk::{
+    chain::AccountId32,
+    error::ContractErrorCode,
+    wallet::vault::{EncryptedSecretEnvelope, Hash32Bytes, SecretOwner, SecretRef, VaultGeneration},
+    wallet::model::WalletState,
+    store::contract::{EncryptedSecretBlobSnapshot, EncryptedSecretBlobState, EncryptedSecretBlobStore, WalletProfileStore},
+};
 use futures::executor::block_on;
 fn reference() -> SecretRef {
     SecretRef::account_mini_secret(
@@ -44,14 +50,14 @@ fn wallet_revision_cas_preserves_records_and_rejects_envelope_tampering() {
         .code(),
         ContractErrorCode::Conflict
     );
-    let mut corrupt = citizensdk::store::encode_wallet_state(&next).unwrap();
+    let mut corrupt = citizensdk::store::codec::encode_wallet_state(&next).unwrap();
     let last = corrupt.len() - 1;
     corrupt[last] ^= 1;
     db.0.lock()
         .unwrap()
         .execute(
-            "UPDATE wallet SET data=?",
-            &[citizensdk::store::Value::Blob(corrupt)],
+            "UPDATE wallet SET record_data=?",
+            &[citizensdk::store::sqlite::Value::Blob(corrupt)],
         )
         .unwrap();
     assert_eq!(
@@ -100,7 +106,7 @@ fn all_existing_platform_schemas_open_without_rewriting_records() {
             for sql in format.statements() {
                 conn.execute(sql, &[]).unwrap();
             }
-            conn.execute("PRAGMA user_version=1", &[]).unwrap();
+            conn.execute("PRAGMA user_version=2", &[]).unwrap();
         }
         let store = SecureStore::with_format(db.clone(), format);
         assert_eq!(
@@ -247,7 +253,7 @@ fn corrupt_private_records_fail_without_reset_or_overwrite() {
     let rows =
         db.0.lock()
             .unwrap()
-            .query("SELECT data FROM secret", &[], 1, 1024)
+            .query("SELECT record_data FROM secret", &[], 1, 1024)
             .unwrap();
     assert_eq!(rows[0].bytes(0, 1).unwrap(), [1]);
 }
@@ -259,7 +265,7 @@ fn secure_schema_literal_changes_are_rejected() {
         for sql in Format::Tpm.statements() {
             conn.execute(&sql.replace("'blob'", "'BLOB'"), &[]).unwrap();
         }
-        conn.execute("PRAGMA user_version=1", &[]).unwrap();
+        conn.execute("PRAGMA user_version=2", &[]).unwrap();
     }
     assert!(block_on(WalletProfileStore::load(&SecureStore::with_format(
         db,
@@ -269,7 +275,7 @@ fn secure_schema_literal_changes_are_rejected() {
 }
 #[test]
 fn secret_scan_stops_early_and_rejects_more_than_65536_candidates() {
-    use citizensdk::store::Value;
+    use citizensdk::store::sqlite::Value;
     let db = db::Db::open();
     let store = SecureStore::new(db.clone());
     block_on(WalletProfileStore::load(&store)).unwrap();
@@ -279,7 +285,7 @@ fn secret_scan_stops_early_and_rejects_more_than_65536_candidates() {
         })
         .unwrap();
     let bytes =
-        citizensdk::store::encode_encrypted_secret_blob_snapshot(reference(), &tomb).unwrap();
+        citizensdk::store::codec::encode_encrypted_secret_blob_snapshot(reference(), &tomb).unwrap();
     db.0.lock().unwrap().execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<65537) INSERT INTO secret SELECT printf('%05d',x),? FROM n",&[Value::Blob(bytes)]).unwrap();
     assert_eq!(
         block_on(store.has_account_secret(reference().account_id()))
@@ -308,7 +314,7 @@ fn secret_scan_stops_early_and_rejects_more_than_65536_candidates() {
 
 #[test]
 fn malformed_revisions_never_overwrite_and_independent_databases_remain_isolated() {
-    use citizensdk::store::Value;
+    use citizensdk::store::sqlite::Value;
     for record in [vec![0], vec![1, 2], vec![0xff; 80]] {
         let db = db::Db::open();
         let store = SecureStore::with_format(db.clone(), Format::Device);
@@ -334,7 +340,7 @@ fn malformed_revisions_never_overwrite_and_independent_databases_remain_isolated
         let rows =
             db.0.lock()
                 .unwrap()
-                .query("SELECT data FROM secret", &[], 1, 1024)
+                .query("SELECT record_data FROM secret", &[], 1, 1024)
                 .unwrap();
         assert_eq!(rows[0].0, vec![Value::Blob(record)]);
     }
@@ -347,7 +353,7 @@ fn malformed_revisions_never_overwrite_and_independent_databases_remain_isolated
         block_on(WalletProfileStore::load(&second)).unwrap(),
         WalletState::empty()
     );
-    let key = citizensdk::store::Key {
+    let key = citizensdk::store::object::Key {
         index: 0,
         generation: reference().generation(),
     };

@@ -1,5 +1,5 @@
 name: citizen_sdk
-description: Citizenchain light client, rootless hot wallet, sr25519 signing, and on-chain transaction SDK.
+description: CitizenSDK light client, wallet, signing, transactions, and QR capabilities.
 version: 2.0.0
 repository: https://github.com/crcfrcn/citizensdk
 
@@ -49,11 +49,13 @@ ffigen:
   headers:
     entry-points:
       - include/citizensdk.h
-      - image/citizensdk_qr_image.h
+      - include/citizensdk_qr.h
+      - include/citizensdk_dart.h
     include-directives:
       - '**citizensdk.h'
       - '**citizensdk_types.h'
-      - '**citizensdk_qr_image.h'
+      - '**citizensdk_qr.h'
+      - '**citizensdk_dart.h'
   functions:
     symbol-address:
       include:
@@ -70,4 +72,3 @@ ffigen:
       - 'citizensdk_.*'
   compiler-opts:
     - '-Iinclude'
-    - '-DCITIZENSDK_DART=1'

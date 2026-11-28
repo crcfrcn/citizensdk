@@ -1,9 +1,24 @@
-// 声明并协调JNI绑定调用，保持原生方法签名和回调生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
 
 @file:kotlin.jvm.JvmSynthetic
+
 package org.citizen.sdk.internal
+
 import android.content.Context
+import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 import org.citizen.sdk.*
+import org.citizen.sdk.CitizenSdkErrorCode
+import org.citizen.sdk.CitizenSdkException
+import org.citizen.sdk.InputLimits
+import org.citizen.sdk.CitizenSdkOperation
+
+// 声明并协调JNI绑定调用，保持原生方法签名和回调生命周期。
+
 /** 唯一JNI声明；业务直接由CitizenSdk调用Core，不携带业务转发方法。 */
 internal object Bindings {
 
@@ -20,10 +35,10 @@ internal object Bindings {
         external fun verifySignature(accountId: ByteArray, signature: ByteArray, message: ByteArray): Boolean
 
         @JvmStatic
-        external fun storeGeneration(host: CitizenSdkHostServices, action: Int, index: Int, generation: ByteArray, operation: ByteArray): Boolean
+        external fun storeGeneration(host: Host, action: Int, index: Int, generation: ByteArray, operation: ByteArray): Boolean
 
         @JvmStatic
-        external fun storeGenerations(host: CitizenSdkHostServices): ByteArray
+        external fun storeGenerations(host: Host): ByteArray
 
         @JvmStatic
         external fun encodeSigningPayload(kind: Int, fields: ByteArray, payload: ByteArray): ByteArray
@@ -35,7 +50,7 @@ internal object Bindings {
     @JvmStatic external fun nativeCoreHandle(bridge: Long): Long
     @JvmStatic external fun nativeCreate(
         context: Context,
-        hostServices: CitizenSdkHostServices,
+        hostServices: Host,
         manifest: ByteArray,
         chainSpec: ByteArray,
         lightSyncState: ByteArray,
@@ -81,7 +96,7 @@ internal object Bindings {
     @JvmStatic external fun nativeRenameWallet(bridge: Long, revision: Long, walletIndex: Long, name: ByteArray): Long
     @JvmStatic external fun nativeRenameAccount(bridge: Long, accountId: ByteArray, name: ByteArray): Long
     @JvmStatic external fun nativeDeleteAccount(bridge: Long, accountId: ByteArray): Long
-    @JvmStatic external fun nativeOpenPrivateKeyView(bridge: Long, accountId: ByteArray, buffer: CitizenSdkPrivateKeyReceiver): LongArray
+    @JvmStatic external fun nativeOpenPrivateKeyView(bridge: Long, accountId: ByteArray, buffer: PrivateKeyReceiver): LongArray
     @JvmStatic external fun nativeRevealPrivateKeyView(bridge: Long, viewId: Long)
     @JvmStatic external fun nativeCancelPrivateKeyView(bridge: Long, viewId: Long)
     @JvmStatic external fun nativeFinishPrivateKeyView(bridge: Long, viewId: Long)
@@ -121,6 +136,10 @@ internal object Bindings {
         sessionId: ByteArray,
         response: ByteArray,
     ): Long
+    @JvmStatic external fun nativeQrTransportOpen(mode: Int, text: ByteArray): Long
+    @JvmStatic external fun nativeQrTransportStep(handle: Long, text: ByteArray): ByteArray
+    @JvmStatic external fun nativeQrTransportClose(handle: Long)
+    @JvmStatic external fun nativeQrResetScan(bridge: Long)
     @JvmStatic external fun nativeQrParse(bridge: Long, text: ByteArray): ByteArray
     @JvmStatic external fun nativeQrEncodeDocument(bridge: Long, input: ByteArray): ByteArray
     @JvmStatic external fun nativeQrPrepareAccountAuthorization(bridge: Long, action: Int, payload: ByteArray, accountId: ByteArray): ByteArray
@@ -170,7 +189,7 @@ internal object Bindings {
 
 
 /** 唯一 native 调用/销毁准入状态。失败后保持 closing，只允许精确重试销毁。 */
-internal class CitizenSdkCalls {
+internal class Calls {
     private val gate = Any()
     private var active = 0
     private var closing = false
@@ -205,4 +224,262 @@ internal class CitizenSdkCalls {
             synchronized(gate) { destroying = false }
         }
     }
+}
+
+// 持有Core结果及原生引用，按消费结果释放所有权。
+
+internal class CoreResult(val handle:Long,val value:Any?,private val release:(Boolean)->Unit):AutoCloseable {
+    private val closed=AtomicBoolean(false)
+    private var kept=false
+    fun keep(){check(!closed.get());kept=true}
+    override fun close(){if(closed.compareAndSet(false,true))release(kept)}
+}
+
+// 保存可清零的敏感字节，限制复制和关闭后的访问。
+
+
+
+
+/** 有界敏感输入的短时JVM字节缓冲，使用后按原所有权清零。 */
+internal class SensitiveBytes private constructor(
+    private val value: ByteArray,
+) : AutoCloseable {
+    private val closed = AtomicBoolean(false)
+
+    fun <T> use(block: (ByteArray) -> T): T {
+        check(!closed.get()) { "sensitive bytes are closed" }
+        return try {
+            block(value)
+        } finally {
+            close()
+        }
+    }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) value.fill(0)
+    }
+
+    companion object {
+        fun utf8(text: CharSequence): SensitiveBytes {
+            // Use one fixed-size staging buffer. A pasted oversized secret is
+            // rejected before any proportional UTF-8 allocation or JNI copy.
+            val encoded = ByteBuffer.allocate(InputLimits.MAX_WALLET_SECRET_BYTES)
+            return try {
+                val encoder = StandardCharsets.UTF_8.newEncoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                val input = CharBuffer.wrap(text)
+                val encodedResult = encoder.encode(input, encoded, true)
+                if (encodedResult.isOverflow) throw tooLarge()
+                if (encodedResult.isError) encodedResult.throwException()
+                val flushResult = encoder.flush(encoded)
+                if (flushResult.isOverflow) throw tooLarge()
+                if (flushResult.isError) flushResult.throwException()
+                encoded.flip()
+                val bytes = ByteArray(encoded.remaining())
+                encoded.get(bytes)
+                SensitiveBytes(bytes)
+            } catch (error: CitizenSdkException) {
+                throw error
+            } catch (error: Throwable) {
+                throw CitizenSdkException(
+                    CitizenSdkErrorCode.INVALID_ARGUMENT,
+                    "wallet secret is not valid UTF-8 text",
+                    error,
+                )
+            } finally {
+                encoded.clear()
+                while (encoded.hasRemaining()) encoded.put(0)
+            }
+        }
+
+        fun empty(): SensitiveBytes = SensitiveBytes(ByteArray(0))
+
+        private fun tooLarge() = CitizenSdkException(
+            CitizenSdkErrorCode.INVALID_ARGUMENT,
+            "wallet secret exceeds ${InputLimits.MAX_WALLET_SECRET_BYTES} UTF-8 bytes",
+        )
+    }
+}
+
+// 关联Core异步请求与完成事件，协调取消、结果释放和排空。
+
+
+
+
+/** Exact request-ID admission bridge; no callback is associated by ordering. */
+internal class RequestRouter(
+    private val cancelNative: (Long) -> Boolean,
+) : AutoCloseable {
+    private val releaseResult:(CoreResult)->Unit={it.close()}
+    private class Pending<T>(
+        val future: CompletableFuture<T>,
+        val decode: (CoreResult) -> T,
+    ) {
+        val deliveryGate = Any()
+        val deliveries = ArrayDeque<Delivery>()
+        var draining = false
+    }
+
+    private sealed class Delivery {
+        class Completion(val decoded: Result<CoreResult>) : Delivery()
+    }
+
+    private val gate = Any()
+    private val closed = AtomicBoolean(false)
+    private val pending = HashMap<Long, Pending<*>>()
+    private val earlyCompletions = HashMap<Long, Result<CoreResult>>()
+    private var admissionInProgress = false
+    private var queuedDeliveries = 0
+
+    fun <T> submit(begin: () -> Long, decode: (CoreResult) -> T): CompletableFuture<T> =
+        submitOperation(begin, decode).future
+
+    fun <T> submitOperation(
+        begin: () -> Long,
+        decode: (CoreResult) -> T,
+    ): CitizenSdkOperation<T> {
+        check(!closed.get()) { "CitizenSdk request router is closed" }
+        var coreRequestId=0L
+        val future = CompletableFuture<T>()
+        val entry = Pending(future, decode)
+        var drainEntry: Pending<*>? = null
+        synchronized(gate) {
+            check(!closed.get()) { "CitizenSdk request router is closed" }
+            // Holding the admission gate across the C call is intentional. A
+            // callback that races before return blocks here; a same-thread
+            // reentrant test callback is retained in the exact early map.
+            admissionInProgress = true
+            coreRequestId = try {
+                begin()
+            } catch (error: Throwable) {
+                // Only one admission owns the gate. Any reentrant callback in
+                // these maps belongs to the failed admission and cannot be
+                // exposed because no operation was returned to the caller.
+                earlyCompletions.values.forEach { it.getOrNull()?.let(releaseResult) }
+                earlyCompletions.clear()
+                throw error
+            } finally {
+                admissionInProgress = false
+            }
+            check(coreRequestId != 0L) { "Core returned reserved request ID 0" }
+            check(pending.put(coreRequestId, entry) == null) { "Core request ID was reused" }
+
+            earlyCompletions.remove(coreRequestId)?.let { decoded ->
+                pending.remove(coreRequestId)
+
+                if (enqueue(entry, Delivery.Completion(decoded))) drainEntry = entry
+            }
+        }
+        drainEntry?.let(::drain)
+        val operationId=java.lang.Long.toUnsignedString(coreRequestId)
+        return CitizenSdkOperation(operationId, future) { cancel(operationId) }
+    }
+
+    fun onCompletion(coreRequestId: Long, decoded: Result<CoreResult>) {
+        val drainEntry = synchronized(gate) {
+            if (!pending.containsKey(coreRequestId)) {
+                if (admissionInProgress) {
+                    check(earlyCompletions.put(coreRequestId, decoded) == null) {
+                        "Core delivered duplicate completion"
+                    }
+                } else { decoded.getOrNull()?.let(releaseResult) }
+                null
+            } else {
+                val entry = checkNotNull(pending.remove(coreRequestId))
+
+                if (enqueue(entry, Delivery.Completion(decoded))) entry else null
+            }
+        }
+        drainEntry?.let(::drain)
+    }
+
+    fun requireIdle() = synchronized(gate) {
+        if (pending.isNotEmpty() || earlyCompletions.isNotEmpty() || queuedDeliveries != 0
+        ) {
+            throw CitizenSdkException(CitizenSdkErrorCode.BUSY, "CitizenSDK still owns asynchronous requests")
+        }
+    }
+
+    fun cancel(operationId:String):Boolean {
+        if(!operationId.matches(Regex("^[1-9][0-9]{0,19}$")))return false
+        val request=try{java.lang.Long.parseUnsignedLong(operationId)}catch(_:NumberFormatException){return false}
+        return synchronized(gate){if(!pending.containsKey(request))false else cancelNative(request)}
+    }
+
+
+    override fun close() {
+        synchronized(gate) {
+            requireIdle()
+            closed.set(true)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun deliverCompletion(entryValue: Pending<*>, decoded: Result<CoreResult>) {
+        val entry = entryValue as Pending<Any?>
+        if (decoded.exceptionOrNull() != null) {
+            entry.future.completeExceptionally(checkNotNull(decoded.exceptionOrNull()))
+            return
+        }
+        var projected: Any? = null
+        var cleanupAttempted = false
+        fun releaseOwned() {
+            if (cleanupAttempted) return
+            cleanupAttempted = true
+            val owned = projected
+            // 已构造公开资源时从其唯一close路径归还，避免Core已释放而门面登记仍存活。
+            if (owned is AutoCloseable) owned.close() else decoded.getOrNull()?.let(releaseResult)
+        }
+        try {
+            if (entry.future.isDone) { releaseOwned(); return }
+            projected = entry.decode(checkNotNull(decoded.getOrNull()))
+            if (!entry.future.complete(projected)) releaseOwned()
+        } catch (error: Throwable) {
+            try { releaseOwned() } catch (cleanup: Throwable) {
+                if (cleanup !== error) error.addSuppressed(cleanup)
+            }
+            entry.future.completeExceptionally(
+                if (error is CitizenSdkException) error else CitizenSdkException(
+                    CitizenSdkErrorCode.INTEGRITY,
+                    "CitizenSDK result did not match the accepted operation",
+                    error,
+                ),
+            )
+        } finally {decoded.getOrNull()?.close()}
+    }
+
+    /** Queues under admission order and elects at most one lock-free drainer. */
+    private fun enqueue(entry: Pending<*>, delivery: Delivery): Boolean =
+        synchronized(entry.deliveryGate) {
+            // Every caller owns the router admission gate here.
+            queuedDeliveries += 1
+            entry.deliveries.addLast(delivery)
+            if (entry.draining) false else {
+                entry.draining = true
+                true
+            }
+        }
+
+    private fun drain(entry: Pending<*>) {
+        while (true) {
+            val delivery = synchronized(entry.deliveryGate) {
+                if (entry.deliveries.isEmpty()) {
+                    entry.draining = false
+                    return
+                }
+                entry.deliveries.removeFirst()
+            }
+            when (delivery) {
+                is Delivery.Completion -> {
+                    // Core is terminal before CompletableFuture callbacks run;
+                    // a continuation may therefore close the now-idle SDK.
+                    synchronized(gate) { queuedDeliveries -= 1 }
+                    deliverCompletion(entry, delivery.decoded)
+                }
+            }
+        }
+    }
+
+
 }

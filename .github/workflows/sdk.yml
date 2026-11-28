@@ -1,9 +1,18 @@
 # 在同一Run汇集四平台原生件并验收、组包和正式交付完整SDK。
 
 name: 公民SDK·SDK
-run-name: 公民SDK·SDK·${{ github.run_number }}
+run-name: 公民SDK·SDK·v${{ inputs.version }}
 'on':
   workflow_dispatch:
+    inputs:
+      version:
+        description: 本次交付版本，必须与SDK计算结果一致
+        required: true
+        type: string
+      publish:
+        description: 正式交付，创建Tag和Release
+        type: boolean
+        default: false
 concurrency:
   group: ${{ github.repository }}-sdk
   cancel-in-progress: false
@@ -15,7 +24,7 @@ env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: '1'
 jobs:
   select:
-    name: 公民SDK·SDK·版本
+    name: 公民SDK·SDK·v${{ inputs.version }}
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -52,6 +61,7 @@ jobs:
         name: 计算本次交付版本
         env:
           GH_TOKEN: ${{ github.token }}
+          SDK_REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
@@ -74,11 +84,12 @@ jobs:
             const declared=version.split('.').map(BigInt);
             for(let i=0;i<3;i++){if(next[i]===declared[i])continue;if(next[i]>declared[i])version=next.join('.');break;}
           }
+          if(version!==process.env.SDK_REQUESTED_VERSION)throw Error('交付版本输入与计算结果不一致');
           console.log('version='+version);
           NODE
   android:
     needs: select
-    name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+    name: 公民SDK·Android·v${{ inputs.version }}
     env:
       SDK_VERSION: ${{ needs.select.outputs.version }}
     if: github.ref == 'refs/heads/main'
@@ -229,10 +240,10 @@ jobs:
           printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
           cp -R "$output/." "$RUNNER_TEMP/native/"
-          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
+          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·Android·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·Android·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 公民SDK·SDK·v${{ needs.select.outputs.version }}·Android
+          name: 公民SDK·Android·v${{ needs.select.outputs.version }}
           path: ${{ runner.temp }}/artifact
           if-no-files-found: error
           compression-level: 0
@@ -276,7 +287,7 @@ jobs:
           rm -rf "$PRODUCT_WORK"
   apple:
     needs: select
-    name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+    name: 公民SDK·Apple·v${{ inputs.version }}
     env:
       SDK_VERSION: ${{ needs.select.outputs.version }}
     if: github.ref == 'refs/heads/main'
@@ -353,10 +364,10 @@ jobs:
           printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
           cp -R "$output/." "$RUNNER_TEMP/native/"
-          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
+          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·Apple·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·Apple·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 公民SDK·SDK·v${{ needs.select.outputs.version }}·Apple
+          name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
           path: ${{ runner.temp }}/artifact
           if-no-files-found: error
           compression-level: 0
@@ -372,7 +383,7 @@ jobs:
           rm -rf "$PRODUCT_WORK"
   linux:
     needs: select
-    name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+    name: 公民SDK·LinuxARM·v${{ inputs.version }}
     env:
       SDK_VERSION: ${{ needs.select.outputs.version }}
     if: github.ref == 'refs/heads/main'
@@ -455,10 +466,10 @@ jobs:
           printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
           cp -R "$output/." "$RUNNER_TEMP/native/"
-          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
+          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·LinuxARM·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·LinuxARM·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 公民SDK·SDK·v${{ needs.select.outputs.version }}·LinuxARM
+          name: 公民SDK·LinuxARM·v${{ needs.select.outputs.version }}
           path: ${{ runner.temp }}/artifact
           if-no-files-found: error
           compression-level: 0
@@ -474,7 +485,7 @@ jobs:
           rm -rf "$PRODUCT_WORK"
   windows:
     needs: select
-    name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+    name: 公民SDK·Windows·v${{ inputs.version }}
     env:
       SDK_VERSION: ${{ needs.select.outputs.version }}
     if: github.ref == 'refs/heads/main'
@@ -544,10 +555,10 @@ jobs:
           printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
           cp -R "$output/." "$RUNNER_TEMP/native/"
-          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·SDK·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
+          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·Windows·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·Windows·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: 公民SDK·SDK·v${{ needs.select.outputs.version }}·Windows
+          name: 公民SDK·Windows·v${{ needs.select.outputs.version }}
           path: ${{ runner.temp }}/artifact
           if-no-files-found: error
           compression-level: 0
@@ -563,7 +574,7 @@ jobs:
           rm -rf "$PRODUCT_WORK"
   complete:
     needs: [select, android, apple, linux, windows]
-    name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+    name: 公民SDK·SDK·v${{ inputs.version }}
     env:
       SDK_VERSION: ${{ needs.select.outputs.version }}
     if: github.ref == 'refs/heads/main'
@@ -588,12 +599,12 @@ jobs:
       - *nodesave
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: 公民SDK·SDK·v${{ needs.select.outputs.version }}·*
+          pattern: 公民SDK·*·v${{ needs.select.outputs.version }}
           path: ${{ runner.temp }}/previous
       - name: 解包累计真实原生件
         run: |
           mkdir -p "$RUNNER_TEMP/native"
-          for target in Android Apple LinuxARM Windows; do tar -xzf "${RUNNER_TEMP}/previous/公民SDK·SDK·v${SDK_VERSION}·${target}/公民SDK·SDK·v${SDK_VERSION}.tgz" -C "${RUNNER_TEMP}/native"; done
+          for target in Android Apple LinuxARM Windows; do tar -xzf "${RUNNER_TEMP}/previous/公民SDK·${target}·v${SDK_VERSION}/公民SDK·${target}·v${SDK_VERSION}.tgz" -C "${RUNNER_TEMP}/native"; done
       - name: 编译并汇总完整SDK
         id: build
         run: |
@@ -622,6 +633,7 @@ jobs:
           compression-level: 0
           overwrite: true
       - name: 生成并核对正式Release与Tag
+        if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_ARTIFACT_DIRECTORY: ${{ steps.build.outputs.path }}
@@ -690,7 +702,7 @@ jobs:
   records:
     needs: [select, android, apple, linux, windows, complete]
     if: ${{ always() && github.ref == 'refs/heads/main' }}
-    name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+    name: 公民SDK·SDK·v${{ inputs.version }}
     runs-on: ubuntu-24.04
     permissions:
       actions: write

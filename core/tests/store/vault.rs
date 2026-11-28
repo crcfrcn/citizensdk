@@ -1,12 +1,12 @@
 //! 验证金库代际属主、硬件对象、永久退役及跨连接并发。
 
-use citizensdk::{abi, store, types};
+use citizensdk::{abi, chain, error, sign, store, transaction};
 mod db;
-use citizensdk::store::Format;
-use citizensdk::store::Key;
-use citizensdk::store::Object;
-use citizensdk::store::SecureStore;
-use citizensdk::types::*;
+use citizensdk::store::secure::Format;
+use citizensdk::store::object::Key;
+use citizensdk::store::object::Object;
+use citizensdk::store::secure::SecureStore;
+use citizensdk::wallet::vault::VaultGeneration;
 fn key() -> Key {
     Key {
         index: 0,
@@ -159,4 +159,64 @@ fn natural_generation_key_keeps_wallet_scope_and_retirement_independent() {
     assert!(!store.is_active(first).unwrap());
     assert!(store.is_active(second).unwrap());
     assert_eq!(store.generations().unwrap().len(), 2);
+}
+
+#[test]
+fn wal_contention_preserves_timeout_and_rollback() {
+    use citizensdk::store::sqlite::Connection;
+    let directory = std::env::temp_dir().join(format!("citizensdk-wal-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path = std::ffi::CString::new(directory.join("state.sqlite3").to_str().unwrap()).unwrap();
+    {
+        let first = db::Db::named(&path);
+        let second = db::Db::named(&path);
+        first.0.lock().unwrap().execute("CREATE TABLE probe(item_value INTEGER)", &[]).unwrap();
+        first.0.lock().unwrap().begin().unwrap();
+        second.0.lock().unwrap().execute("PRAGMA busy_timeout=10", &[]).unwrap();
+        assert!(second.0.lock().unwrap().wal().is_err());
+        assert_eq!(second.0.lock().unwrap().query("PRAGMA busy_timeout", &[], 1, 64).unwrap()[0].integer(0,0,100).unwrap(), 10);
+        first.0.lock().unwrap().end(false).unwrap();
+        second.0.lock().unwrap().wal().unwrap();
+        assert_eq!(second.0.lock().unwrap().query("PRAGMA journal_mode", &[], 1, 64).unwrap()[0].text(0,8).unwrap(), "wal");
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn wal_failure_does_not_rollback_an_existing_transaction() {
+    use citizensdk::store::sqlite::Connection;
+    let directory = std::env::temp_dir().join(format!("citizensdk-wal-transaction-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path = std::ffi::CString::new(directory.join("state.sqlite3").to_str().unwrap()).unwrap();
+    {
+        let db = db::Db::named(&path);
+        let mut connection = db.0.lock().unwrap();
+        connection.execute("CREATE TABLE probe(item_value INTEGER)", &[]).unwrap();
+        connection.begin().unwrap();
+        assert!(connection.wal().is_err());
+        connection.execute("INSERT INTO probe VALUES(7)", &[]).unwrap();
+        connection.end(false).unwrap();
+        assert_eq!(connection.query("SELECT count(*) FROM probe", &[], 1, 64).unwrap()[0].integer(0,0,10).unwrap(),0);
+        connection.wal().unwrap();
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn wal_rejects_an_ignored_pragma_without_a_mode_row() {
+    use citizensdk::store::sqlite::Connection;
+    let directory=std::env::temp_dir().join(format!("citizensdk-wal-row-{}",std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path=std::ffi::CString::new(directory.join("state.sqlite3").to_str().unwrap()).unwrap();
+    {
+        let db=db::Db::named(&path);let mut connection=db.0.lock().unwrap();
+        connection.execute("PRAGMA busy_timeout=17",&[]).unwrap();
+        connection.ignore_wal_result(true);
+        assert!(connection.wal().is_err());
+        assert_eq!(connection.query("PRAGMA busy_timeout",&[],1,64).unwrap()[0].integer(0,0,100).unwrap(),17);
+        connection.ignore_wal_result(false);
+        connection.wal().unwrap();
+        assert_eq!(connection.query("PRAGMA journal_mode",&[],1,64).unwrap()[0].text(0,8).unwrap(),"wal");
+    }
+    std::fs::remove_dir_all(directory).unwrap();
 }

@@ -1,8 +1,8 @@
 //! SQLite同步资源。一个run在同一已有工作线程完成，不跨异步保留连接或Cursor。
 use crate::store::error;
 use crate::store::integrity;
-use crate::types::ContractErrorCode;
-use crate::types::ContractResult;
+use crate::error::ContractErrorCode;
+use crate::error::ContractResult;
 
 #[derive(Clone, Eq, PartialEq)]
 pub enum Value {
@@ -171,67 +171,15 @@ pub fn scalar(connection: &mut dyn Connection, sql: &str) -> ContractResult<i64>
 use crate::abi::error::catch_native_panic;
 use crate::abi::error::FfiError;
 use crate::abi::error::FfiResult;
-use crate::abi::types::CitizenSdkBytesView;
-use crate::types::ContractErrorCode as Code;
+use crate::abi::value::CitizenSdkBytesView;
+use crate::error::ContractErrorCode as Code;
 use std::ffi::c_void;
 use std::ptr;
 use std::slice;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CitizenSdkSqlValue {
-    pub kind: u32,
-    pub reserved: u32,
-    pub integer: i64,
-    pub bytes: CitizenSdkBytesView,
-}
-pub type Job = unsafe extern "C" fn(*mut c_void) -> i32;
-pub type RowCallback = unsafe extern "C" fn(*mut c_void, *const CitizenSdkSqlValue, u64) -> i32;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CitizenSdkStoreV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub context: *mut c_void,
-    pub run: Option<unsafe extern "C" fn(*mut c_void, Job, *mut c_void) -> i32>,
-    pub execute: Option<
-        unsafe extern "C" fn(
-            *mut c_void,
-            CitizenSdkBytesView,
-            *const CitizenSdkSqlValue,
-            u64,
-            *mut u64,
-        ) -> i32,
-    >,
-    pub query: Option<
-        unsafe extern "C" fn(
-            *mut c_void,
-            CitizenSdkBytesView,
-            *const CitizenSdkSqlValue,
-            u64,
-            u64,
-            u64,
-            RowCallback,
-            *mut c_void,
-        ) -> i32,
-    >,
-    pub begin: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-    pub end: Option<unsafe extern "C" fn(*mut c_void, u8) -> i32>,
-    pub wal: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CitizenSdkStoresV1 {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    pub public: *const CitizenSdkStoreV1,
-    pub secure: *const CitizenSdkStoreV1,
-    pub vault: *const crate::abi::types::CitizenSdkHostSecretVaultV1,
-}
 pub(crate) struct Stores {
     pub public: Option<Sqlite>,
     pub secure: Option<Sqlite>,
-    pub vault: Option<crate::host::HostSecretVault>,
+    pub vault: Option<crate::wallet::host::HostSecretVault>,
 }
 impl Stores {
     pub(crate) unsafe fn new(config: *const CitizenSdkStoresV1) -> FfiResult<Self> {
@@ -251,7 +199,7 @@ impl Stores {
                 None
             } else {
                 Some(
-                    crate::host::HostSecretVault::from_vault(config.vault)
+                    crate::wallet::host::HostSecretVault::from_vault(config.vault)
                         .map_err(FfiError::from)?,
                 )
             },
@@ -272,7 +220,7 @@ impl Sqlite {
         let size = ptr::read(config.cast::<u32>());
         let version = ptr::read(config.cast::<u32>().add(1));
         if size as usize != std::mem::size_of::<CitizenSdkStoreV1>()
-            || version != crate::abi::types::CITIZENSDK_ABI_VERSION
+            || version != crate::abi::value::CITIZENSDK_ABI_VERSION
         {
             return Err(FfiError::invalid("SQLite resource version differs"));
         }
@@ -292,12 +240,12 @@ impl Sqlite {
     }
 }
 fn status(value: i32) -> ContractResult<()> {
-    let code = crate::host::decode_host_error_code(value)
-        .unwrap_or(crate::abi::types::CitizenSdkErrorCode::Internal);
-    if code == crate::abi::types::CitizenSdkErrorCode::Ok {
+    let code = crate::abi::value::decode_host_error_code(value)
+        .unwrap_or(crate::abi::value::CitizenSdkErrorCode::Internal);
+    if code == crate::abi::value::CitizenSdkErrorCode::Ok {
         Ok(())
     } else {
-        Err(crate::host::host_error(
+        Err(crate::wallet::host::host_error(
             code,
             "SQLite resource operation failed",
         ))
@@ -388,7 +336,7 @@ impl Database for Sqlite {
                             | "persisted wallet profile is invalid"
                     )
                 {
-                    return Err(crate::types::ContractError::at_stage(
+                    return Err(crate::error::ContractError::at_stage(
                         failure.code(),
                         failure.stage(),
                         inner.message(),
@@ -407,7 +355,7 @@ struct Rows<'a> {
     stopped: bool,
     maximum: usize,
     budget: usize,
-    failure: Option<crate::types::ContractError>,
+    failure: Option<crate::error::ContractError>,
 }
 unsafe extern "C" fn receive_row(
     context: *mut c_void,
@@ -554,14 +502,14 @@ impl Connection for Sqlite {
 // 平台硬件金库只借用既有数据库资源访问同一Rust状态规则；无新实例/结果表。
 fn secure_resource(
     config: *const CitizenSdkStoreV1,
-) -> FfiResult<crate::store::SecureStore<Sqlite>> {
-    Ok(crate::store::SecureStore::new(unsafe {
+) -> FfiResult<crate::store::secure::SecureStore<Sqlite>> {
+    Ok(crate::store::secure::SecureStore::new(unsafe {
         Sqlite::new(config)?
     }))
 }
 unsafe fn vault_key(
-    key: *const crate::abi::types::CitizenSdkHostWalletKeyRefV1,
-) -> FfiResult<crate::store::Key> {
+    key: *const crate::abi::value::CitizenSdkHostWalletKeyRefV1,
+) -> FfiResult<crate::store::object::Key> {
     if key.is_null() {
         return Err(FfiError::invalid("vault key is null"));
     }
@@ -569,9 +517,9 @@ unsafe fn vault_key(
     if key.reserved != 0 {
         return Err(FfiError::invalid("vault key reserved field differs"));
     }
-    Ok(crate::store::Key {
+    Ok(crate::store::object::Key {
         index: key.wallet_index,
-        generation: crate::types::VaultGeneration::from_bytes(key.generation.bytes),
+        generation: crate::wallet::vault::VaultGeneration::from_bytes(key.generation.bytes),
     })
 }
 /// 同步硬件SQL操作只借用本次配置与输入。
@@ -582,8 +530,8 @@ unsafe fn vault_key(
 pub unsafe extern "C" fn citizensdk_store_generation(
     config: *const CitizenSdkStoreV1,
     action: u32,
-    key: *const crate::abi::types::CitizenSdkHostWalletKeyRefV1,
-    operation: *const crate::abi::types::CitizenSdkHostId128,
+    key: *const crate::abi::value::CitizenSdkHostWalletKeyRefV1,
+    operation: *const crate::abi::value::CitizenSdkHostId128,
     out: *mut u8,
 ) -> i32 {
     crate::abi::ffi_status(|| {
@@ -624,7 +572,7 @@ pub unsafe extern "C" fn citizensdk_store_generation(
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_store_generations(
     config: *const CitizenSdkStoreV1,
-    output: *mut crate::abi::types::CitizenSdkHostWalletKeyRefV1,
+    output: *mut crate::abi::value::CitizenSdkHostWalletKeyRefV1,
     capacity: u64,
     required: *mut u64,
 ) -> i32 {
@@ -637,13 +585,13 @@ pub unsafe extern "C" fn citizensdk_store_generations(
         for (i, value) in values.iter().enumerate() {
             ptr::write(
                 output.add(i),
-                crate::abi::types::CitizenSdkHostWalletKeyRefV1 {
-                    struct_size: std::mem::size_of::<crate::abi::types::CitizenSdkHostWalletKeyRefV1>(
+                crate::abi::value::CitizenSdkHostWalletKeyRefV1 {
+                    struct_size: std::mem::size_of::<crate::abi::value::CitizenSdkHostWalletKeyRefV1>(
                     ) as u32,
-                    abi_version: crate::abi::types::CITIZENSDK_ABI_VERSION,
+                    abi_version: crate::abi::value::CITIZENSDK_ABI_VERSION,
                     reserved: 0,
                     wallet_index: value.index,
-                    generation: crate::abi::types::CitizenSdkHostId128 {
+                    generation: crate::abi::value::CitizenSdkHostId128 {
                         bytes: *value.generation.as_bytes(),
                     },
                 },
@@ -662,10 +610,10 @@ pub unsafe extern "C" fn citizensdk_store_generations(
 pub unsafe extern "C" fn citizensdk_store_object(
     config: *const CitizenSdkStoreV1,
     action: u32,
-    key: *const crate::abi::types::CitizenSdkHostWalletKeyRefV1,
-    operation: *const crate::abi::types::CitizenSdkHostId128,
+    key: *const crate::abi::value::CitizenSdkHostWalletKeyRefV1,
+    operation: *const crate::abi::value::CitizenSdkHostId128,
     input: *const CitizenSdkBytesView,
-    output: *const crate::abi::types::CitizenSdkMutableBytesView,
+    output: *const crate::abi::value::CitizenSdkMutableBytesView,
     lengths: *mut u64,
     present: *mut u8,
 ) -> i32 {
@@ -690,7 +638,7 @@ pub unsafe extern "C" fn citizensdk_store_object(
             }
             let key_name = String::from_utf8(bytes.remove(0))
                 .map_err(|_| FfiError::invalid("object key name is not UTF-8"))?;
-            Some(crate::store::Object {
+            Some(crate::store::object::Object {
                 key_name,
                 public: bytes.remove(0),
                 private: bytes.remove(0),
@@ -761,5 +709,263 @@ pub unsafe extern "C" fn citizensdk_store_object(
     })
 }
 #[cfg(test)]
-#[path = "../../tests/abi/store.rs"]
-mod tests;
+mod tests {
+//! 验证宿主存储作业执行次数、错误优先级、单元格复制及回调边界。
+
+use crate::abi::value::{Job, RowCallback};
+
+use super::*;
+unsafe extern "C" fn once(_: *mut c_void, job: Job, context: *mut c_void) -> i32 {
+    job(context)
+}
+unsafe extern "C" fn twice(_: *mut c_void, job: Job, context: *mut c_void) -> i32 {
+    let _ = job(context);
+    let _ = job(context);
+    0
+}
+unsafe extern "C" fn missing(_: *mut c_void, _: Job, _: *mut c_void) -> i32 {
+    0
+}
+unsafe extern "C" fn execute(
+    _: *mut c_void,
+    _: CitizenSdkBytesView,
+    _: *const CitizenSdkSqlValue,
+    _: u64,
+    out: *mut u64,
+) -> i32 {
+    *out = 1;
+    0
+}
+unsafe extern "C" fn query(
+    _: *mut c_void,
+    _: CitizenSdkBytesView,
+    _: *const CitizenSdkSqlValue,
+    _: u64,
+    _: u64,
+    _: u64,
+    row: RowCallback,
+    context: *mut c_void,
+) -> i32 {
+    let bytes = b"SQLite";
+    let cell = CitizenSdkSqlValue {
+        kind: 2,
+        reserved: 0,
+        integer: 0,
+        bytes: view(bytes),
+    };
+    let _ = row(context, &cell, 1);
+    0 // 验证宿主忽略回调错误时，Rust仍失败封闭。
+}
+unsafe extern "C" fn ok(_: *mut c_void) -> i32 {
+    0
+}
+unsafe extern "C" fn end(_: *mut c_void, _: u8) -> i32 {
+    0
+}
+fn config() -> CitizenSdkStoreV1 {
+    CitizenSdkStoreV1 {
+        struct_size: 64,
+        abi_version: crate::abi::value::CITIZENSDK_ABI_VERSION,
+        context: ptr::null_mut(),
+        run: Some(once),
+        execute: Some(execute),
+        query: Some(query),
+        begin: Some(ok),
+        end: Some(end),
+        wal: Some(ok),
+    }
+}
+#[test]
+fn database_job_must_execute_exactly_once() {
+    for run in [
+        once as unsafe extern "C" fn(*mut c_void, Job, *mut c_void) -> i32,
+        twice,
+        missing,
+    ] {
+        let mut config = config();
+        config.run = Some(run);
+        let db = unsafe { Sqlite::new(&config) }.unwrap();
+        let mut calls = 0;
+        let result = db.run(&mut |_| {
+            calls += 1;
+            Ok(())
+        });
+        assert_eq!(
+            result.is_ok(),
+            std::ptr::fn_addr_eq(
+                run,
+                once as unsafe extern "C" fn(*mut c_void, Job, *mut c_void) -> i32
+            )
+        );
+        assert!(calls <= 1);
+    }
+}
+#[test]
+fn actual_fixed_job_failure_survives_host_code_without_changing_code_or_stage() {
+    let config = config();
+    let db = unsafe { Sqlite::new(&config) }.unwrap();
+    for reason in [
+        "public database schema version differs",
+        "public database object set differs",
+        "public database schema differs",
+        "public database auto-vacuum differs",
+        "public database durability setting differs",
+        "public database trusted-schema setting differs",
+        "embedded public schema is invalid",
+        "host record corruption digest does not match",
+        "host record belongs to a different typed store",
+        "persisted wallet identity is invalid",
+        "persisted cold identity is invalid",
+        "persisted wallet order is duplicated",
+        "persisted wallet state is invalid",
+        "persisted wallet profile is invalid",
+    ] {
+        let mut calls = 0;
+        let failure = db
+            .run(&mut |_| {
+                calls += 1;
+                Err(crate::error::ContractError::at_stage(
+                    Code::Integrity,
+                    crate::error::FailureStage::Persistence,
+                    reason,
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(failure.code(), Code::Integrity);
+        assert_eq!(failure.stage(), status(9).unwrap_err().stage());
+        assert_eq!(failure.message(), reason);
+    }
+}
+unsafe extern "C" fn reject_before_job(_: *mut c_void, _: Job, _: *mut c_void) -> i32 {
+    14
+}
+unsafe extern "C" fn reject_after_job(_: *mut c_void, job: Job, context: *mut c_void) -> i32 {
+    let _ = job(context);
+    14
+}
+#[test]
+fn host_failure_before_job_or_with_different_code_keeps_original_priority() {
+    for (callback, expected_calls) in [
+        (
+            reject_before_job as unsafe extern "C" fn(*mut c_void, Job, *mut c_void) -> i32,
+            0,
+        ),
+        (reject_after_job, 1),
+    ] {
+        for job_failed in [false, true] {
+            let mut config = config();
+            config.run = Some(callback);
+            let db = unsafe { Sqlite::new(&config) }.unwrap();
+            let mut calls = 0;
+            let failure = db
+                .run(&mut |_| {
+                    calls += 1;
+                    if job_failed {
+                        Err(integrity("public database schema differs"))
+                    } else {
+                        Ok(())
+                    }
+                })
+                .unwrap_err();
+            assert_eq!(calls, expected_calls);
+            assert_eq!(failure, status(14).unwrap_err());
+        }
+    }
+}
+#[test]
+fn unknown_job_text_never_escapes_the_fixed_resource_failure() {
+    let config = config();
+    let db = unsafe { Sqlite::new(&config) }.unwrap();
+    for message in [
+        "synthetic-private-content",
+        "public database schema differs synthetic-private-content",
+    ] {
+        let failure = db.run(&mut |_| Err(integrity(message))).unwrap_err();
+        assert_eq!(failure, status(9).unwrap_err());
+        assert!(!failure.message().contains("synthetic-private-content"));
+    }
+}
+#[test]
+fn query_copies_borrowed_cells_and_never_ignores_limits() {
+    let config = config();
+    let mut db = unsafe { Sqlite::new(&config) }.unwrap();
+    assert_eq!(
+        db.query("SELECT value", &[], 1, 6).unwrap()[0]
+            .text(0, 6)
+            .unwrap(),
+        "SQLite"
+    );
+    assert!(db.query("SELECT value", &[], 0, 6).is_err());
+    assert!(db.query("SELECT value", &[], 1, 5).is_err());
+}
+#[test]
+fn version_and_incomplete_callbacks_fail_before_resource_calls() {
+    let mut config = config();
+    config.struct_size = 8;
+    assert!(unsafe { Sqlite::new(&config) }.is_err());
+    config.struct_size = 64;
+    config.query = None;
+    assert!(unsafe { Sqlite::new(&config) }.is_err());
+}
+#[test]
+fn resource_group_layout_and_private_metadata_outputs_fail_closed() {
+    assert_eq!(std::mem::size_of::<CitizenSdkStoresV1>(), 32);
+    assert_eq!(std::mem::offset_of!(CitizenSdkStoresV1, secure), 16);
+    assert_eq!(std::mem::offset_of!(CitizenSdkStoresV1, vault), 24);
+    let mut key: crate::abi::value::CitizenSdkHostWalletKeyRefV1 = unsafe { std::mem::zeroed() };
+    key.struct_size = 32;
+    key.abi_version = crate::abi::value::CITIZENSDK_ABI_VERSION;
+    key.reserved = 1;
+    let mut output = 0xa5;
+    assert_ne!(
+        unsafe { citizensdk_store_generation(&config(), 2, &key, ptr::null(), &mut output) },
+        0
+    );
+    assert_eq!(output, 0xa5);
+    let short = [8u32, 1];
+    assert!(unsafe { Stores::new(short.as_ptr().cast()) }.is_err());
+}
+unsafe extern "C" fn many(
+    _: *mut c_void,
+    _: CitizenSdkBytesView,
+    _: *const CitizenSdkSqlValue,
+    _: u64,
+    _: u64,
+    _: u64,
+    row: RowCallback,
+    context: *mut c_void,
+) -> i32 {
+    let cell = CitizenSdkSqlValue {
+        kind: 3,
+        reserved: 0,
+        integer: 0,
+        bytes: view(b"row"),
+    };
+    for _ in 0..3 {
+        let code = row(context, &cell, 1);
+        if code != 0 {
+            return code;
+        }
+    }
+    0
+}
+#[test]
+fn streaming_stop_is_scoped_to_the_current_scan_and_query_keeps_total_budget() {
+    let mut config = config();
+    config.query = Some(many);
+    let mut db = unsafe { Sqlite::new(&config) }.unwrap();
+    let mut calls = 0;
+    db.scan("SELECT value", &[], 3, 3, &mut |_| {
+        calls += 1;
+        Ok(true)
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    assert!(db.query("SELECT value", &[], 3, 8).is_err());
+    assert_eq!(db.query("SELECT value", &[], 3, 9).unwrap().len(), 3);
+}
+
+}
+
+use {crate::abi::value::CitizenSdkSqlValue, crate::abi::value::CitizenSdkStoreV1, crate::abi::value::CitizenSdkStoresV1};

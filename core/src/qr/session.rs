@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use crate::types::AccountSignature;
-use crate::types::SigningTransform;
-use crate::types::Sr25519PublicKey;
+use crate::sign::AccountSignature;
+use crate::sign::SigningTransform;
+use crate::chain::AccountId32;
 
 use crate::qr::QrError;
 use crate::qr::QrErrorCode;
@@ -67,13 +67,13 @@ impl<C: QrClock> QrSessionStore<C> {
     pub fn create(
         &mut self,
         action: u16,
-        signer_public_key: Sr25519PublicKey,
+        signer_account_id: AccountId32,
         review_payload: Vec<u8>,
         ttl_seconds: u64,
     ) -> Result<SignRequest, QrError> {
         self.create_with_transform(
             action,
-            signer_public_key,
+            signer_account_id,
             review_payload,
             SigningTransform::SubstrateSigningPayload,
             ttl_seconds,
@@ -85,7 +85,7 @@ impl<C: QrClock> QrSessionStore<C> {
     pub fn create_with_transform(
         &mut self,
         action: u16,
-        signer_public_key: Sr25519PublicKey,
+        signer_account_id: AccountId32,
         review_payload: Vec<u8>,
         transform: SigningTransform,
         ttl_seconds: u64,
@@ -108,7 +108,7 @@ impl<C: QrClock> QrSessionStore<C> {
             .ok_or_else(|| QrError::new(QrErrorCode::InvalidField, "二维码期限溢出"))?;
         self.create_with_transform_until(
             action,
-            signer_public_key,
+            signer_account_id,
             review_payload,
             transform,
             expires_at,
@@ -120,7 +120,7 @@ impl<C: QrClock> QrSessionStore<C> {
     pub fn create_with_transform_until(
         &mut self,
         action: u16,
-        signer_public_key: Sr25519PublicKey,
+        signer_account_id: AccountId32,
         review_payload: Vec<u8>,
         transform: SigningTransform,
         expires_at: u64,
@@ -151,7 +151,7 @@ impl<C: QrClock> QrSessionStore<C> {
             request_id: request_id.clone(),
             expires_at,
             action,
-            signer_public_key: Some(signer_public_key),
+            signer_account_id: Some(signer_account_id),
             review_payload,
         };
         transform
@@ -197,16 +197,15 @@ impl<C: QrClock> QrSessionStore<C> {
         if session.request.expires_at <= now || response.expires_at != session.request.expires_at {
             return Err(QrError::new(QrErrorCode::Expired, "签名响应已经过期"));
         }
-        if Some(response.signer_public_key) != session.request.signer_public_key {
+        if Some(response.signer_account_id) != session.request.signer_account_id {
             return Err(QrError::new(
                 QrErrorCode::MismatchedAccount,
                 "签名响应账户与请求不一致",
             ));
         }
         let request = session.request.clone();
-        let signer_account_id =
-            crate::types::AccountId32::from_bytes(*response.signer_public_key.as_bytes());
-        let message = crate::types::signing_message_for_account(
+        let signer_account_id = response.signer_account_id;
+        let message = crate::sign::signing_message_for_account(
             signer_account_id,
             &request.review_payload,
             &session.transform,

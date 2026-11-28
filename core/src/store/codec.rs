@@ -3,41 +3,42 @@
 use sha2::Digest;
 use sha2::Sha256;
 
-use crate::types::AccountId32;
-use crate::types::BlockFinality;
-use crate::types::ChainDatabaseSnapshot;
-use crate::types::ChainIdentity;
-use crate::types::ContractErrorCode;
-use crate::types::DispatchFailure;
-use crate::types::EncryptedSecretBlobSnapshot;
-use crate::types::EncryptedSecretBlobState;
-use crate::types::EncryptedSecretEnvelope;
-use crate::types::ExecutionConclusion;
-use crate::types::ExportedChainState;
-use crate::types::FinalizedBlockRef;
-use crate::types::Hash32;
-use crate::types::Hash32Bytes;
-use crate::types::HistoryTransactionStatus;
-use crate::types::ModuleDispatchFailure;
-use crate::types::RuntimeContext;
-use crate::types::RuntimeVersion;
-use crate::types::SecretKind;
-use crate::types::SecretOwner;
-use crate::types::SecretRef;
-use crate::types::TransactionExecutionId;
-use crate::types::TransactionExecutionRecord;
-use crate::types::VaultGeneration;
-use crate::types::VerifiedBlockRef;
-use crate::types::WalletCleanupPlan;
-use crate::types::WalletOrigin;
-use crate::types::WalletProfile;
-use crate::types::WalletProvisioningPlan;
-use crate::types::WalletRecord;
-use crate::types::WalletRecordAccount;
-use crate::types::WalletState;
-use crate::types::MAX_COLD_WALLET_ACCOUNTS;
-use crate::types::MAX_PERSISTED_RUNTIME_METADATA_BYTES;
-use crate::types::MAX_WALLET_ACCOUNTS;
+use crate::chain::AccountId32;
+use crate::wallet::model::MAX_CLEANUP_QUEUE;
+use crate::chain::BlockFinality;
+use crate::store::contract::ChainDatabaseSnapshot;
+use crate::chain::ChainIdentity;
+use crate::error::ContractErrorCode;
+use crate::transaction::DispatchFailure;
+use crate::store::contract::EncryptedSecretBlobSnapshot;
+use crate::store::contract::EncryptedSecretBlobState;
+use crate::wallet::vault::EncryptedSecretEnvelope;
+use crate::transaction::ExecutionConclusion;
+use crate::chain::ExportedChainState;
+use crate::chain::FinalizedBlockRef;
+use crate::chain::Hash32;
+use crate::wallet::vault::Hash32Bytes;
+use crate::transaction::HistoryTransactionStatus;
+use crate::transaction::ModuleDispatchFailure;
+use crate::chain::RuntimeContext;
+use crate::chain::RuntimeVersion;
+use crate::wallet::vault::SecretKind;
+use crate::wallet::vault::SecretOwner;
+use crate::wallet::vault::SecretRef;
+use crate::transaction::TransactionExecutionId;
+use crate::transaction::TransactionExecutionRecord;
+use crate::wallet::vault::VaultGeneration;
+use crate::chain::VerifiedBlockRef;
+use crate::wallet::model::WalletCleanupPlan;
+use crate::wallet::model::WalletOrigin;
+use crate::wallet::model::WalletProfile;
+use crate::wallet::model::WalletProvisioningPlan;
+use crate::wallet::model::WalletRecord;
+use crate::wallet::model::WalletRecordAccount;
+use crate::wallet::model::WalletState;
+use crate::wallet::model::MAX_COLD_WALLET_ACCOUNTS;
+use crate::store::contract::MAX_PERSISTED_RUNTIME_METADATA_BYTES;
+use crate::wallet::model::MAX_WALLET_ACCOUNTS;
 
 const HOST_RECORD_MAGIC: [u8; 4] = *b"CSHR";
 pub const HOST_RECORD_FORMAT_VERSION: u16 = 1;
@@ -52,9 +53,8 @@ const WALLET_TYPED_PAYLOAD_VERSION: u16 = 3;
 const MAX_CHAIN_ID_BYTES: usize = 128;
 const RUNTIME_CONTEXT_FIXED_TYPED_BYTES: usize = 55;
 const MAX_ORDERED_WALLET_ACCOUNTS: usize = MAX_WALLET_ACCOUNTS + MAX_COLD_WALLET_ACCOUNTS;
-const MAX_WALLET_NAME_BYTES: usize = 120;
+const MAX_NAME_STORED_BYTES: usize = 120;
 const MAX_SS58_BYTES: usize = 128;
-const MAX_CLEANUP_QUEUE: usize = 64;
 const MAX_POOL_REASON_BYTES: usize = 1024;
 const MAX_PALLET_NAME_BYTES: usize = 128;
 const MAX_ENCRYPTED_ENVELOPE_BYTES: usize = 64 * 1024;
@@ -590,7 +590,7 @@ fn encode_cold_record(
     writer.string(sign_mode, 32)?;
     writer.fixed(account_id.as_bytes());
     writer.string(ss58_address, MAX_SS58_BYTES)?;
-    writer.string(name, MAX_WALLET_NAME_BYTES)?;
+    writer.string(name, MAX_NAME_STORED_BYTES)?;
     writer.u64(*created_at_millis);
     Ok(())
 }
@@ -601,7 +601,7 @@ fn decode_cold_record(reader: &mut TypedReader<'_>) -> Result<WalletRecord, Host
         sign_mode: reader.string(32)?,
         account_id: AccountId32::from_bytes(reader.fixed()?),
         ss58_address: reader.string(MAX_SS58_BYTES)?,
-        name: reader.string(MAX_WALLET_NAME_BYTES)?,
+        name: reader.string(MAX_NAME_STORED_BYTES)?,
         created_at_millis: reader.u64()?,
     };
     record
@@ -638,7 +638,7 @@ fn encode_profile_record(
         return Err(model_integrity("profile slot has another record kind"));
     };
     writer.u32(*wallet_index);
-    writer.string(wallet_name, MAX_WALLET_NAME_BYTES)?;
+    writer.string(wallet_name, MAX_NAME_STORED_BYTES)?;
     writer.string(sign_mode, 32)?;
     writer.fixed(generation.as_bytes());
     writer.fixed(master_account_id.as_bytes());
@@ -654,7 +654,7 @@ fn encode_profile_record(
         writer.fixed(account.account_id.as_bytes());
         encode_secret_ref(writer, account.secret_ref);
         writer.string(&account.ss58_address, MAX_SS58_BYTES)?;
-        writer.string(&account.name, MAX_WALLET_NAME_BYTES)?;
+        writer.string(&account.name, MAX_NAME_STORED_BYTES)?;
         writer.u64(account.created_at_millis);
     }
     Ok(())
@@ -662,7 +662,7 @@ fn encode_profile_record(
 
 fn decode_profile_record(reader: &mut TypedReader<'_>) -> Result<WalletRecord, HostCodecError> {
     let wallet_index = reader.u32()?;
-    let wallet_name = reader.string(MAX_WALLET_NAME_BYTES)?;
+    let wallet_name = reader.string(MAX_NAME_STORED_BYTES)?;
     let sign_mode = reader.string(32)?;
     let generation = VaultGeneration::from_bytes(reader.fixed()?);
     let master_account_id = AccountId32::from_bytes(reader.fixed()?);
@@ -681,7 +681,7 @@ fn decode_profile_record(reader: &mut TypedReader<'_>) -> Result<WalletRecord, H
             account_id: AccountId32::from_bytes(reader.fixed()?),
             secret_ref: decode_secret_ref(reader)?,
             ss58_address: reader.string(MAX_SS58_BYTES)?,
-            name: reader.string(MAX_WALLET_NAME_BYTES)?,
+            name: reader.string(MAX_NAME_STORED_BYTES)?,
             created_at_millis: reader.u64()?,
         });
     }
@@ -877,12 +877,12 @@ fn encode_transaction_execution_record_fields(
     writer.fixed(record.call_data_hash().as_bytes());
     writer.bytes(
         record.call_data(),
-        crate::types::MAX_TRANSACTION_CALL_DATA_BYTES,
+        crate::transaction::MAX_TRANSACTION_CALL_DATA_BYTES,
     )?;
     writer.fixed(record.transaction_hash().as_bytes());
     writer.bytes(
         record.signed_extrinsic().as_bytes(),
-        crate::types::MAX_TRANSACTION_SIGNED_EXTRINSIC_BYTES,
+        crate::transaction::MAX_TRANSACTION_SIGNED_EXTRINSIC_BYTES,
     )?;
     encode_block(writer, record.block());
     writer.u32(record.runtime_version().spec_version());
@@ -902,10 +902,10 @@ fn decode_transaction_execution_record_fields(
         .map_err(|_| model_integrity("persisted execution id is invalid"))?;
     let account_id = AccountId32::from_bytes(reader.fixed()?);
     let call_data_hash = Hash32::from_bytes(reader.fixed()?);
-    let call_data = reader.bytes(crate::types::MAX_TRANSACTION_CALL_DATA_BYTES)?;
+    let call_data = reader.bytes(crate::transaction::MAX_TRANSACTION_CALL_DATA_BYTES)?;
     let transaction_hash = Hash32::from_bytes(reader.fixed()?);
-    let signed_extrinsic = crate::types::SignedExtrinsic::try_new(
-        reader.bytes(crate::types::MAX_TRANSACTION_SIGNED_EXTRINSIC_BYTES)?,
+    let signed_extrinsic = crate::transaction::SignedExtrinsic::try_new(
+        reader.bytes(crate::transaction::MAX_TRANSACTION_SIGNED_EXTRINSIC_BYTES)?,
     )
     .map_err(|_| model_integrity("persisted generic signed extrinsic is invalid"))?;
     let block = decode_block(reader)?;

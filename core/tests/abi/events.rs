@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use super::EventDispatcher;
 use super::EVENT_QUEUE_CAPACITY;
-use crate::abi::types::CitizenSdkErrorCode;
-use crate::abi::types::CitizenSdkEvent;
-use crate::abi::types::CitizenSdkEventType;
+use crate::abi::value::CitizenSdkErrorCode;
+use crate::abi::value::CitizenSdkEvent;
+use crate::abi::value::CitizenSdkEventType;
 
 struct BlockingContext {
     first: AtomicBool,

@@ -1,8 +1,8 @@
 //! 验证自然键和执行标识的规范编码及秘密引用身份。
 
-use citizensdk::types;
-use citizensdk::types::Hash32;
-use citizensdk::types::TransactionExecutionId;
+
+use citizensdk::chain::Hash32;
+use citizensdk::transaction::TransactionExecutionId;
 
 #[test]
 fn natural_hash_keys_and_execution_ids_reject_noncanonical_values() {
@@ -28,7 +28,10 @@ fn natural_hash_keys_and_execution_ids_reject_noncanonical_values() {
 
 #[test]
 fn secret_keys_have_no_storage_version_prefix_and_keep_reference_identity() {
-    use types::{AccountId32, SecretOwner, SecretRef, VaultGeneration};
+    use citizensdk::{
+        chain::AccountId32,
+        wallet::vault::{SecretOwner, SecretRef, VaultGeneration},
+    };
     let reference = SecretRef::account_mini_secret(
         0,
         VaultGeneration::from_bytes([1; 16]),

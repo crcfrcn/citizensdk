@@ -2,18 +2,17 @@
 
 #![forbid(unsafe_code)]
 
-mod session;
+pub mod session;
 
-pub use session::QrClock;
-pub use session::QrSession;
-pub use session::QrSessionStore;
-pub use session::SystemQrClock;
+use session::QrClock;
+
+use session::SystemQrClock;
 
 use std::collections::BTreeSet;
 
-use crate::types::AccountId32;
-use crate::types::AccountSignature;
-use crate::types::Sr25519PublicKey;
+use crate::chain::AccountId32;
+use crate::sign::AccountSignature;
+
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use serde::de;
@@ -27,8 +26,8 @@ use serde_json::Value;
 
 pub const QR_V1: &str = "QR_V1";
 /// QR Code Model 2、纠错等级 M 的最大字节容量。
-pub const MAX_QR_TEXT_BYTES: usize = mldsa::QR_SINGLE_CODE_BYTES;
-pub const MAX_QR_JSON_BYTES: usize = mldsa::QR_MAX_BYTES;
+pub const MAX_QR_TEXT_BYTES: usize = 2331;
+pub const MAX_QR_JSON_BYTES: usize = 65_536;
 const MAX_REVIEW_PAYLOAD_BYTES: usize = 1_920;
 const MAX_REQUEST_ID_BYTES: usize = 128;
 
@@ -82,9 +81,9 @@ pub struct SignRequest {
     pub request_id: String,
     pub expires_at: u64,
     pub action: u16,
-    /// 旧版 Rust 类型的兼容账户槽，仅表示目标 AccountId，不表示真实 PQ 公钥。
+    /// 签名目标账户；算法公钥由签名信封持有。
     /// 原 a10/a11 允许签名端选择账户，None 不能伪装成全零账户。
-    pub signer_public_key: Option<Sr25519PublicKey>,
+    pub signer_account_id: Option<AccountId32>,
     pub review_payload: Vec<u8>,
 }
 
@@ -92,8 +91,8 @@ pub struct SignRequest {
 pub struct SignResponse {
     pub request_id: String,
     pub expires_at: u64,
-    /// 与请求相同的兼容 AccountId 槽；完整 PQ 公钥由 signature 持有并通过 q 传输。
-    pub signer_public_key: Sr25519PublicKey,
+    /// 与请求绑定的账户；完整 PQ 公钥由 signature 持有并通过 q 传输。
+    pub signer_account_id: AccountId32,
     pub signature: AccountSignature,
     /// 原换绑响应o/r同时有无，类型上禁止只持有其中一半。
     pub current_account: Option<(AccountId32, AccountSignature)>,
@@ -224,7 +223,6 @@ pub fn encode_document(input_json: &str) -> QrResult<Value> {
     let expiry =
         |fields: &Map<String, Value>| -> QrResult<u64> { decimal(string(fields, "expires_at")?) };
     let account = |name| parse_account_text(string(fields, name)?);
-    let signer = |name| account(name).map(|id| Sr25519PublicKey::from_bytes(id.into_bytes()));
     let fixed = |name, length| -> QrResult<Vec<u8>> {
         let bytes = decode_hex(string(fields, name)?, length)?;
         if bytes.len() != length {
@@ -252,16 +250,16 @@ pub fn encode_document(input_json: &str) -> QrResult<Value> {
                 Value::String(value) if prefix.is_empty() => value.clone(),
                 _ => return Err(invalid_field("请求编号与生成前缀不能形成双重来源")),
             };
-            let signer_public_key = match field(fields, "signer_account_id")? {
+            let signer_account_id = match field(fields, "signer_account_id")? {
                 Value::Null => None,
-                _ => Some(signer("signer_account_id")?),
+                _ => Some(account("signer_account_id")?),
             };
             QrCode::SignRequest(SignRequest {
                 request_id,
                 expires_at: expiry(fields)?,
                 action: u16::try_from(unsigned(fields, "action")?)
                     .map_err(|_| invalid_field("动作超出u16"))?,
-                signer_public_key,
+                signer_account_id,
                 review_payload: decode_hex(
                     string(fields, "review_payload")?,
                     MAX_REVIEW_PAYLOAD_BYTES,
@@ -299,7 +297,7 @@ pub fn encode_document(input_json: &str) -> QrResult<Value> {
             QrCode::SignResponse(SignResponse {
                 request_id: string(fields, "request_id")?.to_owned(),
                 expires_at: expiry(fields)?,
-                signer_public_key: signer("signer_account_id")?,
+                signer_account_id: account("signer_account_id")?,
                 signature: AccountSignature::from_wire(&decode_hex(
                     string(fields, "signature")?,
                     5261,
@@ -490,13 +488,13 @@ impl QrCode {
             Self::SignRequest(v) => serde_json::json!({
                 "kind": 1, "canonical_text": v.encode()?, "request_id": v.request_id,
                 "expires_at": v.expires_at, "action": v.action,
-                "signer_account_id": v.signer_public_key.map(|key| AccountId32::from_bytes(*key.as_bytes()).to_string()),
+                "signer_account_id": v.signer_account_id.map(|account| account.to_string()),
                 "review_payload": hex(&v.review_payload),
             }),
             Self::SignResponse(v) => serde_json::json!({
                 "kind": 2, "canonical_text": v.encode()?, "request_id": v.request_id,
                 "expires_at": v.expires_at,
-                "signer_account_id": AccountId32::from_bytes(*v.signer_public_key.as_bytes()).to_string(),
+                "signer_account_id": v.signer_account_id.to_string(),
                 "signature": hex(&v.signature.to_wire()),
                 "current_account_id": v.current_account.as_ref().map(|(account, _)| account.to_string()),
                 "current_account_signature": v.current_account.as_ref().map(|(_, signature)| hex(signature.as_bytes())),
@@ -519,14 +517,6 @@ impl QrCode {
         if !value.is_object() {
             return Err(invalid_field("二维码公开投影不是对象"));
         }
-        if let Self::SignResponse(_) = self {
-            let text = value["canonical_text"]
-                .as_str()
-                .ok_or_else(|| invalid_field("canonical response"))?;
-            value["qr_frames"] =
-                serde_json::to_value(mldsa::qr_frames(text).map_err(invalid_field)?)
-                    .map_err(|_| invalid_field("QR frames"))?;
-        }
         value["scan_purpose_mask"] = Value::from(self.scan_purpose_mask());
         Ok(std::mem::take(&mut value))
     }
@@ -543,9 +533,9 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 impl SignRequest {
-    /// 读取目标 AccountId 的兼容账户槽；普通链签名不能对匿名模板猜默认账户。
-    pub fn require_signer(&self) -> QrResult<Sr25519PublicKey> {
-        self.signer_public_key
+    /// 读取明确签名账户；普通链签名不能对匿名模板猜默认账户。
+    pub fn require_signer(&self) -> QrResult<AccountId32> {
+        self.signer_account_id
             .ok_or_else(|| invalid_field("请求尚未指定签名账户"))
     }
     /// 仅供 SDK Rust 审阅/验签管线使用，不是公开语言绑定的拆分签名入口。
@@ -557,7 +547,7 @@ impl SignRequest {
     pub fn encode(&self) -> QrResult<String> {
         validate_request_id(&self.request_id)?;
         validate_expiry_value(self.expires_at)?;
-        if self.signer_public_key.is_none() && !matches!(self.action, 10 | 11) {
+        if self.signer_account_id.is_none() && !matches!(self.action, 10 | 11) {
             return Err(invalid_field("该签名动作不允许空签名账户"));
         }
         if self.review_payload.is_empty() {
@@ -577,7 +567,7 @@ impl SignRequest {
             "b": {
                 "a": self.action,
                 "g": 0,
-                "u": self.signer_public_key.map_or_else(String::new, |key| URL_SAFE_NO_PAD.encode(key.as_bytes())),
+                "u": self.signer_account_id.map_or_else(String::new, |account| URL_SAFE_NO_PAD.encode(account.as_bytes())),
                 "d": URL_SAFE_NO_PAD.encode(&self.review_payload),
             }
         }))
@@ -589,7 +579,7 @@ impl SignResponse {
         validate_request_id(&self.request_id)?;
         validate_expiry_value(self.expires_at)?;
         let mut body = serde_json::json!({
-            "u": URL_SAFE_NO_PAD.encode(self.signer_public_key.as_bytes()),
+            "u": URL_SAFE_NO_PAD.encode(self.signer_account_id.as_bytes()),
             "s": URL_SAFE_NO_PAD.encode(self.signature.as_bytes()),
         });
         if let Some(public) = self.signature.public_key() {
@@ -668,12 +658,12 @@ fn parse_sign_request(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCod
         return Err(invalid_field("签名算法只允许 0、sr25519 或 ML-DSA-65"));
     }
     let signer_text = string(body, "u")?;
-    let signer_public_key = if signer_text.is_empty() && matches!(action, 10 | 11) {
+    let signer_account_id = if signer_text.is_empty() && matches!(action, 10 | 11) {
         None
     } else {
-        Some(Sr25519PublicKey::from_bytes(decode_fixed::<32>(
+        Some(AccountId32::from_bytes(decode_fixed::<32>(
             signer_text,
-            "signer_public_key 长度或编码无效",
+            "signer_account_id 长度或编码无效",
         )?))
     };
     let review_payload = decode(string(body, "d")?, MAX_REVIEW_PAYLOAD_BYTES)?;
@@ -684,7 +674,7 @@ fn parse_sign_request(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCod
         request_id,
         expires_at,
         action,
-        signer_public_key,
+        signer_account_id,
         review_payload,
     }))
 }
@@ -728,7 +718,7 @@ fn parse_sign_response(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCo
         current_account,
         request_id,
         expires_at,
-        signer_public_key: Sr25519PublicKey::from_bytes(decode_fixed::<32>(
+        signer_account_id: AccountId32::from_bytes(decode_fixed::<32>(
             string(body, "u")?,
             "account",
         )?),
@@ -995,12 +985,9 @@ const fn invalid_field(message: &'static str) -> QrError {
 mod tests;
 
 fn checked_request_json(value: Value) -> QrResult<String> {
-    let text = checked_json(value)?;
-    if text.len() > MAX_QR_TEXT_BYTES {
-        return Err(QrError::new(
-            QrErrorCode::CapacityExceeded,
-            "signing review exceeds one QR",
-        ));
-    }
-    Ok(text)
+    // 业务上限保持64KiB；显示密度由公共UR编码器判断，不再要求请求塞进单张码。
+    checked_json(value)
 }
+
+#[cfg(feature = "chain")]
+pub mod review;

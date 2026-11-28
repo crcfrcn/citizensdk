@@ -1,9 +1,13 @@
 // 声明共用桌面宿主及二维码捕获、窗口父级和平台资源接口。
 
-#ifndef CITIZENSDK_HOST_HPP
-#define CITIZENSDK_HOST_HPP
+#ifndef HOST_HPP
+#define HOST_HPP
 
-#include "citizen_sdk_assets.hpp"
+#if defined(_WIN32) // 系统差异
+#include "../../windows/host/host.hpp"
+#else
+#include "../../linux/host/host.hpp"
+#endif
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
@@ -13,10 +17,15 @@
 #include <string>
 #include <thread>
 #if defined(_WIN32) // 系统差异
-#include "citizen_sdk_window.hpp"
+#include "../../windows/security/security.hpp"
+#else
+#include "../../linux/security/security.hpp"
 #endif
-#include "citizen_sdk_secret_vault.hpp"
-#include "citizen_sdk_sqlite.hpp"
+#if defined(_WIN32) // 系统差异
+#include "../../windows/database/sqlite.hpp"
+#else
+#include "../../linux/database/sqlite.hpp"
+#endif
 #include "citizensdk_host.h"
 #include "operation.hpp"
 #include "sqlite.hpp"

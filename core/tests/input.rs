@@ -5,13 +5,13 @@
 use bip39::Language;
 use bip39::Mnemonic;
 
-use crate::validate_wallet_mnemonic;
-use crate::wallet_word_suggestions;
-use crate::WalletWordCount;
+use crate::wallet::input::validate_wallet_mnemonic;
+use crate::wallet::input::wallet_word_suggestions;
+use crate::wallet::input::WalletWordCount;
 
 #[test]
 fn headless_input_results_share_the_real_parser_without_secret_echo() {
-    use crate::{wallet_mnemonic_validation, wallet_password_validation, WalletInputReason};
+    use crate::wallet::input::{wallet_mnemonic_validation, wallet_password_validation, WalletInputReason};
 
     for (bytes, count) in [
         (16, WalletWordCount::Words12),
@@ -99,7 +99,7 @@ fn other_bip39_lengths_are_rejected_even_with_valid_checksum() {
         let sentence = Mnemonic::from_entropy_in(Language::English, &vec![0; bytes])
             .unwrap()
             .to_string();
-        assert!(super::wallet_input::parse_wallet_mnemonic(&sentence, None).is_err());
+        assert!(crate::wallet::input::parse_wallet_mnemonic(&sentence, None).is_err());
     }
     assert!(validate_wallet_mnemonic("", WalletWordCount::Words12).is_err());
     assert!(validate_wallet_mnemonic(&"a".repeat(1025), WalletWordCount::Words12).is_err());

@@ -1,5 +1,6 @@
 //! 验证实例请求序号、完成预算、生命周期排空及撤销接收者的资源回收。
 
+use crate::{abi, chain, error, sign, store, transaction};
 #[path = "../store/db.rs"]
 mod db;
 use std::ffi::c_void;
@@ -12,22 +13,22 @@ use std::time::Instant;
 
 use super::CitizenSdkHandle;
 use super::FfiResult;
-use crate::chain::ProviderLifecycle;
+use crate::chain::client::ProviderLifecycle;
 
 use crate::abi::ownership;
 use crate::abi::ownership::ResultHandleAllocator;
 use crate::abi::ownership::ResultPayload;
-use crate::abi::types::CitizenSdkErrorCode;
-use crate::abi::types::CitizenSdkEvent;
-use crate::abi::types::CitizenSdkEventType;
-use crate::runtime::NativeRuntime;
+use crate::abi::value::CitizenSdkErrorCode;
+use crate::abi::value::CitizenSdkEvent;
+use crate::abi::value::CitizenSdkEventType;
+use crate::runtime::Runtime;
 
 /// 本地目录可跨链生命周期独占，普通请求仍拒绝，销毁仍等待所有请求。
 #[test]
 fn catalog_admission_is_independent_of_chain_exclusivity() {
-    let runtime = NativeRuntime::new(
+    let runtime = Runtime::new(
         700_001,
-        crate::assets::verify_assets(
+        crate::chain::assets::verify_assets(
             include_bytes!("../../../chain/manifest.json"),
             include_bytes!("../../../chain/chainspec.json"),
             include_bytes!("../../../chain/light_sync_state.json"),
@@ -89,9 +90,9 @@ fn lifecycle_waits_for_ordinary_result_commit_after_registry_removal() {
 
 #[test]
 fn ordinary_requests_cannot_consume_catalog_completion_budget() {
-    let runtime = NativeRuntime::new(
+    let runtime = Runtime::new(
         700_002,
-        crate::assets::verify_assets(
+        crate::chain::assets::verify_assets(
             include_bytes!("../../../chain/manifest.json"),
             include_bytes!("../../../chain/chainspec.json"),
             include_bytes!("../../../chain/light_sync_state.json"),
@@ -146,7 +147,7 @@ unsafe extern "C" fn record_event(context: *mut c_void, event: *const CitizenSdk
 }
 
 struct ReentrantRequestContext {
-    runtime: Arc<NativeRuntime>,
+    runtime: Arc<Runtime>,
     sender: mpsc::Sender<(u64, Result<u64, CitizenSdkErrorCode>)>,
 }
 
@@ -170,14 +171,14 @@ unsafe extern "C" fn accept_request_from_completion(
     let _ = context.sender.send((event.result, accepted));
 }
 
-fn runtime() -> std::sync::Arc<NativeRuntime> {
-    let assets = crate::assets::verify_assets(
+fn runtime() -> std::sync::Arc<Runtime> {
+    let assets = crate::chain::assets::verify_assets(
         include_bytes!("../../../chain/manifest.json"),
         include_bytes!("../../../chain/chainspec.json"),
         include_bytes!("../../../chain/light_sync_state.json"),
     )
     .unwrap_or_else(|error| panic!("asset verification failed: {error:?}"));
-    NativeRuntime::new(
+    Runtime::new(
         9001,
         assets.combined_chain_spec,
         "CitizenSDK-test".to_owned(),
@@ -256,14 +257,14 @@ fn request_sequence_admission_is_atomic_and_never_wraps() {
     );
 }
 
-fn runtime_with_exhausted_result_handles() -> Arc<NativeRuntime> {
-    let assets = crate::assets::verify_assets(
+fn runtime_with_exhausted_result_handles() -> Arc<Runtime> {
+    let assets = crate::chain::assets::verify_assets(
         include_bytes!("../../../chain/manifest.json"),
         include_bytes!("../../../chain/chainspec.json"),
         include_bytes!("../../../chain/light_sync_state.json"),
     )
     .unwrap_or_else(|error| panic!("asset verification failed: {error:?}"));
-    NativeRuntime::new_with_result_allocator(
+    Runtime::new_with_result_allocator(
         9002,
         assets.combined_chain_spec,
         "CitizenSDK-exhaustion-test".to_owned(),
@@ -305,7 +306,7 @@ fn retained_wallet_state_uses_existing_owner_allocator_and_shutdown_gate() {
     use crate::abi::ownership::OwnedResult;
     let runtime = runtime();
     let snapshot =
-        crate::WalletStateSnapshot::from_state(&crate::types::WalletState::empty()).unwrap();
+        crate::wallet::WalletStateSnapshot::from_state(&crate::wallet::model::WalletState::empty()).unwrap();
     let source = ownership::insert(OwnedResult::success(
         runtime.handle,
         ResultPayload::WalletState(Box::new(snapshot.clone())),
@@ -662,13 +663,13 @@ fn post_start_failure_stops_provider_and_marks_engine_one_way() {
             .engine()
             .lifecycle()
             .unwrap_or_else(|error| panic!("Engine lifecycle failed: {error}")),
-        crate::EngineLifecycle::StartFailed
+        crate::chain::state::EngineLifecycle::StartFailed
     );
     let snapshot = runtime
         .capability_snapshot()
         .unwrap_or_else(|error| panic!("capability snapshot failed: {error:?}"));
     assert!(!snapshot
-        .status(crate::types::CapabilityName::ChainRead)
+        .status(crate::capability::CapabilityName::ChainRead)
         .is_some_and(|status| status.is_ready()));
 
     runtime
@@ -965,7 +966,7 @@ fn accepted_boundary_request_delivers_one_nonzero_result_and_can_destroy() {
 }
 
 // 合成原生实例和结果分配器只在此测试模块装配。
-impl super::NativeRuntime {
+impl super::Runtime {
     #[cfg(all(test, feature = "chain", feature = "transactions"))]
     pub fn new(
         handle: CitizenSdkHandle,
@@ -991,22 +992,22 @@ impl super::NativeRuntime {
     ) -> FfiResult<Arc<Self>> {
         let resource = Box::new(db::Resource::new());
         let config = resource.config();
-        let stores = crate::abi::CitizenSdkStoresV1 {
-            struct_size: std::mem::size_of::<crate::abi::CitizenSdkStoresV1>() as u32,
-            abi_version: crate::abi::CITIZENSDK_ABI_VERSION,
+        let stores = crate::abi::value::CitizenSdkStoresV1 {
+            struct_size: std::mem::size_of::<crate::abi::value::CitizenSdkStoresV1>() as u32,
+            abi_version: crate::abi::value::CITIZENSDK_ABI_VERSION,
             public: &config,
             secure: std::ptr::null(),
             vault: std::ptr::null(),
         };
-        let stores = unsafe { crate::store::Stores::new(&stores) }?;
+        let stores = unsafe { crate::store::sqlite::Stores::new(&stores) }?;
         let mut runtime = unsafe {
             Self::new_with_modules(
                 handle,
                 Some(combined_chain_spec),
                 system_name,
                 system_version,
-                crate::types::Modules::try_new(
-                    crate::types::Modules::CHAIN | crate::types::Modules::TRANSACTIONS,
+                crate::capability::Modules::try_new(
+                    crate::capability::Modules::CHAIN | crate::capability::Modules::TRANSACTIONS,
                 )?,
                 stores,
             )

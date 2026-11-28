@@ -35,3 +35,12 @@ export function describeAction({flow,platform,inputs={}}){
  if(flow==='release'&&workflow)return {repository:"crcfrcn/citizensdk",workflow,ref:'main',inputs};
  throw Error('本产品未声明该流程：'+flow+'·'+platform);
 }
+
+// 输入由产品声明，控制台仅呈现和传递，不复制版本算法或保存输入。
+export function describeInputs({flow,platform}){
+ if(flow!=='release'||platform!=='sdk')return [];
+ return [
+  {name:'version',title:'交付版本',type:'string',required:true,pattern:'^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'},
+  {name:'publish',title:'正式交付（创建Tag和Release）',type:'boolean',value:false}
+ ];
+}

@@ -4,10 +4,10 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::sync::Once;
 
-use crate::EngineError;
+use crate::error::EngineError;
 
-use crate::abi::types::CitizenSdkErrorCode;
-use crate::abi::types::CitizenSdkFailureStage;
+use crate::abi::value::CitizenSdkErrorCode;
+use crate::abi::value::CitizenSdkFailureStage;
 
 pub type FfiResult<T> = Result<T, FfiError>;
 
@@ -117,9 +117,9 @@ impl From<EngineError> for FfiError {
     }
 }
 
-impl From<crate::types::ContractError> for FfiError {
-    fn from(error: crate::types::ContractError) -> Self {
-        use crate::types::ContractErrorCode as Contract;
+impl From<crate::error::ContractError> for FfiError {
+    fn from(error: crate::error::ContractError) -> Self {
+        use crate::error::ContractErrorCode as Contract;
         let code = match error.code() {
             Contract::InvalidArgument => CitizenSdkErrorCode::InvalidArgument,
             Contract::InvalidState => CitizenSdkErrorCode::InvalidState,
@@ -143,8 +143,8 @@ impl From<crate::types::ContractError> for FfiError {
     }
 }
 
-const fn map_contract_stage(stage: crate::types::FailureStage) -> CitizenSdkFailureStage {
-    use crate::types::FailureStage as Contract;
+const fn map_contract_stage(stage: crate::error::FailureStage) -> CitizenSdkFailureStage {
+    use crate::error::FailureStage as Contract;
     match stage {
         Contract::Admission => CitizenSdkFailureStage::Admission,
         Contract::Validation => CitizenSdkFailureStage::Validation,
@@ -188,9 +188,158 @@ const fn default_stage(code: CitizenSdkErrorCode) -> CitizenSdkFailureStage {
 }
 
 #[cfg(test)]
-#[path = "../../tests/abi/error.rs"]
-mod tests;
+mod tests {
+//! 验证合同错误及失败阶段经过Engine和C接口后保持稳定。
+
+use crate::error::ContractError;
+use crate::error::ContractErrorCode;
+use crate::error::FailureStage;
+use crate::error::EngineError;
+
+use super::FfiError;
+use crate::abi::value::CitizenSdkErrorCode;
+use crate::abi::value::CitizenSdkFailureStage;
+
+#[test]
+fn every_typed_contract_code_survives_engine_and_abi_mapping() {
+    let cases = [
+        (
+            ContractErrorCode::InvalidArgument,
+            CitizenSdkErrorCode::InvalidArgument,
+        ),
+        (
+            ContractErrorCode::InvalidState,
+            CitizenSdkErrorCode::InvalidState,
+        ),
+        (
+            ContractErrorCode::Unsupported,
+            CitizenSdkErrorCode::Unsupported,
+        ),
+        (
+            ContractErrorCode::Unavailable,
+            CitizenSdkErrorCode::Unavailable,
+        ),
+        (ContractErrorCode::NotReady, CitizenSdkErrorCode::NotReady),
+        (ContractErrorCode::NotFound, CitizenSdkErrorCode::NotFound),
+        (ContractErrorCode::Conflict, CitizenSdkErrorCode::Conflict),
+        (ContractErrorCode::Integrity, CitizenSdkErrorCode::Integrity),
+        (
+            ContractErrorCode::AuthenticationCancelled,
+            CitizenSdkErrorCode::AuthenticationCancelled,
+        ),
+        (
+            ContractErrorCode::AuthenticationRequired,
+            CitizenSdkErrorCode::AuthenticationRequired,
+        ),
+        (
+            ContractErrorCode::KeyInvalidated,
+            CitizenSdkErrorCode::KeyInvalidated,
+        ),
+        (
+            ContractErrorCode::PermissionDenied,
+            CitizenSdkErrorCode::PermissionDenied,
+        ),
+        (ContractErrorCode::Storage, CitizenSdkErrorCode::Storage),
+        (ContractErrorCode::Network, CitizenSdkErrorCode::Network),
+        (ContractErrorCode::Decode, CitizenSdkErrorCode::Decode),
+        (ContractErrorCode::Timeout, CitizenSdkErrorCode::Timeout),
+        (ContractErrorCode::Internal, CitizenSdkErrorCode::Internal),
+    ];
+
+    for (contract, expected) in cases {
+        let engine = EngineError::from(ContractError::new(contract, "typed failure"));
+        let ffi = FfiError::from(engine);
+        assert_eq!(ffi.code, expected, "contract code {contract:?}");
+        assert_ne!(ffi.stage as u32, 0, "contract stage {contract:?}");
+        assert!(ffi.message.contains(contract.as_str()));
+    }
+}
+
+#[test]
+fn explicit_contract_stage_survives_engine_and_abi_mapping() {
+    for (contract, expected) in [
+        (FailureStage::Admission, CitizenSdkFailureStage::Admission),
+        (FailureStage::Validation, CitizenSdkFailureStage::Validation),
+        (
+            FailureStage::Authentication,
+            CitizenSdkFailureStage::Authentication,
+        ),
+        (
+            FailureStage::Persistence,
+            CitizenSdkFailureStage::Persistence,
+        ),
+        (FailureStage::Provider, CitizenSdkFailureStage::Provider),
+        (
+            FailureStage::Verification,
+            CitizenSdkFailureStage::Verification,
+        ),
+        (
+            FailureStage::Cancellation,
+            CitizenSdkFailureStage::Cancellation,
+        ),
+        (FailureStage::Teardown, CitizenSdkFailureStage::Teardown),
+    ] {
+        let ffi = FfiError::from(EngineError::from(ContractError::at_stage(
+            ContractErrorCode::Conflict,
+            contract,
+            "stage test",
+        )));
+        assert_eq!(ffi.code, CitizenSdkErrorCode::Conflict);
+        assert_eq!(ffi.stage, expected);
+    }
+}
+
+#[test]
+fn all_twenty_two_public_failure_codes_have_one_closed_default_stage() {
+    use CitizenSdkErrorCode as Code;
+    use CitizenSdkFailureStage as Stage;
+
+    let cases = [
+        (Code::InvalidArgument, Stage::Validation),
+        (Code::InvalidHandle, Stage::Admission),
+        (Code::InvalidState, Stage::Admission),
+        (Code::Unsupported, Stage::Admission),
+        (Code::Unavailable, Stage::Provider),
+        (Code::NotReady, Stage::Admission),
+        (Code::NotFound, Stage::Admission),
+        (Code::Conflict, Stage::Admission),
+        (Code::Integrity, Stage::Verification),
+        (Code::AuthenticationCancelled, Stage::Authentication),
+        (Code::AuthenticationRequired, Stage::Authentication),
+        (Code::KeyInvalidated, Stage::Authentication),
+        (Code::PermissionDenied, Stage::Authentication),
+        (Code::Storage, Stage::Persistence),
+        (Code::Network, Stage::Provider),
+        (Code::Decode, Stage::Validation),
+        (Code::Timeout, Stage::Provider),
+        (Code::Busy, Stage::Admission),
+        (Code::QueueFull, Stage::Admission),
+        (Code::Internal, Stage::Teardown),
+        (Code::Panic, Stage::Teardown),
+        (Code::Cancelled, Stage::Cancellation),
+    ];
+    assert_eq!(cases.len(), 22);
+    for (code, expected) in cases {
+        assert_eq!(super::default_stage(code), expected, "code {code:?}");
+    }
+}
+
+}
 
 #[cfg(test)]
-#[path = "../../tests/abi/panic.rs"]
-mod safe_panic_tests;
+mod safe_panic_tests {
+//! 验证SDK panic作用域嵌套及异常后的恢复。
+
+#[test]
+fn sdk_scope_is_nested_and_restored_after_panic() {
+    assert!(!super::IN_SDK_BOUNDARY.with(std::cell::Cell::get));
+    let result = super::catch_native_panic(|| {
+        assert!(super::IN_SDK_BOUNDARY.with(std::cell::Cell::get));
+        assert!(super::catch_native_panic(|| panic!("synthetic private value")).is_err());
+        assert!(super::IN_SDK_BOUNDARY.with(std::cell::Cell::get));
+    });
+    assert!(result.is_ok());
+    assert!(!super::IN_SDK_BOUNDARY.with(std::cell::Cell::get));
+}
+
+}

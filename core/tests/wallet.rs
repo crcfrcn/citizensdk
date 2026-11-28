@@ -12,41 +12,41 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use crate::error::EngineError;
-use crate::types::AccountId32;
-use crate::types::EncryptedSecretBlobStore;
-use crate::types::WalletProfileStore;
-use crate::wallet_derivation::WalletEntropySource;
-use crate::wallet_derivation::WalletWordCount;
-use crate::wallet_service::SigningService;
-use crate::wallet_service::WalletClock;
-use crate::wallet_service::WalletService;
+use crate::chain::AccountId32;
+use crate::store::contract::EncryptedSecretBlobStore;
+use crate::store::contract::WalletProfileStore;
+use crate::wallet::input::WalletEntropySource;
+use crate::wallet::input::WalletWordCount;
+use crate::sign::SigningService;
+use crate::wallet::WalletClock;
+use crate::wallet::WalletService;
 
-use crate::types::ContractError;
-use crate::types::ContractErrorCode;
-use crate::types::ContractFuture;
-use crate::types::ContractResult;
-use crate::types::EncryptedSecretBlobSnapshot;
-use crate::types::EncryptedSecretBlobState;
-use crate::types::EncryptedSecretEnvelope;
-use crate::types::Hash32Bytes;
-use crate::types::SecretBuffer;
-use crate::types::SecretOwner;
-use crate::types::SecretRef;
-use crate::types::SecretVault;
-use crate::types::SigningIntent;
-use crate::types::SigningTransform;
-use crate::types::Sr25519PublicKey;
-use crate::types::Sr25519Signature;
-use crate::types::VaultAvailability;
-use crate::types::VaultGeneration;
-use crate::types::WalletCleanupPlan;
-use crate::types::WalletDiagnosticReason;
-use crate::types::WalletOrigin;
-use crate::types::WalletProvisioningPlan;
-use crate::types::WalletRecord;
-use crate::types::WalletSignMode;
-use crate::types::WalletState;
-use crate::types::MAX_WALLET_ACCOUNT_INDEX;
+use crate::error::ContractError;
+use crate::error::ContractErrorCode;
+use crate::ContractFuture;
+use crate::error::ContractResult;
+use crate::store::contract::EncryptedSecretBlobSnapshot;
+use crate::store::contract::EncryptedSecretBlobState;
+use crate::wallet::vault::EncryptedSecretEnvelope;
+use crate::wallet::vault::Hash32Bytes;
+use crate::wallet::vault::SecretBuffer;
+use crate::wallet::vault::SecretOwner;
+use crate::wallet::vault::SecretRef;
+use crate::wallet::vault::SecretVault;
+use crate::sign::SigningIntent;
+use crate::sign::SigningTransform;
+use crate::sign::Sr25519PublicKey;
+use crate::sign::Sr25519Signature;
+use crate::wallet::vault::VaultAvailability;
+use crate::wallet::vault::VaultGeneration;
+use crate::wallet::model::WalletCleanupPlan;
+use crate::wallet::model::WalletDiagnosticReason;
+use crate::wallet::model::WalletOrigin;
+use crate::wallet::model::WalletProvisioningPlan;
+use crate::wallet::model::WalletRecord;
+use crate::wallet::model::WalletSignMode;
+use crate::wallet::model::WalletState;
+use crate::wallet::model::MAX_WALLET_ACCOUNT_INDEX;
 
 use futures::executor::block_on;
 use futures::join;
@@ -566,8 +566,8 @@ impl Harness {
         )
     }
 
-    fn engine(&self, modules: crate::types::Modules) -> crate::CitizenEngine {
-        let engine = crate::CitizenEngine::new(
+    fn engine(&self, modules: crate::capability::Modules) -> crate::engine::CitizenEngine {
+        let engine = crate::engine::CitizenEngine::new(
             None,
             Some(self.vault.clone()),
             None,
@@ -579,9 +579,9 @@ impl Harness {
         .with_modules(modules);
         engine
             .update_capabilities(
-                crate::types::CapabilityName::ALL
+                crate::capability::CapabilityName::ALL
                     .into_iter()
-                    .map(crate::CapabilityProbe::ready)
+                    .map(crate::capability::CapabilityProbe::ready)
                     .collect(),
             )
             .expect("模块能力快照");
@@ -612,7 +612,7 @@ fn cold_accounts_share_one_order_and_never_call_the_secret_vault() {
             .import_cold_account(first_id, " 冷钱包1 ")
             .await
             .expect("AccountId 导入冷账户");
-        let second_address = crate::types::citizen_ss58_address(second_id);
+        let second_address = crate::wallet::model::citizen_ss58_address(second_id);
         let second = harness
             .service
             .import_cold_ss58_account(&second_address, "冷钱包2")
@@ -746,7 +746,7 @@ fn diagnostic_hot_wallet_is_present_but_cannot_sign_create_or_select_until_real_
         let snapshot = harness.service.state().await.unwrap();
         assert_eq!(
             snapshot.initialization_state(),
-            crate::wallet_service::WalletInitializationState::Ready
+            crate::wallet::WalletInitializationState::Ready
         );
         assert!(snapshot.profile().is_none() && snapshot.ordered_account_ids().is_empty());
         assert_eq!(snapshot.diagnostics(), &[raw.clone()]);
@@ -998,7 +998,7 @@ fn diagnostic_rename_and_delete_preserve_other_records_and_use_existing_cleanup(
                 .await
                 .unwrap()
                 .initialization_state(),
-            crate::wallet_service::WalletInitializationState::Empty
+            crate::wallet::WalletInitializationState::Empty
         );
     });
 }
@@ -1040,18 +1040,18 @@ fn hot_mode_proof_uses_original_domain_and_wrong_secret_never_commits() {
             let raw = broken_mode(WalletRecord::from_profile(&profile));
             let before = seed_diagnostic(&harness, raw.clone());
             let challenge = [0x55; 32];
-            let mut scale = crate::types::CITIZENCHAIN_GENESIS_HASH.as_bytes().to_vec();
+            let mut scale = crate::chain::CITIZENCHAIN_GENESIS_HASH.as_bytes().to_vec();
             scale.extend_from_slice(profile.master_account_id().as_bytes());
             scale.extend_from_slice(b"\x0chot");
             scale.extend_from_slice(&challenge);
             let expected =
-                crate::types::encode_signing_payload(crate::types::SigningPayload::Message {
+                crate::sign::encode_signing_payload(crate::sign::SigningPayload::Message {
                     op_tag: 0x23,
                     scale_payload: &scale,
                 })
                 .unwrap();
             assert_eq!(
-                crate::wallet_service::hot_mode_payload(profile.master_account_id(), &challenge)
+                crate::wallet::hot_mode_payload(profile.master_account_id(), &challenge)
                     .unwrap(),
                 expected
             );
@@ -1143,7 +1143,7 @@ fn ordinary_account_and_metadata_changes_keep_unrelated_diagnostics_byte_for_byt
             .unwrap();
         harness
             .service
-            .add_next_account(&known_mnemonic(), "")
+            .add_next_account(&known_mnemonic(), "", mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         assert_eq!(harness.profiles.snapshot().diagnostics(), &[raw]);
@@ -1152,7 +1152,7 @@ fn ordinary_account_and_metadata_changes_keep_unrelated_diagnostics_byte_for_byt
 
 #[test]
 fn engine_internal_cold_wallet_surface_uses_the_same_catalog_state() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
 
     block_on(async {
         let harness = Harness::new();
@@ -1188,7 +1188,7 @@ fn engine_internal_cold_wallet_surface_uses_the_same_catalog_state() {
 
 #[test]
 fn public_catalog_reorder_uses_revision_and_cannot_change_the_default_account() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
 
     block_on(async {
         let harness = Harness::new();
@@ -1251,7 +1251,7 @@ fn public_catalog_reorder_uses_revision_and_cannot_change_the_default_account() 
 
 #[test]
 fn generic_signing_intent_routes_hot_and_cold_accounts_without_business_payload_knowledge() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
 
     block_on(async {
         let harness = Harness::new();
@@ -1303,7 +1303,7 @@ fn generic_signing_intent_routes_hot_and_cold_accounts_without_business_payload_
 
 #[test]
 fn hot_default_account_change_signs_the_frozen_order_and_commits_once() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
 
     block_on(async {
         let harness = Harness::new();
@@ -1338,7 +1338,7 @@ fn hot_default_account_change_signs_the_frozen_order_and_commits_once() {
 
 #[test]
 fn external_signature_can_authorize_cold_default_change_without_opening_the_sdk_vault() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
 
     block_on(async {
         let harness = Harness::new();
@@ -1384,7 +1384,7 @@ fn external_signature_can_authorize_cold_default_change_without_opening_the_sdk_
 
 #[test]
 fn default_account_authorization_rejects_stale_or_expired_snapshots() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
 
     block_on(async {
         let harness = Harness::new();
@@ -1473,7 +1473,7 @@ fn hot_wallet_changes_preserve_cold_accounts_and_cross_mode_duplicates_fail() {
 
         let child = harness
             .service
-            .add_accounts(&mnemonic, "", &[1])
+            .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
             .await
             .unwrap()
             .account_by_index(1)
@@ -1539,7 +1539,7 @@ fn wallet_name_is_independent_and_survives_account_mutations() {
         );
         assert_eq!(renamed.ordered_account_ids(), before.ordered_account_ids());
         assert_eq!(h.vault.open_calls.load(Ordering::SeqCst), calls);
-        let expanded = h.service.add_accounts(&mnemonic, "", &[1]).await.unwrap();
+        let expanded = h.service.add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default()).await.unwrap();
         let child = expanded.account_by_index(1).unwrap().account_id();
         assert_eq!(expanded.wallet_name(), "我的钱包");
         assert_eq!(
@@ -1795,7 +1795,7 @@ fn every_supported_word_count_round_trips_backup_import_accounts_and_deletion() 
                 assert_eq!(profile.master_account_id(), imported.master_account_id());
                 let accounts = restored
                     .service
-                    .add_accounts(&backup, password, &[1989, 1])
+                    .add_accounts(&backup, password, &[1989, 1], mldsa::AccountAlgorithm::default())
                     .await
                     .unwrap();
                 assert_eq!(
@@ -1810,7 +1810,7 @@ fn every_supported_word_count_round_trips_backup_import_accounts_and_deletion() 
                 let before = restored.profiles.snapshot();
                 assert!(restored
                     .service
-                    .add_accounts(&backup, "wrong!", &[2])
+                    .add_accounts(&backup, "wrong!", &[2], mldsa::AccountAlgorithm::default())
                     .await
                     .is_err());
                 assert_eq!(restored.profiles.snapshot(), before);
@@ -1874,7 +1874,7 @@ fn create_add_accounts_usability_and_local_signing_form_one_complete_lifecycle()
             .await
             .expect("账户0本地签名");
         assert!(crate::sign::verify(
-            crate::types::Sr25519PublicKey::from_bytes(*master.as_bytes()),
+            crate::sign::Sr25519PublicKey::from_bytes(*master.as_bytes()),
             message,
             signature,
         )
@@ -1882,7 +1882,7 @@ fn create_add_accounts_usability_and_local_signing_form_one_complete_lifecycle()
 
         let added = harness
             .service
-            .add_accounts(&mnemonic, "Aa1!中华", &[2, 1])
+            .add_accounts(&mnemonic, "Aa1!中华", &[2, 1], mldsa::AccountAlgorithm::default())
             .await
             .expect("追加账户按 index 排序");
         assert_eq!(
@@ -1917,7 +1917,7 @@ fn create_add_accounts_usability_and_local_signing_form_one_complete_lifecycle()
         assert_contract_code(
             harness
                 .service
-                .add_accounts(&mnemonic, "wrong!", &[3])
+                .add_accounts(&mnemonic, "wrong!", &[3], mldsa::AccountAlgorithm::default())
                 .await
                 .expect_err("错误 password 不得追加账户"),
             ContractErrorCode::AuthenticationRequired,
@@ -2051,7 +2051,7 @@ fn missing_key_or_any_existing_child_blocks_append_before_new_facts() {
             let profile = harness.service.import(&mnemonic, "").await.unwrap();
             let child = harness
                 .service
-                .add_accounts(&mnemonic, "", &[1])
+                .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
                 .await
                 .unwrap();
             if missing_key {
@@ -2071,7 +2071,7 @@ fn missing_key_or_any_existing_child_blocks_append_before_new_facts() {
             assert!(harness.service.usable_profile().await.unwrap().is_none());
             assert!(harness
                 .service
-                .add_accounts(&mnemonic, "", &[2])
+                .add_accounts(&mnemonic, "", &[2], mldsa::AccountAlgorithm::default())
                 .await
                 .is_err());
             assert_eq!(harness.profiles.snapshot(), before);
@@ -2200,7 +2200,7 @@ fn incomplete_create_never_exposes_the_uncommitted_target_profile() {
         assert!(visible.ordered_account_ids().is_empty());
         assert_eq!(
             visible.initialization_state(),
-            crate::WalletInitializationState::Recovering
+            crate::wallet::WalletInitializationState::Recovering
         );
         assert!(!visible.cleanup_pending());
         assert_eq!(harness.service.usable_profile().await.unwrap(), None);
@@ -2331,8 +2331,8 @@ fn headless_next_account_is_atomic_and_does_not_reuse_a_deleted_hole() {
         let mnemonic = known_mnemonic();
         harness.service.import(&mnemonic, "").await.unwrap();
         let (first, second) = futures::join!(
-            harness.service.add_next_account(&mnemonic, ""),
-            harness.service.add_next_account(&mnemonic, ""),
+            harness.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()),
+            harness.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()),
         );
         let mut counts = [
             first.unwrap().accounts().len(),
@@ -2348,7 +2348,7 @@ fn headless_next_account_is_atomic_and_does_not_reuse_a_deleted_hole() {
             .unwrap();
         let profile = harness
             .service
-            .add_next_account(&mnemonic, "")
+            .add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         assert!(profile.account_by_index(1).is_none());
@@ -2356,19 +2356,19 @@ fn headless_next_account_is_atomic_and_does_not_reuse_a_deleted_hole() {
         let before = harness.profiles.snapshot();
         assert!(harness
             .service
-            .add_next_account(&mnemonic, "wrong!")
+            .add_next_account(&mnemonic, "wrong!", mldsa::AccountAlgorithm::default())
             .await
             .is_err());
         assert_eq!(harness.profiles.snapshot(), before);
         harness
             .service
-            .add_accounts(&mnemonic, "", &[MAX_WALLET_ACCOUNT_INDEX])
+            .add_accounts(&mnemonic, "", &[MAX_WALLET_ACCOUNT_INDEX], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         let before = harness.profiles.snapshot();
         assert!(harness
             .service
-            .add_next_account(&mnemonic, "")
+            .add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default())
             .await
             .is_err());
         assert_eq!(harness.profiles.snapshot(), before);
@@ -2386,7 +2386,7 @@ fn headless_initialization_is_empty_or_ready_without_touching_hot_secrets() {
                 .await
                 .unwrap()
                 .initialization_state(),
-            crate::WalletInitializationState::Empty
+            crate::wallet::WalletInitializationState::Empty
         );
         let before = harness.vault.open_calls.load(Ordering::SeqCst);
         harness
@@ -2397,7 +2397,7 @@ fn headless_initialization_is_empty_or_ready_without_touching_hot_secrets() {
         let snapshot = harness.service.state().await.unwrap();
         assert_eq!(
             snapshot.initialization_state(),
-            crate::WalletInitializationState::Ready
+            crate::wallet::WalletInitializationState::Ready
         );
         assert!(!snapshot.cleanup_pending());
         assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), before);
@@ -2519,7 +2519,7 @@ fn add_accounts_write_after_errors_preserve_active_and_every_added_account() {
         let profile = harness.service.import(&mnemonic, "").await.unwrap();
         let first = harness
             .service
-            .add_accounts(&mnemonic, "", &[1])
+            .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
             .await
             .unwrap()
             .account_by_index(1)
@@ -2536,7 +2536,7 @@ fn add_accounts_write_after_errors_preserve_active_and_every_added_account() {
         // 追加返回完整profile；原账户与新增账户必须同时保留。
         let added = harness
             .service
-            .add_accounts(&mnemonic, "", &[3, 2])
+            .add_accounts(&mnemonic, "", &[3, 2], mldsa::AccountAlgorithm::default())
             .await
             .expect("profile/首个密文写后异常均应收敛");
         assert_eq!(
@@ -2578,7 +2578,7 @@ fn child_anchor_and_whole_wallet_deletion_honor_exact_ownership() {
         let base = harness.service.import(&mnemonic, "").await.unwrap();
         let added = harness
             .service
-            .add_accounts(&mnemonic, "", &[1, 2])
+            .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         let child_one = added.account_by_index(1).unwrap().clone();
@@ -2665,7 +2665,7 @@ fn sole_anchor_deletion_removes_the_whole_wallet() {
                     .remove_without_contract(account.secret_ref());
             }
         }
-        let profile = crate::types::WalletProfile::try_new(
+        let profile = crate::wallet::model::WalletProfile::try_new(
             imported.wallet_index(),
             imported.generation(),
             imported.master_account_id(),
@@ -2810,7 +2810,7 @@ async fn create_confirmed(
     service: &WalletService,
     word_count: WalletWordCount,
     password: &str,
-) -> (crate::types::WalletProfile, SecretBuffer) {
+) -> (crate::wallet::model::WalletProfile, SecretBuffer) {
     let prepared = service
         .prepare_create(word_count, Zeroizing::new(password.to_owned()))
         .await
@@ -2871,7 +2871,7 @@ fn decode_fixed_hex<const N: usize>(encoded: &str) -> [u8; N] {
 #[cfg(feature = "wallet")]
 #[test]
 fn private_key_view_requires_confirmation_and_holds_wallet_until_ui_and_notification_finish() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
     block_on(async {
         let harness = Harness::new();
         harness.entropy.0.store(160, Ordering::SeqCst);
@@ -2935,7 +2935,7 @@ fn private_key_view_requires_confirmation_and_holds_wallet_until_ui_and_notifica
 #[cfg(feature = "wallet")]
 #[test]
 fn private_key_view_cancel_and_finish_do_not_drop_pending_authentication_or_allow_late_display() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
     block_on(async {
         let harness = Harness::new();
         harness.entropy.0.store(176, Ordering::SeqCst);
@@ -2999,7 +2999,7 @@ fn private_key_view_cancel_and_finish_do_not_drop_pending_authentication_or_allo
 #[cfg(feature = "wallet")]
 #[test]
 fn private_key_view_cancel_before_work_never_loads_a_secret_and_missing_account_settles_once() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
     block_on(async {
         let harness = Harness::new();
         let engine = harness.engine(Modules::try_new(Modules::WALLET).unwrap());
@@ -3043,7 +3043,7 @@ fn private_key_view_cancel_before_work_never_loads_a_secret_and_missing_account_
 #[cfg(feature = "wallet")]
 #[test]
 fn private_key_view_rechecks_generation_after_pending_authorization() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
     block_on(async {
         let harness = Harness::new();
         harness.entropy.0.store(192, Ordering::SeqCst);
@@ -3085,7 +3085,7 @@ fn private_key_view_rechecks_generation_after_pending_authorization() {
 #[cfg(feature = "wallet")]
 #[test]
 fn private_key_view_rejects_missing_ciphertext_invalidated_key_and_wrong_account_public_key() {
-    use crate::types::Modules;
+    use crate::capability::Modules;
     block_on(async {
         let harness = Harness::new();
         harness.entropy.0.store(224, Ordering::SeqCst);
@@ -3093,7 +3093,7 @@ fn private_key_view_rejects_missing_ciphertext_invalidated_key_and_wrong_account
         let profile = harness.service.import(&mnemonic, "").await.unwrap();
         let child = harness
             .service
-            .add_accounts(&mnemonic, "", &[1])
+            .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
             .await
             .unwrap()
             .account_by_index(1)
@@ -3178,7 +3178,7 @@ fn private_key_view_rejects_missing_ciphertext_invalidated_key_and_wrong_account
 #[cfg(all(feature = "wallet", feature = "signing"))]
 #[test]
 fn wallet_and_signing_modules_are_independent_without_a_chain_or_history() {
-    use crate::types::{CapabilityName, Modules, Sr25519PublicKey};
+    use {crate::capability::CapabilityName, crate::capability::Modules, crate::sign::Sr25519PublicKey};
     block_on(async {
         let harness = Harness::new();
         let wallet = harness.engine(Modules::try_new(Modules::WALLET).unwrap());
@@ -3284,12 +3284,12 @@ fn append_reuses_original_key_for_next_and_explicit_accounts() {
         assert_eq!(harness.vault.ensure_calls.load(Ordering::SeqCst), 1);
         let first = harness
             .service
-            .add_next_account(&known_mnemonic(), "")
+            .add_next_account(&known_mnemonic(), "", mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         let final_profile = harness
             .service
-            .add_accounts(&known_mnemonic(), "", &[5, 9])
+            .add_accounts(&known_mnemonic(), "", &[5, 9], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         assert_eq!(first.generation(), generation);
@@ -3320,7 +3320,7 @@ fn append_reuses_original_key_for_next_and_explicit_accounts() {
         let before = harness.profiles.snapshot();
         assert!(harness
             .service
-            .add_accounts(&known_mnemonic(), "", &[5])
+            .add_accounts(&known_mnemonic(), "", &[5], mldsa::AccountAlgorithm::default())
             .await
             .is_err());
         assert_eq!(harness.profiles.snapshot(), before);
@@ -3343,7 +3343,7 @@ fn append_cannot_recreate_a_missing_original_wallet_key() {
         assert_contract_code(
             harness
                 .service
-                .add_next_account(&known_mnemonic(), "")
+                .add_next_account(&known_mnemonic(), "", mldsa::AccountAlgorithm::default())
                 .await
                 .unwrap_err(),
             // 追加先检查原钥是否存在，缺钥在认证和封装前即被拒绝。
@@ -3370,13 +3370,13 @@ fn append_authenticates_once_for_next_single_and_batch_without_opening_accounts(
             .await
             .unwrap();
         let opens = h.vault.open_calls.load(Ordering::SeqCst);
-        h.service.add_next_account(&mnemonic, "").await.unwrap();
+        h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.unwrap();
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
-        h.service.add_accounts(&mnemonic, "", &[7]).await.unwrap();
+        h.service.add_accounts(&mnemonic, "", &[7], mldsa::AccountAlgorithm::default()).await.unwrap();
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 2);
         let profile = h
             .service
-            .add_accounts(&mnemonic, "", &[1989, 12, 4])
+            .add_accounts(&mnemonic, "", &[1989, 12, 4], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 3);
@@ -3417,20 +3417,20 @@ fn invalid_append_and_cancelled_authentication_leave_no_new_facts() {
         ] {
             assert!(h
                 .service
-                .add_accounts(&mnemonic, "", indices)
+                .add_accounts(&mnemonic, "", indices, mldsa::AccountAlgorithm::default())
                 .await
                 .is_err());
         }
         assert!(h
             .service
-            .add_accounts(&mnemonic, "wrong!", &[1])
+            .add_accounts(&mnemonic, "wrong!", &[1], mldsa::AccountAlgorithm::default())
             .await
             .is_err());
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 0);
         *h.vault.authorize_error.lock().unwrap() = Some(ContractErrorCode::AuthenticationCancelled);
         assert_contract_code(
             h.service
-                .add_accounts(&mnemonic, "", &[1, 2])
+                .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
                 .await
                 .unwrap_err(),
             ContractErrorCode::AuthenticationCancelled,
@@ -3462,7 +3462,7 @@ fn append_rejects_late_authorization_after_cancellation_or_state_replacement() {
             let (entered, waiting) = futures::channel::oneshot::channel();
             *h.vault.authorize_gate.lock().unwrap() = Some(gate);
             *h.vault.authorize_entered.lock().unwrap() = Some(entered);
-            let work = Box::pin(service.add_accounts(&mnemonic, "", &[1, 2]));
+            let work = Box::pin(service.add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default()));
             let work = match futures::future::select(work, waiting).await {
                 futures::future::Either::Right((Ok(()), work)) => work,
                 _ => panic!("必须进入追加认证"),
@@ -3500,7 +3500,7 @@ fn append_storage_failure_rolls_back_without_another_authentication() {
         let opens = h.vault.open_calls.load(Ordering::SeqCst);
         assert!(h
             .service
-            .add_accounts(&mnemonic, "", &[1, 2])
+            .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
             .await
             .is_err());
         assert_eq!(h.service.profile().await.unwrap(), Some(base));
@@ -3508,7 +3508,7 @@ fn append_storage_failure_rolls_back_without_another_authentication() {
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
         assert_eq!(h.vault.open_calls.load(Ordering::SeqCst), opens);
         h.service
-            .add_accounts(&mnemonic, "", &[1, 2])
+            .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         assert_eq!(
@@ -3526,7 +3526,7 @@ fn append_checks_fresh_persistent_envelope_instead_of_trusting_cas_response() {
         let mnemonic = known_mnemonic();
         let base = h.service.import(&mnemonic, "").await.unwrap();
         h.secrets.corrupt_next_write.store(true, Ordering::SeqCst);
-        assert!(h.service.add_accounts(&mnemonic, "", &[1]).await.is_err());
+        assert!(h.service.add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default()).await.is_err());
         // 返回成功的CAS没有证明持久字节正确；损坏的新账户必须回滚。
         assert_eq!(h.service.profile().await.unwrap(), Some(base));
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
@@ -3542,18 +3542,18 @@ fn sparse_high_indices_roundtrip_sign_and_stop_sequential_append_at_upper_bound(
         let max = MAX_WALLET_ACCOUNT_INDEX;
         let profile = h
             .service
-            .add_accounts(&mnemonic, "", &[max - 1, 1990, 1989])
+            .add_accounts(&mnemonic, "", &[max - 1, 1990, 1989], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         assert_eq!(profile.accounts().len(), 5);
-        let profile = h.service.add_next_account(&mnemonic, "").await.unwrap();
+        let profile = h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.unwrap();
         assert!(profile.account_by_index(max).is_some());
         let before = h.profiles.snapshot();
-        assert!(h.service.add_next_account(&mnemonic, "").await.is_err());
-        assert!(h.service.add_accounts(&mnemonic, "", &[max]).await.is_err());
+        assert!(h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.is_err());
+        assert!(h.service.add_accounts(&mnemonic, "", &[max], mldsa::AccountAlgorithm::default()).await.is_err());
         assert_eq!(h.profiles.snapshot(), before);
         // 到顶只禁止max+1，仍可指定空缺；回读和签名只使用实际选择的账户。
-        h.service.add_accounts(&mnemonic, "", &[8]).await.unwrap();
+        h.service.add_accounts(&mnemonic, "", &[8], mldsa::AccountAlgorithm::default()).await.unwrap();
         let reloaded = h.service.profile().await.unwrap().unwrap();
         assert_eq!(reloaded.accounts().len(), 7);
         for index in [8, 1989, 1990, max - 1, max] {
@@ -3570,7 +3570,7 @@ fn sparse_high_indices_roundtrip_sign_and_stop_sequential_append_at_upper_bound(
 
 #[test]
 fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm() {
-    use crate::types::{Modules, SigningIntent, SigningTransform};
+    use {crate::capability::Modules, crate::sign::SigningIntent, crate::sign::SigningTransform};
     block_on(async {
         let harness = Harness::new();
         let profile = harness.service.import(&known_mnemonic(), "").await.unwrap();
@@ -3591,7 +3591,7 @@ fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm
         );
         let appended = harness
             .service
-            .add_next_account_with_algorithm(
+            .add_next_account(
                 &known_mnemonic(),
                 "",
                 mldsa::AccountAlgorithm::Mldsa65,
@@ -3603,7 +3603,7 @@ fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm
         assert_ne!(next, account);
         let both = harness
             .service
-            .add_next_account_with_algorithm(
+            .add_next_account(
                 &known_mnemonic(),
                 "",
                 mldsa::AccountAlgorithm::Sr25519,
@@ -3616,7 +3616,7 @@ fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm
         assert_ne!(classic.account_id(), next);
         assert!(harness
             .service
-            .add_accounts_with_algorithm(
+            .add_accounts(
                 &known_mnemonic(),
                 "",
                 &[1],
@@ -3646,7 +3646,7 @@ fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm
 #[cfg(feature = "chain")]
 #[test]
 fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
-    use crate::types::*;
+    use {crate::chain::AccountId32, crate::chain::ChainIdentity, crate::chain::ExportedChainState, crate::chain::FinalizedBlockRef, crate::chain::Hash32, crate::chain::RuntimeContext, crate::chain::RuntimeVersion, crate::chain::StateImportReceipt, crate::chain::VerifiedBlockRef, crate::chain::VerifiedChainClient, crate::transaction::ExecutionConclusion, crate::transaction::ExtrinsicWatchEvent, crate::transaction::SignedExtrinsic, crate::transaction::SubmittedExtrinsic, crate::transaction::TransactionExecutionCompleted, crate::transaction::TransactionExecutionId, crate::transaction::TransactionExecutionResolution, crate::wallet::model::WalletState, crate::ContractFuture, crate::ContractStream};
     use subxt_core::ext::scale_encode::EncodeAsType;
     use subxt_core::ext::scale_value::Value;
     use subxt_core::Metadata;
@@ -3812,9 +3812,9 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
             let before = h.service.state().await.unwrap();
             let auth = h.vault.open_calls.load(Ordering::SeqCst);
             let fixture: serde_json::Value =
-                serde_json::from_str(include_str!("mldsa-runtime-v16.json")).unwrap();
+                serde_json::from_str(include_str!("mldsa.json")).unwrap();
             let metadata_bytes = hex::decode(fixture["metadata"].as_str().unwrap()).unwrap();
-            let historical = crate::system_events::decode_metadata_strict(&metadata_bytes).unwrap();
+            let historical = crate::chain::codec::decode_metadata_strict(&metadata_bytes).unwrap();
             let historical_identity = historical.pallet_by_index(10).unwrap().name().to_owned();
             // 历史V16原件只在内存映射现行模块名称，保留事件类型、字段和索引。
             use subxt_core::ext::codec::{Decode, Encode};
@@ -3834,7 +3834,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
                 storage.prefix = "Identity".into();
             }
             let metadata_bytes = current.encode();
-            let metadata = crate::system_events::decode_metadata_strict(&metadata_bytes).unwrap();
+            let metadata = crate::chain::codec::decode_metadata_strict(&metadata_bytes).unwrap();
             let cid = b"CN583-CTZN2-763721825-2026";
             let event = Value::named_composite([
                 (
@@ -3887,7 +3887,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
             ]);
             let mut values = HashMap::new();
             values.insert(
-                crate::system_events::SYSTEM_EVENTS_STORAGE_KEY.to_vec(),
+                crate::chain::codec::SYSTEM_EVENTS_STORAGE_KEY.to_vec(),
                 encoded(
                     &metadata,
                     "Events",
@@ -3975,7 +3975,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
                 values,
                 wrong_runtime: case == "wrong_runtime",
             });
-            let engine = crate::CitizenEngine::new(
+            let engine = crate::engine::CitizenEngine::new(
                 Some(chain),
                 Some(h.vault.clone()),
                 None,

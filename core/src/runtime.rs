@@ -14,13 +14,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 #[cfg(feature = "chain")]
-use crate::chain::ProviderLifecycle;
+use crate::chain::client::ProviderLifecycle;
 #[cfg(feature = "chain")]
-use crate::chain::SmoldotVerifiedChainClient;
-use crate::types::CapabilitySnapshot;
-use crate::CitizenEngine;
+use crate::chain::client::SmoldotVerifiedChainClient;
+use crate::capability::CapabilitySnapshot;
+use crate::engine::CitizenEngine;
 
-use crate::abi::capabilities::require_snapshot;
+use crate::abi::capability::require_snapshot;
 use crate::abi::error::FfiError;
 use crate::abi::error::FfiResult;
 use crate::abi::events::CompletionEventReservation;
@@ -31,12 +31,12 @@ use crate::abi::ownership::ResultHandleAllocator;
 use crate::abi::ownership::ResultPayload;
 use crate::abi::ownership::ResultReservation;
 use crate::abi::requests::RequestCancellation;
-use crate::abi::types::CitizenSdkErrorCode;
-use crate::abi::types::CitizenSdkEventCallback;
-use crate::abi::types::CitizenSdkEventType;
-use crate::abi::types::CitizenSdkHandle;
-use crate::abi::types::CitizenSdkRequestId;
-use crate::abi::types::CitizenSdkResultHandle;
+use crate::abi::value::CitizenSdkErrorCode;
+use crate::abi::value::CitizenSdkEventCallback;
+use crate::abi::value::CitizenSdkEventType;
+use crate::abi::value::CitizenSdkHandle;
+use crate::abi::value::CitizenSdkRequestId;
+use crate::abi::value::CitizenSdkResultHandle;
 
 struct RequestState {
     accepting: bool,
@@ -78,7 +78,7 @@ struct CapabilityMonitor {
 }
 
 impl CapabilityMonitor {
-    fn start(runtime: Weak<NativeRuntime>) -> FfiResult<Self> {
+    fn start(runtime: Weak<Runtime>) -> FfiResult<Self> {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let thread_stop = Arc::clone(&stop);
         let join = thread::Builder::new()
@@ -111,15 +111,15 @@ impl CapabilityMonitor {
     }
 }
 
-pub struct NativeRuntime {
+pub struct Runtime {
     handle: CitizenSdkHandle,
     #[cfg(feature = "chain")]
     provider: Option<Arc<SmoldotVerifiedChainClient>>,
     engine: Arc<CitizenEngine>,
-    modules: crate::types::Modules,
-    public_store: Option<Arc<crate::store::PublicStore<crate::store::Sqlite>>>,
-    secure_store: Option<Arc<crate::store::SecureStore<crate::store::Sqlite>>>,
-    host_services: Option<crate::host::HostSecretVault>,
+    modules: crate::capability::Modules,
+    public_store: Option<Arc<crate::store::PublicStore<crate::store::sqlite::Sqlite>>>,
+    secure_store: Option<Arc<crate::store::secure::SecureStore<crate::store::sqlite::Sqlite>>>,
+    host_services: Option<crate::wallet::host::HostSecretVault>,
     dispatcher: EventDispatcher,
     result_handles: &'static ResultHandleAllocator,
     #[cfg(test)]
@@ -130,10 +130,10 @@ pub struct NativeRuntime {
     cancellations: Mutex<HashMap<CitizenSdkRequestId, PendingRequest>>,
     capability_monitor: Mutex<Option<CapabilityMonitor>>,
     #[cfg(feature = "chain")]
-    chain_monitor: Mutex<Option<crate::abi::chain_monitor::ChainMonitor>>,
+    chain_monitor: Mutex<Option<crate::abi::monitor::ChainMonitor>>,
 }
 
-impl NativeRuntime {
+impl Runtime {
     /// 外壳先接纳一次，再解方法参数；单次参数失败不得封死后续合法请求。
     /// 只保护传输关联，不分配原生请求，不触发业务、设备或网络操作。
     pub(crate) fn accept_request_sequence(&self, sequence: u64) -> FfiResult<()> {
@@ -172,7 +172,7 @@ impl NativeRuntime {
     pub(crate) fn private_key_view_vault(
         &self,
         authorizing: Arc<dyn Fn(u64) -> i32 + Send + Sync>,
-    ) -> Option<Arc<dyn crate::types::SecretVault>> {
+    ) -> Option<Arc<dyn crate::wallet::vault::SecretVault>> {
         self.host_services
             .as_ref()
             .and_then(|host| host.private_key_view_vault(authorizing))
@@ -217,14 +217,14 @@ impl NativeRuntime {
         combined_chain_spec: Option<String>,
         system_name: String,
         system_version: String,
-        modules: crate::types::Modules,
-        store: crate::store::Stores,
+        modules: crate::capability::Modules,
+        store: crate::store::sqlite::Stores,
     ) -> FfiResult<Arc<Self>> {
-        use crate::types::{
-            ChainDatabaseStore, EncryptedSecretBlobStore, Modules, RuntimeCacheStore,
-            TransactionHistoryStore, WalletProfileStore,
+        use crate::{
+            store::contract::{ChainDatabaseStore, EncryptedSecretBlobStore, RuntimeCacheStore, TransactionHistoryStore, WalletProfileStore},
+            capability::Modules,
         };
-        crate::capabilities::validate_modules(modules.bits())?;
+        crate::capability::validate_modules(modules.bits())?;
         let secure_selected = modules.bits() & (Modules::WALLET | Modules::SIGNING) != 0;
         if modules.contains(Modules::CHAIN) && store.public.is_none() {
             return Err(FfiError::invalid("chain requires a public SQLite resource"));
@@ -245,24 +245,24 @@ impl NativeRuntime {
             .map(|db| Arc::new(crate::store::PublicStore::new(db)));
         let secure = store
             .secure
-            .map(|db| Arc::new(crate::store::SecureStore::new(db)));
+            .map(|db| Arc::new(crate::store::secure::SecureStore::new(db)));
         let vault = store
             .vault
             .as_ref()
-            .map(|value| Arc::new(value.clone()) as Arc<dyn crate::types::SecretVault>);
+            .map(|value| Arc::new(value.clone()) as Arc<dyn crate::wallet::vault::SecretVault>);
         if secure_selected && vault.is_none() {
             return Err(FfiError::invalid("device vault missing"));
         }
         #[cfg(feature = "chain")]
         let provider = if modules.contains(Modules::CHAIN) {
-            let config = crate::chain::SmoldotProviderConfig::try_new(
+            let config = crate::chain::client::SmoldotProviderConfig::try_new(
                 combined_chain_spec
                     .ok_or_else(|| FfiError::invalid("chain assets are required"))?,
                 system_name,
                 system_version,
             )?
             .with_bootstrap();
-            Some(crate::chain::SmoldotVerifiedChainClient::new(config)?)
+            Some(crate::chain::client::SmoldotVerifiedChainClient::new(config)?)
         } else {
             None
         };
@@ -271,7 +271,7 @@ impl NativeRuntime {
         #[cfg(feature = "chain")]
         let chain = provider
             .as_ref()
-            .map(|p| Arc::clone(p) as Arc<dyn crate::types::VerifiedChainClient>);
+            .map(|p| Arc::clone(p) as Arc<dyn crate::chain::VerifiedChainClient>);
         #[cfg(not(feature = "chain"))]
         let chain = None;
 
@@ -302,16 +302,16 @@ impl NativeRuntime {
         #[cfg(feature = "chain")]
         if let Some(provider) = provider.as_ref() {
             engine = engine.with_account_nonce_source(
-                Arc::clone(provider) as Arc<dyn crate::types::AccountNonceSource>
+                Arc::clone(provider) as Arc<dyn crate::chain::AccountNonceSource>
             );
         }
         let engine = Arc::new(engine);
         let facts = if secure.is_some() {
-            crate::abi::capabilities::ProductCapabilityFacts::wallet_configured()
+            crate::abi::capability::ProductCapabilityFacts::wallet_configured()
         } else {
-            crate::abi::capabilities::ProductCapabilityFacts::chain_only()
+            crate::abi::capability::ProductCapabilityFacts::chain_only()
         };
-        engine.update_capabilities(crate::abi::capabilities::product_probes(
+        engine.update_capabilities(crate::abi::capability::product_probes(
             false,
             facts,
             modules,
@@ -353,13 +353,13 @@ impl NativeRuntime {
     }
 
     pub fn uses_host_services(&self) -> bool {
-        self.modules.contains(crate::types::Modules::CHAIN) && self.public_store.is_some()
+        self.modules.contains(crate::capability::Modules::CHAIN) && self.public_store.is_some()
     }
 
     pub(crate) fn attach_value_callback(
         &self,
-        callback: crate::abi::dart::ValueCallback,
-        post: crate::abi::dart::Post,
+        callback: crate::abi::value::ValueCallback,
+        post: crate::abi::value::Post,
         port: i64,
     ) -> FfiResult<()> {
         let state = self
@@ -539,7 +539,7 @@ impl NativeRuntime {
                 "an event callback must be registered before async requests",
             ));
         }
-        if crate::abi::dart::owns(self.handle) && state.foreign_detached {
+        if crate::abi::events::owns(self.handle) && state.foreign_detached {
             return Err(FfiError::new(
                 CitizenSdkErrorCode::InvalidState,
                 "receiver retired",
@@ -559,7 +559,7 @@ impl NativeRuntime {
         } else {
             self.dispatcher.reserve_completion()?
         };
-        let completion_event = if crate::abi::dart::owns(self.handle) {
+        let completion_event = if crate::abi::events::owns(self.handle) {
             self.dispatcher.ensure_value()?;
             completion_event.foreign()
         } else {
@@ -751,7 +751,7 @@ impl NativeRuntime {
     pub fn publish_watch_update(
         &self,
         request_id: CitizenSdkRequestId,
-        event: crate::types::ExtrinsicWatchEvent,
+        event: crate::transaction::ExtrinsicWatchEvent,
     ) -> FfiResult<()> {
         let result = ownership::insert(OwnedResult::success(
             self.handle,
@@ -853,7 +853,7 @@ impl NativeRuntime {
             if lifecycle == ProviderLifecycle::Running {
                 match provider.drive(provider.status()) {
                     Ok(Ok(status)) => (
-                        crate::abi::capabilities::provider_runtime_ready(
+                        crate::abi::capability::provider_runtime_ready(
                             lifecycle,
                             status.is_usable,
                         ),
@@ -1057,7 +1057,7 @@ impl NativeRuntime {
 
     pub(crate) fn publish_finalized_block_changed(
         &self,
-        finalized: crate::types::FinalizedBlockRef,
+        finalized: crate::chain::FinalizedBlockRef,
     ) -> FfiResult<()> {
         let result = ownership::insert(OwnedResult::success(
             self.handle,
@@ -1090,7 +1090,7 @@ impl NativeRuntime {
                 .drive(self.engine().start_chain_monitor())?
                 .map_err(FfiError::from)?;
         }
-        *monitor = Some(crate::abi::chain_monitor::ChainMonitor::start(
+        *monitor = Some(crate::abi::monitor::ChainMonitor::start(
             Arc::downgrade(self),
             wallet,
         )?);
@@ -1111,12 +1111,12 @@ impl NativeRuntime {
         }
         if matches!(
             self.engine().lifecycle(),
-            Ok(crate::EngineLifecycle::Starting)
+            Ok(crate::chain::state::EngineLifecycle::Starting)
         ) {
             let _ = self.engine().mark_provider_start_failed();
         } else if matches!(
             self.engine().lifecycle(),
-            Ok(crate::EngineLifecycle::Running)
+            Ok(crate::chain::state::EngineLifecycle::Running)
         ) && matches!(provider.lifecycle(), Ok(ProviderLifecycle::Stopped))
         {
             // 最后一个启动阶段（自有 worker 启动）失败时，不能留下 provider 已停、
@@ -1190,7 +1190,7 @@ impl NativeRuntime {
         if let Some(provider) = self.provider.as_ref() {
             if provider.lifecycle()? == ProviderLifecycle::Running {
                 provider.stop()?;
-                if self.engine().lifecycle()? == crate::EngineLifecycle::Running {
+                if self.engine().lifecycle()? == crate::chain::state::EngineLifecycle::Running {
                     self.engine().mark_provider_stopped()?;
                 }
             }
@@ -1249,7 +1249,7 @@ fn ensure_no_control_transition_except(
     }
 }
 
-fn capability_monitor_loop(runtime: Weak<NativeRuntime>, stop: Arc<(Mutex<bool>, Condvar)>) {
+fn capability_monitor_loop(runtime: Weak<Runtime>, stop: Arc<(Mutex<bool>, Condvar)>) {
     loop {
         let Some(runtime) = runtime.upgrade() else {
             return;
@@ -1276,7 +1276,7 @@ fn capability_monitor_loop(runtime: Weak<NativeRuntime>, stop: Arc<(Mutex<bool>,
 #[path = "../tests/abi/runtime.rs"]
 mod tests;
 
-impl NativeRuntime {
+impl Runtime {
     pub(crate) fn require_no_pending_host_operations(&self) -> FfiResult<()> {
         let Some(host) = self.host_services.as_ref() else {
             return Ok(());
@@ -1285,7 +1285,7 @@ impl NativeRuntime {
             Ok(())
         } else {
             Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::Busy,
+                crate::abi::value::CitizenSdkErrorCode::Busy,
                 "host operations are still pending; retry destroy after completion",
             ))
         }
@@ -1312,7 +1312,7 @@ impl NativeRuntime {
         if let Some(provider) = self.provider.as_ref() {
             if matches!(
                 provider.lifecycle(),
-                Ok(crate::chain::ProviderLifecycle::Running)
+                Ok(crate::chain::client::ProviderLifecycle::Running)
             ) {
                 provider
                     .drive(provider.drain_finalized_subscriptions())?
@@ -1324,39 +1324,39 @@ impl NativeRuntime {
 
     fn has_wallet_services(&self) -> bool {
         self.modules.contains(
-            crate::types::Modules::WALLET
-                | crate::types::Modules::CHAIN
-                | crate::types::Modules::HISTORY,
+            crate::capability::Modules::WALLET
+                | crate::capability::Modules::CHAIN
+                | crate::capability::Modules::HISTORY,
         ) && self.secure_store.is_some()
             && self.public_store.is_some()
     }
-    fn capability_probes(&self, usable: bool) -> Vec<crate::CapabilityProbe> {
-        crate::abi::capabilities::product_probes(
+    fn capability_probes(&self, usable: bool) -> Vec<crate::capability::CapabilityProbe> {
+        crate::abi::capability::product_probes(
             usable,
             self.wallet_capability_facts(true),
             self.modules,
-            self.modules.contains(crate::types::Modules::HISTORY) && self.public_store.is_some(),
+            self.modules.contains(crate::capability::Modules::HISTORY) && self.public_store.is_some(),
         )
     }
-    fn local_wallet_probes(&self) -> Vec<crate::CapabilityProbe> {
-        crate::abi::capabilities::product_probes(
+    fn local_wallet_probes(&self) -> Vec<crate::capability::CapabilityProbe> {
+        crate::abi::capability::product_probes(
             false,
             self.wallet_capability_facts(false),
             self.modules,
-            self.modules.contains(crate::types::Modules::HISTORY) && self.public_store.is_some(),
+            self.modules.contains(crate::capability::Modules::HISTORY) && self.public_store.is_some(),
         )
     }
     fn wallet_capability_facts(
         &self,
         probe_history: bool,
-    ) -> crate::abi::capabilities::ProductCapabilityFacts {
-        use crate::abi::capabilities::ProductCapabilityFacts;
-        use crate::types::{
-            EncryptedSecretBlobStore, TransactionHistoryStore, VaultAvailability,
-            WalletProfileStore,
+    ) -> crate::abi::capability::ProductCapabilityFacts {
+        use crate::abi::capability::ProductCapabilityFacts;
+        use crate::{
+            store::contract::{EncryptedSecretBlobStore, TransactionHistoryStore, WalletProfileStore},
+            wallet::vault::VaultAvailability,
         };
         let history_ready = probe_history
-            && self.modules.contains(crate::types::Modules::HISTORY)
+            && self.modules.contains(crate::capability::Modules::HISTORY)
             && self
                 .public_store
                 .as_ref()
@@ -1367,7 +1367,7 @@ impl NativeRuntime {
         let Some(vault) = self
             .host_services
             .as_ref()
-            .map(|host| Arc::new(host.clone()) as Arc<dyn crate::types::SecretVault>)
+            .map(|host| Arc::new(host.clone()) as Arc<dyn crate::wallet::vault::SecretVault>)
         else {
             return ProductCapabilityFacts::chain_only().with_history(history_ready, false);
         };

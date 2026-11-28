@@ -1,20 +1,19 @@
 //! 验证metadata驱动的账户地址、存储、调用及常量编解码。
 
 use super::*;
-use crate::system_events::decode_metadata_strict;
+use crate::chain::codec::decode_metadata_strict;
 
-const METADATA_HEX: &str = include_str!("citizenchain-runtime-v14-metadata.hex");
+const METADATA_HEX: &str = include_str!("runtime.hex");
 
 // 固定历史metadata按自身索引取名，禁止把历史捕获的名称当作现行Runtime合同。
 fn fixture_pallet_name(metadata: &Metadata, index: u8) -> String {
     metadata.pallet_by_index(index).expect("fixture pallet index").name().to_owned()
 }
 
-
 #[test]
 fn account_evm_address_matches_runtime_vectors_and_rejects_wrong_lengths() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("citizenchain-evm-address-v1.json")).unwrap();
+        serde_json::from_str(include_str!("evm.json")).unwrap();
     for row in fixture["vectors"].as_array().unwrap() {
         let account =
             hex::decode(row["account_id"].as_str().unwrap().trim_start_matches("0x")).unwrap();
@@ -75,7 +74,7 @@ fn call_indices(metadata: &Metadata, pallet_name: &str, call_name: &str) -> (u8,
 #[test]
 fn revive_metadata_preserves_native_calls_and_zero_byte_set_origin() {
     // 固定历史Wasm的V15金标；源码测试版本为0/0，不代表现行链上版本。
-    let text = include_str!("citizenchain-revive-v15-metadata.hex").trim();
+    let text = include_str!("revive.hex").trim();
     let hex = text.strip_prefix("0x").expect("metadata prefix");
     let bytes = (0..hex.len())
         .step_by(2)
@@ -190,7 +189,7 @@ fn unknown_truncated_and_trailing_calls_fail_closed() {
 fn chain_codec_uses_exact_metadata_for_storage_and_call() {
     use serde_json::json;
     let metadata = hex::decode(
-        include_str!("citizenchain-revive-v15-metadata.hex")
+        include_str!("revive.hex")
             .trim()
             .trim_start_matches("0x"),
     )
@@ -198,7 +197,7 @@ fn chain_codec_uses_exact_metadata_for_storage_and_call() {
     let codec = |operation: serde_json::Value| {
         super::chain_codec(&metadata, &serde_json::to_vec(&operation).unwrap())
     };
-    let parsed = crate::system_events::decode_metadata_strict(&metadata).unwrap();
+    let parsed = crate::chain::codec::decode_metadata_strict(&metadata).unwrap();
     let onchain = fixture_pallet_name(&parsed, 4);
     let account = vec![0x31u8; 32];
     let args = json!({"kind":"sequence","value":[
@@ -207,7 +206,7 @@ fn chain_codec_uses_exact_metadata_for_storage_and_call() {
         {"kind":"bytes","value":[0x61, 0x62]}
     ]});
     let call = codec(json!({"op":"call","pallet":onchain,"method":"transfer_with_remark","args":args})).unwrap();
-    let verified = crate::types::OpaqueTransactionCall::try_new(call.clone()).unwrap();
+    let verified = crate::transaction::OpaqueTransactionCall::try_new(call.clone()).unwrap();
     super::validate_opaque_runtime_call(&parsed, &verified).unwrap();
     let generated = codec(
         json!({"op":"storage","pallet":"System","entry":"Account","keys":[
@@ -215,9 +214,9 @@ fn chain_codec_uses_exact_metadata_for_storage_and_call() {
         ]}),
     )
     .unwrap();
-    let expected = crate::account_state::system_account_storage_key(
+    let expected = crate::chain::account::system_account_storage_key(
         &parsed,
-        crate::types::AccountId32::from_bytes([0x31; 32]),
+        crate::chain::AccountId32::from_bytes([0x31; 32]),
     )
     .unwrap();
     assert_eq!(generated, expected);
@@ -234,14 +233,14 @@ fn chain_codec_uses_exact_metadata_for_storage_and_call() {
 #[test]
 fn chain_codec_reads_unsigned_constant_from_verified_metadata() {
     let metadata = hex::decode(
-        include_str!("citizenchain-personal-metadata.hex")
+        include_str!("personal.hex")
             .trim()
             .trim_start_matches("0x"),
     )
     .unwrap();
     // 链上转账历史合同只在其v15金标中验证，不把历史pallet名带入当前个人金标。
     let historical = hex::decode(
-        include_str!("citizenchain-revive-v15-metadata.hex")
+        include_str!("revive.hex")
             .trim()
             .trim_start_matches("0x"),
     )
@@ -272,7 +271,7 @@ fn chain_codec_reads_unsigned_constant_from_verified_metadata() {
 #[test]
 fn personal_metadata_keeps_pallet_and_call_contract() {
     let bytes = hex::decode(
-        include_str!("citizenchain-personal-metadata.hex")
+        include_str!("personal.hex")
             .trim()
             .trim_start_matches("0x"),
     )
@@ -336,7 +335,7 @@ fn personal_metadata_keeps_pallet_and_call_contract() {
 fn institution_metadata_encodes_person_cids_seats_and_separate_registration() {
     use scale_value::Value;
     use subxt_core::ext::codec::Encode;
-    let bytes = hex::decode(include_str!("citizenchain-personal-metadata.hex").trim().trim_start_matches("0x")).unwrap();
+    let bytes = hex::decode(include_str!("personal.hex").trim().trim_start_matches("0x")).unwrap();
     let current = decode_metadata_strict(&bytes).unwrap();
     let historical = metadata();
     for retired_index in [27u8, 28, 29, 30, 31] {
@@ -461,7 +460,7 @@ fn chain_codec_preserves_runtime_keys_and_u128_clearing_calls() {
     use subxt_core::ext::codec::Encode;
     use subxt_core::storage::{address::dynamic, get_address_root_bytes};
     let metadata = hex::decode(
-        include_str!("citizenchain-revive-v15-metadata.hex")
+        include_str!("revive.hex")
             .trim()
             .trim_start_matches("0x"),
     )
@@ -477,7 +476,7 @@ fn chain_codec_preserves_runtime_keys_and_u128_clearing_calls() {
     let cid = b"CN001-TEST-2026".to_vec();
     let cid_bytes = cid.encode();
     let mut expected = get_address_root_bytes(&dynamic(identity.clone(), "AccountIdByCid", ()));
-    expected.extend_from_slice(&crate::types::blake2b::<16>(&cid_bytes));
+    expected.extend_from_slice(&crate::chain::blake2b::<16>(&cid_bytes));
     expected.extend_from_slice(&cid_bytes);
     assert_eq!(
         codec(json!({
@@ -491,7 +490,7 @@ fn chain_codec_preserves_runtime_keys_and_u128_clearing_calls() {
     let id = 42_u128;
     let mut prefix = get_address_root_bytes(&dynamic("InternalVote", "InternalVotesByTicket", ()));
     let id_bytes = id.to_le_bytes();
-    prefix.extend_from_slice(&crate::types::blake2b::<16>(&id_bytes));
+    prefix.extend_from_slice(&crate::chain::blake2b::<16>(&id_bytes));
     prefix.extend_from_slice(&id_bytes);
     assert_eq!(
         codec(json!({
@@ -528,7 +527,7 @@ fn voting_calls_preserve_fixed_u128_ids_and_reject_invalid_boundaries() {
     use serde_json::json;
     use subxt_core::ext::codec::Encode;
     let metadata = hex::decode(
-        include_str!("citizenchain-revive-v15-metadata.hex")
+        include_str!("revive.hex")
             .trim()
             .trim_start_matches("0x"),
     )
@@ -652,11 +651,11 @@ fn voting_calls_preserve_fixed_u128_ids_and_reject_invalid_boundaries() {
 #[test]
 fn v5_native_contract_requires_real_account_authentication_metadata() {
     let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("mldsa-runtime-v16.json")).unwrap();
+        serde_json::from_str(include_str!("mldsa.json")).unwrap();
     let raw = hex::decode(fixture["metadata"].as_str().unwrap()).unwrap();
     let metadata = decode_metadata_strict(&raw).unwrap();
     let checks = native_extensions(&metadata).unwrap();
     assert!(checks.iter().any(|ext| ext.identifier() == "CheckNonce"));
     assert!(checks.iter().any(|ext| ext.identifier() == "CheckWeight"));
-    assert!(native_extensions(&super::tests::metadata()).is_err());
+    assert!(native_extensions(&self::metadata()).is_err());
 }

@@ -1,683 +1,1524 @@
-//! 将原生smoldot接入类型化链客户端，管理安全传输、链身份和运行生命周期。
+//! 定义链身份、准确区块、账户和验证型客户端契约。
 
 #![forbid(unsafe_code)]
-use std::borrow::Cow;
-use std::future::Future;
-use std::io;
-use std::num::NonZeroU32;
-use std::pin::Pin;
+
+// 带验证语义的 CitizenChain 客户端合同。
+
+use std::fmt;
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::time::Duration;
 
-use crate::types::ChainIdentity;
-use crate::types::ContractError;
-use crate::types::ContractErrorCode;
-use crate::types::ContractFuture;
-use crate::types::ContractResult;
-use crate::types::ExportedChainState;
-use crate::types::FinalizedBlockRef;
-use crate::types::CITIZENCHAIN_CHAIN_ID;
-use crate::types::CITIZENCHAIN_GENESIS_HASH;
-use crate::types::CITIZENCHAIN_PROTOCOL_ID;
-use futures_util::FutureExt;
-use parking_lot::Mutex as ParkingMutex;
-use serde_json::Value;
-use smoldot_light::platform::Address;
-use smoldot_light::platform::ConnectionType;
-use smoldot_light::platform::DefaultPlatform;
-use smoldot_light::platform::LogLevel;
-use smoldot_light::platform::MultiStreamAddress;
-use smoldot_light::platform::MultiStreamWebRtcConnection;
-use smoldot_light::platform::PlatformRef;
-use smoldot_light::platform::SubstreamDirection;
-use smoldot_light::AddChainConfig;
-use smoldot_light::AddChainConfigJsonRpc;
-use smoldot_light::AddChainSuccess;
-use smoldot_light::ChainId;
-use smoldot_light::Client;
-use smoldot_light::StartupFinalizedSource;
+use crate::error::ContractError;
+use crate::error::ContractErrorCode;
+use crate::ContractFuture;
+use crate::error::ContractResult;
+use crate::ContractStream;
+use crate::transaction::ExtrinsicWatchEvent;
+use crate::transaction::SignedExtrinsic;
+use crate::transaction::SubmittedExtrinsic;
 
-use crate::chain::read::RuntimeContexts;
-use crate::chain::rpc::Rpc;
+/// CitizenSDK 唯一正式链身份；不得由绑定层另造网络别名。
+pub const CITIZENCHAIN_CHAIN_ID: &str = "citizenchain";
+pub const CITIZENCHAIN_PROTOCOL_ID: &str = "citizenchain";
+/// 单次 finalized ancestry/history 请求允许的最大连续块数；Engine 与 provider 共用本常量。
+pub const MAX_FINALIZED_BLOCKS_PER_BATCH: u64 = 120;
+/// Public exact-block reads are bounded before provider allocation or host projection.
+pub const MAX_STORAGE_KEY_BYTES: usize = 4 * 1024;
+pub const MAX_STORAGE_BATCH_KEYS: usize = 1024;
+pub const MAX_STORAGE_BATCH_KEY_BYTES: usize = 1024 * 1024;
+pub const MAX_STORAGE_KEYS_PAGE_LIMIT: u32 = 1000;
+pub const MAX_STORAGE_KEYS_PAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_RUNTIME_API_METHOD_BYTES: usize = 128;
+pub const MAX_RUNTIME_API_ARGUMENT_BYTES: usize = 1024 * 1024;
+pub const MAX_RUNTIME_API_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_HEADER_DIGEST_BYTES: usize = 1024 * 1024;
+pub const MAX_RUNTIME_METADATA_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_BLOCK_BODY_EXTRINSICS: usize = 16 * 1024;
+pub const MAX_BLOCK_BODY_BYTES: usize = 64 * 1024 * 1024;
+pub const CITIZENCHAIN_GENESIS_HASH: Hash32 = Hash32::from_bytes([
+    0x18, 0x84, 0x7a, 0x5d, 0xfd, 0x26, 0x32, 0x72, 0xf2, 0xe7, 0x72, 0x78, 0x36, 0xfe, 0x65, 0x82,
+    0xf8, 0xc4, 0x46, 0x3f, 0xf4, 0x86, 0x09, 0xdf, 0x7b, 0x96, 0xd5, 0xe4, 0xd9, 0xdd, 0x24, 0xdd,
+]);
 
-pub(crate) const CHAIN_STATE_FORMAT_VERSION: u32 = 1;
-pub(crate) const MAX_CHAIN_DATABASE_BYTES: usize = 256 * 1024;
-const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const PROVIDER_WORKER_THREADS: usize = 2;
-const MAX_PENDING_REQUESTS: u32 = 256;
-const MAX_SUBSCRIPTIONS: u32 = 128;
-
-type SystemPlatform = Arc<DefaultPlatform>;
-pub(crate) type NativeClient = Client<WssPlatform, ()>;
-
-// 只限制SDK允许的传输，调度、随机数、网络与TLS仍复用同一原生smoldot实例。
-// 不把生产拓扑锁死到一个节点；测试的实例级端点限制仍由原平台实现执行。
-#[derive(Clone)]
-pub(crate) struct WssPlatform(SystemPlatform);
-
-pub(crate) enum WssStream {
-    Connected(Pin<Box<<SystemPlatform as PlatformRef>::Stream>>),
-    Rejected(io::Error),
-}
-
-impl PlatformRef for WssPlatform {
-    type Delay = <SystemPlatform as PlatformRef>::Delay;
-    type Instant = <SystemPlatform as PlatformRef>::Instant;
-    type MultiStream = std::convert::Infallible;
-    type Stream = WssStream;
-    type StreamConnectFuture = futures_util::future::BoxFuture<'static, WssStream>;
-    type MultiStreamConnectFuture =
-        std::future::Pending<MultiStreamWebRtcConnection<Self::MultiStream>>;
-    type ReadWriteAccess<'a> = <SystemPlatform as PlatformRef>::ReadWriteAccess<'a>;
-    type StreamErrorRef<'a> = &'a io::Error;
-    type StreamUpdateFuture<'a> = <SystemPlatform as PlatformRef>::StreamUpdateFuture<'a>;
-    type NextSubstreamFuture<'a> = std::future::Pending<Option<(Self::Stream, SubstreamDirection)>>;
-
-    fn now_from_unix_epoch(&self) -> Duration {
-        self.0.now_from_unix_epoch()
+/// 验证 finalized 闭区间并返回安全的本机元素数量。
+///
+/// 本函数必须在网络访问和结果集合分配前调用；121 块、反向区间及长度算术溢出均失败。
+pub fn validated_finalized_block_range_len(
+    start_number: u64,
+    end_number: u64,
+) -> ContractResult<usize> {
+    if start_number > end_number {
+        return Err(ContractError::new(
+            ContractErrorCode::InvalidArgument,
+            "finalized 块闭区间起点不能高于终点",
+        ));
     }
-    fn now(&self) -> Self::Instant {
-        self.0.now()
-    }
-    fn fill_random_bytes(&self, buffer: &mut [u8]) {
-        self.0.fill_random_bytes(buffer);
-    }
-    fn sleep(&self, duration: Duration) -> Self::Delay {
-        self.0.sleep(duration)
-    }
-    fn sleep_until(&self, when: Self::Instant) -> Self::Delay {
-        self.0.sleep_until(when)
-    }
-    fn spawn_task(&self, name: Cow<str>, task: impl Future<Output = ()> + Send + 'static) {
-        self.0.spawn_task(name, task);
-    }
-    fn log<'a>(
-        &self,
-        level: LogLevel,
-        target: &'a str,
-        message: &'a str,
-        values: impl Iterator<Item = (&'a str, &'a dyn std::fmt::Display)>,
-    ) {
-        self.0.log(level, target, message, values);
-    }
-    fn client_name(&self) -> Cow<'_, str> {
-        self.0.client_name()
-    }
-    fn client_version(&self) -> Cow<'_, str> {
-        self.0.client_version()
-    }
-
-    fn supports_connection_type(&self, kind: ConnectionType) -> bool {
-        matches!(kind, ConnectionType::WebSocketDns { secure: true, .. })
-            && self.0.supports_connection_type(kind)
-    }
-    fn connect_stream(&self, address: Address) -> Self::StreamConnectFuture {
-        // 即使越过能力检查直接调用，也在进入上游DNS/套接字实现前拒绝不安全地址。
-        if !matches!(address, Address::WebSocketDns { secure: true, .. }) {
-            return Box::pin(async {
-                WssStream::Rejected(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "CitizenSDK requires WSS",
-                ))
-            });
-        }
-        let connect = self.0.connect_stream(address);
-        Box::pin(async move { WssStream::Connected(Box::pin(connect.await)) })
-    }
-    fn connect_multistream(&self, _: MultiStreamAddress) -> Self::MultiStreamConnectFuture {
-        std::future::pending()
-    }
-    fn open_out_substream(&self, connection: &mut Self::MultiStream) {
-        match *connection {}
-    }
-    fn next_substream<'a>(
-        &self,
-        connection: &'a mut Self::MultiStream,
-    ) -> Self::NextSubstreamFuture<'a> {
-        match *connection {}
-    }
-    fn read_write_access<'a>(
-        &self,
-        stream: Pin<&'a mut Self::Stream>,
-    ) -> Result<Self::ReadWriteAccess<'a>, Self::StreamErrorRef<'a>> {
-        match stream.get_mut() {
-            WssStream::Connected(stream) => self.0.read_write_access(stream.as_mut()),
-            WssStream::Rejected(error) => Err(error),
-        }
-    }
-    fn wait_read_write_again<'a>(
-        &self,
-        stream: Pin<&'a mut Self::Stream>,
-    ) -> Self::StreamUpdateFuture<'a> {
-        match stream.get_mut() {
-            WssStream::Connected(stream) => self.0.wait_read_write_again(stream.as_mut()),
-            WssStream::Rejected(_) => Box::pin(async {}),
-        }
-    }
-}
-
-/// smoldot provider 的单向生命周期。失败或停止后必须创建新实例，禁止复用旧状态。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ProviderLifecycle {
-    Created,
-    Starting,
-    Running,
-    StartFailed,
-    Stopped,
-}
-
-/// 由 smoldot 同步服务直接给出的能力事实；不根据 UI 计时或历史高度自行推断。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SmoldotProviderStatus {
-    pub lifecycle: ProviderLifecycle,
-    pub peer_count: u64,
-    pub is_syncing: bool,
-    pub is_usable: bool,
-    pub best_block_number: u64,
-    pub best_block_hash: [u8; 32],
-    pub verified_finalized_block_number: u64,
-    pub verified_finalized_block_hash: [u8; 32],
-}
-
-/// 创建正式 CitizenChain smoldot 实例所需的不可变配置。
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct SmoldotProviderConfig {
-    pub(crate) chain_spec: String,
-    pub(crate) system_name: String,
-    pub(crate) system_version: String,
-    pub(crate) request_timeout: Duration,
-    pub(crate) bootstrap: bool,
-    endpoint: Option<(String, u16)>,
-}
-
-impl SmoldotProviderConfig {
-    /// 接受资产层验证并注入随包 `lightSyncState` #0 checkpoint 的 chainspec JSON。
-    ///
-    /// 本层再次固定 `id` 与 `protocolId`；genesis hash 会在轻节点真实启动后从其已解析
-    /// 链身份读取并核对，不能仅相信 JSON 文本。设备持久化 finalized database 是另一类
-    /// 状态，只能经 `VerifiedChainClient::import_state` 在首次启动前单独提供，不能与随包
-    /// `lightSyncState` checkpoint 混为一物。
-    pub fn try_new(
-        chain_spec: impl Into<String>,
-        system_name: impl Into<String>,
-        system_version: impl Into<String>,
-    ) -> ContractResult<Self> {
-        let chain_spec = chain_spec.into();
-        let parsed: Value = serde_json::from_str(&chain_spec).map_err(|error| {
-            contract_error(
+    let length = end_number
+        .checked_sub(start_number)
+        .and_then(|distance| distance.checked_add(1))
+        .ok_or_else(|| {
+            ContractError::new(
                 ContractErrorCode::InvalidArgument,
-                format!("chainspec 不是有效 JSON: {error}"),
+                "finalized 块闭区间长度溢出",
             )
         })?;
-        let chain_id = parsed.get("id").and_then(Value::as_str);
-        let protocol_id = parsed.get("protocolId").and_then(Value::as_str);
-        if chain_id != Some(CITIZENCHAIN_CHAIN_ID) || protocol_id != Some(CITIZENCHAIN_PROTOCOL_ID)
-        {
-            return Err(contract_error(
-                ContractErrorCode::Integrity,
-                "chainspec 的 id 与 protocolId 必须均为 citizenchain",
-            ));
-        }
+    if length > MAX_FINALIZED_BLOCKS_PER_BATCH {
+        return Err(ContractError::new(
+            ContractErrorCode::InvalidArgument,
+            "finalized 块闭区间不能超过 120 块",
+        ));
+    }
+    usize::try_from(length).map_err(|_| {
+        ContractError::new(
+            ContractErrorCode::InvalidArgument,
+            "finalized 块闭区间超过平台容量",
+        )
+    })
+}
 
-        let system_name = system_name.into();
-        let system_version = system_version.into();
-        if system_name.trim().is_empty() || system_version.trim().is_empty() {
-            return Err(contract_error(
+/// 32 字节链哈希。区块哈希、genesis hash 和 extrinsic hash 共享字节宽度，调用处仍须
+/// 通过字段名保持业务语义，不允许从可变长度文本猜测。
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct Hash32([u8; 32]);
+
+impl Hash32 {
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub const fn into_bytes(self) -> [u8; 32] {
+        self.0
+    }
+}
+
+impl fmt::Debug for Hash32 {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("Hash32").field(&self.0).finish()
+    }
+}
+
+/// CitizenChain AccountId32；与字符串形式的 SS58 展示地址分离。
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct AccountId32([u8; 32]);
+
+impl AccountId32 {
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub const fn into_bytes(self) -> [u8; 32] {
+        self.0
+    }
+}
+
+impl std::str::FromStr for AccountId32 {
+    type Err = ContractError;
+
+    fn from_str(value: &str) -> ContractResult<Self> {
+        let invalid = || {
+            ContractError::new(
                 ContractErrorCode::InvalidArgument,
-                "system_name 与 system_version 不能为空",
-            ));
-        }
-
-        Ok(Self {
-            chain_spec,
-            system_name,
-            system_version,
-            request_timeout: DEFAULT_REQUEST_TIMEOUT,
-            bootstrap: false,
-            endpoint: None,
-        })
-    }
-
-    /// SDK 产品组合显式启用公民网非权威节点建议；裸 provider 不隐式访问额外服务。
-    /// 只改变启动时的节点候选，不影响信任资产、验证语义或上游网络算法。
-    pub fn with_bootstrap(mut self) -> Self {
-        self.bootstrap = self.endpoint.is_none();
-        self
-    }
-}
-
-pub(crate) struct RunningProvider {
-    pub(crate) client: Arc<ParkingMutex<NativeClient>>,
-    pub(crate) chain_id: ChainId,
-    pub(crate) rpc: Rpc,
-    pub(crate) runtime_contexts: ParkingMutex<RuntimeContexts>,
-}
-
-struct ProviderState {
-    lifecycle: ProviderLifecycle,
-    running: Option<Arc<RunningProvider>>,
-    pending_import: Option<ExportedChainState>,
-}
-
-/// 启动 Future 的 panic 先收敛生命周期，再由外层固定 ABI 诊断捕获原 unwind。
-async fn converge_start_unwind<T>(
-    state: &Mutex<ProviderState>,
-    operation: impl Future<Output = T>,
-) -> T {
-    match std::panic::AssertUnwindSafe(operation).catch_unwind().await {
-        Ok(result) => result,
-        Err(payload) => {
-            let mut state = state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.running = None;
-            state.lifecycle = ProviderLifecycle::StartFailed;
-            // 抛出前释放锁；否则 panic 会把已收敛状态再次变成不可读取的毒化锁。
-            drop(state);
-            std::panic::resume_unwind(payload);
-        }
-    }
-}
-
-/// 随包 smoldot 的真实 `VerifiedChainClient` 实现。
-pub(crate) struct SmoldotVerifiedChainClient {
-    pub(crate) config: SmoldotProviderConfig,
-    runtime: tokio::runtime::Runtime,
-    state: Mutex<ProviderState>,
-}
-
-impl SmoldotVerifiedChainClient {
-    pub fn new(config: SmoldotProviderConfig) -> ContractResult<Arc<Self>> {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(PROVIDER_WORKER_THREADS)
-            .thread_name("cit-sdk-smoldot")
-            .enable_all()
-            .build()
-            .map_err(|error| {
-                contract_error(
-                    ContractErrorCode::Unavailable,
-                    format!("无法创建 smoldot provider runtime: {error}"),
-                )
-            })?;
-        Ok(Arc::new(Self {
-            config,
-            runtime,
-            state: Mutex::new(ProviderState {
-                lifecycle: ProviderLifecycle::Created,
-                running: None,
-                pending_import: None,
-            }),
-        }))
-    }
-
-    pub fn lifecycle(&self) -> ContractResult<ProviderLifecycle> {
-        Ok(self.lock_state()?.lifecycle)
-    }
-
-    /// 真实启动 smoldot，并在公开 Running 前核对 genesis 与导入锚。
-    pub fn start(&self) -> ContractFuture<'_, ()> {
-        Box::pin(async move {
-            let pending_import = {
-                let mut state = self.lock_state()?;
-                if state.lifecycle != ProviderLifecycle::Created {
-                    return Err(contract_error(
-                        ContractErrorCode::InvalidState,
-                        "smoldot provider 只能启动一次",
-                    ));
-                }
-                state.lifecycle = ProviderLifecycle::Starting;
-                state.pending_import.clone()
-            };
-
-            // HTTPS 证书或轻节点启动中的 panic 不能把 STARTING 留给 UI。
-            let result =
-                converge_start_unwind(&self.state, self.start_inner(pending_import.as_ref())).await;
-            match result {
-                Ok(running) => {
-                    let mut state = self.lock_state()?;
-                    if state.lifecycle != ProviderLifecycle::Starting {
-                        Self::remove_running_chain(&running);
-                        return Err(contract_error(
-                            ContractErrorCode::Conflict,
-                            "provider 启动完成时生命周期已改变",
-                        ));
-                    }
-                    state.running = Some(running);
-                    state.pending_import = None;
-                    state.lifecycle = ProviderLifecycle::Running;
-                    Ok(())
-                }
-                Err(error) => {
-                    let mut state = self.lock_state()?;
-                    state.running = None;
-                    state.lifecycle = ProviderLifecycle::StartFailed;
-                    Err(error)
-                }
-            }
-        })
-    }
-
-    pub fn stop(&self) -> ContractResult<()> {
-        let running = {
-            let mut state = self.lock_state()?;
-            if state.lifecycle != ProviderLifecycle::Running {
-                return Err(contract_error(
-                    ContractErrorCode::InvalidState,
-                    "只有 Running provider 可以停止",
-                ));
-            }
-            if let Some(running) = &state.running {
-                if !running.rpc.close_finalized_gate_if_idle() {
-                    return Err(contract_error(
-                        ContractErrorCode::InvalidState,
-                        "finalized subscriptions must be drained before provider stop",
-                    ));
-                }
-            }
-            state.lifecycle = ProviderLifecycle::Stopped;
-            state.running.take().ok_or_else(|| {
-                contract_error(
-                    ContractErrorCode::Integrity,
-                    "Running provider 缺少 smoldot 实例",
-                )
-            })?
+                "AccountId 必须是小写 0x 加 64 位十六进制",
+            )
         };
-        running.runtime_contexts.lock().close();
-        Self::remove_running_chain(&running);
+        let text = value.strip_prefix("0x").ok_or_else(invalid)?;
+        if text.len() != 64 || text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            return Err(invalid());
+        }
+        let mut bytes = [0; 32];
+        hex::decode_to_slice(text, &mut bytes).map_err(|_| invalid())?;
+        Ok(Self::from_bytes(bytes))
+    }
+}
+
+impl fmt::Display for AccountId32 {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("0x")?;
+        for byte in self.as_bytes() {
+            write!(formatter, "{byte:02x}")?;
+        }
         Ok(())
     }
+}
 
-    /// 排空 SDK 订阅适配任务，不实现或重启 smoldot 的网络服务。
-    pub fn drain_finalized_subscriptions(&self) -> ContractFuture<'_, ()> {
-        Box::pin(async move { self.running()?.rpc.drain_finalized_subscriptions().await })
-    }
+/// provider 已核对出的块语义；不能把 best 口头当成 finalized。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BlockFinality {
+    Best,
+    Finalized,
+}
 
-    pub fn status(&self) -> ContractFuture<'_, SmoldotProviderStatus> {
-        Box::pin(async move {
-            let running = self.running()?;
-            let snapshot_future = {
-                let client = running.client.lock();
-                client
-                    .chain_status_snapshot(running.chain_id)
-                    .map_err(provider_error)?
-            };
-            let snapshot = snapshot_future.await.map_err(provider_error)?;
-            Ok(SmoldotProviderStatus {
-                lifecycle: ProviderLifecycle::Running,
-                peer_count: snapshot.peer_count,
-                is_syncing: snapshot.is_syncing,
-                is_usable: snapshot.is_usable,
-                best_block_number: snapshot.best_block_number,
-                best_block_hash: snapshot.best_block_hash,
-                verified_finalized_block_number: snapshot.current_verified_finalized_block_number,
-                verified_finalized_block_hash: snapshot.current_verified_finalized_block_hash,
-            })
-        })
-    }
+/// 带哈希、高度和验证语义的准确块引用。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct VerifiedBlockRef {
+    hash: Hash32,
+    number: u64,
+    finality: BlockFinality,
+}
 
-    pub(crate) fn running(&self) -> ContractResult<Arc<RunningProvider>> {
-        let state = self.lock_state()?;
-        if state.lifecycle != ProviderLifecycle::Running {
-            return Err(contract_error(
-                ContractErrorCode::NotReady,
-                "smoldot provider 尚未运行",
-            ));
+impl VerifiedBlockRef {
+    pub const fn best(hash: Hash32, number: u64) -> Self {
+        Self {
+            hash,
+            number,
+            finality: BlockFinality::Best,
         }
-        state.running.as_ref().cloned().ok_or_else(|| {
-            contract_error(
-                ContractErrorCode::Integrity,
-                "Running provider 缺少 smoldot 实例",
-            )
-        })
     }
 
-    pub(crate) fn runtime_handle(&self) -> tokio::runtime::Handle {
-        self.runtime.handle().clone()
-    }
-
-    /// 在 provider 自有 Tokio runtime 上驱动 provider 或 Engine future。
-    ///
-    /// C ABI 的固定 worker 是普通 `std::thread`；它必须通过本入口执行可能使用
-    /// `tokio::time` 的链 future，禁止改用 `futures::executor::block_on`。本入口只负责
-    /// executor，不暴露 JSON-RPC、Client 或 Tokio handle。为避免嵌套 runtime panic，
-    /// 已处于任意 Tokio context 的调用会 fail closed。
-    pub fn drive<F>(&self, future: F) -> ContractResult<F::Output>
-    where
-        F: Future,
-    {
-        if tokio::runtime::Handle::try_current().is_ok() {
-            return Err(contract_error(
-                ContractErrorCode::InvalidState,
-                "provider.drive 只能从非 Tokio 宿主线程调用",
-            ));
+    pub const fn finalized(hash: Hash32, number: u64) -> Self {
+        Self {
+            hash,
+            number,
+            finality: BlockFinality::Finalized,
         }
-        Ok(self.runtime.block_on(future))
     }
 
-    pub(crate) fn import_before_start(
-        &self,
-        imported: ExportedChainState,
-    ) -> ContractResult<FinalizedBlockRef> {
-        validate_import(&imported)?;
-        let finalized = imported.finalized();
-        let mut state = self.lock_state()?;
-        if state.lifecycle != ProviderLifecycle::Created {
-            return Err(contract_error(
-                ContractErrorCode::InvalidState,
-                "链状态只能在 provider 首次启动前导入",
-            ));
-        }
-        if let Some(existing) = &state.pending_import {
-            if existing == &imported {
-                return Ok(finalized);
-            }
-            return Err(contract_error(
-                ContractErrorCode::Conflict,
-                "provider 已缓存另一份待导入链状态",
-            ));
-        }
-        state.pending_import = Some(imported);
-        Ok(finalized)
+    pub const fn hash(&self) -> Hash32 {
+        self.hash
     }
 
-    async fn start_inner(
-        &self,
-        pending_import: Option<&ExportedChainState>,
-    ) -> ContractResult<Arc<RunningProvider>> {
-        // 建议不具备信任权限；失败、超时或链身份不符时不采用建议，随包资产原值保留。
-        let suggested = if self.config.bootstrap {
-            crate::chain::bootstrap::discover(&self.config.chain_spec)
-                .await
-                .ok()
+    pub const fn number(&self) -> u64 {
+        self.number
+    }
+
+    pub const fn finality(&self) -> BlockFinality {
+        self.finality
+    }
+
+    pub const fn is_finalized(&self) -> bool {
+        matches!(self.finality, BlockFinality::Finalized)
+    }
+
+    pub fn require_finalized(self) -> ContractResult<FinalizedBlockRef> {
+        FinalizedBlockRef::try_from(self)
+    }
+}
+
+/// 编译期强制 finalized-only 调用不能接收 best 块。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FinalizedBlockRef(VerifiedBlockRef);
+
+impl FinalizedBlockRef {
+    pub const fn from_parts(hash: Hash32, number: u64) -> Self {
+        Self(VerifiedBlockRef::finalized(hash, number))
+    }
+
+    pub const fn verified(self) -> VerifiedBlockRef {
+        self.0
+    }
+
+    pub const fn hash(self) -> Hash32 {
+        self.0.hash()
+    }
+
+    pub const fn number(self) -> u64 {
+        self.0.number()
+    }
+}
+
+impl TryFrom<VerifiedBlockRef> for FinalizedBlockRef {
+    type Error = ContractError;
+
+    fn try_from(value: VerifiedBlockRef) -> Result<Self, Self::Error> {
+        if value.is_finalized() {
+            Ok(Self(value))
         } else {
-            None
-        };
-        let platform = DefaultPlatform::new_with_wss_endpoint(
-            self.config.system_name.clone(),
-            self.config.system_version.clone(),
-            self.config.endpoint.clone(),
-        );
-        let mut client = Client::new(WssPlatform(platform));
-        let max_pending_requests = NonZeroU32::new(MAX_PENDING_REQUESTS).ok_or_else(|| {
-            contract_error(
-                ContractErrorCode::Internal,
-                "smoldot pending request 上限配置无效",
-            )
-        })?;
-        let database = match pending_import {
-            Some(imported) => std::str::from_utf8(imported.database()).map_err(|error| {
-                contract_error(
-                    ContractErrorCode::Decode,
-                    format!("导入数据库不是 UTF-8 JSON: {error}"),
-                )
-            })?,
-            None => "",
-        };
-        let added = client
-            .add_chain(AddChainConfig {
-                specification: suggested.as_deref().unwrap_or(&self.config.chain_spec),
-                json_rpc: AddChainConfigJsonRpc::Enabled {
-                    max_pending_requests,
-                    max_subscriptions: MAX_SUBSCRIPTIONS,
-                },
-                potential_relay_chains: std::iter::empty(),
-                database_content: database,
-                user_data: (),
-            })
-            .map_err(|error| {
-                contract_error(
-                    ContractErrorCode::Integrity,
-                    format!("smoldot 拒绝 CitizenChain 配置: {error:?}"),
-                )
-            })?;
-        let AddChainSuccess {
-            chain_id,
-            json_rpc_responses,
-        } = added;
-        let responses = json_rpc_responses.ok_or_else(|| {
-            contract_error(
-                ContractErrorCode::Internal,
-                "smoldot 未创建内部 JSON-RPC 响应流",
-            )
-        })?;
-        let client = Arc::new(ParkingMutex::new(client));
-        let rpc = Rpc::new(
-            Arc::clone(&client),
-            chain_id,
-            self.config.request_timeout,
-            responses,
-            self.runtime.handle(),
-        );
-        let running = Arc::new(RunningProvider {
-            client,
-            chain_id,
-            rpc,
-            runtime_contexts: ParkingMutex::new(RuntimeContexts::default()),
-        });
-
-        if let Err(error) = verify_started_identity(&running).await {
-            Self::remove_running_chain(&running);
-            return Err(error);
+            Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "finalized-only 操作拒绝 best 块引用",
+            ))
         }
-        if let Some(imported) = pending_import {
-            if let Err(error) = verify_import_startup(&running, imported.finalized()).await {
-                Self::remove_running_chain(&running);
-                return Err(error);
-            }
+    }
+}
+
+impl From<FinalizedBlockRef> for VerifiedBlockRef {
+    fn from(value: FinalizedBlockRef) -> Self {
+        value.verified()
+    }
+}
+
+/// One typed snapshot from the same running light-client instance.
+///
+/// Peer and progress facts never manufacture finality: both block references were already
+/// verified by the provider, and callers must use `is_usable` rather than infer readiness from
+/// peer count or height movement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChainSyncStatus {
+    peer_count: u64,
+    is_syncing: bool,
+    is_usable: bool,
+    best: VerifiedBlockRef,
+    finalized: FinalizedBlockRef,
+}
+
+impl ChainSyncStatus {
+    pub fn try_new(
+        peer_count: u64,
+        is_syncing: bool,
+        is_usable: bool,
+        best: VerifiedBlockRef,
+        finalized: FinalizedBlockRef,
+    ) -> ContractResult<Self> {
+        if best.finality() != BlockFinality::Best {
+            return Err(ContractError::new(
+                ContractErrorCode::Integrity,
+                "同步状态的 best 块必须具有 best finality",
+            ));
         }
-        Ok(running)
-    }
-
-    fn remove_running_chain(running: &RunningProvider) {
-        let mut client = running.client.lock();
-        #[allow(clippy::let_unit_value)]
-        let _ = client.remove_chain(running.chain_id);
-    }
-
-    fn lock_state(&self) -> ContractResult<std::sync::MutexGuard<'_, ProviderState>> {
-        self.state.lock().map_err(|_| {
-            contract_error(
-                ContractErrorCode::Internal,
-                "smoldot provider lifecycle lock poisoned",
-            )
+        if finalized.number() > best.number() {
+            return Err(ContractError::new(
+                ContractErrorCode::Integrity,
+                "同步状态的 finalized 高度不能超过 best 高度",
+            ));
+        }
+        Ok(Self {
+            peer_count,
+            is_syncing,
+            is_usable,
+            best,
+            finalized,
         })
     }
+
+    pub const fn peer_count(self) -> u64 {
+        self.peer_count
+    }
+
+    pub const fn is_syncing(self) -> bool {
+        self.is_syncing
+    }
+
+    pub const fn is_usable(self) -> bool {
+        self.is_usable
+    }
+
+    pub const fn best(self) -> VerifiedBlockRef {
+        self.best
+    }
+
+    pub const fn finalized(self) -> FinalizedBlockRef {
+        self.finalized
+    }
 }
 
-fn validate_import(imported: &ExportedChainState) -> ContractResult<()> {
-    if imported.identity() != &ChainIdentity::citizenchain() {
-        return Err(contract_error(
-            ContractErrorCode::Integrity,
-            "导入链状态不属于 CitizenChain",
-        ));
+/// Header fields decoded from one exact provider-verified block.
+///
+/// `digest` is the complete SCALE encoding of the header Digest (compact log count followed by
+/// the encoded DigestItems). It remains a chain-level opaque value and is never interpreted as an
+/// application event.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedBlockHeader {
+    block: VerifiedBlockRef,
+    parent_hash: Hash32,
+    state_root: Hash32,
+    extrinsics_root: Hash32,
+    digest: Vec<u8>,
+}
+
+impl VerifiedBlockHeader {
+    pub fn try_new(
+        block: VerifiedBlockRef,
+        parent_hash: Hash32,
+        state_root: Hash32,
+        extrinsics_root: Hash32,
+        digest: Vec<u8>,
+    ) -> ContractResult<Self> {
+        if digest.len() > MAX_HEADER_DIGEST_BYTES {
+            return Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "block header digest 超过 1 MiB",
+            ));
+        }
+        Ok(Self {
+            block,
+            parent_hash,
+            state_root,
+            extrinsics_root,
+            digest,
+        })
     }
-    if imported.format_version() != CHAIN_STATE_FORMAT_VERSION {
-        return Err(contract_error(
-            ContractErrorCode::Unsupported,
-            "导入链状态格式版本不受支持",
-        ));
+
+    pub const fn block(&self) -> VerifiedBlockRef {
+        self.block
     }
-    if imported.database().is_empty() || imported.database().len() > MAX_CHAIN_DATABASE_BYTES {
-        return Err(contract_error(
-            ContractErrorCode::InvalidArgument,
-            "导入数据库必须非空且不超过 256 KiB",
-        ));
+
+    pub const fn parent_hash(&self) -> Hash32 {
+        self.parent_hash
     }
-    if imported.finalized().number() == 0
-        && imported.finalized().hash() != CITIZENCHAIN_GENESIS_HASH
+
+    pub const fn state_root(&self) -> Hash32 {
+        self.state_root
+    }
+
+    pub const fn extrinsics_root(&self) -> Hash32 {
+        self.extrinsics_root
+    }
+
+    pub fn digest(&self) -> &[u8] {
+        &self.digest
+    }
+}
+
+/// Opaque ordered extrinsics from one exact provider-verified block.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerifiedBlockBody {
+    block: VerifiedBlockRef,
+    extrinsics: Vec<Vec<u8>>,
+}
+
+impl VerifiedBlockBody {
+    pub fn try_new(block: VerifiedBlockRef, extrinsics: Vec<Vec<u8>>) -> ContractResult<Self> {
+        if extrinsics.len() > MAX_BLOCK_BODY_EXTRINSICS {
+            return Err(ContractError::new(
+                ContractErrorCode::Integrity,
+                "block body extrinsic 数量超过 16384",
+            ));
+        }
+        let total = extrinsics.iter().try_fold(0_usize, |total, value| {
+            if value.is_empty() {
+                return Err(ContractError::new(
+                    ContractErrorCode::Integrity,
+                    "block body 包含空 extrinsic",
+                ));
+            }
+            total.checked_add(value.len()).ok_or_else(|| {
+                ContractError::new(ContractErrorCode::Integrity, "block body 长度溢出")
+            })
+        })?;
+        if total > MAX_BLOCK_BODY_BYTES {
+            return Err(ContractError::new(
+                ContractErrorCode::Integrity,
+                "block body 超过 64 MiB",
+            ));
+        }
+        Ok(Self { block, extrinsics })
+    }
+
+    pub const fn block(&self) -> VerifiedBlockRef {
+        self.block
+    }
+
+    pub fn extrinsics(&self) -> &[Vec<u8>] {
+        &self.extrinsics
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RuntimeVersion {
+    spec_version: u32,
+    transaction_version: u32,
+}
+
+impl RuntimeVersion {
+    pub const fn new(spec_version: u32, transaction_version: u32) -> Self {
+        Self {
+            spec_version,
+            transaction_version,
+        }
+    }
+
+    pub const fn spec_version(self) -> u32 {
+        self.spec_version
+    }
+
+    pub const fn transaction_version(self) -> u32 {
+        self.transaction_version
+    }
+}
+
+/// 同一准确块上的runtime version与不可变共享metadata；克隆不复制完整字节。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RuntimeContext {
+    block: VerifiedBlockRef,
+    version: RuntimeVersion,
+    metadata: Arc<[u8]>,
+}
+
+impl RuntimeContext {
+    pub fn try_new(
+        block: VerifiedBlockRef,
+        version: RuntimeVersion,
+        metadata: Vec<u8>,
+    ) -> ContractResult<Self> {
+        if metadata.is_empty() {
+            return Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "runtime metadata 不能为空",
+            ));
+        }
+        if metadata.len() > MAX_RUNTIME_METADATA_BYTES {
+            return Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "runtime metadata 超过 64 MiB",
+            ));
+        }
+        Ok(Self {
+            block,
+            version,
+            metadata: metadata.into(),
+        })
+    }
+
+    pub const fn block(&self) -> VerifiedBlockRef {
+        self.block
+    }
+
+    pub const fn version(&self) -> RuntimeVersion {
+        self.version
+    }
+
+    pub fn metadata(&self) -> &[u8] {
+        &self.metadata
+    }
+}
+
+/// 一条链的不可混淆身份。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChainIdentity {
+    chain_id: String,
+    protocol_id: String,
+    genesis_hash: Hash32,
+}
+
+impl ChainIdentity {
+    /// 构造由随包资产 manifest 固定的唯一 CitizenChain 身份。
+    pub fn citizenchain() -> Self {
+        Self {
+            chain_id: CITIZENCHAIN_CHAIN_ID.to_owned(),
+            protocol_id: CITIZENCHAIN_PROTOCOL_ID.to_owned(),
+            genesis_hash: CITIZENCHAIN_GENESIS_HASH,
+        }
+    }
+
+    pub fn try_new(
+        chain_id: impl Into<String>,
+        protocol_id: impl Into<String>,
+        genesis_hash: Hash32,
+    ) -> ContractResult<Self> {
+        let chain_id = chain_id.into();
+        let protocol_id = protocol_id.into();
+        if chain_id.trim().is_empty() || protocol_id.trim().is_empty() {
+            return Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "chain_id 与 protocol_id 不能为空",
+            ));
+        }
+        Ok(Self {
+            chain_id,
+            protocol_id,
+            genesis_hash,
+        })
+    }
+
+    pub fn chain_id(&self) -> &str {
+        &self.chain_id
+    }
+
+    pub fn protocol_id(&self) -> &str {
+        &self.protocol_id
+    }
+
+    pub const fn genesis_hash(&self) -> Hash32 {
+        self.genesis_hash
+    }
+}
+
+/// provider 导出的轻节点数据库信封；只含公开链状态，不含钱包或秘密。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExportedChainState {
+    identity: ChainIdentity,
+    format_version: u32,
+    finalized: FinalizedBlockRef,
+    database: Vec<u8>,
+}
+
+impl ExportedChainState {
+    pub fn try_new(
+        identity: ChainIdentity,
+        format_version: u32,
+        finalized: FinalizedBlockRef,
+        database: Vec<u8>,
+    ) -> ContractResult<Self> {
+        if format_version == 0 || database.is_empty() {
+            return Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "链状态格式版本和数据库正文必须有效",
+            ));
+        }
+        Ok(Self {
+            identity,
+            format_version,
+            finalized,
+            database,
+        })
+    }
+
+    pub const fn format_version(&self) -> u32 {
+        self.format_version
+    }
+
+    pub fn identity(&self) -> &ChainIdentity {
+        &self.identity
+    }
+
+    pub const fn finalized(&self) -> FinalizedBlockRef {
+        self.finalized
+    }
+
+    pub fn database(&self) -> &[u8] {
+        &self.database
+    }
+
+    pub fn into_database(self) -> Vec<u8> {
+        self.database
+    }
+}
+
+/// provider 接受导入后的回执；Engine 仍须在调用前独立完成全部门禁。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StateImportReceipt {
+    finalized: FinalizedBlockRef,
+}
+
+impl StateImportReceipt {
+    pub const fn new(finalized: FinalizedBlockRef) -> Self {
+        Self { finalized }
+    }
+
+    pub const fn finalized(self) -> FinalizedBlockRef {
+        self.finalized
+    }
+}
+
+/// 经过验证语义收口的链客户端；不得增加任意 JSON-RPC 公共入口。
+pub trait VerifiedChainClient: Send + Sync {
+    fn identity(&self) -> ContractFuture<'_, ChainIdentity>;
+
+    fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef>;
+
+    fn get_finalized_head(&self) -> ContractFuture<'_, FinalizedBlockRef>;
+
+    /// Return one internally consistent status snapshot from the running verified provider.
+    fn get_sync_status(&self) -> ContractFuture<'_, ChainSyncStatus> {
+        Box::pin(async {
+            Err(ContractError::new(
+                ContractErrorCode::Unsupported,
+                "provider does not expose typed sync status",
+            ))
+        })
+    }
+
+    /// 通知只表示 provider 已验证的 finalized 快照变化；不得把未验证 RPC 头当作证明。
+    /// 未提供订阅的组合明确失败一次后结束，不以轮询伪装订阅。
+    fn subscribe_finalized_heads(&self) -> ContractStream<'_, FinalizedBlockRef> {
+        struct Unsupported(bool);
+        impl futures_core::Stream for Unsupported {
+            type Item = crate::error::ContractResult<FinalizedBlockRef>;
+            fn poll_next(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Option<Self::Item>> {
+                std::task::Poll::Ready(if std::mem::replace(&mut self.0, false) {
+                    Some(Err(ContractError::new(
+                        ContractErrorCode::Unsupported,
+                        "provider does not support finalized subscriptions",
+                    )))
+                } else {
+                    None
+                })
+            }
+        }
+        Box::pin(Unsupported(true))
+    }
+
+    /// 读取一个准确 finalized 块上的有界 storage key 页面。
+    ///
+    /// prefix/start key 都是 opaque 字节；provider 不解释业务 storage，也不得把本方法
+    /// 扩展为任意 RPC。默认实现明确拒绝，不以扫描或逐 key 查询伪装分页能力。
+    fn get_storage_keys_paged(
+        &self,
+        _block: FinalizedBlockRef,
+        _prefix: Vec<u8>,
+        _start_key: Option<Vec<u8>>,
+        _limit: u32,
+    ) -> ContractFuture<'_, Vec<Vec<u8>>> {
+        Box::pin(async {
+            Err(ContractError::new(
+                ContractErrorCode::Unsupported,
+                "provider does not expose storage keys paging",
+            ))
+        })
+    }
+
+    /// 在一个 provider-verified 准确块上执行有界 Runtime API。
+    ///
+    /// method 和 arguments 对 SDK 保持 opaque；业务方法、参数与返回解码属于调用 App。
+    fn call_runtime_api(
+        &self,
+        _block: VerifiedBlockRef,
+        _method: String,
+        _arguments: Vec<u8>,
+    ) -> ContractFuture<'_, Vec<u8>> {
+        Box::pin(async {
+            Err(ContractError::new(
+                ContractErrorCode::Unsupported,
+                "provider does not expose runtime API calls",
+            ))
+        })
+    }
+
+    /// 解析一个高度在当前 verified finalized 上界内的 canonical finalized 块。
+    ///
+    /// 生产 provider 必须先读取 verified finalized 上界，再解析目标高度的 canonical hash；
+    /// 不得先读 hash、再用稍后的头部采样补写 finality。默认实现只返回它能直接证明的当前
+    /// finalized head：历史高度和未来高度均失败关闭，绝不为未知高度伪造 hash。
+    fn get_finalized_block_at(&self, number: u64) -> ContractFuture<'_, FinalizedBlockRef> {
+        Box::pin(async move {
+            let upper = self.get_finalized_head().await?;
+            if upper.number() == number {
+                Ok(upper)
+            } else {
+                Err(ContractError::new(
+                    ContractErrorCode::NotFound,
+                    "默认 provider 不能证明目标高度的 finalized canonical hash",
+                ))
+            }
+        })
+    }
+
+    /// 按高度升序解析一个闭区间内的 canonical finalized 块。
+    ///
+    /// 生产 provider 应从一次准确 verified finalized 锚完成整段 ancestry 验证，避免每个
+    /// 高度分别从链头回溯形成 O(n²)。默认实现仅逐项委托强类型单块入口，安全但不承诺
+    /// 历史解析能力；空区间以参数错误失败，绝不返回部分结果。
+    fn get_finalized_blocks_at(
+        &self,
+        start_number: u64,
+        end_number: u64,
+    ) -> ContractFuture<'_, Vec<FinalizedBlockRef>> {
+        Box::pin(async move {
+            let expected_len = validated_finalized_block_range_len(start_number, end_number)?;
+
+            let mut blocks = Vec::with_capacity(expected_len);
+            let mut number = start_number;
+            loop {
+                let block = self.get_finalized_block_at(number).await?;
+                if block.number() != number {
+                    return Err(ContractError::new(
+                        ContractErrorCode::Integrity,
+                        "provider 返回的 finalized 块高度偏离请求顺序",
+                    ));
+                }
+                blocks.push(block);
+                if number == end_number {
+                    break;
+                }
+                number = number.checked_add(1).ok_or_else(|| {
+                    ContractError::new(
+                        ContractErrorCode::InvalidArgument,
+                        "finalized 块闭区间高度溢出",
+                    )
+                })?;
+            }
+            Ok(blocks)
+        })
+    }
+
+    /// 把不受信任的 hash/height 解析为 provider 已证明位于 finalized canonical 链上的块。
+    ///
+    /// 生产 provider 必须支持历史 finalized 块；默认实现只安全接受当前 finalized head，供
+    /// 最小只读 provider 使用。Engine 不得把宿主传入的 `finality` 位当成证明。
+    fn resolve_finalized_block(
+        &self,
+        hash: Hash32,
+        number: u64,
+    ) -> ContractFuture<'_, FinalizedBlockRef> {
+        Box::pin(async move {
+            let canonical = self.get_finalized_block_at(number).await?;
+            if canonical.hash() == hash {
+                Ok(canonical)
+            } else {
+                Err(ContractError::new(
+                    ContractErrorCode::Conflict,
+                    "目标 hash 不是该高度的 finalized canonical hash",
+                ))
+            }
+        })
+    }
+
+    fn get_storage_at(
+        &self,
+        block: VerifiedBlockRef,
+        key: Vec<u8>,
+    ) -> ContractFuture<'_, Option<Vec<u8>>>;
+
+    fn get_storage_batch_at(
+        &self,
+        block: VerifiedBlockRef,
+        keys: Vec<Vec<u8>>,
+    ) -> ContractFuture<'_, Vec<Option<Vec<u8>>>>;
+
+    /// finalized-only 强类型读取；余额、历史和不可逆事实必须使用该入口。
+    fn get_finalized_storage_at(
+        &self,
+        block: FinalizedBlockRef,
+        key: Vec<u8>,
+    ) -> ContractFuture<'_, Option<Vec<u8>>> {
+        self.get_storage_at(block.into(), key)
+    }
+
+    /// finalized-only 批量读取，返回顺序必须与输入 key 完全一致。
+    fn get_finalized_storage_batch_at(
+        &self,
+        block: FinalizedBlockRef,
+        keys: Vec<Vec<u8>>,
+    ) -> ContractFuture<'_, Vec<Option<Vec<u8>>>> {
+        self.get_storage_batch_at(block.into(), keys)
+    }
+
+    fn get_runtime_context_at(&self, block: VerifiedBlockRef)
+        -> ContractFuture<'_, RuntimeContext>;
+
+    /// Return header fields for the exact requested block. Providers must revalidate the block
+    /// identity and must not answer from an unrelated moving head.
+    fn get_block_header_at(
+        &self,
+        _block: VerifiedBlockRef,
+    ) -> ContractFuture<'_, VerifiedBlockHeader> {
+        Box::pin(async {
+            Err(ContractError::new(
+                ContractErrorCode::Unsupported,
+                "provider does not expose verified block headers",
+            ))
+        })
+    }
+
+    fn get_finalized_runtime_context_at(
+        &self,
+        block: FinalizedBlockRef,
+    ) -> ContractFuture<'_, RuntimeContext> {
+        self.get_runtime_context_at(block.into())
+    }
+
+    /// 读取目标块完整 extrinsic 字节，供 Engine 按完整哈希定位准确 index。
+    fn get_block_extrinsics_at(&self, block: VerifiedBlockRef) -> ContractFuture<'_, Vec<Vec<u8>>>;
+
+    fn get_block_body_at(&self, block: VerifiedBlockRef) -> ContractFuture<'_, VerifiedBlockBody> {
+        Box::pin(async move {
+            let extrinsics = self.get_block_extrinsics_at(block).await?;
+            VerifiedBlockBody::try_new(block, extrinsics)
+        })
+    }
+
+    fn get_finalized_block_extrinsics_at(
+        &self,
+        block: FinalizedBlockRef,
+    ) -> ContractFuture<'_, Vec<Vec<u8>>> {
+        self.get_block_extrinsics_at(block.into())
+    }
+
+    /// 节点接收只返回提交事实，不代表入块、finalized 或 runtime 执行成功。
+    fn submit_extrinsic(
+        &self,
+        extrinsic: SignedExtrinsic,
+    ) -> ContractFuture<'_, SubmittedExtrinsic>;
+
+    /// watch 事件的块锚必须携带 provider 已核对的 `VerifiedBlockRef`。
+    fn watch_extrinsic(
+        &self,
+        extrinsic: SignedExtrinsic,
+    ) -> ContractStream<'_, ExtrinsicWatchEvent>;
+
+    fn export_state(&self) -> ContractFuture<'_, ExportedChainState>;
+
+    /// 只允许在 provider 启动前调用。Engine 仍须先核对身份、格式、finalized 与非倒退。
+    fn import_state(&self, state: ExportedChainState) -> ContractFuture<'_, StateImportReceipt>;
+}
+#[cfg(test)]
+mod finalized_block_range_tests {
+    //! 验证最终块范围的数量、顺序和溢出边界。
+
+    use super::*;
+
+    #[test]
+    fn range_limit_accepts_120_and_rejects_121_reverse_and_overflow() {
+        assert_eq!(validated_finalized_block_range_len(1, 120).ok(), Some(120));
+        assert!(validated_finalized_block_range_len(1, 121).is_err());
+        assert!(validated_finalized_block_range_len(2, 1).is_err());
+        assert!(validated_finalized_block_range_len(0, u64::MAX).is_err());
+    }
+}
+
+/// Substrate `Perbill` 的固定分母。
+pub const PERBILL_DENOMINATOR: u128 = 1_000_000_000;
+
+/// 在一个准确 finalized 块解码出的账户余额，单位均为 CitizenChain 整数分。
+///
+/// `free + reserved` 必须仍能由 u128 精确表示；合同层不会静默回绕或饱和一份链上事实。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FinalizedAccountBalance {
+    block: FinalizedBlockRef,
+    account_id: AccountId32,
+    free_fen: u128,
+    reserved_fen: u128,
+    total_fen: u128,
+}
+
+impl FinalizedAccountBalance {
+    pub fn try_new(
+        identity: &ChainIdentity,
+        block: FinalizedBlockRef,
+        account_id: AccountId32,
+        free_fen: u128,
+        reserved_fen: u128,
+    ) -> ContractResult<Self> {
+        require_citizenchain_identity(identity)?;
+        let total_fen = free_fen.checked_add(reserved_fen).ok_or_else(|| {
+            ContractError::new(
+                ContractErrorCode::Integrity,
+                "账户 free 与 reserved 相加超出 u128，拒绝构造余额事实",
+            )
+        })?;
+        Ok(Self {
+            block,
+            account_id,
+            free_fen,
+            reserved_fen,
+            total_fen,
+        })
+    }
+
+    pub const fn block(self) -> FinalizedBlockRef {
+        self.block
+    }
+
+    pub const fn account_id(self) -> AccountId32 {
+        self.account_id
+    }
+
+    pub const fn free_fen(self) -> u128 {
+        self.free_fen
+    }
+
+    pub const fn reserved_fen(self) -> u128 {
+        self.reserved_fen
+    }
+
+    pub const fn total_fen(self) -> u128 {
+        self.total_fen
+    }
+}
+
+/// 在一个准确 best 块取得的账户 Runtime nonce。
+///
+/// 交易构造必须把本对象与同一 best 块的 [`crate::chain::RuntimeContext`] 配对，不能把不同时刻
+/// 的 nonce、metadata 和 runtime version 拼成一笔交易。本对象只表达链上 Runtime
+/// 已确认值，不冒充宿主或本机交易池的并发预留；钱包交易入口还必须在持久历史 CAS 中
+/// 执行同账户 single-flight 门禁，确保最多一笔未决提交能够广播。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AccountNonce {
+    best_block: VerifiedBlockRef,
+    account_id: AccountId32,
+    value: u64,
+}
+
+impl AccountNonce {
+    pub fn try_new(
+        identity: &ChainIdentity,
+        best_block: VerifiedBlockRef,
+        account_id: AccountId32,
+        value: u64,
+    ) -> ContractResult<Self> {
+        require_citizenchain_identity(identity)?;
+        if best_block.finality() != BlockFinality::Best {
+            return Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "交易 nonce 必须绑定准确 best 块",
+            ));
+        }
+        Ok(Self {
+            best_block,
+            account_id,
+            value,
+        })
+    }
+
+    pub const fn best_block(self) -> VerifiedBlockRef {
+        self.best_block
+    }
+
+    pub const fn account_id(self) -> AccountId32 {
+        self.account_id
+    }
+
+    pub const fn value(self) -> u64 {
+        self.value
+    }
+}
+
+/// CitizenChain 准确 best Runtime nonce 来源。
+///
+/// 生产实现必须在一次已固定的 Runtime 调用内取得 nonce 和准确块身份，不能用调用前后的
+/// head 采样拼接，也不能从另一 finalized `System.Account` 读取冒充 best。smoldot 的
+/// `AccountNonceApi_account_nonce` 不包含本机交易池预留，因此本合同不宣称 pool-aware；
+/// 钱包 Engine 必须另以持久 pending single-flight 门阻止同账户并发复用 nonce。实现必须
+/// 返回与 `at_best` 同一准确 best 块、同一账户绑定的 [`AccountNonce`]；本接口不提供任意
+/// RPC 方法。
+pub trait AccountNonceSource: Send + Sync {
+    fn account_next_index(
+        &self,
+        account_id: AccountId32,
+        at_best: VerifiedBlockRef,
+    ) -> ContractFuture<'_, AccountNonce>;
+}
+
+/// 从同一准确 runtime metadata 解码出的链上资金交易费率。
+///
+/// `fee_rate_parts` 对应 `Onchain.OnchainFeeRate`，`minimum_fee_fen` 对应
+/// `Onchain.OnchainMinFee`。本对象不允许本地默认值或无效的零费率。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OnchainFeePolicy {
+    block: VerifiedBlockRef,
+    fee_rate_parts: u32,
+    minimum_fee_fen: u128,
+}
+
+impl OnchainFeePolicy {
+    pub fn try_new(
+        identity: &ChainIdentity,
+        block: VerifiedBlockRef,
+        fee_rate_parts: u32,
+        minimum_fee_fen: u128,
+    ) -> ContractResult<Self> {
+        require_citizenchain_identity(identity)?;
+        if block.finality() != BlockFinality::Best {
+            return Err(ContractError::new(
+                ContractErrorCode::InvalidArgument,
+                "链上交易费策略必须绑定准确 best 块",
+            ));
+        }
+        if fee_rate_parts == 0 || u128::from(fee_rate_parts) > PERBILL_DENOMINATOR {
+            return Err(ContractError::new(
+                ContractErrorCode::Decode,
+                "OnchainFeeRate 必须是有效的正 Perbill",
+            ));
+        }
+        if minimum_fee_fen == 0 {
+            return Err(ContractError::new(
+                ContractErrorCode::Decode,
+                "OnchainMinFee 必须大于 0 分",
+            ));
+        }
+        Ok(Self {
+            block,
+            fee_rate_parts,
+            minimum_fee_fen,
+        })
+    }
+
+    pub const fn block(self) -> VerifiedBlockRef {
+        self.block
+    }
+
+    pub const fn fee_rate_parts(self) -> u32 {
+        self.fee_rate_parts
+    }
+
+    pub const fn minimum_fee_fen(self) -> u128 {
+        self.minimum_fee_fen
+    }
+
+    /// 与现有 Dart/Runtime `mul_perbill_round` 一致地估算费用。
+    ///
+    /// 中间 u128 运算使用饱和语义，余量加半个 Perbill 分母后执行 half-up 整数舍入；
+    /// 最终结果不得低于链上最小费用。
+    pub fn estimate(&self, amount_fen: u128) -> ContractResult<u128> {
+        let parts = u128::from(self.fee_rate_parts);
+        let whole = amount_fen / PERBILL_DENOMINATOR;
+        let remainder = amount_fen % PERBILL_DENOMINATOR;
+        let whole_component = whole.saturating_mul(parts);
+        let rounded_remainder = remainder
+            .saturating_mul(parts)
+            .saturating_add(PERBILL_DENOMINATOR / 2)
+            / PERBILL_DENOMINATOR;
+        let by_rate = whole_component.saturating_add(rounded_remainder);
+        Ok(by_rate.max(self.minimum_fee_fen))
+    }
+
+    /// 计算现有钱包“最低链上费用 + 存在性存款”的最低自付余额。
+    ///
+    /// 与费率估算不同，这是一份必须精确展示给用户的余额门槛，溢出时明确失败，不能饱和。
+    pub fn minimum_self_pay(&self, existential_deposit_fen: u128) -> ContractResult<u128> {
+        self.minimum_fee_fen
+            .checked_add(existential_deposit_fen)
+            .ok_or_else(|| {
+                ContractError::new(
+                    ContractErrorCode::Integrity,
+                    "OnchainMinFee 与 ExistentialDeposit 相加超出 u128",
+                )
+            })
+    }
+}
+
+/// 只接受 CitizenSDK 随包清单冻结的唯一正式网络身份。
+pub(crate) fn require_citizenchain_identity(identity: &ChainIdentity) -> ContractResult<()> {
+    if identity.chain_id() != CITIZENCHAIN_CHAIN_ID
+        || identity.protocol_id() != CITIZENCHAIN_PROTOCOL_ID
+        || identity.genesis_hash() != CITIZENCHAIN_GENESIS_HASH
     {
-        return Err(contract_error(
+        return Err(ContractError::new(
             ContractErrorCode::Integrity,
-            "高度 #0 的导入锚必须是 CitizenChain genesis",
+            "链身份不是 CitizenSDK 冻结的正式 citizenchain 网络",
         ));
     }
-    let database: Value = serde_json::from_slice(imported.database()).map_err(|error| {
-        contract_error(
-            ContractErrorCode::Decode,
-            format!("导入数据库不是有效 JSON: {error}"),
+    Ok(())
+}
+
+pub(crate) fn blake2b<const N: usize>(input: &[u8]) -> [u8; N] {
+    use blake2::digest::{Update, VariableOutput};
+    let mut output = [0; N];
+    if let Ok(mut hash) = blake2::Blake2bVar::new(N) {
+        hash.update(input);
+        let _ = hash.finalize_variable(&mut output);
+    }
+    output
+}
+
+#[cfg(feature = "chain")]
+pub(crate) mod client;
+#[cfg(feature = "chain")]
+pub mod account;
+#[cfg(feature = "chain")]
+pub mod codec;
+pub mod context;
+pub mod state;
+pub(crate) mod assets;
+
+#[cfg(test)]
+mod tests {
+    //! 验证账户标识解析、链客户端块语义、对象安全及同块Runtime合同。
+
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::Context;
+    use std::task::Poll;
+    use std::task::Waker;
+
+    use crate::chain::BlockFinality;
+    use crate::chain::ChainIdentity;
+    use crate::ContractFuture;
+    use crate::error::ContractResult;
+    use crate::ContractStream;
+    use crate::chain::ExportedChainState;
+    use crate::transaction::ExtrinsicWatchEvent;
+    use crate::chain::FinalizedBlockRef;
+    use crate::chain::Hash32;
+    use crate::chain::RuntimeContext;
+    use crate::chain::RuntimeVersion;
+    use crate::transaction::SignedExtrinsic;
+    use crate::chain::StateImportReceipt;
+    use crate::transaction::SubmittedExtrinsic;
+    use crate::chain::VerifiedBlockRef;
+    use crate::chain::VerifiedChainClient;
+    use crate::chain::CITIZENCHAIN_CHAIN_ID;
+    use crate::chain::CITIZENCHAIN_GENESIS_HASH;
+    use crate::chain::CITIZENCHAIN_PROTOCOL_ID;
+    use crate::chain::MAX_RUNTIME_METADATA_BYTES;
+    use futures_core::Stream;
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let waker = Waker::noop();
+        let mut context = Context::from_waker(waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::yield_now(),
+            }
+        }
+    }
+
+    fn value_or_panic<T>(result: ContractResult<T>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(error) => panic!("合同调用失败: {error}"),
+        }
+    }
+
+    struct OneEvent(Option<ContractResult<ExtrinsicWatchEvent>>);
+
+    impl Stream for OneEvent {
+        type Item = ContractResult<ExtrinsicWatchEvent>;
+
+        fn poll_next(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready(self.get_mut().0.take())
+        }
+    }
+
+    fn identity() -> ContractResult<ChainIdentity> {
+        ChainIdentity::try_new("citizenchain", "citizenchain", Hash32::from_bytes([1; 32]))
+    }
+
+    struct FakeChainClient;
+
+    impl VerifiedChainClient for FakeChainClient {
+        fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
+            Box::pin(async { identity() })
+        }
+
+        fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
+            Box::pin(async { Ok(VerifiedBlockRef::best(Hash32::from_bytes([2; 32]), 8)) })
+        }
+
+        fn get_finalized_head(&self) -> ContractFuture<'_, FinalizedBlockRef> {
+            Box::pin(async {
+                Ok(FinalizedBlockRef::from_parts(
+                    Hash32::from_bytes([3; 32]),
+                    7,
+                ))
+            })
+        }
+
+        fn get_storage_at(
+            &self,
+            _block: VerifiedBlockRef,
+            key: Vec<u8>,
+        ) -> ContractFuture<'_, Option<Vec<u8>>> {
+            Box::pin(async move { Ok(Some(key)) })
+        }
+
+        fn get_storage_batch_at(
+            &self,
+            _block: VerifiedBlockRef,
+            keys: Vec<Vec<u8>>,
+        ) -> ContractFuture<'_, Vec<Option<Vec<u8>>>> {
+            Box::pin(async move { Ok(keys.into_iter().map(Some).collect()) })
+        }
+
+        fn get_runtime_context_at(
+            &self,
+            block: VerifiedBlockRef,
+        ) -> ContractFuture<'_, RuntimeContext> {
+            Box::pin(async move {
+                RuntimeContext::try_new(
+                    block,
+                    RuntimeVersion::new(42, 9),
+                    vec![0x6d, 0x65, 0x74, 0x61],
+                )
+            })
+        }
+
+        fn get_block_extrinsics_at(
+            &self,
+            _block: VerifiedBlockRef,
+        ) -> ContractFuture<'_, Vec<Vec<u8>>> {
+            Box::pin(async { Ok(vec![vec![0x04, 0x84]]) })
+        }
+
+        fn submit_extrinsic(
+            &self,
+            _extrinsic: SignedExtrinsic,
+        ) -> ContractFuture<'_, SubmittedExtrinsic> {
+            Box::pin(async { Ok(SubmittedExtrinsic::new(Hash32::from_bytes([4; 32]))) })
+        }
+
+        fn watch_extrinsic(
+            &self,
+            _extrinsic: SignedExtrinsic,
+        ) -> ContractStream<'_, ExtrinsicWatchEvent> {
+            Box::pin(OneEvent(Some(Ok(ExtrinsicWatchEvent::InBlock {
+                block: VerifiedBlockRef::best(Hash32::from_bytes([5; 32]), 9),
+            }))))
+        }
+
+        fn export_state(&self) -> ContractFuture<'_, ExportedChainState> {
+            Box::pin(async {
+                ExportedChainState::try_new(
+                    identity()?,
+                    1,
+                    FinalizedBlockRef::from_parts(Hash32::from_bytes([3; 32]), 7),
+                    vec![7, 8, 9],
+                )
+            })
+        }
+
+        fn import_state(&self, state: ExportedChainState) -> ContractFuture<'_, StateImportReceipt> {
+            Box::pin(async move { Ok(StateImportReceipt::new(state.finalized())) })
+        }
+    }
+
+    #[test]
+    fn finalized_only_type_rejects_best_blocks() {
+        let best = VerifiedBlockRef::best(Hash32::from_bytes([8; 32]), 12);
+        assert_eq!(best.finality(), BlockFinality::Best);
+        assert!(best.require_finalized().is_err());
+
+        let finalized = VerifiedBlockRef::finalized(Hash32::from_bytes([9; 32]), 11);
+        let narrowed = value_or_panic(finalized.require_finalized());
+        assert_eq!(narrowed.number(), 11);
+        assert_eq!(narrowed.verified().finality(), BlockFinality::Finalized);
+    }
+
+    #[test]
+    fn citizenchain_identity_is_the_single_fixed_engine_policy() {
+        let identity = ChainIdentity::citizenchain();
+        assert_eq!(identity.chain_id(), CITIZENCHAIN_CHAIN_ID);
+        assert_eq!(identity.protocol_id(), CITIZENCHAIN_PROTOCOL_ID);
+        assert_eq!(identity.genesis_hash(), CITIZENCHAIN_GENESIS_HASH);
+        assert_eq!(
+            identity.genesis_hash().into_bytes(),
+            [
+                0x18, 0x84, 0x7a, 0x5d, 0xfd, 0x26, 0x32, 0x72, 0xf2, 0xe7, 0x72, 0x78, 0x36, 0xfe,
+                0x65, 0x82, 0xf8, 0xc4, 0x46, 0x3f, 0xf4, 0x86, 0x09, 0xdf, 0x7b, 0x96, 0xd5, 0xe4,
+                0xd9, 0xdd, 0x24, 0xdd,
+            ]
+        );
+    }
+
+    #[test]
+    fn runtime_context_keeps_version_metadata_and_exact_block_together() {
+        let block = VerifiedBlockRef::best(Hash32::from_bytes([6; 32]), 31);
+        let context = value_or_panic(RuntimeContext::try_new(
+            block,
+            RuntimeVersion::new(100, 12),
+            vec![0x6d, 0x65, 0x74, 0x61],
+        ));
+        assert_eq!(context.block(), block);
+        assert_eq!(context.version().spec_version(), 100);
+        assert_eq!(context.version().transaction_version(), 12);
+        assert_eq!(context.metadata(), b"meta");
+        // 克隆保持不可变字节共享，不能使每次缓存读取重新分配完整metadata。
+        let cloned = context.clone();
+        assert!(std::ptr::eq(
+            context.metadata().as_ptr(),
+            cloned.metadata().as_ptr()
+        ));
+        assert!(RuntimeContext::try_new(block, RuntimeVersion::new(1, 1), Vec::new()).is_err());
+    }
+
+    #[test]
+    fn runtime_metadata_functional_limit_remains_sixty_four_mib() {
+        let block = VerifiedBlockRef::finalized(Hash32::from_bytes([0x6a; 32]), 32);
+        let context = value_or_panic(RuntimeContext::try_new(
+            block,
+            RuntimeVersion::new(101, 13),
+            vec![0x6d; MAX_RUNTIME_METADATA_BYTES],
+        ));
+        assert_eq!(context.metadata().len(), 64 * 1024 * 1024);
+        drop(context);
+
+        let rejected = RuntimeContext::try_new(
+            block,
+            RuntimeVersion::new(101, 13),
+            vec![0x6d; MAX_RUNTIME_METADATA_BYTES + 1],
         )
-    })?;
-    if !database.is_object() {
-        return Err(contract_error(
-            ContractErrorCode::Decode,
-            "导入数据库根必须是 JSON object",
-        ));
+        .err()
+        .unwrap_or_else(|| panic!("64 MiB + 1 metadata must be rejected"));
+        assert_eq!(
+            rejected.code(),
+            crate::error::ContractErrorCode::InvalidArgument
+        );
     }
-    Ok(())
-}
 
-async fn verify_started_identity(running: &RunningProvider) -> ContractResult<()> {
-    let result = running
-        .rpc
-        .request("chainSpec_v1_genesisHash", Value::Array(Vec::new()))
-        .await?;
-    let genesis = crate::chain::read::parse_hash_value(&result, "genesis hash")?;
-    if genesis != CITIZENCHAIN_GENESIS_HASH {
-        return Err(contract_error(
-            ContractErrorCode::Integrity,
-            "smoldot 解析出的 genesis hash 不是 CitizenChain",
+    #[test]
+    fn verified_client_is_object_safe_and_never_implies_submit_success() {
+        let client: Box<dyn VerifiedChainClient> = Box::new(FakeChainClient);
+        let best = value_or_panic(block_on(client.get_best_head()));
+        let finalized = value_or_panic(block_on(client.get_finalized_head()));
+        assert_eq!(best.number(), 8);
+        assert_eq!(finalized.number(), 7);
+        let by_number = value_or_panic(block_on(client.get_finalized_block_at(7)));
+        assert_eq!(by_number, finalized);
+        assert!(block_on(client.get_finalized_block_at(6)).is_err());
+        assert!(block_on(client.get_finalized_block_at(8)).is_err());
+        let singleton = value_or_panic(block_on(client.get_finalized_blocks_at(7, 7)));
+        assert_eq!(singleton, vec![finalized]);
+        assert!(block_on(client.get_finalized_blocks_at(8, 7)).is_err());
+        assert!(block_on(client.get_finalized_blocks_at(0, 120)).is_err());
+        let resolved = value_or_panic(block_on(
+            client.resolve_finalized_block(finalized.hash(), finalized.number()),
         ));
-    }
-    Ok(())
-}
+        assert_eq!(resolved, finalized);
+        assert!(block_on(client.resolve_finalized_block(Hash32::from_bytes([9; 32]), 7)).is_err());
 
-async fn verify_import_startup(
-    running: &RunningProvider,
-    imported: FinalizedBlockRef,
-) -> ContractResult<()> {
-    let snapshot_future = {
-        let client = running.client.lock();
-        client
-            .chain_status_snapshot(running.chain_id)
-            .map_err(provider_error)?
-    };
-    let snapshot = snapshot_future.await.map_err(provider_error)?;
-    if snapshot.startup_finalized_source != Some(StartupFinalizedSource::LocalDatabase)
-        || snapshot.startup_finalized_block_number != Some(imported.number())
-        || snapshot.startup_finalized_block_hash != Some(imported.hash().into_bytes())
-        || snapshot.current_verified_finalized_block_number < imported.number()
-    {
-        return Err(contract_error(
-            ContractErrorCode::Integrity,
-            "smoldot 未从导入数据库的准确 finalized 锚启动",
+        let context = value_or_panic(block_on(client.get_runtime_context_at(best)));
+        assert_eq!(context.block(), best);
+
+        let finalized_value = value_or_panic(block_on(
+            client.get_finalized_storage_at(finalized, vec![0x26, 0xaa]),
         ));
+        assert_eq!(finalized_value, Some(vec![0x26, 0xaa]));
+
+        let signed = value_or_panic(SignedExtrinsic::try_new(vec![0x04, 0x84]));
+        let submitted = value_or_panic(block_on(client.submit_extrinsic(signed)));
+        assert_eq!(submitted.hash(), Hash32::from_bytes([4; 32]));
+
+        let watched = value_or_panic(SignedExtrinsic::try_new(vec![0x04, 0x84]));
+        let mut stream = client.watch_extrinsic(watched);
+        let waker = Waker::noop();
+        let mut poll_context = Context::from_waker(waker);
+        let event = match stream.as_mut().poll_next(&mut poll_context) {
+            Poll::Ready(Some(result)) => value_or_panic(result),
+            other => panic!("watch 没有返回预期事件: {other:?}"),
+        };
+        assert!(matches!(event, ExtrinsicWatchEvent::InBlock { .. }));
+
+        let exported = value_or_panic(block_on(client.export_state()));
+        assert_eq!(exported.identity().chain_id(), "citizenchain");
+        assert_eq!(exported.identity().protocol_id(), "citizenchain");
+        assert_eq!(exported.finalized().number(), 7);
     }
-    Ok(())
-}
 
-pub(crate) fn contract_error(code: ContractErrorCode, message: impl Into<String>) -> ContractError {
-    ContractError::new(code, message)
-}
-
-pub(crate) fn provider_error(message: impl Into<String>) -> ContractError {
-    contract_error(ContractErrorCode::Network, message)
+    #[test]
+    fn account_id_text_parsing_is_available_without_chain_feature() {
+        use crate::chain::AccountId32;
+        let text = format!("0x{}", "ab".repeat(32));
+        let value: AccountId32 = text.parse().expect("valid lowercase account id");
+        assert_eq!(value, AccountId32::from_bytes([0xab; 32]));
+        for invalid in [
+            text.to_uppercase(),
+            format!("0x{}", "AB".repeat(32)),
+            "0x00".to_owned(),
+            format!("0x{}", "gg".repeat(32)),
+            "ab".repeat(32),
+            format!("{text}00"),
+        ] {
+            assert!(invalid.parse::<AccountId32>().is_err(), "accepted {invalid}");
+        }
+    }
 }
 
 #[cfg(test)]
-#[path = "../../tests/abi/node.rs"]
-mod tests;
+mod account_tests {
+    //! 验证公开账户、钱包目录、准确nonce及费用策略的强类型合同。
 
-pub(crate) mod bootstrap;
-pub(crate) mod read;
-pub(crate) mod rpc;
+    use std::future::Future;
+
+    use crate::chain::AccountId32;
+    use crate::chain::AccountNonce;
+    use crate::chain::AccountNonceSource;
+    use crate::chain::ChainIdentity;
+    use crate::ContractFuture;
+    use crate::error::ContractResult;
+    use crate::chain::FinalizedAccountBalance;
+    use crate::chain::FinalizedBlockRef;
+    use crate::chain::Hash32;
+    use crate::chain::OnchainFeePolicy;
+
+    use crate::chain::VerifiedBlockRef;
+
+    use crate::chain::PERBILL_DENOMINATOR;
+
+    fn value_or_panic<T>(result: ContractResult<T>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(error) => panic!("合同调用失败: {error}"),
+        }
+    }
+
+    fn wrong_identity() -> ChainIdentity {
+        value_or_panic(ChainIdentity::try_new(
+            "citizenchain",
+            "citizenchain",
+            Hash32::from_bytes([0xff; 32]),
+        ))
+    }
+
+    #[test]
+    fn finalized_balance_keeps_exact_block_and_rejects_overflow_or_wrong_network() {
+        let identity = ChainIdentity::citizenchain();
+        let block = FinalizedBlockRef::from_parts(Hash32::from_bytes([1; 32]), 42);
+        let account_id = AccountId32::from_bytes([2; 32]);
+        let balance = value_or_panic(FinalizedAccountBalance::try_new(
+            &identity, block, account_id, 700, 300,
+        ));
+        assert_eq!(balance.block(), block);
+        assert_eq!(balance.account_id(), account_id);
+        assert_eq!(balance.free_fen(), 700);
+        assert_eq!(balance.reserved_fen(), 300);
+        assert_eq!(balance.total_fen(), 1_000);
+
+        assert!(FinalizedAccountBalance::try_new(&identity, block, account_id, u128::MAX, 1).is_err());
+        assert!(FinalizedAccountBalance::try_new(&wrong_identity(), block, account_id, 1, 0,).is_err());
+    }
+
+    struct FakeNonceSource {
+        identity: ChainIdentity,
+    }
+
+    impl AccountNonceSource for FakeNonceSource {
+        fn account_next_index(
+            &self,
+            account_id: AccountId32,
+            at_best: VerifiedBlockRef,
+        ) -> ContractFuture<'_, AccountNonce> {
+            let result = AccountNonce::try_new(&self.identity, at_best, account_id, 17);
+            Box::pin(async move { result })
+        }
+    }
+
+    #[test]
+    fn account_next_index_is_typed_and_bound_to_an_exact_best_block() {
+        let identity = ChainIdentity::citizenchain();
+        let best = VerifiedBlockRef::best(Hash32::from_bytes([3; 32]), 43);
+        let finalized = VerifiedBlockRef::finalized(Hash32::from_bytes([4; 32]), 42);
+        let account_id = AccountId32::from_bytes([5; 32]);
+        let nonce = value_or_panic(AccountNonce::try_new(&identity, best, account_id, u64::MAX));
+        assert_eq!(nonce.best_block(), best);
+        assert_eq!(nonce.account_id(), account_id);
+        assert_eq!(nonce.value(), u64::MAX);
+        assert!(AccountNonce::try_new(&identity, finalized, account_id, 0).is_err());
+
+        let source: Box<dyn AccountNonceSource> = Box::new(FakeNonceSource { identity });
+        let future = source.account_next_index(account_id, best);
+        let waker = std::task::Waker::noop();
+        let mut context = std::task::Context::from_waker(waker);
+        let mut future = std::pin::pin!(future);
+        let nonce = match future.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(result) => value_or_panic(result),
+            std::task::Poll::Pending => panic!("fake nonce source 不应 pending"),
+        };
+        assert_eq!(nonce.best_block(), best);
+        assert_eq!(nonce.value(), 17);
+    }
+
+    #[test]
+    fn fee_policy_matches_runtime_rounding_and_has_explicit_overflow_paths() {
+        let identity = ChainIdentity::citizenchain();
+        let block = VerifiedBlockRef::best(Hash32::from_bytes([6; 32]), 44);
+        let policy = value_or_panic(OnchainFeePolicy::try_new(&identity, block, 2_000_000, 10));
+        assert_eq!(policy.block(), block);
+        assert_eq!(policy.fee_rate_parts(), 2_000_000);
+        assert_eq!(policy.minimum_fee_fen(), 10);
+        assert_eq!(value_or_panic(policy.estimate(1)), 10);
+        assert_eq!(value_or_panic(policy.estimate(5_250)), 11);
+        assert_eq!(value_or_panic(policy.minimum_self_pay(90)), 100);
+
+        let saturating = value_or_panic(OnchainFeePolicy::try_new(
+            &identity,
+            block,
+            PERBILL_DENOMINATOR as u32,
+            1,
+        ));
+        assert_eq!(value_or_panic(saturating.estimate(u128::MAX)), u128::MAX);
+        assert!(saturating.minimum_self_pay(u128::MAX).is_err());
+        assert!(OnchainFeePolicy::try_new(&identity, block, 0, 1).is_err());
+        assert!(OnchainFeePolicy::try_new(&identity, block, 1_000_000_001, 1).is_err());
+        assert!(OnchainFeePolicy::try_new(&identity, block, 1, 0).is_err());
+        assert!(OnchainFeePolicy::try_new(&wrong_identity(), block, 1, 1).is_err());
+        assert!(OnchainFeePolicy::try_new(
+            &identity,
+            VerifiedBlockRef::finalized(Hash32::from_bytes([7; 32]), 44),
+            1,
+            1,
+        )
+        .is_err());
+    }
+}

@@ -1,7 +1,7 @@
 // 管理Core宿主请求和凭据回调的所有权、清零及排空。
 
-#ifndef CITIZENSDK_REQUEST_HPP
-#define CITIZENSDK_REQUEST_HPP
+#ifndef REQUEST_HPP
+#define REQUEST_HPP
 #include "environment.hpp"
 #include "value.hpp"
 #include <atomic>

@@ -1,20 +1,20 @@
 // 配置独立AAR原生模块和任务工程，统一Gradle插件解析。
 
-def sdkSourceValue = System.getenv('CITIZENSDK_SOURCE_DIR')
-def sdkWorkValue = System.getenv('CITIZENSDK_WORK_DIR')
-if (!sdkSourceValue || !sdkWorkValue || !new File(sdkSourceValue).isAbsolute() || !new File(sdkWorkValue).isAbsolute()) {
+def sourcePath = System.getenv('CITIZENSDK_SOURCE_DIR')
+def workPath = System.getenv('CITIZENSDK_WORK_DIR')
+if (!sourcePath || !workPath || !new File(sourcePath).isAbsolute() || !new File(workPath).isAbsolute()) {
     throw new GradleException('CitizenSDK standalone Android requires absolute source and task work directories')
 }
-def sdkSource = new File(sdkSourceValue).canonicalFile
-def taskProject = new File(sdkWorkValue, 'gradle-project').canonicalFile
-if (settingsDir.canonicalFile != taskProject || taskProject.toPath().startsWith(sdkSource.toPath())) {
+def sdkRoot = new File(sourcePath).canonicalFile
+def taskProject = new File(workPath, 'gradle-project').canonicalFile
+if (settingsDir.canonicalFile != taskProject || taskProject.toPath().startsWith(sdkRoot.toPath())) {
     throw new GradleException('CitizenSDK Gradle project must remain in the current task outside the source tree')
 }
 def sourceProperties = new Properties()
-new File(sdkSource, 'android/gradle.properties').withInputStream { sourceProperties.load(it) }
-def plugins = [agp: '9.0.1', kotlin: '2.2.20', gradle: '9.1.0']
-if (gradle.gradleVersion != plugins.gradle) {
-    throw new GradleException("CitizenSDK独立Android要求Gradle ${plugins.gradle}")
+new File(sdkRoot, 'android/gradle.properties').withInputStream { sourceProperties.load(it) }
+def versions = [agp: '9.0.1', kotlin: '2.2.20', gradle: '9.1.0']
+if (gradle.gradleVersion != versions.gradle) {
+    throw new GradleException("CitizenSDK独立Android要求Gradle ${versions.gradle}")
 }
 // 在根脚本解析前选择同一组classpath；子模块不重复申请插件版本。
 gradle.beforeProject { project ->
@@ -23,8 +23,8 @@ gradle.beforeProject { project ->
         project.buildscript {
             repositories { google(); mavenCentral() }
             dependencies {
-                classpath "com.android.tools.build:gradle:${plugins.agp}"
-                classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:${plugins.kotlin}"
+                classpath "com.android.tools.build:gradle:${versions.agp}"
+                classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:${versions.kotlin}"
             }
         }
     }

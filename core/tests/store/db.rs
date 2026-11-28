@@ -1,13 +1,13 @@
 //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。
 
 #![allow(unsafe_code)]
-use crate::store::error;
-use crate::store::Connection;
-use crate::store::Database;
-use crate::store::Row;
-use crate::store::Value;
-use crate::types::ContractErrorCode;
-use crate::types::ContractResult;
+use super::store::error;
+use super::store::sqlite::Connection;
+use super::store::sqlite::Database;
+use super::store::sqlite::Row;
+use super::store::sqlite::Value;
+use super::error::ContractErrorCode;
+use super::error::ContractResult;
 use std::ffi::c_char;
 use std::ffi::c_int;
 use std::ffi::c_void;
@@ -20,6 +20,7 @@ use std::sync::Mutex;
 unsafe extern "C" {
     fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
     fn sqlite3_close(db: *mut c_void) -> c_int;
+    fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
     fn sqlite3_prepare_v2(
         db: *mut c_void,
         sql: *const c_char,
@@ -51,9 +52,19 @@ unsafe extern "C" {
     fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
     fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
     fn sqlite3_changes64(db: *mut c_void) -> i64;
+    fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
+    fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
 }
-fn failure() -> crate::types::ContractError {
+fn failure() -> super::error::ContractError {
     error(ContractErrorCode::Storage, "test SQLite failed")
+}
+// 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。
+fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
+    let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
+        else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
+        else if sql == "BEGIN IMMEDIATE" { "begin" }
+        else { "statement" };
+    super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
 }
 struct Statement(*mut c_void);
 impl Drop for Statement {
@@ -65,6 +76,7 @@ impl Drop for Statement {
 }
 pub struct Sqlite {
     db: *mut c_void,
+    persistent: bool,
     pub commit_error: bool,
     pub commit_landed: bool,
 }
@@ -84,10 +96,10 @@ impl Resource {
             current: std::cell::Cell::new(ptr::null_mut()),
         }
     }
-    pub fn config(&self) -> crate::abi::CitizenSdkStoreV1 {
-        crate::abi::CitizenSdkStoreV1 {
-            struct_size: std::mem::size_of::<crate::abi::CitizenSdkStoreV1>() as u32,
-            abi_version: crate::abi::CITIZENSDK_ABI_VERSION,
+    pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
+        super::abi::value::CitizenSdkStoreV1 {
+            struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
+            abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
             context: (self as *const Self).cast_mut().cast(),
             run: Some(resource_run),
             execute: Some(resource_execute),
@@ -98,7 +110,7 @@ impl Resource {
         }
     }
 }
-unsafe fn resource_values(raw: *const crate::abi::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
+unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
     let values = if count == 0 {
         &[]
     } else {
@@ -122,7 +134,7 @@ unsafe fn resource_values(raw: *const crate::abi::CitizenSdkSqlValue, count: u64
         })
         .collect()
 }
-unsafe fn resource_sql<'a>(view: crate::abi::CitizenSdkBytesView) -> &'a str {
+unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
         .unwrap()
 }
@@ -141,8 +153,8 @@ unsafe extern "C" fn resource_run(
 }
 unsafe extern "C" fn resource_execute(
     context: *mut c_void,
-    sql: crate::abi::CitizenSdkBytesView,
-    values: *const crate::abi::CitizenSdkSqlValue,
+    sql: super::abi::value::CitizenSdkBytesView,
+    values: *const super::abi::value::CitizenSdkSqlValue,
     count: u64,
     changed: *mut u64,
 ) -> i32 {
@@ -159,12 +171,12 @@ unsafe extern "C" fn resource_execute(
 }
 unsafe extern "C" fn resource_query(
     context: *mut c_void,
-    sql: crate::abi::CitizenSdkBytesView,
-    values: *const crate::abi::CitizenSdkSqlValue,
+    sql: super::abi::value::CitizenSdkBytesView,
+    values: *const super::abi::value::CitizenSdkSqlValue,
     count: u64,
     rows: u64,
     bytes: u64,
-    receive: unsafe extern "C" fn(*mut c_void, *const crate::abi::CitizenSdkSqlValue, u64) -> i32,
+    receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
     receiver: *mut c_void,
 ) -> i32 {
     let resource = unsafe { &*context.cast::<Resource>() };
@@ -184,11 +196,11 @@ unsafe extern "C" fn resource_query(
                         Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
                         Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
                     };
-                    crate::abi::CitizenSdkSqlValue {
+                    super::abi::value::CitizenSdkSqlValue {
                         kind,
                         reserved: 0,
                         integer,
-                        bytes: crate::abi::CitizenSdkBytesView {
+                        bytes: super::abi::value::CitizenSdkBytesView {
                             data,
                             len: len as u64,
                         },
@@ -244,13 +256,19 @@ impl Drop for Sqlite {
         }
     }
 }
+unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
+    if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
+}
 impl Sqlite {
+    pub fn ignore_wal_result(&mut self,enabled:bool) {
+        assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
+    }
     fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
         let sql = CString::new(sql).map_err(|_| failure())?;
         let mut raw = ptr::null_mut();
-        if unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) } != 0
-        {
-            return Err(failure());
+        let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
+        if code != 0 {
+            return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
         }
         let stmt = Statement(raw);
         for (i, value) in values.iter().enumerate() {
@@ -281,7 +299,7 @@ impl Connection for Sqlite {
             match unsafe { sqlite3_step(stmt.0) } {
                 100 => {}
                 101 => break,
-                _ => return Err(failure()),
+                code => return Err(sql_failure(code, sql)),
             }
         }
         Ok(unsafe { sqlite3_changes64(self.db) } as u64)
@@ -301,7 +319,7 @@ impl Connection for Sqlite {
             match unsafe { sqlite3_step(stmt.0) } {
                 101 => break,
                 100 => {}
-                _ => return Err(failure()),
+                code => return Err(sql_failure(code, sql)),
             }
             if rows >= maximum {
                 return Err(failure());
@@ -356,7 +374,38 @@ impl Connection for Sqlite {
             .map(|_| ())
     }
     fn wal(&mut self) -> ContractResult<()> {
-        self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ())
+        // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。
+        if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
+        let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
+        let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
+        struct Restore { database: *mut c_void, timeout: i32 }
+        impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
+        let _restore = Restore { database: self.db, timeout: budget };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
+            if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
+            let mut raw = ptr::null_mut();
+            let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
+            {
+                let stmt = Statement(raw);
+                if code == 0 {
+                    code = unsafe { sqlite3_step(stmt.0) };
+                    if code == 101 { return Err(failure()); }
+                    if code == 100 {
+                        let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
+                        let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
+                        if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
+                        code = unsafe { sqlite3_step(stmt.0) };
+                    }
+                }
+            }
+            if code == 101 { return Ok(()); }
+            if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
+                return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 }
 #[derive(Clone)]
@@ -370,6 +419,7 @@ impl Db {
         assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
         Self(Arc::new(Mutex::new(Sqlite {
             db,
+            persistent: name.to_bytes() != b":memory:",
             commit_error: false,
             commit_landed: false,
         })))
@@ -387,9 +437,9 @@ impl Database for Db {
 pub fn record(
     id: usize,
     time: u64,
-    status: crate::types::HistoryTransactionStatus,
-) -> crate::types::TransactionExecutionRecord {
-    use crate::types::*;
+    status: super::transaction::HistoryTransactionStatus,
+) -> super::transaction::TransactionExecutionRecord {
+    use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
     let call = vec![4, 0, (id % 256) as u8];
     let mut hash = [0; 32];
     hash[..16].copy_from_slice(&(id as u128).to_le_bytes());

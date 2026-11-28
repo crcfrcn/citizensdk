@@ -1,6 +1,8 @@
-//! 组合实例所选链与钱包模块，协调能力、存储、生命周期和受控操作。
+//! 组合SDK所选功能并持有实例生命周期和执行协调状态。
 
-use crate::types::SigningTransform;
+// 组合实例所选链与钱包模块，协调能力、存储、生命周期和受控操作。
+
+use crate::sign::SigningTransform;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -8,102 +10,102 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use crate::types::AccountId32;
-use crate::types::AccountNonce;
-use crate::types::AccountNonceSource;
-use crate::types::CapabilityName;
-use crate::types::CapabilityReason;
-use crate::types::CapabilitySnapshot;
-use crate::types::ChainDatabaseSnapshot;
-use crate::types::ChainDatabaseStore;
-use crate::types::EncryptedSecretBlobStore;
-use crate::types::RuntimeCacheStore;
-use crate::types::TransactionHistoryIndex;
-use crate::types::TransactionHistoryStore;
-use crate::types::WalletProfileStore;
-use crate::types::MAX_PERSISTED_RUNTIME_METADATA_BYTES;
+use crate::chain::AccountId32;
+use crate::chain::AccountNonce;
+use crate::chain::AccountNonceSource;
+use crate::capability::CapabilityName;
+use crate::capability::CapabilityReason;
+use crate::capability::CapabilitySnapshot;
+use crate::store::contract::ChainDatabaseSnapshot;
+use crate::store::contract::ChainDatabaseStore;
+use crate::store::contract::EncryptedSecretBlobStore;
+use crate::store::contract::RuntimeCacheStore;
+use crate::transaction::TransactionHistoryIndex;
+use crate::store::contract::TransactionHistoryStore;
+use crate::store::contract::WalletProfileStore;
+use crate::store::contract::MAX_PERSISTED_RUNTIME_METADATA_BYTES;
 
-use crate::types::AccountSignature;
-use crate::types::ChainSyncStatus;
-use crate::types::ContractError;
-use crate::types::ContractErrorCode;
-use crate::types::DefaultAccountChangeAuthorization;
-use crate::types::ExecutionConclusion;
-use crate::types::ExportedChainState;
-use crate::types::ExtrinsicWatchEvent;
-use crate::types::FinalizedAccountBalance;
-use crate::types::FinalizedBlockRef;
-use crate::types::Hash32;
-use crate::types::Modules;
-use crate::types::OpaqueTransactionCall;
-use crate::types::PreparedTransactionSummary;
-use crate::types::RuntimeContext;
-use crate::types::SecretBuffer;
-use crate::types::SecretVault;
-use crate::types::SignedExtrinsic;
-use crate::types::SigningCompletion;
-use crate::types::SigningIntent;
-use crate::types::StateImportReceipt;
-use crate::types::SubmittedExtrinsic;
-use crate::types::TransactionExecutionCompleted;
-use crate::types::TransactionExecutionId;
-use crate::types::TransactionPreparationId;
-use crate::types::UnverifiedReason;
-use crate::types::VerifiedBlockBody;
-use crate::types::VerifiedBlockHeader;
-use crate::types::VerifiedBlockRef;
-use crate::types::VerifiedChainClient;
-use crate::types::WalletProfile;
-use crate::types::WalletRecord;
-use crate::types::WalletSignMode;
-use crate::types::WalletState;
+use crate::sign::AccountSignature;
+use crate::chain::ChainSyncStatus;
+use crate::error::ContractError;
+use crate::error::ContractErrorCode;
+use crate::sign::DefaultAccountChangeAuthorization;
+use crate::transaction::ExecutionConclusion;
+use crate::chain::ExportedChainState;
+use crate::transaction::ExtrinsicWatchEvent;
+use crate::chain::FinalizedAccountBalance;
+use crate::chain::FinalizedBlockRef;
+use crate::chain::Hash32;
+use crate::capability::Modules;
+use crate::transaction::OpaqueTransactionCall;
+use crate::transaction::PreparedTransactionSummary;
+use crate::chain::RuntimeContext;
+use crate::wallet::vault::SecretBuffer;
+use crate::wallet::vault::SecretVault;
+use crate::transaction::SignedExtrinsic;
+use crate::sign::SigningCompletion;
+use crate::sign::SigningIntent;
+use crate::chain::StateImportReceipt;
+use crate::transaction::SubmittedExtrinsic;
+use crate::transaction::TransactionExecutionCompleted;
+use crate::transaction::TransactionExecutionId;
+use crate::transaction::TransactionPreparationId;
+use crate::transaction::UnverifiedReason;
+use crate::chain::VerifiedBlockBody;
+use crate::chain::VerifiedBlockHeader;
+use crate::chain::VerifiedBlockRef;
+use crate::chain::VerifiedChainClient;
+use crate::wallet::model::WalletProfile;
+use crate::wallet::model::WalletRecord;
+use crate::wallet::model::WalletSignMode;
+use crate::wallet::model::WalletState;
 use zeroize::Zeroizing;
 
-use crate::capabilities::CapabilityProbe;
-use crate::capabilities::CapabilityTracker;
+use crate::capability::CapabilityProbe;
+use crate::capability::CapabilityTracker;
 use crate::error::EngineError;
-use crate::runtime_context::RuntimeContextCache;
-use crate::state_import::validate_import_startup;
-use crate::state_import::validate_state_export;
-use crate::state_import::validate_state_import;
-use crate::state_import::EngineLifecycle;
-use crate::state_import::StateImportPolicy;
-use crate::state_import::StateImportRejection;
-use crate::wallet_derivation::SystemWalletEntropy;
-use crate::wallet_derivation::WalletWordCount;
-use crate::wallet_service::PreparedWalletCreation;
-use crate::wallet_service::SigningService;
-use crate::wallet_service::SystemWalletClock;
-use crate::wallet_service::WalletPrivateKeyView;
-use crate::wallet_service::WalletService;
-use crate::wallet_service::WalletStateSnapshot;
+use crate::chain::context::RuntimeContextCache;
+use crate::chain::state::validate_import_startup;
+use crate::chain::state::validate_state_export;
+use crate::chain::state::validate_state_import;
+use crate::chain::state::EngineLifecycle;
+use crate::chain::state::StateImportPolicy;
+use crate::chain::state::StateImportRejection;
+use crate::wallet::input::SystemWalletEntropy;
+use crate::wallet::input::WalletWordCount;
+use crate::wallet::PreparedWalletCreation;
+use crate::sign::SigningService;
+use crate::wallet::SystemWalletClock;
+use crate::wallet::WalletPrivateKeyView;
+use crate::wallet::WalletService;
+use crate::wallet::WalletStateSnapshot;
 
 #[cfg(feature = "chain")]
-use crate::account_state::AccountStateService;
+use crate::chain::account::AccountStateService;
 #[cfg(feature = "chain")]
-use crate::account_state::BestFeeSnapshot;
+use crate::chain::account::BestFeeSnapshot;
 #[cfg(feature = "chain")]
-use crate::finalized_history_runtime::FinalizedHistoryRunGuard;
+use crate::transaction::history::FinalizedHistoryRunGuard;
 #[cfg(feature = "chain")]
-use crate::finalized_history_runtime::FinalizedHistoryRuntime;
+use crate::transaction::history::FinalizedHistoryRuntime;
 #[cfg(feature = "chain")]
-use crate::system_events::SYSTEM_EVENTS_STORAGE_KEY;
+use crate::chain::codec::SYSTEM_EVENTS_STORAGE_KEY;
 #[cfg(feature = "chain")]
-use crate::transaction_execution::persist_submit_and_verify_exact;
+use crate::transaction::execution::persist_submit_and_verify_exact;
 #[cfg(feature = "chain")]
-use crate::transaction_execution::TransactionExecutionCancellation;
+use crate::transaction::execution::TransactionExecutionCancellation;
 #[cfg(feature = "chain")]
-use crate::transaction_history::TransactionHistoryService;
+use crate::transaction::history::TransactionHistoryService;
 #[cfg(feature = "chain")]
-use crate::transaction_outcome::verify_transaction_outcome;
+use crate::transaction::outcome::verify_transaction_outcome;
 #[cfg(feature = "chain")]
-use crate::transaction_outcome::TransactionEvidence;
+use crate::transaction::outcome::TransactionEvidence;
 #[cfg(feature = "chain")]
-use crate::transaction_prepare::build_prepared_transaction;
+use crate::transaction::prepare::build_prepared_transaction;
 #[cfg(feature = "chain")]
-use crate::transaction_prepare::PreparedTransaction;
+use crate::transaction::prepare::PreparedTransaction;
 #[cfg(feature = "chain")]
-use crate::transaction_prepare::PreparedTransactionRegistry;
+use crate::transaction::prepare::PreparedTransactionRegistry;
 
 /// Engine async return type; the embedding layer chooses the executor.
 pub type EngineFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, EngineError>> + Send + 'a>>;
@@ -138,7 +140,7 @@ impl CitizenEngine {
             runtime_contexts: Mutex::new(RuntimeContextCache::new()),
             capabilities: Mutex::new(EngineCapabilityState::default()),
             state: Arc::new(Mutex::new(EngineState::default())),
-            chain_monitor: Mutex::new(crate::chain_monitor::ChainMonitorState::default()),
+            chain_monitor: Mutex::new(crate::engine::ChainMonitorState::default()),
             #[cfg(feature = "chain")]
             prepared_transactions: Mutex::new(PreparedTransactionRegistry::default()),
             #[cfg(feature = "chain")]
@@ -296,7 +298,7 @@ pub struct CitizenEngine {
     runtime_contexts: Mutex<RuntimeContextCache>,
     capabilities: Mutex<EngineCapabilityState>,
     state: Arc<Mutex<EngineState>>,
-    chain_monitor: Mutex<crate::chain_monitor::ChainMonitorState>,
+    chain_monitor: Mutex<crate::engine::ChainMonitorState>,
     /// Non-persistent, instance-scoped transaction preparations. Entries contain no wallet secret.
     #[cfg(feature = "chain")]
     prepared_transactions: Mutex<PreparedTransactionRegistry>,
@@ -352,7 +354,7 @@ struct EngineState {
     history_paused: bool,
     /// 仅标记正在排空/执行的钱包变更；与链是否运行无关。
     wallet_mutation_in_progress: bool,
-    history_cancel: Arc<crate::chain_monitor::MonitorCancellation>,
+    history_cancel: Arc<crate::engine::MonitorCancellation>,
     history_drain_waiters: Vec<std::task::Waker>,
 }
 
@@ -369,7 +371,7 @@ impl Default for EngineState {
             qr_operations: 0,
             history_paused: false,
             wallet_mutation_in_progress: false,
-            history_cancel: Arc::new(crate::chain_monitor::MonitorCancellation::default()),
+            history_cancel: Arc::new(crate::engine::MonitorCancellation::default()),
             history_drain_waiters: Vec::new(),
         }
     }
@@ -389,7 +391,7 @@ impl CitizenEngine {
                 "安全查看要求 wallet 模块",
             ));
         }
-        // FFI 只从本实例原 HostBridge 构造专属观察器金库；不是业务可注入的秘密 API。
+        // FFI 只从本实例原 Host 构造专属观察器金库；不是业务可注入的秘密 API。
         let service = self
             .wallet_service()?
             .with_private_key_view_vault(private_key_view_vault);
@@ -544,7 +546,7 @@ impl CitizenEngine {
         if state.lifecycle == EngineLifecycle::Disposed {
             return Err(lifecycle_error("genesis_hash requires a live Engine"));
         }
-        Ok(crate::types::ChainIdentity::citizenchain().genesis_hash())
+        Ok(crate::chain::ChainIdentity::citizenchain().genesis_hash())
     }
 
     /// Read the provider's verified best head through the Engine capability
@@ -1161,7 +1163,7 @@ impl CitizenEngine {
             let completed = result?;
             if let (Some((cid, revision)), Some(wallet)) = (rebind, wallet) {
                 // 冷热共用此收尾；链上成功事实先持久保存，目录失败不能重写为交易失败。
-                if let crate::types::TransactionExecutionResolution::Finalized(
+                if let crate::transaction::TransactionExecutionResolution::Finalized(
                     ExecutionConclusion::Success { .. },
                 ) = completed.resolution()
                 {
@@ -1213,7 +1215,7 @@ impl CitizenEngine {
             )
         };
         ensure_current()?;
-        let crate::types::TransactionExecutionResolution::Finalized(ExecutionConclusion::Success {
+        let crate::transaction::TransactionExecutionResolution::Finalized(ExecutionConclusion::Success {
             block,
             extrinsic_index: index,
         }) = completed.resolution()
@@ -1236,7 +1238,7 @@ impl CitizenEngine {
             .get_finalized_storage_at(finalized, SYSTEM_EVENTS_STORAGE_KEY.to_vec())
             .await?
             .ok_or_else(invalid)?;
-        let decoded = crate::system_events::decode_system_events(runtime.metadata(), &raw)?;
+        let decoded = crate::chain::codec::decode_system_events(runtime.metadata(), &raw)?;
         let events: serde_json::Value = serde_json::from_slice(&decoded).map_err(|_| invalid())?;
         let matches = events
             .as_array()
@@ -1283,7 +1285,7 @@ impl CitizenEngine {
             return Err(invalid());
         }
         // 同一精确块末态再核对双向绑定，避免块内后续交易已将该CID再次换走。
-        let metadata = crate::system_events::decode_metadata_strict(runtime.metadata())?;
+        let metadata = crate::chain::codec::decode_metadata_strict(runtime.metadata())?;
         let key = |entry: &str, value: &[u8]| {
             let address = subxt_core::dynamic::storage(
                 "Identity",
@@ -1311,7 +1313,7 @@ impl CitizenEngine {
         let registry = rows[2].as_ref().ok_or_else(invalid)?;
         let request = serde_json::json!({"op":"decode_storage", "pallet":"Identity",
             "entry":"CidRegistry", "value":registry});
-        let registry: serde_json::Value = serde_json::from_slice(&crate::metadata::chain_codec(
+        let registry: serde_json::Value = serde_json::from_slice(&crate::chain::codec::chain_codec(
             runtime.metadata(),
             &serde_json::to_vec(&request).map_err(|_| invalid())?,
         )?)
@@ -1451,7 +1453,7 @@ impl CitizenEngine {
         &self,
         account_id: AccountId32,
         name: String,
-    ) -> EngineFuture<'_, crate::types::ColdWalletAccount> {
+    ) -> EngineFuture<'_, crate::wallet::model::ColdWalletAccount> {
         let service = self.local_wallet_service(&[CapabilityName::WalletProfile]);
         Box::pin(async move { service?.import_cold_account(account_id, &name).await })
     }
@@ -1460,7 +1462,7 @@ impl CitizenEngine {
         &self,
         ss58_address: String,
         name: String,
-    ) -> EngineFuture<'_, crate::types::ColdWalletAccount> {
+    ) -> EngineFuture<'_, crate::wallet::model::ColdWalletAccount> {
         let service = self.local_wallet_service(&[CapabilityName::WalletProfile]);
         Box::pin(async move {
             service?
@@ -1488,7 +1490,7 @@ impl CitizenEngine {
         &self,
         account_id: AccountId32,
         name: String,
-    ) -> EngineFuture<'_, crate::types::ColdWalletAccount> {
+    ) -> EngineFuture<'_, crate::wallet::model::ColdWalletAccount> {
         let service = self.local_wallet_service(&[CapabilityName::WalletProfile]);
         Box::pin(async move { service?.rename_cold_account(account_id, &name).await })
     }
@@ -1633,7 +1635,7 @@ impl CitizenEngine {
             self.with_wallet_monitor_paused(
                 service?
                     .with_add_cancellation(cancelled)
-                    .add_accounts_with_algorithm(&mnemonic, &password, &indices, algorithm),
+                    .add_accounts(&mnemonic, &password, &indices, algorithm),
             )
             .await
         })
@@ -1670,7 +1672,7 @@ impl CitizenEngine {
             self.with_wallet_monitor_paused(
                 service?
                     .with_add_cancellation(cancelled)
-                    .add_next_account_with_algorithm(&mnemonic, &password, algorithm),
+                    .add_next_account(&mnemonic, &password, algorithm),
             )
             .await
         })
@@ -1780,7 +1782,7 @@ impl CitizenEngine {
                     .ok_or_else(|| component_missing("encrypted_secret_blob_store"))?,
             );
             let signature = service.sign_intent_guarded(&intent, &|| Ok(())).await?;
-            let message = crate::types::signing_message_for_account(
+            let message = crate::sign::signing_message_for_account(
                 intent.account_id(),
                 intent.payload(),
                 intent.transform(),
@@ -1850,11 +1852,11 @@ impl CitizenEngine {
     pub fn review_qr_sign_request(
         &self,
         request: crate::qr::SignRequest,
-    ) -> EngineFuture<'_, crate::QrReview> {
+    ) -> EngineFuture<'_, crate::qr::review::QrReview> {
         Box::pin(async move {
             let lease = self.begin_qr_operation()?;
             let result =
-                crate::qr_review::review_request(self.chain_client()?.as_ref(), request).await?;
+                crate::qr::review::review_request(self.chain_client()?.as_ref(), request).await?;
             lease.ensure_current()?;
             Ok(result)
         })
@@ -1864,7 +1866,7 @@ impl CitizenEngine {
     #[cfg(all(feature = "qr", feature = "chain"))]
     pub fn sign_qr_review<'a>(
         &'a self,
-        review: crate::QrReview,
+        review: crate::qr::review::QrReview,
         ensure_current: impl Fn() -> Result<(), EngineError> + Send + Sync + 'a,
     ) -> EngineFuture<'a, AccountSignature> {
         Box::pin(async move {
@@ -1877,7 +1879,7 @@ impl CitizenEngine {
             ensure_current()?;
             let client = self.chain_client()?;
             let current =
-                crate::qr_review::review_request(client.as_ref(), review.request().clone()).await?;
+                crate::qr::review::review_request(client.as_ref(), review.request().clone()).await?;
             if !review.matches(&current) {
                 return Err(EngineError::contract(
                     ContractErrorCode::Conflict,
@@ -1923,7 +1925,7 @@ impl CitizenEngine {
             };
             let intent = SigningIntent::try_new(signer_account_id, signing_payload, transform)?;
             let signature = service.sign_intent_guarded(&intent, &guard).await?;
-            let message = crate::types::signing_message_for_account(
+            let message = crate::sign::signing_message_for_account(
                 intent.account_id(),
                 intent.payload(),
                 intent.transform(),
@@ -1939,7 +1941,7 @@ impl CitizenEngine {
             }
             guard()?;
             let current =
-                crate::qr_review::review_request(client.as_ref(), review.request().clone()).await?;
+                crate::qr::review::review_request(client.as_ref(), review.request().clone()).await?;
             if !review.matches(&current) {
                 return Err(EngineError::contract(
                     ContractErrorCode::Conflict,
@@ -2021,7 +2023,7 @@ impl CitizenEngine {
         &self,
         before_execution_id: Option<TransactionExecutionId>,
         limit: usize,
-    ) -> EngineFuture<'_, crate::types::TransactionHistoryPage> {
+    ) -> EngineFuture<'_, crate::transaction::TransactionHistoryPage> {
         let service = self.history_service();
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::History])?;
@@ -2089,7 +2091,7 @@ impl CitizenEngine {
                         "原始提交哈希使用的 Runtime context 不属于当前 best 块".to_owned(),
                     ));
                 }
-                let transaction_hash = crate::signed_extrinsic_hash(&context, &extrinsic)?;
+                let transaction_hash = crate::transaction::outcome::signed_extrinsic_hash(&context, &extrinsic)?;
                 self.history_service()?
                     .require_recorded_before_broadcast(transaction_hash)
                     .await?;
@@ -2110,7 +2112,7 @@ impl CitizenEngine {
     pub fn watch_signed_extrinsic(
         &self,
         extrinsic: SignedExtrinsic,
-    ) -> Result<crate::types::ContractStream<'_, ExtrinsicWatchEvent>, EngineError> {
+    ) -> Result<crate::ContractStream<'_, ExtrinsicWatchEvent>, EngineError> {
         self.require_capabilities(&[CapabilityName::ChainRead, CapabilityName::TransactionSubmit])?;
         if self.has_any_wallet_transaction_component() {
             return Err(EngineError::contract(
@@ -3203,7 +3205,7 @@ impl CitizenEngine {
         state.history_paused = true;
         state.history_cancel.cancel();
         // 独立 stop 不得被先前正在执行的钱包变更恢复；更换 token 防止迟到恢复。
-        state.history_cancel = Arc::new(crate::chain_monitor::MonitorCancellation::default());
+        state.history_cancel = Arc::new(crate::engine::MonitorCancellation::default());
         state.history_cancel.cancel();
         let mut monitor = self
             .chain_monitor
@@ -3293,7 +3295,7 @@ impl CitizenEngine {
             {
                 state.history_paused = false;
                 state.history_cancel =
-                    Arc::new(crate::chain_monitor::MonitorCancellation::default());
+                    Arc::new(crate::engine::MonitorCancellation::default());
             }
         }
         // 成功和失败都使旧集合失效；下次 tick 从真实 WalletProfileStore 重读，不猜测回滚结果。
@@ -3307,7 +3309,7 @@ impl CitizenEngine {
 
     /// Runs one bounded generic execution reconciliation batch.
     #[cfg(feature = "chain")]
-    pub fn poll_chain_monitor(&self) -> EngineFuture<'_, crate::ChainMonitorUpdate> {
+    pub fn poll_chain_monitor(&self) -> EngineFuture<'_, crate::engine::ChainMonitorUpdate> {
         Box::pin(async move {
             {
                 let mut monitor = self
@@ -3319,7 +3321,7 @@ impl CitizenEngine {
                 }
                 monitor.polling = true;
             }
-            struct PollLease<'a>(&'a Mutex<crate::chain_monitor::ChainMonitorState>);
+            struct PollLease<'a>(&'a Mutex<crate::engine::ChainMonitorState>);
             impl Drop for PollLease<'_> {
                 fn drop(&mut self) {
                     if let Ok(mut state) = self.0.lock() {
@@ -3354,7 +3356,7 @@ impl CitizenEngine {
             let mut finalized_block = None;
             let history = if should_sync {
                 finalized_block = Some(
-                    crate::finalized_history_runtime::cancellable_chain(
+                    crate::transaction::history::cancellable_chain(
                         self.chain_client()?.get_finalized_head(),
                         &guard,
                     )
@@ -3379,7 +3381,7 @@ impl CitizenEngine {
             monitor.rebroadcasted_executions = rebroadcasted;
             monitor.synced_chain_revision = chain_revision;
             monitor.needs_catchup = false;
-            Ok(crate::ChainMonitorUpdate {
+            Ok(crate::engine::ChainMonitorUpdate {
                 finalized_block,
                 history_revision: history.revision(),
                 history_changed,
@@ -3411,11 +3413,11 @@ impl CitizenEngine {
 /// guard 从 prepare 开始一直活到所有 provider/store await 与最后一次 CAS 结束。只要
 /// guard 存活，stop/dispose 就会失败关闭；这比单纯在 await 前后比较 generation 更强，
 /// 因为代际切换无法插入最后一次检查与异步 CAS 之间。
-#[cfg(feature = "chain")]
+#[cfg(any(feature = "chain", test))]
 struct EngineHistoryOperationLease {
     state: Arc<Mutex<EngineState>>,
     generation: u64,
-    cancellation: Arc<crate::chain_monitor::MonitorCancellation>,
+    cancellation: Arc<crate::engine::MonitorCancellation>,
 }
 
 #[cfg(feature = "chain")]
@@ -3438,7 +3440,7 @@ impl FinalizedHistoryRunGuard for EngineHistoryOperationLease {
     }
 }
 
-#[cfg(feature = "chain")]
+#[cfg(any(feature = "chain", test))]
 impl Drop for EngineHistoryOperationLease {
     fn drop(&mut self) {
         // Drop 不能返回错误；锁若已 poisoned，Engine 后续所有状态入口本来也会失败。
@@ -3751,4 +3753,82 @@ const fn unverified(
 
 #[cfg(test)]
 #[path = "../tests/query.rs"]
-mod chain_query_tests;
+mod query_tests;
+use std::sync::atomic::Ordering;
+use std::task::Context;
+use std::task::Poll;
+use std::task::Waker;
+
+// 维护SDK通用交易历史监视的取消、代次及更新协调状态。
+#[derive(Default, Debug)]
+pub(crate) struct MonitorCancellation {
+    cancelled: AtomicBool,
+    waiters: Mutex<Vec<Waker>>,
+}
+impl MonitorCancellation {
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut waiters) = self.waiters.lock() {
+            for waiter in std::mem::take(&mut *waiters) {
+                waiter.wake();
+            }
+        }
+    }
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+    pub(crate) fn poll_cancelled(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.is_cancelled() {
+            return Poll::Ready(());
+        }
+        let Ok(mut waiters) = self.waiters.lock() else {
+            return Poll::Ready(());
+        };
+        if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
+            waiters.push(cx.waker().clone());
+        }
+        if self.is_cancelled() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ChainMonitorState {
+    pub(crate) running: bool,
+    pub(crate) polling: bool,
+    pub(crate) revision: Option<u64>,
+    // 只是通知代次，不是区块高度或第二份链状态；避免空闲钱包不断请求链。
+    pub(crate) chain_revision: u64,
+    pub(crate) synced_chain_revision: u64,
+    pub(crate) needs_catchup: bool,
+    /// Per-process generic recovery progress. Durable facts stay exclusively in the typed store.
+    pub(crate) execution_positions: std::collections::BTreeMap<TransactionExecutionId, u64>,
+    /// Exact signed bytes are resubmitted at most once per running monitor generation.
+    pub(crate) rebroadcasted_executions: std::collections::BTreeSet<TransactionExecutionId>,
+}
+
+/// Core 与 SDK 调度器之间的更新，不是新的持久模型或宿主账户真源。
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct ChainMonitorUpdate {
+    pub(crate) finalized_block: Option<FinalizedBlockRef>,
+    pub(crate) history_revision: u64,
+    pub(crate) history_changed: bool,
+    pub(crate) pending_count: usize,
+}
+impl ChainMonitorUpdate {
+    pub const fn finalized_block(&self) -> Option<FinalizedBlockRef> {
+        self.finalized_block
+    }
+    pub const fn history_revision(&self) -> u64 {
+        self.history_revision
+    }
+    pub const fn history_changed(&self) -> bool {
+        self.history_changed
+    }
+    pub const fn pending_count(&self) -> usize {
+        self.pending_count
+    }
+}

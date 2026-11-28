@@ -13,7 +13,10 @@
 # 桌面插件直接编译core/cpp；只排除Rust和所有者测试，不排除其真实共享源码。
 /core/src/
 /core/tests/
-/image/
+# 图像实现和构建只归完整源码包；运行接入保留统一公开头。
+/core/cpp/qr.cc
+/core/cpp/dart.cc
+/core/cpp/CMakeLists.txt
 /smoldot/
 /scripts/
 /lib/test/
@@ -24,39 +27,44 @@
 /darwin/.swiftpm/
 /darwin/Pods/
 /darwin/DerivedData/
-/linux/tests/
+/linux/consumer/
+/linux/testing/
+/linux/host/
+/linux/security/
+/linux/database/
+/linux/camera/
+/linux/flutter/*
+!/linux/flutter/plugin.cc
+!/linux/flutter/citizen_sdk_plugin.h
+!/linux/flutter/environment.hpp
 # Windows Hosted只保留同版安装件及当前插件输入，不重编Host/Core。
-/windows/tests/
+/windows/consumer/
+/windows/testing/
+/windows/host/
+/windows/security/
+/windows/database/
+/windows/camera/
+/windows/flutter/*
+!/windows/flutter/plugin.cc
+!/windows/flutter/citizen_sdk_plugin.h
+!/windows/flutter/environment.hpp
 /windows/cmake/*
-!/windows/cmake/CitizenSDKFlutter.cmake
-/windows/src/*
-!/windows/src/citizen_sdk_plugin.cc
-!/windows/src/citizen_sdk_plugin.h
-!/windows/src/citizen_sdk_flutter_environment.cc
-!/windows/src/citizen_sdk_flutter_environment.hpp
+!/windows/cmake/flutter.cmake
 
 # Linux Hosted只保留同版安装件及当前插件输入，不重编Host/Core。
 # 父目录保持可遍历，只排除子项再逐文件恢复官方插件所需源码。
 /linux/cmake/*
-!/linux/cmake/CitizenSDKFlutter.cmake
-/linux/src/*
-!/linux/src/citizen_sdk_plugin.cc
-!/linux/src/citizen_sdk_plugin.h
-!/linux/src/citizen_sdk_flutter_environment.cc
-!/linux/src/citizen_sdk_flutter_environment.hpp
+!/linux/cmake/flutter.cmake
 
 # CitizenSDK普通业务由Dart直接调用唯一C ABI；平台通道只承载系统资源、认证与UI。
-# account_codec.dart 只负责公开 AccountId/SS58 投影，不处理秘密。
+# lib/models/account.dart 只负责公开 AccountId/SS58 投影，不处理秘密。
 
 # Android Flutter直接编译唯一Kotlin门面；独立AAR构建描述、C++源码与测试只归审计包。
 # 共享JNI保留规则仍由正式Flutter Gradle入口消费，必须随包保留。
 /android/settings.gradle
-/android/native/build.gradle
-/android/src/AndroidManifest.xml
-/android/src/*.cpp
+/android/src/*.cc
 /android/src/*.hpp
 /android/src/*.txt
-/android/tests/
 /android/citizensdk.aar
 
 # Dart/Flutter 与各平台工具即使在 dry-run 副本中生成状态，也绝不能进入 Hosted 包。

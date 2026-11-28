@@ -2,30 +2,27 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::sync::Arc;
-
 use crate::error::EngineError;
-use crate::types::citizen_ss58_address;
-use crate::types::ContractErrorCode;
-use crate::types::SecretBuffer;
-use crate::types::MAX_WALLET_ACCOUNT_INDEX;
-use crate::wallet_derivation::derive_wallet_accounts;
-use crate::wallet_derivation::generate_mnemonic;
-use crate::wallet_derivation::validate_wallet_password;
-use crate::wallet_derivation::WalletEntropySource;
-use crate::wallet_derivation::WalletWordCount;
+use crate::wallet::model::citizen_ss58_address;
+use crate::error::ContractErrorCode;
+use crate::wallet::vault::SecretBuffer;
+use crate::wallet::model::MAX_WALLET_ACCOUNT_INDEX;
+use crate::wallet::input::derive_wallet_accounts;
+use crate::wallet::input::generate_mnemonic;
+use crate::wallet::input::validate_wallet_password;
+use crate::wallet::input::WalletEntropySource;
+use crate::wallet::input::WalletWordCount;
 
-use futures::executor::block_on;
 use serde_json::Value;
 
-const DERIVATION_GOLDEN: &str = include_str!("citizenchain-wallet-derivation-v1.json");
-const PASSWORD_GOLDEN: &str = include_str!("citizenchain-wallet-password-v1.json");
+const DERIVATION_GOLDEN: &str = include_str!("derivation.json");
+const PASSWORD_GOLDEN: &str = include_str!("password.json");
 
 #[derive(Debug)]
 struct FixedEntropy(Vec<u8>);
 
 impl WalletEntropySource for FixedEntropy {
-    fn fill(&self, output: &mut [u8]) -> crate::types::ContractResult<()> {
+    fn fill(&self, output: &mut [u8]) -> crate::error::ContractResult<()> {
         assert_eq!(output.len(), self.0.len(), "测试熵长度必须精确匹配");
         output.copy_from_slice(&self.0);
         Ok(())
@@ -76,7 +73,7 @@ fn frozen_json_derivation_vectors_match_every_secret_public_key_and_ss58() {
             assert_eq!(actual.public_key().as_bytes(), &expected_public);
             if let Some(ss58) = expected.get("ss58").and_then(Value::as_str) {
                 assert_eq!(
-                    citizen_ss58_address(crate::types::AccountId32::from_bytes(expected_public,)),
+                    citizen_ss58_address(crate::chain::AccountId32::from_bytes(expected_public,)),
                     ss58
                 );
             }

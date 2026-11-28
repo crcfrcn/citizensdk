@@ -1,14 +1,12 @@
 //! 验证真实宿主桥接的金库代际、回调结果和秘密所有权边界。
 
-use crate::types::*;
+use {crate::chain::AccountId32, crate::error::ContractError, crate::error::ContractErrorCode, crate::wallet::vault::EncryptedSecretEnvelope, crate::wallet::vault::Hash32Bytes, crate::wallet::vault::SecretBuffer, crate::wallet::vault::SecretOwner, crate::wallet::vault::SecretRef, crate::wallet::vault::VaultGeneration};
 use std::future::Future;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
-use crate::types::AccountId32;
-use crate::types::SecretOwner;
 use futures_executor::block_on;
 use futures_util::task::noop_waker_ref;
 
@@ -23,8 +21,8 @@ fn test_secret_ref(wallet: u32, generation: u8, owner: u8, account: u8) -> Secre
     )
 }
 
-fn test_bridge(vault: Option<CitizenSdkHostSecretVaultV1>) -> Arc<HostBridge> {
-    Arc::new(HostBridge {
+fn test_bridge(vault: Option<CitizenSdkHostSecretVaultV1>) -> Arc<Host> {
+    Arc::new(Host {
         owner_id: next_global_id(&NEXT_HOST_OWNER_ID, "test owner exhausted").unwrap(),
         operation_gate: Mutex::new(HostOperationGate { accepting: true }),
         vault: vault.map(SendSecretVault),
@@ -325,7 +323,7 @@ unsafe extern "C" fn fake_wallet_key_presence(
     CitizenSdkErrorCode::Ok.as_i32()
 }
 
-fn vault_harness() -> (Box<FakeVault>, HostSecretVault, Arc<HostBridge>) {
+fn vault_harness() -> (Box<FakeVault>, HostSecretVault, Arc<Host>) {
     let mut fake = Box::<FakeVault>::default();
     let context = (&mut *fake as *mut FakeVault).cast::<c_void>();
     let vtable = CitizenSdkHostSecretVaultV1 {
@@ -523,7 +521,7 @@ fn private_view_authorizing_uses_actual_operation_id_and_rejection_drains_withou
             .unwrap_or_else(|_| panic!("测试通知记录锁损坏"))
             .len(),
         1,
-        "同 HostBridge 普通认证不应误带查看归属"
+        "同 Host 普通认证不应误带查看归属"
     );
     assert_eq!(
         bridge.pending_count().unwrap_or_else(|_| panic!("pending")),
@@ -1208,3 +1206,5 @@ fn physical_key_presence_uses_the_same_vault_and_tracks_retirement() {
     assert_eq!(*fake.ensure_calls.lock().unwrap(), 1);
     assert!(fake.unwrap_operations.lock().unwrap().is_empty());
 }
+
+use crate::abi::value::{CITIZENSDK_HOST_DEK_BYTES, CitizenSdkMutableBytesView, CitizenSdkHostVaultAvailability, CitizenSdkHostBytesKind, CitizenSdkHostId128, CitizenSdkHostWalletKeyRefV1, CitizenSdkHostStatusResultV1, CitizenSdkHostBoolResultV1, CitizenSdkHostVaultAvailabilityResultV1, CitizenSdkHostBytesResultV1, CitizenSdkHostStatusCompletionV1, CitizenSdkHostBoolCompletionV1, CitizenSdkHostVaultAvailabilityCompletionV1, CitizenSdkHostBytesCompletionV1, CitizenSdkHostSecretVaultV1, validate_secret_vault_v1, validate_mutable_dek_view};

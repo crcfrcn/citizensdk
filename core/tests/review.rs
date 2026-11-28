@@ -3,36 +3,36 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::qr::SignRequest;
-use crate::types::ChainIdentity;
-use crate::types::ContractErrorCode;
-use crate::types::FinalizedBlockRef;
-use crate::types::Hash32;
-use crate::types::RuntimeContext;
-use crate::types::RuntimeVersion;
-use crate::types::Sr25519PublicKey;
+use crate::chain::ChainIdentity;
+use crate::error::ContractErrorCode;
+use crate::chain::FinalizedBlockRef;
+use crate::chain::Hash32;
+use crate::chain::RuntimeContext;
+use crate::chain::RuntimeVersion;
+use crate::chain::AccountId32;
 use subxt_core::ext::codec::Compact;
 use subxt_core::ext::codec::Encode;
 
 use crate::error::EngineError;
-use crate::qr_review::decode_review;
-use crate::qr_review::QrReview;
-use crate::types::ContractError;
-use crate::types::ContractFuture;
-use crate::types::ContractStream;
-use crate::types::ExportedChainState;
-use crate::types::ExtrinsicWatchEvent;
-use crate::types::SignedExtrinsic;
-use crate::types::StateImportReceipt;
-use crate::types::SubmittedExtrinsic;
-use crate::types::VerifiedBlockRef;
-use crate::types::VerifiedChainClient;
+use crate::qr::review::decode_review;
+use crate::qr::review::QrReview;
+use crate::error::ContractError;
+use crate::ContractFuture;
+use crate::ContractStream;
+use crate::chain::ExportedChainState;
+use crate::transaction::ExtrinsicWatchEvent;
+use crate::transaction::SignedExtrinsic;
+use crate::chain::StateImportReceipt;
+use crate::transaction::SubmittedExtrinsic;
+use crate::chain::VerifiedBlockRef;
+use crate::chain::VerifiedChainClient;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-const METADATA: &str = include_str!("mldsa-runtime-v16.json");
-const VECTOR: &str = include_str!("citizenchain-transfer-build-v1.json");
+const METADATA: &str = include_str!("mldsa.json");
+const VECTOR: &str = include_str!("transfer.json");
 
 fn bytes(text: &str) -> Vec<u8> {
     let text = text.trim().trim_start_matches("0x");
@@ -48,7 +48,7 @@ fn fixture() -> (SignRequest, RuntimeContext, usize) {
         request_id: "0123456789abcdef".to_owned(),
         expires_at: i64::MAX as u64,
         action: 0x0400,
-        signer_public_key: Some(Sr25519PublicKey::from_bytes(
+        signer_account_id: Some(AccountId32::from_bytes(
             bytes(vector["transfer"]["source_account_id"].as_str().unwrap())
                 .try_into()
                 .unwrap(),
@@ -91,7 +91,7 @@ fn complete_scale_payload_exposes_all_confirmed_facts_without_wallet() {
     let (request, context, _) = fixture();
     let reviewed = review(request.clone(), &context).unwrap();
     assert_eq!(reviewed.request(), &request);
-    let metadata = crate::system_events::decode_metadata_strict(context.metadata()).unwrap();
+    let metadata = crate::chain::codec::decode_metadata_strict(context.metadata()).unwrap();
     assert_eq!(reviewed.pallet_name(), metadata.pallet_by_index(4).unwrap().name());
     assert_eq!(reviewed.call_name(), "transfer_with_remark");
     assert!(reviewed.call_arguments().contains("123456"));
@@ -177,7 +177,7 @@ fn confirmed_review_allows_head_progress_but_not_request_changes() {
 
 #[test]
 fn scale_string_review_makes_bidi_and_invisible_controls_visible_without_changing_chinese() {
-    use crate::qr_review::visible_review_text;
+    use crate::qr::review::visible_review_text;
     use subxt_core::ext::scale_value::Value;
     let value = Value::string("真实金额\u{202e}123\u{2066}\u{200b}\u{feff}元");
     let rendered = visible_review_text(&format!("{value}"));
@@ -285,13 +285,13 @@ fn mortal_checkpoint_is_verified_against_exact_finalized_chain() {
         request.review_payload[checkpoint..checkpoint + 32]
             .copy_from_slice(context.block().hash().as_bytes());
         let provider = client(context);
-        let reviewed = crate::qr_review::review_request(&provider, request.clone())
+        let reviewed = crate::qr::review::review_request(&provider, request.clone())
             .await
             .unwrap();
         assert_eq!(reviewed.era(), "mortal(period=64,phase=13,birth=77)");
         request.review_payload[checkpoint] ^= 1;
         code(
-            crate::qr_review::review_request(&provider, request).await,
+            crate::qr::review::review_request(&provider, request).await,
             ContractErrorCode::Integrity,
         );
     });
@@ -303,26 +303,26 @@ fn runtime_from_another_block_is_rejected_before_scale_review() {
     let mut provider = client(context);
     provider.finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0x55; 32]), 78);
     code(
-        futures::executor::block_on(crate::qr_review::review_request(&provider, request)),
+        futures::executor::block_on(crate::qr::review::review_request(&provider, request)),
         ContractErrorCode::Integrity,
     );
 }
 
 #[test]
 fn qr_chain_review_requires_running_and_holds_lifecycle_until_real_work_drains() {
-    use crate::types::{CapabilityName, Modules};
+    use {crate::capability::CapabilityName, crate::capability::Modules};
     futures::executor::block_on(async {
         let (request, context, _) = fixture();
         let provider = Arc::new(client(context));
         let components =
-            crate::CitizenEngine::new(Some(provider.clone()), None, None, None, None, None, None)
+            crate::engine::CitizenEngine::new(Some(provider.clone()), None, None, None, None, None, None)
                 .with_modules(Modules::try_new(Modules::QR | Modules::CHAIN).unwrap());
         let engine = components;
         engine
             .update_capabilities(
                 CapabilityName::ALL
                     .into_iter()
-                    .map(crate::CapabilityProbe::ready)
+                    .map(crate::capability::CapabilityProbe::ready)
                     .collect(),
             )
             .unwrap();

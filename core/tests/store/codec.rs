@@ -1,48 +1,48 @@
 //! 验证持久记录编解码、严格身份和版本边界及容量预算。
 
-use citizensdk::store::decode_chain_database_snapshot;
-use citizensdk::store::decode_encrypted_secret_blob_snapshot;
-use citizensdk::store::decode_host_record;
-use citizensdk::store::decode_runtime_context;
-use citizensdk::store::decode_transaction_execution_record;
-use citizensdk::store::decode_wallet_state;
-use citizensdk::store::encode_chain_database_snapshot;
-use citizensdk::store::encode_encrypted_secret_blob_snapshot;
-use citizensdk::store::encode_host_record;
-use citizensdk::store::encode_runtime_context;
-use citizensdk::store::encode_transaction_execution_record;
-use citizensdk::store::encode_wallet_state;
-use citizensdk::store::HostCodecErrorKind;
-use citizensdk::store::HostRecordDomain;
-use citizensdk::store::HOST_RECORD_FORMAT_VERSION;
-use citizensdk::types::citizen_ss58_address;
-use citizensdk::types::AccountId32;
-use citizensdk::types::ChainDatabaseSnapshot;
-use citizensdk::types::ColdWalletAccount;
-use citizensdk::types::ContractErrorCode;
-use citizensdk::types::EncryptedSecretBlobSnapshot;
-use citizensdk::types::EncryptedSecretBlobState;
-use citizensdk::types::EncryptedSecretEnvelope;
-use citizensdk::types::Hash32;
-use citizensdk::types::Hash32Bytes;
-use citizensdk::types::HistoryTransactionStatus;
-use citizensdk::types::RuntimeContext;
-use citizensdk::types::RuntimeVersion;
-use citizensdk::types::SecretOwner;
-use citizensdk::types::SecretRef;
-use citizensdk::types::SignedExtrinsic;
-use citizensdk::types::TransactionExecutionId;
-use citizensdk::types::TransactionExecutionRecord;
-use citizensdk::types::TransactionHistoryIndex;
-use citizensdk::types::TransactionHistoryMutation;
-use citizensdk::types::TransactionHistoryQueryKind;
-use citizensdk::types::VaultGeneration;
-use citizensdk::types::VerifiedBlockRef;
-use citizensdk::types::WalletDiagnosticReason;
-use citizensdk::types::WalletRecord;
-use citizensdk::types::WalletState;
-use citizensdk::types::MAX_PERSISTED_RUNTIME_METADATA_BYTES;
-use citizensdk::{abi, store, types};
+use citizensdk::store::codec::decode_chain_database_snapshot;
+use citizensdk::store::codec::decode_encrypted_secret_blob_snapshot;
+use citizensdk::store::codec::decode_host_record;
+use citizensdk::store::codec::decode_runtime_context;
+use citizensdk::store::codec::decode_transaction_execution_record;
+use citizensdk::store::codec::decode_wallet_state;
+use citizensdk::store::codec::encode_chain_database_snapshot;
+use citizensdk::store::codec::encode_encrypted_secret_blob_snapshot;
+use citizensdk::store::codec::encode_host_record;
+use citizensdk::store::codec::encode_runtime_context;
+use citizensdk::store::codec::encode_transaction_execution_record;
+use citizensdk::store::codec::encode_wallet_state;
+use citizensdk::store::codec::HostCodecErrorKind;
+use citizensdk::store::codec::HostRecordDomain;
+use citizensdk::store::codec::HOST_RECORD_FORMAT_VERSION;
+use citizensdk::wallet::model::citizen_ss58_address;
+use citizensdk::chain::AccountId32;
+use citizensdk::store::contract::ChainDatabaseSnapshot;
+use citizensdk::wallet::model::ColdWalletAccount;
+use citizensdk::error::ContractErrorCode;
+use citizensdk::store::contract::EncryptedSecretBlobSnapshot;
+use citizensdk::store::contract::EncryptedSecretBlobState;
+use citizensdk::wallet::vault::EncryptedSecretEnvelope;
+use citizensdk::chain::Hash32;
+use citizensdk::wallet::vault::Hash32Bytes;
+use citizensdk::transaction::HistoryTransactionStatus;
+use citizensdk::chain::RuntimeContext;
+use citizensdk::chain::RuntimeVersion;
+use citizensdk::wallet::vault::SecretOwner;
+use citizensdk::wallet::vault::SecretRef;
+use citizensdk::transaction::SignedExtrinsic;
+use citizensdk::transaction::TransactionExecutionId;
+use citizensdk::transaction::TransactionExecutionRecord;
+use citizensdk::transaction::TransactionHistoryIndex;
+use citizensdk::transaction::TransactionHistoryMutation;
+use citizensdk::transaction::TransactionHistoryQueryKind;
+use citizensdk::wallet::vault::VaultGeneration;
+use citizensdk::chain::VerifiedBlockRef;
+use citizensdk::wallet::model::WalletDiagnosticReason;
+use citizensdk::wallet::model::WalletRecord;
+use citizensdk::wallet::model::WalletState;
+use citizensdk::store::contract::MAX_PERSISTED_RUNTIME_METADATA_BYTES;
+use {citizensdk::abi, citizensdk::store};
 
 const HEADER_LEN: usize = 56;
 
@@ -50,23 +50,23 @@ const HEADER_LEN: usize = 56;
 fn generic_execution_round_trips_complete_recovery_material_and_rejects_wrong_schema() {
     let call_data = vec![4, 0, 7];
     let call_data_hash = Hash32::from_bytes(
-        citizensdk::types::blake2_256(&call_data)
+        citizensdk::sign::blake2_256(&call_data)
             .unwrap_or_else(|error| panic!("callData hash fixture failed: {error}")),
     );
-    let record = citizensdk::types::TransactionExecutionRecord::try_new(
-        citizensdk::types::TransactionExecutionId::try_new([9; 16])
+    let record = citizensdk::transaction::TransactionExecutionRecord::try_new(
+        citizensdk::transaction::TransactionExecutionId::try_new([9; 16])
             .unwrap_or_else(|error| panic!("execution id fixture failed: {error}")),
         AccountId32::from_bytes([1; 32]),
         call_data_hash,
         call_data,
         Hash32::from_bytes([2; 32]),
-        citizensdk::types::SignedExtrinsic::try_new(vec![0x04, 0x84])
+        citizensdk::transaction::SignedExtrinsic::try_new(vec![0x04, 0x84])
             .unwrap_or_else(|error| panic!("extrinsic fixture failed: {error}")),
         VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
         RuntimeVersion::new(100, 12),
-        citizensdk::types::ChainIdentity::citizenchain().genesis_hash(),
+        citizensdk::chain::ChainIdentity::citizenchain().genesis_hash(),
         3,
-        citizensdk::types::HistoryTransactionStatus::Pending,
+        citizensdk::transaction::HistoryTransactionStatus::Pending,
         6,
         6,
     )
@@ -100,7 +100,7 @@ fn baseline_execution(index: usize) -> TransactionExecutionRecord {
         128
     ];
     let call_data_hash = Hash32::from_bytes(
-        citizensdk::types::blake2_256(&call_data)
+        citizensdk::sign::blake2_256(&call_data)
             .unwrap_or_else(|error| panic!("baseline callData hash failed: {error}")),
     );
     TransactionExecutionRecord::try_new(
@@ -114,7 +114,7 @@ fn baseline_execution(index: usize) -> TransactionExecutionRecord {
             .unwrap_or_else(|error| panic!("baseline extrinsic failed: {error}")),
         VerifiedBlockRef::best(Hash32::from_bytes([0x41; 32]), 2),
         RuntimeVersion::new(1, 1),
-        citizensdk::types::ChainIdentity::citizenchain().genesis_hash(),
+        citizensdk::chain::ChainIdentity::citizenchain().genesis_hash(),
         u64::try_from(index).unwrap_or_else(|error| panic!("baseline nonce failed: {error}")),
         HistoryTransactionStatus::Pending,
         u64::try_from(index + 1)
@@ -177,8 +177,8 @@ fn execution_history_codec_is_per_record_and_query_batches_are_bounded() {
     }
 }
 
-fn diagnostic_profile_fixture() -> citizensdk::types::WalletProfile {
-    use citizensdk::types::{WalletAccount, WalletOrigin, WalletProfile};
+fn diagnostic_profile_fixture() -> citizensdk::wallet::model::WalletProfile {
+    use citizensdk::wallet::model::{WalletAccount, WalletOrigin, WalletProfile};
     let account_id = AccountId32::from_bytes([4; 32]);
     let account = WalletAccount::try_new(
         0,
@@ -337,7 +337,7 @@ fn encrypted_secret_presence_uses_complete_codec_and_preserves_outputs_on_failur
             assert_eq!(hex(&bytes), "43534852010038000500000000000000600000000000000017b5fd919396d702e90558844acef60fb5a38a41f42bdfa34a449075559ce09101000700000008080808080808080808080808080808090909090909090909090909090909090a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a010200000000000000030e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e");
         }
         assert_eq!(
-            citizensdk::store::encrypted_secret_record_has_secret(
+            citizensdk::store::codec::encrypted_secret_record_has_secret(
                 account,
                 snapshot.revision(),
                 &bytes
@@ -345,13 +345,13 @@ fn encrypted_secret_presence_uses_complete_codec_and_preserves_outputs_on_failur
             .unwrap_or_else(|_| panic!("存在性解码失败")),
             present
         );
-        assert!(!citizensdk::store::encrypted_secret_record_has_secret(
+        assert!(!citizensdk::store::codec::encrypted_secret_record_has_secret(
             AccountId32::from_bytes([99; 32]),
             snapshot.revision(),
             &bytes
         )
         .unwrap_or_else(|_| panic!("异账户解码失败")));
-        assert!(citizensdk::store::encrypted_secret_record_has_secret(
+        assert!(citizensdk::store::codec::encrypted_secret_record_has_secret(
             account,
             snapshot.revision() + 1,
             &bytes
@@ -361,7 +361,7 @@ fn encrypted_secret_presence_uses_complete_codec_and_preserves_outputs_on_failur
         // 修改封套原字节必须破坏冻结摘要；不依赖第二份SQL修订列。
         let last = corrupt.len() - 1;
         corrupt[last] ^= 1;
-        assert!(citizensdk::store::encrypted_secret_record_has_secret(
+        assert!(citizensdk::store::codec::encrypted_secret_record_has_secret(
             account,
             snapshot.revision(),
             &corrupt
@@ -389,14 +389,14 @@ fn runtime_metadata_persistence_limit_preserves_the_larger_core_contract() {
         vec![0x42; MAX_PERSISTED_RUNTIME_METADATA_BYTES + 1],
     )
     .unwrap_or_else(|error| panic!("Core-valid memory-only context failed: {error}"));
-    assert!(memory_only.metadata().len() <= citizensdk::types::MAX_RUNTIME_METADATA_BYTES);
+    assert!(memory_only.metadata().len() <= citizensdk::chain::MAX_RUNTIME_METADATA_BYTES);
     let error = encode_runtime_context(&memory_only)
         .err()
         .unwrap_or_else(|| panic!("metadata above persistent capacity must not be encoded"));
     assert_eq!(error.kind(), HostCodecErrorKind::PayloadTooLarge);
     println!(
         "sdk-baseline runtime_metadata contract_limit_bytes={} persistent_metadata_limit_bytes={MAX_PERSISTED_RUNTIME_METADATA_BYTES} encoded_record_bytes={} memory_only_metadata_bytes={}",
-        citizensdk::types::MAX_RUNTIME_METADATA_BYTES,
+        citizensdk::chain::MAX_RUNTIME_METADATA_BYTES,
         encoded.len(),
         memory_only.metadata().len()
     );
@@ -761,7 +761,7 @@ fn encrypted_secret_record_rejects_truncation_and_trailing_bytes() {
 
 #[test]
 fn wallet_v3_round_trips_independent_hot_name_without_changing_account_label() {
-    use citizensdk::types::{WalletAccount, WalletOrigin, WalletProfile};
+    use citizensdk::wallet::model::{WalletAccount, WalletOrigin, WalletProfile};
     let account_id = AccountId32::from_bytes([4; 32]);
     let account = WalletAccount::try_new(
         0,
@@ -805,7 +805,7 @@ fn wallet_v3_round_trips_independent_hot_name_without_changing_account_label() {
 
 #[test]
 fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
-    use citizensdk::types::{WalletAccount, WalletOrigin, WalletProfile, MAX_WALLET_ACCOUNT_INDEX};
+    use citizensdk::wallet::model::{WalletAccount, WalletOrigin, WalletProfile, MAX_WALLET_ACCOUNT_INDEX};
     let generation = VaultGeneration::from_bytes([1; 16]);
     let master = AccountId32::from_bytes([4; 32]);
     let child = AccountId32::from_bytes([5; 32]);

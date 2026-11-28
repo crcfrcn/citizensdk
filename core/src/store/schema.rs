@@ -1,16 +1,16 @@
 //! 当前公共数据库唯一结构；严格拒绝不匹配结构，不升级或重建真实数据库。
 use crate::store::integrity;
-use crate::store::scalar;
-use crate::store::transaction;
-use crate::store::Connection;
-use crate::store::Value;
-use crate::types::ContractResult;
-pub const VERSION: i64 = 2;
+use crate::store::sqlite::scalar;
+use crate::store::sqlite::transaction;
+use crate::store::sqlite::Connection;
+use crate::store::sqlite::Value;
+use crate::error::ContractResult;
+pub const VERSION: i64 = 3;
 pub const STATEMENTS: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS chain (id INTEGER PRIMARY KEY CHECK(id = 1), data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) <= 524288))",
-    "CREATE TABLE IF NOT EXISTS runtime (block_hash TEXT PRIMARY KEY, data BLOB NOT NULL CHECK(typeof(data) = 'blob' AND length(data) <= 8388608))",
-    "CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY CHECK(id = 1), state_rev INTEGER NOT NULL CHECK(state_rev > 0))",
-    "CREATE TABLE IF NOT EXISTS entry (execution_id TEXT PRIMARY KEY CHECK(length(execution_id) = 32 AND execution_id NOT GLOB '*[^0-9a-f]*'), created_at INTEGER NOT NULL CHECK(created_at >= 0), retention_terminal INTEGER NOT NULL CHECK(retention_terminal IN (0,1)), chain_terminal INTEGER NOT NULL CHECK(chain_terminal IN (0,1) AND chain_terminal <= retention_terminal), data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 33554432))",
+    "CREATE TABLE IF NOT EXISTS chain (state_id INTEGER PRIMARY KEY CHECK(state_id = 1), record_data BLOB NOT NULL CHECK(typeof(record_data) = 'blob' AND length(record_data) <= 524288))",
+    "CREATE TABLE IF NOT EXISTS runtime (block_hash TEXT PRIMARY KEY, record_data BLOB NOT NULL CHECK(typeof(record_data) = 'blob' AND length(record_data) <= 8388608))",
+    "CREATE TABLE IF NOT EXISTS history (state_id INTEGER PRIMARY KEY CHECK(state_id = 1), state_rev INTEGER NOT NULL CHECK(state_rev > 0))",
+    "CREATE TABLE IF NOT EXISTS entry (execution_id TEXT PRIMARY KEY CHECK(length(execution_id) = 32 AND execution_id NOT GLOB '*[^0-9a-f]*'), created_at INTEGER NOT NULL CHECK(created_at >= 0), retention_terminal INTEGER NOT NULL CHECK(retention_terminal IN (0,1)), chain_terminal INTEGER NOT NULL CHECK(chain_terminal IN (0,1) AND chain_terminal <= retention_terminal), record_data BLOB NOT NULL CHECK(length(record_data) BETWEEN 1 AND 33554432))",
     "CREATE INDEX IF NOT EXISTS entry_newest ON entry(created_at DESC, execution_id DESC)",
     "CREATE INDEX IF NOT EXISTS entry_retention ON entry(retention_terminal, created_at, execution_id)",
     "CREATE INDEX IF NOT EXISTS entry_reconcile ON entry(chain_terminal, created_at, execution_id)",
@@ -116,7 +116,10 @@ pub(crate) fn initialize_schema(
             }
             Ok(())
         })?;
-    } else if version != version_expected {
+    } else if version != version_expected
+        // 两次独立读取间，对端可能已原子提交完整schema；只回读版本，不重跑初始化。
+        && scalar(connection, "PRAGMA user_version")? != version_expected
+    {
         return Err(integrity("public database schema version differs"));
     }
     if scalar(connection, "PRAGMA user_version")? != version_expected

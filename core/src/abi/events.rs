@@ -1,4 +1,6 @@
-//! 调度Core事件和回调，为已接纳请求预留有界完成队列。
+//! 调度完成事件并维护按值回调及来源作用域。
+
+// 调度Core事件和回调，为已接纳请求预留有界完成队列。
 
 use std::ffi::c_void;
 use std::sync::mpsc;
@@ -11,12 +13,12 @@ use std::thread::ThreadId;
 
 use crate::abi::error::FfiError;
 use crate::abi::error::FfiResult;
-use crate::abi::types::CitizenSdkEvent;
-use crate::abi::types::CitizenSdkEventCallback;
-use crate::abi::types::CitizenSdkEventType;
-use crate::abi::types::CitizenSdkRequestId;
-use crate::abi::types::CitizenSdkResultHandle;
-use crate::abi::types::CITIZENSDK_ABI_VERSION;
+use crate::abi::value::CitizenSdkEvent;
+use crate::abi::value::CitizenSdkEventCallback;
+use crate::abi::value::CitizenSdkEventType;
+use crate::abi::value::CitizenSdkRequestId;
+use crate::abi::value::CitizenSdkResultHandle;
+use crate::abi::value::CITIZENSDK_ABI_VERSION;
 
 const EVENT_QUEUE_CAPACITY: usize = 64;
 
@@ -29,7 +31,7 @@ struct CallbackRegistration {
 struct DispatchState {
     active: bool,
     callback: Option<CallbackRegistration>,
-    value_callback: Option<crate::abi::dart::Registration>,
+    value_callback: Option<crate::abi::events::Registration>,
     callbacks_in_flight: usize,
     value_in_flight: usize,
     dispatcher_thread: Option<ThreadId>,
@@ -153,14 +155,14 @@ impl EventDispatcher {
             .map_err(|_| FfiError::internal("event dispatcher state is poisoned"))?;
         if !state.active {
             return Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::InvalidState,
+                crate::abi::value::CitizenSdkErrorCode::InvalidState,
                 "event dispatcher is stopped",
             ));
         }
         if state.dispatcher_thread == Some(thread::current().id()) && state.callbacks_in_flight != 0
         {
             return Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::Busy,
+                crate::abi::value::CitizenSdkErrorCode::Busy,
                 "event callback cannot replace itself before returning",
             ));
         }
@@ -185,8 +187,8 @@ impl EventDispatcher {
 
     pub(crate) fn attach_value(
         &self,
-        callback: crate::abi::dart::ValueCallback,
-        post: crate::abi::dart::Post,
+        callback: crate::abi::value::ValueCallback,
+        post: crate::abi::value::Post,
         port: i64,
     ) -> FfiResult<()> {
         let callback = callback.ok_or_else(|| FfiError::invalid("value callback missing"))?;
@@ -197,14 +199,14 @@ impl EventDispatcher {
             .map_err(|_| FfiError::internal("event state poisoned"))?;
         if !state.active || state.value_callback.is_some() {
             return Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::InvalidState,
+                crate::abi::value::CitizenSdkErrorCode::InvalidState,
                 "value callback already attached or stopped",
             ));
         }
         if port <= 0 || post.is_none() {
             return Err(FfiError::invalid("receiver port invalid"));
         }
-        state.value_callback = Some(crate::abi::dart::Registration {
+        state.value_callback = Some(crate::abi::events::Registration {
             callback,
             post,
             port,
@@ -229,7 +231,7 @@ impl EventDispatcher {
         if let Some(receiver) = receiver {
             receiver.post(&CitizenSdkEvent {
                 struct_size: std::mem::size_of::<CitizenSdkEvent>() as u32,
-                abi_version: crate::abi::types::CITIZENSDK_ABI_VERSION,
+                abi_version: crate::abi::value::CITIZENSDK_ABI_VERSION,
                 event_type: 0,
                 reserved: 0,
                 sequence: 0,
@@ -248,7 +250,7 @@ impl EventDispatcher {
             .map_err(|_| FfiError::internal("event state poisoned"))?;
         if !state.active || state.value_callback.is_none() {
             return Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::InvalidState,
+                crate::abi::value::CitizenSdkErrorCode::InvalidState,
                 "value callback unavailable",
             ));
         }
@@ -298,7 +300,7 @@ impl EventDispatcher {
             })
             .map_err(|error| match error {
                 mpsc::TrySendError::Full(_) => FfiError::new(
-                    crate::abi::types::CitizenSdkErrorCode::QueueFull,
+                    crate::abi::value::CitizenSdkErrorCode::QueueFull,
                     "CitizenSDK event queue is full",
                 ),
                 mpsc::TrySendError::Disconnected(_) => {
@@ -434,7 +436,7 @@ impl EventDispatcher {
         if state.dispatcher_thread == Some(thread::current().id()) && state.callbacks_in_flight != 0
         {
             return Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::Busy,
+                crate::abi::value::CitizenSdkErrorCode::Busy,
                 format!("cannot {operation} from the CitizenSDK event callback"),
             ));
         }
@@ -448,7 +450,7 @@ impl EventDispatcher {
             .map_err(|_| FfiError::internal("event dispatcher state is poisoned"))?;
         if !state.active {
             return Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::InvalidState,
+                crate::abi::value::CitizenSdkErrorCode::InvalidState,
                 "event dispatcher is stopped",
             ));
         }
@@ -462,7 +464,7 @@ impl EventDispatcher {
             .map_err(|_| FfiError::internal("event dispatcher state is poisoned"))?;
         if state.dispatcher_thread == Some(thread::current().id()) {
             return Err(FfiError::new(
-                crate::abi::types::CitizenSdkErrorCode::Busy,
+                crate::abi::value::CitizenSdkErrorCode::Busy,
                 "cannot destroy CitizenSDK from its event callback",
             ));
         }
@@ -499,7 +501,7 @@ impl EventDispatcher {
 fn ensure_capacity(state: &EnqueueState, capacity: usize) -> FfiResult<()> {
     if state.queued + state.reserved_completions as usize >= capacity {
         return Err(FfiError::new(
-            crate::abi::types::CitizenSdkErrorCode::QueueFull,
+            crate::abi::value::CitizenSdkErrorCode::QueueFull,
             "CitizenSDK event queue is full",
         ));
     }
@@ -627,5 +629,151 @@ fn dispatch_loop(
 mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/abi/values.rs"]
-mod value_tests;
+mod value_tests {
+// 验证完成结果所有权及不借用指针的状态通知。
+
+use super::*;
+use std::sync::mpsc;
+unsafe extern "C" fn native(context: *mut c_void, event: *const CitizenSdkEvent) {
+    let sender = &*context.cast::<mpsc::Sender<(u32, u64)>>();
+    sender.send(((*event).event_type, (*event).result)).unwrap();
+}
+unsafe extern "C" fn post(_: i64, _: *mut crate::abi::value::DartObject) -> bool {
+    true
+}
+unsafe extern "C" fn copied(
+    _: crate::abi::value::Post,
+    port: i64,
+    kind: u32,
+    seq: u64,
+    request: u64,
+    result: u64,
+    revision: u64,
+) -> i8 {
+    let sender = &*(port as usize as *const mpsc::Sender<i64>);
+    for value in [
+        kind as i64,
+        seq as i64,
+        request as i64,
+        result as i64,
+        revision as i64,
+    ] {
+        sender.send(value).unwrap();
+    }
+    1
+}
+#[test]
+fn completions_have_one_owner_and_state_notifications_have_no_borrowed_pointer() {
+    let d = EventDispatcher::new().unwrap();
+    let (tx, rx) = mpsc::channel::<(u32, u64)>();
+    let (vtx, vrx) = mpsc::channel::<i64>();
+    d.set_callback(
+        Some(native),
+        (&tx as *const mpsc::Sender<(u32, u64)>).cast_mut().cast(),
+    )
+    .unwrap();
+    d.attach_value(
+        Some(copied),
+        Some(post),
+        &vtx as *const mpsc::Sender<i64> as usize as i64,
+    )
+    .unwrap();
+    assert!(d.attach_value(Some(copied), Some(post), 1).is_err());
+    d.send_reserved_completion(d.reserve_completion().unwrap().foreign(), 1, 101)
+        .unwrap();
+    assert_eq!(
+        (0..5)
+            .map(|_| vrx.recv_timeout(std::time::Duration::from_secs(2)).unwrap())
+            .collect::<Vec<_>>(),
+        vec![1, 1, 1, 101, 0]
+    );
+    assert!(rx.try_recv().is_err());
+    d.send_reserved_completion(d.reserve_completion().unwrap(), 2, 102)
+        .unwrap();
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+        (1, 102)
+    );
+    assert!(vrx.try_recv().is_err());
+    d.send(CitizenSdkEventType::WalletChanged, 0, 0, 0).unwrap();
+    assert_eq!(
+        (0..5)
+            .map(|_| vrx.recv_timeout(std::time::Duration::from_secs(2)).unwrap())
+            .collect::<Vec<_>>(),
+        vec![7, 3, 0, 0, 0]
+    );
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+        (7, 0)
+    );
+    d.shutdown().unwrap();
+}
+
+}
+use crate::abi::value::CitizenSdkHandle;
+use std::cell::Cell;
+#[derive(Clone, Copy)]
+pub(crate) struct Registration {
+    pub callback: unsafe extern "C" fn(Post, i64, u32, u64, u64, u64, u64) -> i8,
+    pub post: Post,
+    pub port: i64,
+}
+impl Registration {
+    pub(crate) fn post(self, event: &crate::abi::value::CitizenSdkEvent) -> bool {
+        (unsafe {
+            (self.callback)(
+                self.post,
+                self.port,
+                event.event_type,
+                event.sequence,
+                event.request_id,
+                event.result,
+                event.capability_revision,
+            )
+        }) != 0
+    }
+}
+thread_local! {static ORIGIN:Cell<Option<CitizenSdkHandle>>=const{Cell::new(None)};}
+pub(crate) fn owns(handle: CitizenSdkHandle) -> bool {
+    ORIGIN.with(|value| value.get() == Some(handle))
+}
+pub(crate) fn scope<T>(
+    handle: CitizenSdkHandle,
+    body: impl FnOnce() -> FfiResult<T>,
+) -> FfiResult<T> {
+    ORIGIN.with(|value| {
+        if value.get().is_some() {
+            return Err(FfiError::invalid("nested foreign request job"));
+        }
+        value.set(Some(handle));
+        struct Reset<'a>(&'a Cell<Option<CitizenSdkHandle>>);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.set(None);
+            }
+        }
+        let _reset = Reset(value);
+        body()
+    })
+}
+
+#[cfg(test)]
+mod origin_tests {
+// 验证Dart事件来源的实例隔离和错误后的作用域恢复。
+
+use super::*;
+#[test]
+fn origin_is_owner_scoped_and_restored_after_errors() {
+    assert!(!owns(1));
+    let _ = scope(1, || {
+        assert!(owns(1));
+        assert!(!owns(2));
+        assert!(scope(2, || Ok(())).is_err());
+        Err::<(), _>(FfiError::invalid("fixture"))
+    });
+    assert!(!owns(1));
+}
+
+}
+
+use crate::abi::value::Post;
