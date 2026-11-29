@@ -210,7 +210,10 @@ final class CitizenQrTransport {
 
   static CitizenQrProfile _readProfile(c.Bindings api) {
     final bytes = _packet(api, 0, '');
-    return CitizenQrProfile._((jsonDecode(utf8.decode(bytes.sublist(2))) as Map).cast<String, Object?>());
+    return CitizenQrProfile._(
+      (jsonDecode(utf8.decode(bytes.sublist(2))) as Map)
+          .cast<String, Object?>(),
+    );
   }
 
   static CitizenQrTransport _open(c.Bindings api, int mode, String text) =>
@@ -224,7 +227,7 @@ final class CitizenQrTransport {
         if (handle == 0) throw _failure(1);
         try {
           final profile = _readProfile(api);
-      return CitizenQrTransport._(api, handle, profile);
+          return CitizenQrTransport._(api, handle, profile);
         } catch (_) {
           api.citizensdk_qr_transport_close(handle);
           rethrow;
@@ -312,20 +315,22 @@ final class CitizenQrImage {
     final count = m.alloc<Size>(sizeOf<Size>());
     int decode(Pointer<Uint8> output, int capacity) =>
         _api.citizensdk_qr_image_decode_luminance_all(
-          pixels.data, pixels.len, _u32(width), _u32(height),
-          _u32(rowStride), output, capacity, count,
+          pixels.data,
+          pixels.len,
+          _u32(width),
+          _u32(height),
+          _u32(rowStride),
+          output,
+          capacity,
+          count,
         );
-    final code = decode(nullptr, 0);
+    const capacity = 4 + 64 * (4 + 2331);
+    final output = m.alloc<Uint8>(capacity);
+    final code = decode(output, capacity);
     if (code == 3) return const <String>[];
-    if (code != 6) {
-      _imageStatus(code);
-      throw _failure(9);
-    }
+    _imageStatus(code);
     final size = count.value;
-    if (size < 4 || size > 4 + 64 * (4 + 2331)) throw _failure(9);
-    final output = m.alloc<Uint8>(size);
-    _imageStatus(decode(output, size));
-    if (count.value != size) throw _failure(9);
+    if (size < 4 || size > capacity) throw _failure(9);
     final bytes = output.asTypedList(size);
     final view = ByteData.sublistView(bytes);
     final length = view.getUint32(0, Endian.little);
@@ -350,21 +355,33 @@ final class CitizenQrImage {
     required int width,
     required int height,
   }) {
-    if (width < 1 || height < 1 || width > 4096 || height > 4096 ||
-        data.length != width * height * 3) throw _failure(1);
+    if (width < 1 ||
+        height < 1 ||
+        width > 4096 ||
+        height > 4096 ||
+        data.length != width * height * 3)
+      throw _failure(1);
     final luminance = Uint8List(width * height);
     for (var i = 0; i < luminance.length; i++) {
       final offset = i * 3;
-      luminance[i] = (306 * data[offset] + 601 * data[offset + 1] +
-          117 * data[offset + 2] + 512) >> 10;
+      luminance[i] =
+          (306 * data[offset] +
+              601 * data[offset + 1] +
+              117 * data[offset + 2] +
+              512) >>
+          10;
     }
-    return decodeLuminance(data: luminance, width: width, height: height,
-      rowStride: width);
+    return decodeLuminance(
+      data: luminance,
+      width: width,
+      height: height,
+      rowStride: width,
+    );
   }
 
   /// 交付与测试读取真实链接版本，不根据包名推断C++版本。
-  static String get zxingVersion => _api.citizensdk_qr_image_zxing_version()
-      .cast<Utf8>().toDartString();
+  static String get zxingVersion =>
+      _api.citizensdk_qr_image_zxing_version().cast<Utf8>().toDartString();
 }
 
 /// 宿主确认同一SDK审阅资源并完成实际设备认证后的扫码签名结果。
@@ -690,7 +707,10 @@ extension Qr on CitizenSdk {
 
   /// 公开消息的独立传输会话；播放或扫码窗口关闭时必须close，不涉及签名。
   /// 普通静态码与签名播放器读取同一显示配置，不改变普通业务码的内容。
-  CitizenQrProfile get qrProfile { _requireOpen(); return CitizenQrTransport._readProfile(_api); }
+  CitizenQrProfile get qrProfile {
+    _requireOpen();
+    return CitizenQrTransport._readProfile(_api);
+  }
 
   /// 图库/文本输入的默认收帧上下文随扫码窗口清理，不影响待签请求和权限。
   Future<void> resetQrScan() async {

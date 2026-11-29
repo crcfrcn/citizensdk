@@ -39,12 +39,13 @@ class CitizenSdkTestFixture {
     final sdk = packages.cast<Map<String, Object?>>().singleWhere(
       (package) => package['name'] == 'citizen_sdk',
     );
-    final root = Directory.fromUri(config.uri.resolve(sdk['rootUri'] as String));
+    final root = Directory.fromUri(
+      config.uri.resolve(sdk['rootUri'] as String),
+    );
     final fixture = root.uri.resolve('core/tests/personal.hex');
-    final hex = File.fromUri(fixture)
-        .readAsStringSync()
-        .trim()
-        .replaceFirst(RegExp(r'^0x'), '');
+    final hex = File.fromUri(
+      fixture,
+    ).readAsStringSync().trim().replaceFirst(RegExp(r'^0x'), '');
     if (hex.isEmpty || hex.length.isOdd) {
       throw const FormatException('Runtime 金标不是完整十六进制');
     }
@@ -76,6 +77,33 @@ class CitizenSdkTestFixture {
       .lookupFunction<Int32 Function(Uint64, Int32), int Function(int, int)>(
         'citizensdk_test_vault_complete',
       );
+  // 仅控制真实SQLite资源与设备认证边界，返回值仍由Core产生。
+  late final store = library
+      .lookupFunction<
+        Int32 Function(Uint64, Int32, Int32),
+        int Function(int, int, int)
+      >('citizensdk_test_store');
+  late final storePending = library
+      .lookupFunction<Int32 Function(Uint64), int Function(int)>(
+        'citizensdk_test_store_pending',
+      );
+  late final vaultFailure = library
+      .lookupFunction<
+        Int32 Function(Uint64, Int32, Int32),
+        int Function(int, int, int)
+      >('citizensdk_test_vault_failure');
+  late final counter = library
+      .lookupFunction<Uint64 Function(Uint64, Uint32), int Function(int, int)>(
+        'citizensdk_test_counter',
+      );
+
+  /// 执行实际公开ABI的准备资源归还失败/重试合同，不返回合成钱包事实。
+  late final preparedOwnership = library
+      .lookupFunction<Int32 Function(), int Function()>(
+        'citizensdk_test_prepared_ownership',
+      );
+  int defaultVaultMode = 0;
+
   static const method = MethodChannel('citizen/sdk/core/v2'),
       events = MethodChannel('citizen/sdk/events/v2');
   final handles = <String, int>{};
@@ -193,6 +221,8 @@ class CitizenSdkTestFixture {
           if (call.method == 'open') {
             final handle = open(args[1]! as int);
             if (handle == 0) throw StateError('真实Core创建失败');
+            if (defaultVaultMode != 0)
+              expect(vault(handle, defaultVaultMode), 0);
             final id = 'sdk-$handle';
             handles[id] = handle;
             return [

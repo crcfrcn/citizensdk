@@ -200,7 +200,7 @@ android {
         externalNativeBuild {
             cmake {
                 path = new File(androidRoot, 'src/CMakeLists.txt')
-                version = '3.31.6'
+                version = '4.2.3'
                 if (buildRoot != null) buildStagingDirectory = new File(buildRoot, 'native-cmake')
             }
         }

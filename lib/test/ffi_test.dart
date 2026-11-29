@@ -30,14 +30,55 @@ void main() {
         reviewPayload: payload,
       );
       expect(utf8.encode(text).length, greaterThan(2331));
-      final parsed = await sdk.parseForPurpose(text, CitizenQrScanPurpose.signingRequest);
+      final parsed = await sdk.parseForPurpose(
+        text,
+        CitizenQrScanPurpose.signingRequest,
+      );
       expect(parsed.document.reviewPayload, payload);
-      await expectLater(sdk.createSignRequest(
-        action: 0x0400,
-        signerAccountId: '0x${List.filled(32, '11').join()}',
-        reviewPayload: Uint8List(1921),
-      ), throwsA(isA<CitizenSdkException>()));
-    } finally { await sdk.close(); }
+      await expectLater(
+        sdk.createSignRequest(
+          action: 0x0400,
+          signerAccountId: '0x${List.filled(32, '11').join()}',
+          reviewPayload: Uint8List(1921),
+        ),
+        throwsA(isA<CitizenSdkException>()),
+      );
+    } finally {
+      await sdk.close();
+    }
+  });
+  test('通用图像原文保留业务协议和大小写，不强制解析为QR_V1', () async {
+    expect(CitizenQrImage.zxingVersion, '3.1.1');
+    final sdk = await CitizenSdk.open(modules: CitizenSdkModules.qr);
+    try {
+      const text = 'TUYU://Init/原文AbCd?ticket=123';
+      final image = await sdk.encodeQr(text);
+      expect(
+        CitizenQrImage.decodeLuminance(
+          data: image.luminance,
+          width: image.width,
+          height: image.height,
+          rowStride: image.width,
+        ),
+        [text],
+      );
+      final rgb = Uint8List(image.width * image.height * 3);
+      for (var i = 0; i < image.luminance.length; i++) {
+        rgb[i * 3] = image.luminance[i] == 0 ? 0 : 255;
+        rgb[i * 3 + 1] = image.luminance[i] == 0 ? 122 : 255;
+        rgb[i * 3 + 2] = image.luminance[i] == 0 ? 116 : 255;
+      }
+      expect(
+        CitizenQrImage.decodeRgb(rgb, width: image.width, height: image.height),
+        [text],
+      );
+      expect(
+        () => CitizenQrImage.decodeRgb(Uint8List(1), width: 2, height: 2),
+        throwsA(isA<CitizenSdkException>()),
+      );
+    } finally {
+      await sdk.close();
+    }
   });
   test('400字节UR真实图像可按主题绿亮度识别，并完整恢复原文和释放会话', () async {
     final sdk = await CitizenSdk.open(modules: CitizenSdkModules.qr);
@@ -388,9 +429,9 @@ void main() {
     );
     final extrinsic = Uint8List.fromList([12, 132, 1, 2]);
     final body = CitizenBlockBody(block: block, extrinsics: [extrinsic]);
-    final digest = CitizenScale.blake2b256(extrinsic)
-        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-        .join();
+    final digest = CitizenScale.blake2b256(
+      extrinsic,
+    ).map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
     expect(body.transactionHashAt(0), '0x$digest');
     expect(() => body.transactionHashAt(1), throwsFormatException);
   });
@@ -510,9 +551,9 @@ void main() {
   });
 
   test('原生 AccountId 和 SS58 共用冻结钱包向量', () {
-    final golden = jsonDecode(
-      File('core/tests/derivation.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
+    final golden =
+        jsonDecode(File('core/tests/derivation.json').readAsStringSync())
+            as Map<String, dynamic>;
     for (final entry in golden['cases'] as List<dynamic>) {
       final accounts =
           (entry as Map<String, dynamic>)['accounts'] as List<dynamic>;
@@ -531,9 +572,9 @@ void main() {
     }
   });
   test('原生AccountId和以太坊派生账户共用Runtime地址金标', () {
-    final fixture = jsonDecode(
-      File('core/tests/evm.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
+    final fixture =
+        jsonDecode(File('core/tests/evm.json').readAsStringSync())
+            as Map<String, dynamic>;
     for (final row in fixture['vectors'] as List<dynamic>) {
       expect(
         citizenEvmAddressFromAccountId(row['account_id'] as String),
@@ -882,9 +923,9 @@ void main() {
     }
   });
   test('公开验签只调用真实密码学，不创建资源', () async {
-    final vectors = jsonDecode(
-      File('core/tests/derivation.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
+    final vectors =
+        jsonDecode(File('core/tests/derivation.json').readAsStringSync())
+            as Map<String, dynamic>;
     final cases = vectors['cases'] as List;
     final first = cases.first as Map;
     final rows = first['accounts'] as List;
@@ -1346,29 +1387,32 @@ void _balances() {
     },
   );
 
-  test('background and hidden watches stop scheduling; resume checks the latest head', () async {
-    var head = 1, calls = 0;
-    final store = CitizenBalances(
-      getFinalizedHead: () async => block(head),
-      getAccountBalances: (ids) async {
-        calls++;
-        return [for (final a in ids) value(a, head)];
-      },
-    );
-    addTearDown(store.close);
-    final release = store.watch([id(1)]);
-    addTearDown(release);
-    await settle();
-    store.setForeground(false);
-    head = 5;
-    store.finalized(block(head));
-    await settle();
-    expect(calls, 1);
-    store.setForeground(true);
-    await settle();
-    expect(calls, 2);
-    expect(store.accountState(id(1)).value!.block.number, BigInt.from(5));
-  });
+  test(
+    'background and hidden watches stop scheduling; resume checks the latest head',
+    () async {
+      var head = 1, calls = 0;
+      final store = CitizenBalances(
+        getFinalizedHead: () async => block(head),
+        getAccountBalances: (ids) async {
+          calls++;
+          return [for (final a in ids) value(a, head)];
+        },
+      );
+      addTearDown(store.close);
+      final release = store.watch([id(1)]);
+      addTearDown(release);
+      await settle();
+      store.setForeground(false);
+      head = 5;
+      store.finalized(block(head));
+      await settle();
+      expect(calls, 1);
+      store.setForeground(true);
+      await settle();
+      expect(calls, 2);
+      expect(store.accountState(id(1)).value!.block.number, BigInt.from(5));
+    },
+  );
 
   test(
     'removal drains inflight reads and prevents a late cache write',

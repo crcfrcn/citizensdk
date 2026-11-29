@@ -39,13 +39,8 @@ set(ZXING_DEPENDENCIES LOCAL CACHE STRING "" FORCE)
 # 工程即可保留同一 C API/编解码实现，不引入示例、图片文件库或在线下载。
 add_subdirectory("${CITIZENSDK_ZXING_SOURCE_DIR}/core" zxing/core EXCLUDE_FROM_ALL)
 
-# 独立扫码宿主只链接同一图像模块；完整SDK继续使用原静态链接。
-option(CITIZENSDK_QR_SHARED "Link the public QR image C API as a shared library" OFF)
-if(CITIZENSDK_QR_SHARED)
-  add_library(citizensdk_qr SHARED qr.cc)
-else()
-  add_library(citizensdk_qr STATIC qr.cc)
-endif()
+# 完整SDK只使用同一静态图像目标。
+add_library(citizensdk_qr STATIC qr.cc)
 add_library(CitizenSDK::Qr ALIAS citizensdk_qr)
 target_compile_features(citizensdk_qr PUBLIC cxx_std_17)
 # Dart投递为独立组件；完整SDK明确提供同版官方头，图像独立测试无需Dart。

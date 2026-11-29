@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cassert>
 #include <condition_variable>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -458,10 +459,16 @@ struct FfiFixture {
   std::unique_ptr<citizen_sdk::Database<Connection, citizen_sdk::HostError>>
       secure;
   citizensdk_host_secret_vault_v1_t vault{};
+  citizensdk_store_v1_t sqlite{};
   citizensdk_handle_t handle{};
   std::filesystem::path directory;
   std::mutex lock;
   int mode{};
+  int store_failures{}, status_error{}, retire_error{};
+  bool store_hold{};
+  uint32_t store_pending{};
+  uint64_t store_calls{}, status_calls{}, retire_calls{};
+  std::condition_variable store_ready;
   uint64_t next_wrap{1};
   std::set<FixtureKey> keys;
   std::map<std::vector<uint8_t>, std::unique_ptr<FixtureDek>> wrapped;
@@ -469,6 +476,25 @@ struct FfiFixture {
 };
 std::mutex ffi_fixture_lock;
 std::map<uint64_t, std::unique_ptr<FfiFixture>> ffi_fixtures;
+// 只控制同步SQLite物理边界；SQL、事务和业务结果仍由真实Core与数据库执行。
+int32_t fixture_store_run(void *raw, citizensdk_store_job_t job, void *context) {
+  auto &f = *static_cast<FfiFixture *>(raw);
+  {
+    std::unique_lock<std::mutex> guard(f.lock);
+    ++f.store_calls;
+    if (f.store_hold) {
+      ++f.store_pending;
+      f.store_ready.wait(guard, [&] { return !f.store_hold; });
+      --f.store_pending;
+    }
+    if (f.store_failures != 0) {
+      if (f.store_failures > 0) --f.store_failures;
+      return CITIZENSDK_ERROR_STORAGE;
+    }
+  }
+  return f.sqlite.run(f.sqlite.context, job, context);
+}
+
 void fixture_event(void *, const citizensdk_event_t *event) {
   assert(event->result == 0);
 }
@@ -504,6 +530,8 @@ int32_t fixture_status(void *raw, uint64_t id,
   auto &f = *static_cast<FfiFixture *>(raw);
   {
     std::lock_guard<std::mutex> g(f.lock);
+    ++f.status_calls;
+    if (f.status_error != 0) return f.status_error;
     if (f.mode == 0 || f.mode == 2)
       return CITIZENSDK_ERROR_UNAVAILABLE;
     if (f.mode == 3) {
@@ -611,6 +639,8 @@ int32_t fixture_retire(void *raw, uint64_t id,
   auto &f = *static_cast<FfiFixture *>(raw);
   {
     std::lock_guard<std::mutex> g(f.lock);
+    ++f.retire_calls;
+    if (f.retire_error != 0) return f.retire_error;
     f.keys.erase(fixture_key(key));
     for (auto it = f.wrapped.begin(); it != f.wrapped.end();) {
       if (it->second->key == fixture_key(key))
@@ -643,7 +673,35 @@ extern "C" CITIZENSDK_TEST_EXPORT
       fixture->secure = std::make_unique<
           citizen_sdk::Database<Connection, citizen_sdk::HostError>>(
           fixture->directory, true);
-      config = fixture->secure->config();
+      fixture->sqlite = fixture->secure->config();
+      config = fixture->sqlite;
+      config.context = fixture.get();
+      config.run = fixture_store_run;
+      config.execute = [](void *raw, citizensdk_bytes_view_t sql,
+                          const citizensdk_sql_value_t *values, uint64_t count,
+                          uint64_t *changes) {
+        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
+        return db.execute(db.context, sql, values, count, changes);
+      };
+      config.query = [](void *raw, citizensdk_bytes_view_t sql,
+                        const citizensdk_sql_value_t *values, uint64_t count,
+                        uint64_t maximum, uint64_t budget,
+                        citizensdk_store_row_t row, void *context) {
+        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
+        return db.query(db.context, sql, values, count, maximum, budget, row, context);
+      };
+      config.begin = [](void *raw) {
+        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
+        return db.begin(db.context);
+      };
+      config.end = [](void *raw, uint8_t commit) {
+        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
+        return db.end(db.context, commit);
+      };
+      config.wal = [](void *raw) {
+        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
+        return db.wal(db.context);
+      };
       stores.secure_store = &config;
       fixture->vault = {sizeof(fixture->vault),
                         CITIZENSDK_ABI_VERSION,
@@ -732,5 +790,114 @@ citizensdk_test_vault_complete(uint64_t handle, int32_t code) {
   if (!pending)
     return 7;
   fixture_complete(pending->id, code, pending->context, pending->complete);
+  return 0;
+}
+
+// 消费方只注入有限IO故障、等待点和物理调用计数，不替代SDK业务协议。
+extern "C" CITIZENSDK_TEST_EXPORT int32_t
+citizensdk_test_store(uint64_t handle, int32_t failures, int32_t hold) {
+  if (failures < -1 || (hold != 0 && hold != 1)) return 1;
+  std::lock_guard<std::mutex> guard(ffi_fixture_lock);
+  auto found = ffi_fixtures.find(handle);
+  if (found == ffi_fixtures.end()) return 2;
+  auto &f = *found->second;
+  {
+    std::lock_guard<std::mutex> lock(f.lock);
+    f.store_failures = failures;
+    f.store_hold = hold != 0;
+  }
+  f.store_ready.notify_all();
+  return 0;
+}
+extern "C" CITIZENSDK_TEST_EXPORT int32_t
+citizensdk_test_store_pending(uint64_t handle) {
+  std::lock_guard<std::mutex> guard(ffi_fixture_lock);
+  auto found = ffi_fixtures.find(handle);
+  if (found == ffi_fixtures.end()) return 0;
+  std::lock_guard<std::mutex> lock(found->second->lock);
+  return static_cast<int32_t>(found->second->store_pending);
+}
+extern "C" CITIZENSDK_TEST_EXPORT int32_t
+citizensdk_test_vault_failure(uint64_t handle, int32_t status, int32_t retire) {
+  const auto allowed = [](int32_t code) {
+    return code == 0 || code == CITIZENSDK_ERROR_CANCELLED ||
+           code == CITIZENSDK_ERROR_AUTHENTICATION_CANCELLED ||
+           code == CITIZENSDK_ERROR_STORAGE || code == CITIZENSDK_ERROR_UNAVAILABLE;
+  };
+  if (!allowed(status) || !allowed(retire)) return 1;
+  std::lock_guard<std::mutex> guard(ffi_fixture_lock);
+  auto found = ffi_fixtures.find(handle);
+  if (found == ffi_fixtures.end()) return 2;
+  std::lock_guard<std::mutex> lock(found->second->lock);
+  found->second->status_error = status;
+  found->second->retire_error = retire;
+  return 0;
+}
+extern "C" CITIZENSDK_TEST_EXPORT uint64_t
+citizensdk_test_counter(uint64_t handle, uint32_t kind) {
+  std::lock_guard<std::mutex> guard(ffi_fixture_lock);
+  auto found = ffi_fixtures.find(handle);
+  if (found == ffi_fixtures.end()) return 0;
+  std::lock_guard<std::mutex> lock(found->second->lock);
+  const auto &f = *found->second;
+  switch (kind) {
+  case 0: return f.store_calls;
+  case 1: return f.status_calls;
+  case 2: return f.retire_calls;
+  default: return 0;
+  }
+}
+
+// 直接执行真实Core公开ABI，验证BUSY拒绝不会消费准备资源；不构造业务结果。
+extern "C" CITIZENSDK_TEST_EXPORT int32_t citizensdk_test_prepared_ownership() {
+  struct Completion {
+    std::mutex lock;
+    std::condition_variable ready;
+    std::map<uint64_t, uint64_t> results;
+    uint64_t take(uint64_t request) {
+      std::unique_lock<std::mutex> guard(lock);
+      assert(ready.wait_for(guard, std::chrono::seconds(5), [&] { return results.count(request) != 0; }));
+      const auto result = results.at(request);
+      results.erase(request);
+      return result;
+    }
+  } completed;
+  const auto handle = citizensdk_test_open(CITIZENSDK_MODULE_WALLET);
+  assert(handle != 0);
+  assert(citizensdk_test_vault(handle, 3) == 0);
+  assert(citizensdk_set_event_callback(handle, [](void *raw, const citizensdk_event_t *event) {
+    if (event->event_type != CITIZENSDK_EVENT_REQUEST_COMPLETED) return;
+    auto &value = *static_cast<Completion *>(raw);
+    std::lock_guard<std::mutex> guard(value.lock);
+    assert(value.results.emplace(event->request_id, event->result).second);
+    value.ready.notify_all();
+  }, &completed) == 0);
+  citizensdk_request_id_t request{};
+  assert(citizensdk_prepare_wallet_creation(handle, 12, {nullptr, 0}, &request) == 0);
+  auto result = completed.take(request);
+  citizensdk_prepared_wallet_info_t prepared{};
+  prepared.struct_size = sizeof(prepared);
+  prepared.abi_version = CITIZENSDK_ABI_VERSION;
+  assert(citizensdk_result_get_prepared_wallet(result, &prepared) == 0);
+  assert(citizensdk_result_release(result) == 0);
+  assert(citizensdk_commit_wallet_creation(handle, prepared.prepared_wallet, &request) == 0);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!citizensdk_test_vault_pending(handle) && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  assert(citizensdk_test_vault_pending(handle) == 1);
+  assert(citizensdk_prepared_wallet_release(handle, prepared.prepared_wallet) == CITIZENSDK_ERROR_BUSY);
+  assert(citizensdk_prepared_wallet_release(handle, prepared.prepared_wallet) == CITIZENSDK_ERROR_BUSY);
+  assert(citizensdk_test_vault_complete(handle, 0) == 0);
+  result = completed.take(request);
+  citizensdk_result_info_t info{};
+  info.struct_size = sizeof(info);
+  info.abi_version = CITIZENSDK_ABI_VERSION;
+  assert(citizensdk_result_get_info(result, &info) == 0);
+  assert(info.error_code == 0);
+  assert(citizensdk_result_release(result) == 0);
+  // 成功提交已消费准备资源；再次归还只允许幂等成功或明确的无效句柄。
+  const auto released = citizensdk_prepared_wallet_release(handle, prepared.prepared_wallet);
+  assert(released == 0 || released == CITIZENSDK_ERROR_INVALID_HANDLE);
+  assert(citizensdk_test_close(handle) == 0);
   return 0;
 }

@@ -1,30 +1,41 @@
 #!/usr/bin/env node
+// 编译Core、平台宿主与桥接组件；仅写build，不改变任务记录保留规则。
 import {spawnSync} from 'node:child_process';
-import {mkdirSync,writeFileSync,existsSync,cpSync} from 'node:fs';
-import {resolve,join} from 'node:path';
-
-const root=resolve(import.meta.dirname,'..');
-const target=process.argv[3];
-const targets={Android:['aarch64-linux-android','android'],Apple:['aarch64-apple-ios','ios'],LinuxARM:['aarch64-unknown-linux-gnu','linux'],Windows:['x86_64-pc-windows-msvc','windows']};
-const run=(command,args,env=process.env)=>{const result=spawnSync(command,args,{cwd:root,encoding:'utf8',env});if(result.stdout)process.stderr.write(result.stdout);if(result.stderr)process.stderr.write(result.stderr);if(result.error)throw result.error;if(result.status)process.exit(result.status??1);};
-if(process.argv[2]!=='native'||!targets[target])throw Error('用法：node scripts/build.mjs native Android|Apple|LinuxARM|Windows');
-const [triple,platform]=targets[target],work=join(root,'target/build',target.toLowerCase());
-const output=join(work,'output');mkdirSync(output,{recursive:true});
-if(!existsSync(join(root,'Cargo.lock')))throw Error('缺少Cargo.lock');
-const env={...process.env,CARGO_TARGET_DIR:process.env.CARGO_TARGET_DIR||join(root,'target/cache/rust')};
-run('cargo',['rustc','--locked','--release','-p','citizensdk','--lib','--crate-type',triple.includes('apple')?'staticlib':'cdylib','--target',triple],env);
-const library=join(env.CARGO_TARGET_DIR,triple,'release',process.platform==='win32'?'citizensdk.dll':platform==='ios'?'libcitizensdk.a':'libcitizensdk.so');
-if(!existsSync(library))throw Error('Rust目标产物不存在：'+library);
-const stage=join(output,platform,'lib');mkdirSync(stage,{recursive:true});
-cpSync(library,join(stage,library.split(/[\\/]/u).at(-1)));
-cpSync(join(root,'include'),join(output,'include'),{recursive:true});
-const name=target+'-'+process.arch;
-for(const file of ['citizensdk.h','citizensdk_types.h'])if(!existsSync(join(output,'include',file)))throw Error('缺少公开头文件：'+file);
-const packageDir=join(output,'flutter');mkdirSync(packageDir,{recursive:true});
-cpSync(join(root,'pubspec.yaml'),join(packageDir,'pubspec.yaml'));
-cpSync(join(root,'pubspec.lock'),join(packageDir,'pubspec.lock'));
-writeFileSync(join(output,'TARGET'),name+'\n');
-writeFileSync(join(work,'result.json'),JSON.stringify({work,output}));
-if(!existsSync(join(output,'TARGET'))||!existsSync(join(output,'include/citizensdk.h')))throw Error('SDK输出结构不完整');
-if(!existsSync(join(stage,library.split(/[\\/]/u).at(-1))))throw Error('SDK目标库未汇入产物');
+import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,cpSync,readdirSync} from 'node:fs';
+import {resolve,join,dirname} from 'node:path';
+const root=resolve(import.meta.dirname,'..'),tool='/Users/rhett/tataku',[command,target]=process.argv.slice(2);
+if(command!=='native'||!['Apple','Android'].includes(target))throw Error('本机原生编译用法：native Apple|Android');
+const env={...process.env,CARGO_HOME:join(tool,'rust/cargo'),RUSTUP_HOME:join(tool,'rust/rustup'),RUSTUP_TOOLCHAIN:'1.97.1',CARGO_PROFILE_RELEASE_STRIP:'none',FLUTTER_ROOT:join(tool,'flutter'),JAVA_HOME:join(tool,'java'),ANDROID_HOME:join(tool,'android'),DEVELOPER_DIR:join(tool,'Xcode.app/Contents/Developer'),PATH:join(tool,'bin')+':'+process.env.PATH};
+const run=(cmd,args,cwd=root,extra={},capture=false)=>{const r=spawnSync(cmd,args,{cwd,env:{...env,...extra},encoding:'utf8',maxBuffer:64*1024*1024,stdio:capture?'pipe':['ignore',2,2]});if(r.error)throw r.error;if(r.status!==0)throw Error(cmd+'失败：'+(r.stderr||r.status));return r.stdout?.trim();};
+const put=(p,s)=>{mkdirSync(dirname(p),{recursive:true});writeFileSync(p,s);},copy=(a,b)=>{mkdirSync(dirname(b),{recursive:true});cpSync(a,b,{recursive:true});};
+const base=join(root,'build');mkdirSync(base,{recursive:true});const work=mkdtempSync(join(base,target.toLowerCase()+'-')),output=join(work,'output');env.CARGO_TARGET_DIR=join(base,'rust');
+for(const name of ['pubspec.yaml','pubspec.lock','LICENSE','LICENSE-MIT','lib','include','chain','darwin','android'])if(existsSync(join(root,name)))copy(join(root,name),join(output,name));copy(join(root,'core/cpp'),join(output,'core/cpp'));
+const heads=join(work,'private');put(join(heads,'citizensdk_internal.h'),'#pragma once\n#include "citizensdk.h"\n#ifdef __cplusplus\nextern "C" {\n#endif\nint32_t citizensdk_store_generation(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,uint8_t*);\nint32_t citizensdk_store_generations(const citizensdk_store_v1_t*,citizensdk_host_wallet_key_ref_v1_t*,uint64_t,uint64_t*);\nint32_t citizensdk_store_object(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,const citizensdk_bytes_view_t*,const citizensdk_mutable_bytes_view_t*,uint64_t*,uint8_t*);\n#ifdef __cplusplus\n}\n#endif\n');put(join(heads,'module.modulemap'),'module CitizenSDKInternal { header "citizensdk_internal.h" export * }\n');
+const cargo=(triple,type,extra={},rustc=[])=>{run('cargo',['rustc','--locked','--release','--manifest-path',join(root,'Cargo.toml'),'--lib','--crate-type',type,'--target',triple,...(rustc.length?['--',...rustc]:[])],root,extra);return join(env.CARGO_TARGET_DIR,triple,'release');};
+const zxing=join(tool,'sources/zxing-cpp-3.1.1');if(!existsSync(join(zxing,'core/src/ZXingC.h')))throw Error('缺少完整ZXing-C++ 3.1.1源码');
+const qr=(dir,args)=>{run('cmake',['-S',join(root,'core/cpp'),'-B',dir,'-G','Ninja','-DCMAKE_MAKE_PROGRAM='+join(tool,'bin/ninja'),'-DCMAKE_BUILD_TYPE=Release','-DCITIZENSDK_ZXING_SOURCE_DIR='+zxing,'-DCITIZENSDK_DART_INCLUDE_DIR='+join(tool,'flutter/bin/cache/dart-sdk/include'),...args]);run('cmake',['--build',dir,'--parallel','4']);return [join(dir,'libcitizensdk_qr.a'),join(dir,'libcitizensdk_dart.a'),join(dir,'zxing/core/libZXing.a')];};
+if(target==='Apple'){
+ const frames=[];for(const [triple,sdk,deployment]of [['aarch64-apple-ios','iphoneos','16.0'],['aarch64-apple-ios-sim','iphonesimulator','16.0'],['aarch64-apple-darwin','macosx','13.0']]){
+ const sysroot=run('/usr/bin/xcrun',['--sdk',sdk,'--show-sdk-path'],root,{},true),core=cargo(triple,'staticlib',{IPHONEOS_DEPLOYMENT_TARGET:deployment,MACOSX_DEPLOYMENT_TARGET:'13.0'}),slice=join(work,triple),frame=join(slice,'CitizenSDK.framework');mkdirSync(join(frame,'Modules/CitizenSDK.swiftmodule'),{recursive:true});for(const name of ['citizensdk.h','citizensdk_types.h','citizensdk_qr.h','citizensdk_dart.h'])copy(join(root,'include',name),join(frame,'Headers',name));put(join(frame,'Headers/CitizenSDKPublic.h'),'#include "citizensdk.h"\n#include "citizensdk_qr.h"\n#include "citizensdk_dart.h"\n');put(join(frame,'Modules/module.modulemap'),'framework module CitizenSDK { umbrella header "CitizenSDKPublic.h" export * module * { export * } }\n');
+ const libraries=[join(core,'libcitizensdk.a'),...qr(join(slice,'qr'),['-DCMAKE_SYSTEM_NAME='+(sdk==='macosx'?'Darwin':'iOS'),'-DCMAKE_OSX_SYSROOT='+sysroot,'-DCMAKE_OSX_ARCHITECTURES=arm64','-DCMAKE_OSX_DEPLOYMENT_TARGET='+deployment])],swiftTarget=sdk==='macosx'?'arm64-apple-macos13.0':sdk==='iphoneos'?'arm64-apple-ios16.0':'arm64-apple-ios16.0-simulator',module=sdk==='macosx'?'arm64-apple-macos':sdk==='iphoneos'?'arm64-apple-ios':'arm64-apple-ios-simulator';
+ put(join(frame,'Info.plist'),JSON.stringify({CFBundleExecutable:'CitizenSDK',CFBundleIdentifier:'org.citizen.sdk',CFBundleName:'CitizenSDK',CFBundlePackageType:'FMWK',CFBundleVersion:'2.0.0',CFBundleShortVersionString:'2.0.0',MinimumOSVersion:deployment}));run('/usr/bin/plutil',['-convert','xml1',join(frame,'Info.plist')]);copy(join(root,'chain'),join(frame,'chain'));
+ run('/usr/bin/xcrun',['--sdk',sdk,'swiftc','-language-mode','5','-parse-as-library','-emit-library','-emit-module','-enable-library-evolution','-module-name','CitizenSDK','-target',swiftTarget,'-sdk',sysroot,'-F',slice,'-I',heads,'-Xcc','-I'+join(frame,'Headers'),'-import-underlying-module','-emit-module-path',join(frame,'Modules/CitizenSDK.swiftmodule',module+'.swiftmodule'),'-emit-module-interface-path',join(frame,'Modules/CitizenSDK.swiftmodule',module+'.swiftinterface'),...readdirSync(join(root,'darwin/src')).filter(n=>n.endsWith('.swift')).map(n=>join(root,'darwin/src',n)),...libraries.flatMap(p=>['-Xlinker','-force_load','-Xlinker',p]),'-framework','Security','-framework','LocalAuthentication','-framework','AVFoundation','-framework','CoreVideo','-framework','ImageIO','-lsqlite3','-lc++','-lz','-liconv','-lresolv','-Xlinker','-install_name','-Xlinker','@rpath/CitizenSDK.framework/CitizenSDK','-o',join(frame,'CitizenSDK')]);frames.push(frame);}
+ run('/usr/bin/xcrun',['xcodebuild','-create-xcframework',...frames.flatMap(p=>['-framework',p]),'-output',join(output,'darwin/CitizenSDK.xcframework')]);
+}else{
+ const ndk=join(tool,'android/ndk/28.2.13676358'),bin=join(ndk,'toolchains/llvm/prebuilt/darwin-x86_64/bin'),extra={CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER:join(bin,'aarch64-linux-android24-clang'),CC_aarch64_linux_android:join(bin,'aarch64-linux-android24-clang'),AR_aarch64_linux_android:join(bin,'llvm-ar')},core=cargo('aarch64-linux-android','cdylib',extra,['-C','link-arg=-Wl,-soname,libcitizensdk.so']),stage=join(work,'core/arm64-v8a');copy(join(core,'libcitizensdk.so'),join(stage,'libcitizensdk.so'));
+ const metadata=JSON.parse(run('cargo',['metadata','--locked','--format-version','1','--filter-platform','aarch64-linux-android'],root,extra,true)),verifier=metadata.packages.find(p=>p.name==='rustls-platform-verifier-android');if(!verifier)throw Error('缺少原锁证书组件');copy(join(dirname(verifier.manifest_path),'maven'),join(output,'android/maven'));put(join(output,'android/src/AndroidManifest.xml'),'<manifest xmlns:android="http://schemas.android.com/apk/res/android" />');
+ const gradle=join(work,'gradle-project');for(const name of ['settings.gradle','build.gradle','native/build.gradle'])put(join(gradle,name),'apply from: new File(System.getenv("CITIZENSDK_SOURCE_DIR"), "android/'+(name==='native/build.gradle'?'build.gradle':name)+'")\n');put(join(gradle,'local.properties'),'sdk.dir='+join(tool,'android')+'\ncmake.dir='+join(tool,'cmake')+'\n');run('gradle',['--no-daemon','--project-cache-dir',join(work,'gradle-cache'),'-p',gradle,':native:assembleRelease'],root,{...extra,CITIZENSDK_SOURCE_DIR:output,CITIZENSDK_WORK_DIR:work,CITIZENSDK_ANDROID_BUILD_DIR:join(work,'gradle-output'),CITIZENSDK_ANDROID_CORE_DIR:stage,CITIZENSDK_INTERNAL_INCLUDE_DIR:heads,CITIZENSDK_ZXING_SOURCE_DIR:zxing,CITIZENSDK_FLUTTER_ROOT:env.FLUTTER_ROOT});
+ const aar=join(work,'gradle-output/native/outputs/aar/native-release.aar'),unpack=join(work,'aar');
+ mkdirSync(unpack);run('/usr/bin/unzip',['-q',aar,'jni/arm64-v8a/libcitizensdk_jni.so','-d',unpack]);
+ const coreLibrary=join(stage,'libcitizensdk.so'),jni=join(unpack,'jni/arm64-v8a/libcitizensdk_jni.so');
+ // 手机按 ELF 库名解析依赖；构建机绝对路径不能进入 JNI 的 DT_NEEDED。
+ const dynamic=file=>run(join(bin,'llvm-readelf'),['-d',file],root,{},true);
+ if (!/\(SONAME\).*\[libcitizensdk\.so\]/.test(dynamic(coreLibrary))) throw Error('Android Core 的 DT_SONAME 必须为 libcitizensdk.so');
+ const needed=[...dynamic(jni).matchAll(/\(NEEDED\).*\[([^\]]+)\]/g)].map(match=>match[1]);
+ if (!needed.includes('libcitizensdk.so') || needed.some(name=>name.startsWith('/'))) throw Error('Android JNI 的 DT_NEEDED 必须按库名引用 libcitizensdk.so，且不得含绝对路径');
+ copy(aar,join(output,'android/citizensdk.aar'));
+ copy(coreLibrary,join(output,'android/src/main/jniLibs/arm64-v8a/libcitizensdk.so'));
+ copy(jni,join(output,'android/src/main/jniLibs/arm64-v8a/libcitizensdk_jni.so'));
+}
 console.log(JSON.stringify({work,output}));
+// 消费者只使用本轮输出，不能用裸Rust库冒充完整平台SDK。
