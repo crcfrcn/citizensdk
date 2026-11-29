@@ -993,6 +993,7 @@ jobs:
             target=aarch64-unknown-linux-gnu
             host=linux
             filename=libcitizensdk.so
+            rustc_args+=( -C 'link-arg=-Wl,-soname,libcitizensdk.so' )
             for key in OPENSSL_INCLUDE_DIR TSS2_INCLUDE_DIR CRYPTO_ARCHIVE TSS2_ESYS_ARCHIVE TSS2_MU_ARCHIVE TSS2_SYS_ARCHIVE TSS2_RC_ARCHIVE TSS2_TCTI_DEVICE_ARCHIVE; do
               variable="CITIZENSDK_$key"
               args+=( "-D$variable=${!variable}" )
@@ -1029,6 +1030,14 @@ jobs:
           cmake --build "$work/host" --config Release --parallel
           ctest --test-dir "$work/host" -C Release --no-tests=error --output-on-failure
           cmake --install "$work/host" --config Release --prefix "$output"
+          if [ "$host" = linux ]; then
+            dynamic="$(readelf -d "$output/lib/LinuxARM/libcitizensdk_host.so")"
+            grep -E '\(NEEDED\).*\[libcitizensdk\.so\]' <<< "$dynamic" >/dev/null
+            if grep -E '\(NEEDED\).*\[[^]]*/' <<< "$dynamic" >/dev/null; then
+              echo 'Linux Host 的 DT_NEEDED 含构建机路径' >&2
+              exit 1
+            fi
+          fi
           node --input-type=module - "$output" <<'SDK_SYMBOLS'
           import {execFileSync} from 'node:child_process';
           import {readFileSync, readdirSync} from 'node:fs';
@@ -1389,6 +1398,9 @@ jobs:
       ZIP_SHA256: ${{ needs.complete.outputs.zip_sha256 }}
       SDK_PLATFORM: ${{ matrix.platform }}
       SDK_HOST: ${{ matrix.host }}
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -1398,6 +1410,11 @@ jobs:
         with:
           name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
           path: ${{ runner.temp }}/candidate
+      - name: 准备 Linux 消费者的 GStreamer 运行库
+        if: matrix.platform == 'LinuxARM'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
       - name: 解包同一候选ZIP并验收各平台公开入口
         run: |
           set -euo pipefail
@@ -1412,7 +1429,7 @@ jobs:
           else
             printf '%s  %s\n' "$ZIP_SHA256" "$archive" | sha256sum -c -
           fi
-          validation="$(node --input-type=module -e 'import {readFileSync} from "node:fs";const s=readFileSync(".github/workflows/sdk.yml","utf8");const m=/<<\x27SDK_VALIDATION\x27\n([\s\S]*?)\n {10}SDK_VALIDATION\b/u.exec(s);if(!m)throw Error("SDK归档验收段缺失");process.stdout.write(m[1]);')"
+          validation="$(node --input-type=module -e 'import {readFileSync} from "node:fs";const s=readFileSync(".github/workflows/sdk.yml","utf8").replace(/\r\n/g,"\n");const m=/<<\x27SDK_VALIDATION\x27\n([\s\S]*?)\n {10}SDK_VALIDATION\b/u.exec(s);if(!m)throw Error("SDK归档验收段缺失");process.stdout.write(m[1]);')"
           node --input-type=module -e "$validation" consume "$tmp/candidate" "$work/installed" "$GITHUB_WORKSPACE"
           if [ "$SDK_PLATFORM" = Apple ]; then
             framework="$work/installed/darwin/CitizenSDK.xcframework/macos-arm64"
