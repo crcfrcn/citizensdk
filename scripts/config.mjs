@@ -30,17 +30,8 @@ export const nativeSources=Object.freeze({
 export const workflows=Object.freeze({"sdk":"sdk.yml"});
 
 // 只返回声明数据；派发与观察归通用调用方，版本及交付归本仓YAML。
-export function describeAction({flow,platform,inputs={}}){
+export function describeAction({flow,platform}){
  const workflow=workflows[platform];
- if(flow==='release'&&workflow)return {repository:"crcfrcn/citizensdk",workflow,ref:'main',inputs};
+ if(flow==='release'&&workflow)return {repository:"crcfrcn/citizensdk",workflow,ref:'main',inputs:{}};
  throw Error('本产品未声明该流程：'+flow+'·'+platform);
-}
-
-// 输入由产品声明，控制台仅呈现和传递，不复制版本算法或保存输入。
-export function describeInputs({flow,platform}){
- if(flow!=='release'||platform!=='sdk')return [];
- return [
-  {name:'version',title:'交付版本',type:'string',required:true,pattern:'^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$'},
-  {name:'publish',title:'正式交付（创建Tag和Release）',type:'boolean',value:false}
- ];
 }
