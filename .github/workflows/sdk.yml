@@ -205,21 +205,51 @@ jobs:
           if [ ! -x target/cache/flutter/bin/flutter ]; then git clone --depth 1 --branch "$PRODUCT_FLUTTER" https://github.com/flutter/flutter.git target/cache/flutter; fi
           "$GITHUB_WORKSPACE/target/cache/flutter/bin/flutter" precache --android
           printf 'FLUTTER_ROOT=%s/target/cache/flutter\nPUB_CACHE=%s/target/cache/pub\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - &cmake
+        name: 准备官方CMake
+        env:
+          PRODUCT_CMAKE: ${{ steps.tools.outputs.cmake }}
+        run: |
+          set -euo pipefail
+          # 已有同版程序直接使用；其它版本不覆盖，缺件才恢复或下载固定官方包。
+          binary="$(command -v cmake || true)"
+          if [ -n "$binary" ]; then
+            version="$("$binary" --version)"
+            if [ "${version%%$'\n'*}" != "cmake version $PRODUCT_CMAKE" ]; then binary=; fi
+          fi
+          if [ -z "$binary" ]; then
+            case "$RUNNER_OS-$RUNNER_ARCH" in
+              Linux-X64) machine=linux-x86_64; format=tar.gz; executable=bin/cmake ;;
+              Linux-ARM64) machine=linux-aarch64; format=tar.gz; executable=bin/cmake ;;
+              macOS-ARM64) machine=macos-universal; format=tar.gz; executable=CMake.app/Contents/bin/cmake ;;
+              Windows-X64) machine=windows-x86_64; format=zip; executable=bin/cmake.exe ;;
+              *) exit 1 ;;
+            esac
+            package="cmake-$PRODUCT_CMAKE-$machine.$format"
+            binary="$GITHUB_WORKSPACE/target/cache/cmake/cmake-$PRODUCT_CMAKE-$machine/$executable"
+            if [ ! -x "$binary" ]; then
+              mkdir -p target/cache/cmake
+              curl --fail --location --proto '=https' --tlsv1.2 "https://github.com/Kitware/CMake/releases/download/v$PRODUCT_CMAKE/$package" -o "$RUNNER_TEMP/$package"
+              case "$package" in *.zip) unzip -qo "$RUNNER_TEMP/$package" -d target/cache/cmake ;; *) tar -xzf "$RUNNER_TEMP/$package" -C target/cache/cmake ;; esac
+            fi
+            test -x "$binary"
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -m "$binary")"; fi
+          printf '%s\n' "${binary%/*}" >> "$GITHUB_PATH"
       - name: 准备官方Android和Gradle
         id: android
         env:
           PRODUCT_NDK: ${{ steps.tools.outputs.ndk }}
-          PRODUCT_CMAKE: ${{ steps.tools.outputs.cmake }}
           PRODUCT_GRADLE: ${{ steps.tools.outputs.gradle }}
         run: |
           mkdir -p target/cache/native/tools/android
-          for component in "ndk/$PRODUCT_NDK" "cmake/$PRODUCT_CMAKE" platforms/android-36; do
+          for component in "ndk/$PRODUCT_NDK" platforms/android-36; do
             if [ ! -d "$ANDROID_HOME/$component" ] && [ -d "target/cache/native/tools/android/$component" ]; then
               mkdir -p "$ANDROID_HOME/${component%/*}"
               cp -Rp "target/cache/native/tools/android/$component" "$ANDROID_HOME/${component%/*}/"
             fi
           done
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$PRODUCT_NDK" "cmake;$PRODUCT_CMAKE" "platforms;android-36"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$PRODUCT_NDK" "platforms;android-36"
           printf 'ANDROID_NDK_HOME=%s/ndk/%s\n' "$ANDROID_HOME" "$PRODUCT_NDK" >> "$GITHUB_ENV"
           if [ ! -d "target/cache/gradle/gradle-$PRODUCT_GRADLE" ]; then
             curl --fail --location --proto '=https' --tlsv1.2 "https://services.gradle.org/distributions/gradle-$PRODUCT_GRADLE-bin.zip" -o "$RUNNER_TEMP/gradle.zip"
@@ -290,9 +320,8 @@ jobs:
         if: ${{ always() && steps.android.outcome == 'success' }}
         env:
           PRODUCT_NDK: ${{ steps.tools.outputs.ndk }}
-          PRODUCT_CMAKE: ${{ steps.tools.outputs.cmake }}
         run: |
-          for component in "ndk/$PRODUCT_NDK" "cmake/$PRODUCT_CMAKE" platforms/android-36; do
+          for component in "ndk/$PRODUCT_NDK" platforms/android-36; do
             mkdir -p "target/cache/native/tools/android/${component%/*}"
             cp -Rp "$ANDROID_HOME/$component" "target/cache/native/tools/android/${component%/*}/"
           done
@@ -346,36 +375,7 @@ jobs:
       - *node
       - *nodesave
       - *rust
-      - &cmake
-        name: 准备官方CMake
-        env:
-          PRODUCT_CMAKE: ${{ steps.tools.outputs.cmake }}
-        run: |
-          set -euo pipefail
-          # 已有同版程序直接使用；其它版本不覆盖，缺件才恢复或下载固定官方包。
-          binary="$(command -v cmake || true)"
-          if [ -n "$binary" ]; then
-            version="$("$binary" --version)"
-            if [ "${version%%$'\n'*}" != "cmake version $PRODUCT_CMAKE" ]; then binary=; fi
-          fi
-          if [ -z "$binary" ]; then
-            case "$RUNNER_OS-$RUNNER_ARCH" in
-              Linux-ARM64) machine=linux-aarch64; format=tar.gz; executable=bin/cmake ;;
-              macOS-ARM64) machine=macos-universal; format=tar.gz; executable=CMake.app/Contents/bin/cmake ;;
-              Windows-X64) machine=windows-x86_64; format=zip; executable=bin/cmake.exe ;;
-              *) exit 1 ;;
-            esac
-            package="cmake-$PRODUCT_CMAKE-$machine.$format"
-            binary="$GITHUB_WORKSPACE/target/cache/cmake/cmake-$PRODUCT_CMAKE-$machine/$executable"
-            if [ ! -x "$binary" ]; then
-              mkdir -p target/cache/cmake
-              curl --fail --location --proto '=https' --tlsv1.2 "https://github.com/Kitware/CMake/releases/download/v$PRODUCT_CMAKE/$package" -o "$RUNNER_TEMP/$package"
-              case "$package" in *.zip) unzip -qo "$RUNNER_TEMP/$package" -d target/cache/cmake ;; *) tar -xzf "$RUNNER_TEMP/$package" -C target/cache/cmake ;; esac
-            fi
-            test -x "$binary"
-          fi
-          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -m "$binary")"; fi
-          printf '%s\n' "${binary%/*}" >> "$GITHUB_PATH"
+      - *cmake
       - name: 准备官方Flutter
         env:
           PRODUCT_FLUTTER: ${{ steps.tools.outputs.flutter }}
@@ -578,8 +578,11 @@ jobs:
             args+=( "-DCITIZENSDK_CORE_IMPORT_LIBRARY=$(cygpath -m "$import_library")" )
             core="$(cygpath -m "$core")"
           fi
+          mkdir -m 700 "$work/test-state"
+          test_state="$work/test-state"
+          if [ "$host" = windows ]; then test_state="$(cygpath -m "$test_state")"; fi
           cmake -S "$project/$host" -B "$work/host" -DCMAKE_BUILD_TYPE=Release \
-            -DCITIZENSDK_BUILD_TESTS=ON "-DCITIZENSDK_PLATFORM=$INTERNAL_TARGET" \
+            -DCITIZENSDK_BUILD_TESTS=ON "-DCITIZENSDK_TEST_WORK_DIR=$test_state" "-DCITIZENSDK_PLATFORM=$INTERNAL_TARGET" \
             "-DCITIZENSDK_CORE_LIBRARY=$core" "-DCITIZENSDK_INTERNAL_INCLUDE_DIR=$work/private" \
             "-DCITIZENSDK_SQLITE_INCLUDE_DIR=$CITIZENSDK_SQLITE_INCLUDE_DIR" "-DCITIZENSDK_SQLITE_ARCHIVE=$CITIZENSDK_SQLITE_ARCHIVE" \
             "-DCITIZENSDK_ZXING_SOURCE_DIR=$CITIZENSDK_ZXING_SOURCE_DIR" "${args[@]}"
