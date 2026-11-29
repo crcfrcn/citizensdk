@@ -359,8 +359,9 @@ final class CitizenQrImage {
         height < 1 ||
         width > 4096 ||
         height > 4096 ||
-        data.length != width * height * 3)
+        data.length != width * height * 3) {
       throw _failure(1);
+    }
     final luminance = Uint8List(width * height);
     for (var i = 0; i < luminance.length; i++) {
       final offset = i * 3;

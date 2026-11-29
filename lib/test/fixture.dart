@@ -221,8 +221,9 @@ class CitizenSdkTestFixture {
           if (call.method == 'open') {
             final handle = open(args[1]! as int);
             if (handle == 0) throw StateError('真实Core创建失败');
-            if (defaultVaultMode != 0)
+            if (defaultVaultMode != 0) {
               expect(vault(handle, defaultVaultMode), 0);
+            }
             final id = 'sdk-$handle';
             handles[id] = handle;
             return [

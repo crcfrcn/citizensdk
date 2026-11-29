@@ -25,6 +25,242 @@ env:
     #ifdef __cplusplus
     }
     #endif
+  SDK_RUNNER: |
+    import {spawn,spawnSync} from 'node:child_process';
+    import {copyFileSync,cpSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,readlinkSync,realpathSync,rmdirSync,rmSync,symlinkSync,utimesSync,writeFileSync} from 'node:fs';
+    import {basename,dirname,isAbsolute,join,relative,resolve,sep,win32} from 'node:path';
+    const root=resolve(process.cwd());
+    const controller=new AbortController();
+    const framework='darwin/CitizenSDK.xcframework/macos-arm64/CitizenSDK.framework/';
+    const frameworkLinks={'Versions/Current':'A',Headers:'Versions/Current/Headers',Modules:'Versions/Current/Modules',Resources:'Versions/Current/Resources',CitizenSDK:'Versions/Current/CitizenSDK'};
+
+    export function claimCache(work){
+     const base=join(root,'target/cache'),lock=join(base,'lock');let owned=false;
+     try{mkdirSync(base,{recursive:true});if(realpathSync(base)!==base)throw Error('缓存经过链接');mkdirSync(lock);owned=true;const cargo=join(base,'rust');mkdirSync(cargo,{recursive:true});if(realpathSync(cargo)!==cargo)throw Error('缓存经过链接');return {cargo,project:join(base,'project'),release(){rmdirSync(lock);}};}
+     catch{if(owned)rmdirSync(lock);return {cargo:join(work,'rust'),release(){}};}
+    }
+
+    export async function waitGroup(pid,{env={},attempts=50,inspect=spawnSync,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
+     const unresolved=(reason,cause)=>Object.assign(new Error('工具后代退出尚未确认，保留现场：'+reason,{cause}),{keepWork:true});
+     if(!Number.isSafeInteger(pid)||pid<=1||pid>2147483647||!Number.isSafeInteger(attempts)||attempts<0||attempts>50)throw unresolved('进程组身份或等待边界无效');
+     for(let attempt=0;attempt<=attempts;attempt++){
+      let result;try{result=inspect('ps',['-A','-o','pgid=','-o','stat='],{env,encoding:'utf8',maxBuffer:16*1024**2});}catch(error){throw unresolved('进程表读取失败',error);}
+      if(result?.error||result?.status!==0||result?.signal||typeof result?.stdout!=='string'||result.stdout.length>16*1024**2)throw unresolved('进程表读取失败',result?.error);
+      const rows=result.stdout.trim().split(/\r?\n/u);let active=false;
+      if(!rows[0])throw unresolved('进程表为空');
+      for(const row of rows){
+       const match=/^\s*(\d+)\s+([A-Za-z?][A-Za-z0-9<>+_-]*)\s*$/u.exec(row),group=match?Number(match[1]):NaN;
+       if(!match||!Number.isSafeInteger(group)||group>2147483647)throw unresolved('进程表格式无效');
+       // Z已不能运行或写入；未知修饰符仍按活动成员处理，不能抢先清场。
+       if(group===pid&&!/^Z[<NLsl+]*$/u.test(match[2]))active=true;
+      }
+      if(!active)return;
+      if(attempt===attempts)throw unresolved('仍有活动或未知状态成员');
+      try{await pause(100);}catch(error){throw unresolved('等待被中断',error);}
+     }
+    }
+
+    export async function run(command,args,{cwd=root,env={},capture=false,signal:taskSignal=controller.signal,trim=true}={}){
+     taskSignal.throwIfAborted();let batch=false;
+     if(process.platform==='win32'&&/\.(?:bat|cmd)$/iu.test(command)){if([command,...args].some(value=>/["%!^&|<>\r\n]/u.test(value)))throw Error('Windows工具参数含Shell控制字符');args=['/d','/s','/c','\"'+[command,...args].map(value=>'\"'+value+'\"').join(' ')+'\"'];command=process.env.COMSPEC||'cmd.exe';batch=true;}
+     const environment={...process.env,...env};delete environment.GH_TOKEN;delete environment.GITHUB_TOKEN;
+     // Git Bash会把自己的link.exe放到PATH前端；本产品始终使用官方MSVC目录和链接器。
+     if(process.platform==='win32')environment.MSBUILDDISABLENODEREUSE='1';
+     if(process.platform==='win32'&&process.env.CITIZENSDK_MSVC_BIN){const path=Object.entries(environment).find(([key])=>key.toLowerCase()==='path')?.[1]||'';for(const key of Object.keys(environment))if(key.toLowerCase()==='path')delete environment[key];environment.PATH=process.env.CITIZENSDK_MSVC_BIN+';'+path;}
+
+     return new Promise((ok,fail)=>{
+      const child=spawn(command,args,{cwd,env:environment,windowsVerbatimArguments:batch,detached:process.platform!=='win32',stdio:['ignore',capture?'pipe':process.stderr,process.stderr]});let output='',error,timer,stopping;
+      const kill=signal=>{try{if(process.platform==='win32'){stopping??=new Promise(resolve=>{const stop=spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore'});stop.once('error',()=>resolve(false));stop.once('close',code=>resolve(code===0));});}else process.kill(-child.pid,signal);}catch{}};
+      const stop=()=>{kill('SIGTERM');timer=setTimeout(()=>kill('SIGKILL'),2000);};taskSignal.addEventListener('abort',stop,{once:true});
+      child.stdout?.on('data',bytes=>{output+=bytes;if(output.length>16*1024**2){error=Error('工具结果超限');stop();}});child.once('error',value=>{error=value;});
+      child.once('close',async(code,signal)=>{taskSignal.removeEventListener('abort',stop);
+       if(stopping&&!await stopping){clearTimeout(timer);const failure=Error('Windows进程树退出尚未确认，保留现场');failure.keepWork=true;return fail(failure);}
+       if(taskSignal.aborted&&process.platform!=='win32')await new Promise(resolve=>setTimeout(resolve,2100));
+       clearTimeout(timer);
+       if(process.platform!=='win32'&&child.pid){
+        // 正常收尾仍最多等50次100ms；取消保留原2100ms后只核对一次的上限。
+        try{await waitGroup(child.pid,{env:environment,attempts:taskSignal.aborted?0:50});}catch(value){return fail(value);}
+       }
+       error||code!==0||signal||taskSignal.aborted?fail(error||Error(basename(command)+'执行失败')):ok(trim?output.trim():output);
+      });
+     });
+    }
+
+    export function createFlutterSourceView(source,output){
+     if(realpathSync(source)!==source||resolve(output)!==output||source===output||output.startsWith(source+sep)&&!output.startsWith(join(source,'target')+sep)||existsSync(output))throw Error('SDK工程输入输出无效');
+     mkdirSync(output,{recursive:true});
+     const excluded=new Set(['.git','target','build','.dart_tool','.gradle','node_modules','Pods','.DS_Store']);
+     function visit(at){for(const name of readdirSync(at)){if(excluded.has(name))continue;const from=join(at,name),entry=relative(source,from),to=join(output,entry),info=lstatSync(from);
+      if(info.isDirectory()){mkdirSync(to,{recursive:true});visit(from);}else if(info.isFile()){copyFileSync(from,to);utimesSync(to,info.atime,info.mtime);}
+      else if(info.isSymbolicLink()){
+       // SDK组包只允许Apple标准Framework的五个内部相对链接，禁止借包内路径访问外部文件。
+       const frame=framework,path=entry.split(sep).join('/'),links=frameworkLinks;
+       const target=realpathSync(from);if(!path.startsWith(frame)||links[path.slice(frame.length)]!==readlinkSync(from)||!target.startsWith(join(source,frame,'Versions/A')+sep)&&target!==join(source,frame,'Versions/A'))throw Error('SDK源码链接越界');symlinkSync(readlinkSync(from),to,lstatSync(target).isDirectory()?'dir':'file');
+      }else throw Error('SDK源码输入禁止特殊文件');
+     }}visit(source);
+     return output;
+    }
+
+    export async function flutterChecks(output,label,{env={},testEnv=env,runImpl=run}={}){
+     const cache=readFileSync(join(output,'CMakeCache.txt'),'utf8').split(/\r?\n/u);
+     const [cmake,ctest]=['CMAKE_COMMAND','CMAKE_CTEST_COMMAND'].map(name=>{
+      const rows=cache.filter(line=>line.startsWith(name+':')),prefix=name+':INTERNAL=';
+      if(rows.length!==1||!rows[0].startsWith(prefix))throw Error('Flutter工程工具记录无效：'+name);
+      const file=rows[0].slice(prefix.length);
+      if(!isAbsolute(file)||!existsSync(file)||!lstatSync(file).isFile())throw Error('Flutter工程工具路径无效：'+name);
+      return file;
+     });
+     await runImpl(cmake,['--build',output,'--config','Release','--target','citizensdk_flutter_test','--parallel'],{env});
+     await runImpl(ctest,['--test-dir',output,'-C','Release','-L',label,'--no-tests=error','--output-on-failure'],{env:testEnv});
+    }
+
+    export function setVersion(project,version){
+     const pub=join(project,'pubspec.yaml');writeFileSync(pub,readFileSync(pub,'utf8').replace(/^version: .+$/mu,'version: '+version));
+     for(const platform of ['linux','windows']){const file=join(project,platform,'CMakeLists.txt');writeFileSync(file,readFileSync(file,'utf8').replace(/project\(CitizenSDKHost VERSION [0-9.]+/u,'project(CitizenSDKHost VERSION '+version));}
+     for(const name of ['android/build.gradle','darwin/citizen_sdk.podspec']){const file=join(project,name);writeFileSync(file,readFileSync(file,'utf8').replace(/(version\s*=\s*)'[^']+'/u,"$1'"+version+"'"));}
+    }
+
+    export function sqliteLinkEnv(env,archive,platform=process.platform){
+     if(platform!=='win32')return env;
+     if(typeof archive!=='string'||!win32.isAbsolute(archive)||win32.basename(archive).toLowerCase()!=='sqlite3.lib')throw Error('Windows测试缺少声明的SQLite静态库');
+     return {...env,LIB:win32.dirname(archive)+';'+(env.LIB??process.env.LIB??'')};
+    }
+
+    export function testOptions(args){
+     const values=[...args],target=values[0]&&!values[0].startsWith('--')?values.shift():undefined;
+     if(target&&!['Android','iOS','macOS','LinuxARM','Windows'].includes(target))throw Error('未知测试平台');
+     const options={test:true,target};
+     while(values.length){const flag=values.shift();if(flag==='--performance'&&!options.performance)options.performance=true;
+      else if(flag==='--compile'&&!options.compile)options.compile=true;
+      else if(flag==='--hardware'&&!options.hardware)options.hardware=true;
+      else if(['--device','--simulator'].includes(flag)){
+       const key=flag==='--device'?'testDevice':'simulator',value=values.shift();
+       if(options[key]||!value||value.startsWith('-')||!/^[-A-Za-z0-9.:_]+$/u.test(value))throw Error('测试设备标识无效');options[key]=value;
+      }else throw Error('未知或重复测试参数：'+flag);
+     }
+     if(options.compile&&(target!=='Android'||options.hardware||options.testDevice||options.simulator))throw Error('只编译不能指定设备、硬件组或其它平台');
+     if(options.hardware&&(!target||target==='macOS'||options.simulator))throw Error('硬件组必须使用真实宿主');
+     if(target!=='Android'&&target!=='iOS'&&options.testDevice)throw Error('测试平台不接受设备参数');
+     if(target==='Android'?(!options.compile&&!options.testDevice)||options.simulator:false)throw Error('Android测试必须显式选择--device');
+     if(target==='iOS'?options.hardware?!options.testDevice:!options.simulator||options.testDevice:options.simulator)throw Error('iOS测试必须显式选择--simulator');
+     return options;
+    }
+
+    export function testReport(documents){
+     if(!documents.length)throw Error('测试报告缺失');const result={passed:0,failed:0,skipped:0};
+     for(const xml of documents){
+      if(typeof xml!=='string')throw Error('测试报告不完整');
+      // 只读JUnit的元素结构与计数；拒绝DTD、重复属性及残缺XML，不执行实体或外部引用。
+      const stack=[];let offset=0,roots=0;
+      const count=(counts,kind)=>{counts[kind]++;counts.tests++;};
+      const tokens=/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/?[A-Za-z_][^<>]*>|[^<]+/gu;
+      for(const token of xml.matchAll(tokens)){
+       if(token.index!==offset)throw Error('测试报告XML不完整');offset+=token[0].length;const text=token[0];
+       if(text.startsWith('<?')||text.startsWith('<!--'))continue;
+       if(text.startsWith('<![CDATA[')){if(!stack.length)throw Error('测试报告XML结构无效');continue;}
+       if(!text.startsWith('<')){if(!stack.length&&text.trim())throw Error('测试报告XML结构无效');continue;}
+       const close=/^<\/([A-Za-z_][\w:.-]*)\s*>$/u.exec(text);
+       if(close){const node=stack.pop();if(!node||node.name!==close[1])throw Error('测试报告XML标签不匹配');finish(node);continue;}
+       const tag=/^<([A-Za-z_][\w:.-]*)([\s\S]*?)(\/?)>$/u.exec(text);if(!tag)throw Error('测试报告XML标签无效');
+       const attrs={};let tail=tag[2];while(tail.trim()){
+        const attribute=/^\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/u.exec(tail);
+        if(!attribute||Object.hasOwn(attrs,attribute[1]))throw Error('测试报告XML属性无效');attrs[attribute[1]]=attribute[2]??attribute[3];tail=tail.slice(attribute[0].length);
+       }
+       const name=tag[1],parent=stack.at(-1),suite=name==='testsuite'||name==='testsuites';
+       if(!parent){if(!suite||++roots!==1)throw Error('测试报告根元素无效');}
+       if(suite&&parent&&!parent.suite||name==='testcase'&&!parent?.suite)throw Error('测试报告用例归属无效');
+       const node={name,attrs,suite,counts:{tests:0,passed:0,failed:0,skipped:0,failures:0,errors:0},failure:false,error:false,skip:false};
+       const entry=[...stack].reverse().find(value=>value.name==='testcase');
+       if(['failure','error','skipped'].includes(name)&&!entry)throw Error('测试报告错误节点无用例归属');
+       if(entry){if(name==='failure')entry.failure=true;if(name==='error')entry.error=true;if(name==='skipped')entry.skip=true;}
+       if(tag[3])finish(node);else stack.push(node);
+      }
+      if(offset!==xml.length||stack.length||roots!==1)throw Error('测试报告XML不完整');
+      function finish(node){
+       if(node.name==='testcase'){
+        const kind=node.failure||node.error?'failed':node.skip||['notrun','disabled'].includes(node.attrs.status)?'skipped':'passed';result[kind]++;
+        for(const suite of stack.filter(value=>value.suite)){count(suite.counts,kind);if(node.failure)suite.counts.failures++;if(node.error)suite.counts.errors++;}
+       }
+       if(node.suite&&!stack.length&&!node.counts.tests)throw Error('测试报告没有用例');
+       if(node.suite)for(const key of ['tests','failures','errors','skipped'])if(Object.hasOwn(node.attrs,key)&&(!/^\d+$/u.test(node.attrs[key])||Number(node.attrs[key])!==node.counts[key]))throw Error('测试报告套件计数不符：'+key);
+      }
+     }
+     if(result.failed||!result.passed)throw Error('测试未通过：'+JSON.stringify(result));return result;
+    }
+
+    export function instrumentationReport(output){
+     if(!/^INSTRUMENTATION_CODE: -1\s*$/mu.test(output)||/INSTRUMENTATION_(?:FAILED|ABORTED):|INSTRUMENTATION_RESULT: shortMsg=/u.test(output))throw Error('Android instrumentation未正常结束');
+     const totals=[...output.matchAll(/^INSTRUMENTATION_STATUS: numtests=(\d+)\s*$/gmu)].map(value=>Number(value[1])),codes=[...output.matchAll(/^INSTRUMENTATION_STATUS_CODE: (-?\d+)\s*$/gmu)].map(value=>Number(value[1]));
+     const result={passed:0,failed:0,skipped:0};
+     for(const code of codes)if(code===0)result.passed++;else if(code===-1||code===-2)result.failed++;else if(code===-3||code===-4)result.skipped++;else if(code!==1)throw Error('未知Android instrumentation状态');
+     if(!totals.length||totals.some(value=>value!==totals[0])||totals[0]!==result.passed+result.failed+result.skipped||!result.passed||result.failed)throw Error('Android测试数量或结果不符：'+JSON.stringify(result));
+     return result;
+    }
+
+    export async function headerChecks(project,{env={},runImpl=run,platform=process.platform}={}){
+     const include=join(project,'include');
+     for(const [standard,file]of [['c11','c.c'],['c++17','cpp.cc']]){
+      const source=join(project,'core/tests/abi',file);
+      if(platform==='win32')await runImpl('cl',['/nologo','/Zs','/W4','/WX',standard==='c11'?'/std:c11':'/std:c++17','/I'+include,source],{cwd:project,env});
+      else await runImpl(standard==='c11'?'cc':'c++',['-std='+standard,'-fsyntax-only','-Wall','-Wextra','-Werror','-I'+include,source],{cwd:project,env});
+     }
+    }
+
+
+    export function clean({work,output,producer}){
+     const base=join(root,'target/build'),receipt=join(work,'.owner.json');
+     if(dirname(work)!==base||!/^sdk-[a-z0-9-]+$/iu.test(basename(work))||output!==join(work,'output')||!Number.isSafeInteger(producer)||producer<2)throw Error('SDK收尾的现场无效');
+     if(!existsSync(work))return {cleaned:true};
+     if(realpathSync(work)!==work)throw Error('SDK收尾禁止越过现场');
+     const owned=JSON.parse(readFileSync(receipt,'utf8'));
+     if(owned.output!==output||owned.producer!==producer)throw Error('SDK收尾回执不符');
+     if(producer!==process.pid){
+      try{process.kill(producer,0);throw Error('SDK生产者尚未退出');}catch(error){if(error.code!=='ESRCH')throw error;}
+     }
+     rmSync(work,{recursive:true});return {cleaned:true};
+    }
+
+    export async function createDesktopFlutter(project,work,env,target,installed,{runImpl=run}={}){
+     const windows=target==='Windows',platform=windows?'windows':'linux';
+     const sdk=createFlutterSourceView(project,join(work,'flutter-sdk'));
+     cpSync(installed,join(sdk,platform),{recursive:true,verbatimSymlinks:true});
+     return configureDesktopFlutter({work,windows,platform,sdk,project,env,run:runImpl});
+    }
+    export async function configureDesktopFlutter({work,windows,platform,sdk,project,env,run}){
+     const runner=join(work,'flutter-consumer'),flutter=join(env.FLUTTER_ROOT,'bin',windows?'flutter.bat':'flutter');
+     await run(flutter,['create','--platforms='+platform,'--project-name','citizensdk_consumer','--org','org.citizen',runner],{env});
+     const language=/^  sdk: (.+)$/mu.exec(readFileSync(join(runner,'pubspec.yaml'),'utf8'))[1];
+     writeFileSync(join(runner,'pubspec.yaml'),`name: citizensdk_consumer\npublish_to: none\nversion: 1.0.0+1\nenvironment:\n  sdk: ${language}\ndependencies:\n  flutter:\n    sdk: flutter\n  citizen_sdk:\n    path: ${JSON.stringify(sdk.replaceAll('\\','/'))}\nflutter:\n  uses-material-design: false\n`);
+     copyFileSync(join(project,'pubspec.lock'),join(runner,'pubspec.lock'));
+     return runner;
+    }
+    async function testDesktopFlutter(project,work,env,target,installed){
+     const windows=target==='Windows',platform=windows?'windows':'linux';
+     const sdk=join(work,'flutter-sdk'),flutter=join(env.FLUTTER_ROOT,'bin',windows?'flutter.bat':'flutter');
+     const runner=await createDesktopFlutter(project,work,env,target,installed);
+     // 两平台均先创建本轮测试根，保留Windows夹具的owner/no-reparse检查。
+     const state=join(work,'flutter-state');mkdirSync(state,{mode:0o700});
+     const cmake=join(runner,platform,'CMakeLists.txt'),before=readFileSync(cmake,'utf8'),marker='include(flutter/generated_plugins.cmake)';if(!before.includes(marker))throw Error('Flutter官方插件登记入口缺失');
+     const settings=`set(CITIZENSDK_BUILD_TESTS ON)\nset(CITIZENSDK_TEST_WORK_DIR "${state.replaceAll('\\','/')}")\n${windows?'set(CITIZENSDK_APPLICATION_ID "org.citizensdk.flutterconsumer")\n':''}enable_testing()\n`;
+     writeFileSync(cmake,before.replace(marker,settings+marker).replace('set(APPLICATION_ID "org.citizen.citizensdk_consumer")','set(APPLICATION_ID "org.citizensdk.flutterconsumer")'));
+     await run(flutter,['pub','get'],{cwd:runner,env});await run(flutter,['build',platform,'--release','--no-pub','--config-only',...windows?[]:['--target-platform=linux-arm64']],{cwd:runner,env});
+     // 官方assemble仍编译模板Dart入口；这里只构建插件和C++测试，不运行App。
+     const output=join(runner,'build',platform,windows?'x64':'arm64',windows?'':'release');await flutterChecks(output,windows?'WindowsFlutter':'LinuxFlutter',{env,testEnv:{...env,LD_LIBRARY_PATH:windows?undefined:join(sdk,'linux/lib/LinuxARM')+':'+join(runner,'linux/flutter/ephemeral')}});
+    }
+
+    export async function runner([step,...args]){
+     switch(step){
+     case 'header': return headerChecks(process.cwd());
+     case 'source': return createFlutterSourceView(process.cwd(),args[0]);
+     case 'junit': {
+      const reports=readdirSync(args[0],{recursive:true}).filter(file=>file.endsWith('.xml'));
+      return testReport(reports.map(file=>readFileSync(join(args[0],file),'utf8')));
+     }
+     case 'instrumentation': return instrumentationReport(readFileSync(args[0],'utf8'));
+     case 'flutter': return testDesktopFlutter(process.cwd(),args[0],process.env,args[1],args[2]);
+     default: throw Error('未知SDK Runner校验步骤');
+     }
+    }
 jobs:
   select:
     name: 公民SDK·SDK·版本
@@ -296,7 +532,7 @@ jobs:
           printf 'sdk.dir=%s\ncmake.dir=%s\n' "$ANDROID_HOME" "$(dirname "$(dirname "$(command -v cmake)")")" > "$work/gradle-project/local.properties"
           CITIZENSDK_SOURCE_DIR="$output" CITIZENSDK_WORK_DIR="$work" CITIZENSDK_ANDROID_BUILD_DIR="$work/gradle-output" \
             CITIZENSDK_ANDROID_CORE_DIR="$work/core/arm64-v8a" CITIZENSDK_INTERNAL_INCLUDE_DIR="$work/private" \
-            CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -p "$work/gradle-project" :native:assembleRelease
+            CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -p "$work/gradle-project" :native:assembleRelease :native:testReleaseUnitTest
           aar="$work/gradle-output/native/outputs/aar/native-release.aar"
           jni="$work/aar/jni/arm64-v8a/libcitizensdk_jni.so"
           unzip -q "$aar" jni/arm64-v8a/libcitizensdk_jni.so -d "$work/aar"
@@ -304,9 +540,27 @@ jobs:
           needed="$("$bin/llvm-readelf" -d "$jni")"
           grep -E '\(NEEDED\).*\[libcitizensdk\.so\]' <<< "$needed" >/dev/null
           if grep -E '\(NEEDED\).*\[/' <<< "$needed" >/dev/null; then exit 1; fi
+          "$bin/llvm-nm" --dynamic --defined-only "$jni" > "$work/jni-symbols.txt"
+          node --input-type=module - "$work/jni-symbols.txt" <<'SDK_AUX_SYMBOLS'
+          import {readFileSync} from 'node:fs';
+          function auxSymbols(table,header){
+            const names=/\b(citizensdk_(?:qr_image|dart)_[a-z0-9_]+)\s*\(/gu;
+            const expected=[...header.matchAll(names)].map(match=>match[1]).sort();
+            if(expected.length!==6||new Set(expected).size!==6)throw Error('图像与Dart公开声明不完整');
+            const exported=[...table.matchAll(/^[0-9a-fA-F]+[ \t]+[TW][ \t]+_?(citizensdk_(?:qr_image|dart)_[a-z0-9_]+)(?:@\S+)?[ \t]*$/gmu)]
+              .map(match=>match[1]).sort();
+            if(JSON.stringify(exported)!==JSON.stringify(expected))throw Error('图像与Dart导出不符：'+exported.join(', '));
+          }
+          auxSymbols(readFileSync(process.argv[2],'utf8'),
+            readFileSync('include/citizensdk_qr.h','utf8')+readFileSync('include/citizensdk_dart.h','utf8'));
+          SDK_AUX_SYMBOLS
           mkdir -p "$output/android/src/main/jniLibs/arm64-v8a"
           cp "$aar" "$output/android/citizensdk.aar"
           cp "$core" "$jni" "$output/android/src/main/jniLibs/arm64-v8a/"
+          CITIZENSDK_SOURCE_DIR="$output" CITIZENSDK_WORK_DIR="$work" CITIZENSDK_ANDROID_BUILD_DIR="$work/gradle-output" \
+            CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -p "$work/gradle-project" :testReleaseUnitTest
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' junit "$work/gradle-output/native/test-results/testReleaseUnitTest"
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' junit "$work/gradle-output/flutter/test-results/testReleaseUnitTest"
           mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
           cp -R "$output/." "$RUNNER_TEMP/native/"
           if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·Android·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·Android·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
@@ -382,26 +636,23 @@ jobs:
         run: |
           if [ ! -x target/cache/flutter/bin/flutter ]; then git clone --depth 1 --branch "$PRODUCT_FLUTTER" https://github.com/flutter/flutter.git target/cache/flutter; fi
           printf 'FLUTTER_ROOT=%s/target/cache/flutter\nPUB_CACHE=%s/target/cache/pub\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-      - name: 准备官方Flutter宿主和真实Rust、Dart回归
-        env:
-          CITIZENSDK_TRANSACTION_DIAGNOSTICS: '1'
-        run: |
-          "$FLUTTER_ROOT/bin/flutter" precache --macos
-          node --test lib/test/build.test.mjs
-          node scripts/build.mjs test
+      - name: 准备官方Flutter宿主
+        run: '"$FLUTTER_ROOT/bin/flutter" precache --macos'
       - name: 编译真实内部宿主并汇入累计SDK
         id: build
         env:
           INTERNAL_TARGET: Apple
         run: |
           set -euo pipefail
+          if [[ "$RUNNER_OS/$RUNNER_ARCH" != macOS/ARM64 ]]; then echo '当前宿主不能执行Apple回归' >&2; exit 1; fi
           mkdir -p "$GITHUB_WORKSPACE/target/build"
           work="$(mktemp -d "$GITHUB_WORKSPACE/target/build/sdk-XXXXXXXX")"
           printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
           project="$work/source"
           output="$work/output"
           mkdir -p "$project" "$output/darwin" "$work/private"
-          cp -R Cargo.toml Cargo.lock core smoldot "$project/"
+          rmdir "$project"
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' source "$project"
           chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
           git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
           printf '%s' "$SDK_PRIVATE_HEADER" > "$work/private/citizensdk_internal.h"
@@ -419,35 +670,192 @@ jobs:
             IPHONEOS_DEPLOYMENT_TARGET=16.0 MACOSX_DEPLOYMENT_TARGET=13.0 cargo rustc --manifest-path "$project/Cargo.toml" --locked --release --lib --crate-type staticlib --target "$triple"
             slice="$work/$sdk"
             frame="$slice/CitizenSDK.framework"
-            modules="$frame/Modules/CitizenSDK.swiftmodule"
+            content="$frame"
+            resources="$frame"
+            if [ "$sdk" = macosx ]; then
+              content="$frame/Versions/A"
+              resources="$content/Resources"
+            fi
+            modules="$content/Modules/CitizenSDK.swiftmodule"
             qr="$slice/qr"
-            mkdir -p "$frame/Headers" "$modules"
-            cp include/citizensdk{,_types,_qr,_dart}.h "$frame/Headers/"
-            printf '%s\n' '#include "citizensdk.h"' '#include "citizensdk_qr.h"' '#include "citizensdk_dart.h"' > "$frame/Headers/CitizenSDKPublic.h"
-            printf '%s\n' 'framework module CitizenSDK { umbrella header "CitizenSDKPublic.h" export * module * { export * } }' > "$frame/Modules/module.modulemap"
-            jq -n --arg version "$SDK_VERSION" --arg minimum "$minimum" '{CFBundleExecutable:"CitizenSDK",CFBundleIdentifier:"org.citizen.sdk",CFBundleName:"CitizenSDK",CFBundlePackageType:"FMWK",CFBundleVersion:$version,CFBundleShortVersionString:$version,MinimumOSVersion:$minimum}' > "$frame/Info.plist"
-            plutil -convert xml1 "$frame/Info.plist"
-            cp -R chain "$frame/chain"
+            mkdir -p "$content/Headers" "$modules" "$resources"
+            cp include/citizensdk{,_types,_qr,_dart}.h "$content/Headers/"
+            printf '%s\n' '#include "citizensdk.h"' '#include "citizensdk_qr.h"' '#include "citizensdk_dart.h"' > "$content/Headers/CitizenSDKPublic.h"
+            printf '%s\n' 'framework module CitizenSDK { umbrella header "CitizenSDKPublic.h" export * module * { export * } }' > "$content/Modules/module.modulemap"
+            jq -n --arg version "$SDK_VERSION" --arg minimum "$minimum" '{CFBundleExecutable:"CitizenSDK",CFBundleIdentifier:"org.citizen.sdk",CFBundleName:"CitizenSDK",CFBundlePackageType:"FMWK",CFBundleVersion:$version,CFBundleShortVersionString:$version,MinimumOSVersion:$minimum}' > "$resources/Info.plist"
+            plutil -convert xml1 "$resources/Info.plist"
+            cp -R chain "$resources/chain"
+            if [ "$sdk" = macosx ]; then
+              ln -s A "$frame/Versions/Current"
+              for name in Headers Modules Resources CitizenSDK; do
+                ln -s "Versions/Current/$name" "$frame/$name"
+              done
+            fi
             cmake -S core/cpp -B "$qr" -G Ninja -DCMAKE_BUILD_TYPE=Release \
               "-DCMAKE_SYSTEM_NAME=$system" "-DCMAKE_OSX_SYSROOT=$sysroot" -DCMAKE_OSX_ARCHITECTURES=arm64 "-DCMAKE_OSX_DEPLOYMENT_TARGET=$minimum" \
               "-DCITIZENSDK_ZXING_SOURCE_DIR=$CITIZENSDK_ZXING_SOURCE_DIR" "-DCITIZENSDK_DART_INCLUDE_DIR=$FLUTTER_ROOT/bin/cache/dart-sdk/include"
             cmake --build "$qr" --parallel
+            libraries="$(node --input-type=module - "$CARGO_TARGET_DIR/$triple/release" "$qr" <<'SDK_APPLE_LIBRARIES'
+          import {lstatSync} from 'node:fs';
+          import {join} from 'node:path';
+          function appleLibraries(core,qr){
+            const files=[join(core,'libcitizensdk.a'),join(qr,'libcitizensdk_qr.a'),join(qr,'libcitizensdk_dart.a'),join(qr,'zxing/core/libZXing.a')];
+            for(const path of files){
+              const file=lstatSync(path);
+              if(!file.isFile()||!file.size)throw Error('Apple静态库缺失或为空：'+path);
+            }
+            return files;
+          }
+          console.log(appleLibraries(process.argv[2],process.argv[3]).join('\n'));
+          SDK_APPLE_LIBRARIES
+            )"
             links=()
-            for lib in "$CARGO_TARGET_DIR/$triple/release/libcitizensdk.a" "$qr/libcitizensdk_qr.a" "$qr/libcitizensdk_dart.a" "$qr/zxing/core/libZXing.a"; do
-              test -s "$lib"
+            while IFS= read -r lib; do
               links+=(-Xlinker -force_load -Xlinker "$lib")
-            done
+            done <<< "$libraries"
             xcrun --sdk "$sdk" swiftc -swift-version 5 -parse-as-library -emit-library -emit-module -enable-library-evolution \
-              -module-name CitizenSDK -target "$swift_target" -sdk "$sysroot" -F "$slice" -I "$work/private" -Xcc "-I$frame/Headers" \
+              -module-name CitizenSDK -target "$swift_target" -sdk "$sysroot" -F "$slice" -I "$work/private" -Xcc "-I$content/Headers" \
               -import-underlying-module -emit-module-path "$modules/$module.swiftmodule" -emit-module-interface-path "$modules/$module.swiftinterface" \
               darwin/src/*.swift "${links[@]}" -framework Security -framework LocalAuthentication -framework AVFoundation -framework CoreVideo -framework ImageIO \
-              -lsqlite3 -lc++ -lz -liconv -lresolv -Xlinker -install_name -Xlinker @rpath/CitizenSDK.framework/CitizenSDK -o "$frame/CitizenSDK"
+              -lsqlite3 -lc++ -lz -liconv -lresolv -Xlinker -install_name -Xlinker @rpath/CitizenSDK.framework/CitizenSDK -o "$content/CitizenSDK"
             frames+=(-framework "$frame")
           done
           xcodebuild -create-xcframework "${frames[@]}" -output "$output/darwin/CitizenSDK.xcframework"
           mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
           cp -R "$output/." "$RUNNER_TEMP/native/"
           if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·Apple·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·Apple·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
+      - name: 独立运行Apple原宿主回归
+        env:
+          SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
+        run: |
+          set -euo pipefail
+          harness="$SDK_WORK_DIRECTORY/apple-tests"
+          public="$harness/Sources/CitizenSDKC/include"
+          qr="$SDK_WORK_DIRECTORY/macosx/qr"
+          mkdir -p "$public" "$harness/Sources/CitizenSDK" "$harness/Sources/CitizenSDKFlutter" "$harness/Tests/Host" "$harness/Tests/Flutter" "$harness/Artifacts"
+          cp include/citizensdk{,_types,_qr,_dart}.h "$public/"
+          printf '%s\n' '#include "citizensdk.h"' 'int citizensdk_test_anchor(void){return 0;}' > "$harness/Sources/CitizenSDKC/anchor.c"
+          for file in darwin/src/*.swift; do
+            { printf 'import CitizenSDKC\n'; cat "$file"; } > "$harness/Sources/CitizenSDK/${file##*/}"
+          done
+          printf '%s\n' '@_exported import CitizenSDKC' > "$harness/Sources/CitizenSDK/CitizenSDKCExports.swift"
+          cp darwin/flutter/*.swift "$harness/Sources/CitizenSDKFlutter/"
+          for file in darwin/tests/*.swift; do
+            case "${file##*/}" in flutter.swift) folder=Flutter ;; *) folder=Host ;; esac
+            cp "$file" "$harness/Tests/$folder/"
+          done
+          shopt -s nullglob
+          flutter=("$FLUTTER_ROOT"/bin/cache/artifacts/engine/darwin-*-release/FlutterMacOS.xcframework)
+          test "${#flutter[@]}" = 1
+          cp -R "${flutter[0]}" "$harness/Artifacts/"
+          flutter_slices=("$harness"/Artifacts/FlutterMacOS.xcframework/*/FlutterMacOS.framework)
+          test "${#flutter_slices[@]}" = 1
+          export SDK_TEST_PRIVATE="$SDK_WORK_DIRECTORY/private"
+          export SDK_TEST_CORE="$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcitizensdk.a"
+          export SDK_TEST_QR="$qr"
+          export SDK_TEST_FLUTTER_SLICE="$(dirname "${flutter_slices[0]}")"
+          cat > "$harness/Package.swift" <<'SDK_APPLE_TEST_PACKAGE'
+          // swift-tools-version: 5.9
+          import Foundation
+          import PackageDescription
+          let env = ProcessInfo.processInfo.environment
+          let flags: [SwiftSetting] = [.unsafeFlags(["-enable-testing", "-warnings-as-errors", "-strict-concurrency=complete", "-I", env["SDK_TEST_PRIVATE"]!])]
+          let qr = env["SDK_TEST_QR"]!
+          let archives = [env["SDK_TEST_CORE"]!, qr+"/libcitizensdk_qr.a", qr+"/libcitizensdk_dart.a", qr+"/zxing/core/libZXing.a"]
+          let link = archives.flatMap { ["-Xlinker", "-force_load", "-Xlinker", $0] }
+          let package = Package(name: "CitizenSDKAppleTests", platforms: [.macOS(.v14)], targets: [
+            .binaryTarget(name:"FlutterMacOS",path:"Artifacts/FlutterMacOS.xcframework"),
+            .target(name:"CitizenSDKC",publicHeadersPath:"include"),
+            .target(name:"CitizenSDK",dependencies:["CitizenSDKC"],swiftSettings:flags,
+              linkerSettings:[.unsafeFlags(link),.linkedFramework("Security"),.linkedFramework("LocalAuthentication"),.linkedFramework("AVFoundation"),.linkedFramework("CoreVideo"),.linkedFramework("ImageIO"),.linkedLibrary("c++"),.linkedLibrary("sqlite3")]),
+            .target(name:"CitizenSDKFlutter",dependencies:["CitizenSDK","FlutterMacOS"],swiftSettings:flags),
+            .testTarget(name:"CitizenSDKTests",dependencies:["CitizenSDK"],path:"Tests/Host",swiftSettings:flags),
+            .testTarget(name:"CitizenSDKFlutterTests",dependencies:["CitizenSDK","CitizenSDKFlutter","FlutterMacOS"],path:"Tests/Flutter",swiftSettings:flags,
+              linkerSettings:[.unsafeFlags(["-Xlinker","-rpath","-Xlinker",env["SDK_TEST_FLUTTER_SLICE"]!])])
+          ],swiftLanguageVersions:[.v5])
+          SDK_APPLE_TEST_PACKAGE
+          args=(--package-path "$harness" --configuration release --scratch-path "$harness/build")
+          swift build --build-tests "${args[@]}"
+          bundles=0
+          while IFS= read -r bundle; do
+            mkdir -p "$bundle/Contents/Resources"
+            cp -R chain "$bundle/Contents/Resources/"
+            cp include/citizensdk.h "$bundle/Contents/Resources/"
+            cp core/tests/abi/c.c "$bundle/Contents/Resources/abi.c"
+            bundles=$((bundles+1))
+          done < <(find "$harness/build" -name '*.xctest' -type d)
+          test "$bundles" -gt 0
+          if [ "${CITIZENSDK_HARDWARE:-false}" = true ]; then
+            swift test --skip-build "${args[@]}" --filter HardwareTests 2>&1 | tee "$harness/xctest.log"
+          else
+            echo '宿主回归：物理相机与安全硬件验收由显式硬件组执行'
+            swift test --skip-build "${args[@]}" --skip HardwareTests 2>&1 | tee "$harness/xctest.log"
+          fi
+          node --input-type=module - "$harness/xctest.log" <<'SDK_XCTEST_REPORT'
+          import {readFileSync} from 'node:fs';
+          function xctestReport(output){
+            const cases=[...output.matchAll(/^Test Case '([^'\n]+)' (passed|failed|skipped) \([^\n]*\)\.\s*$/gmu)];
+            const totals=[...output.matchAll(/Test Suite '(?:All tests|Selected tests)' (passed|failed) at[^\n]*\n\s*Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures?\b/gu)];
+            const result={passed:0,failed:0,skipped:0};
+            for(const entry of cases)result[entry[2]]++;
+            const count=totals.reduce((sum,entry)=>sum+Number(entry[2]),0);
+            const skipped=totals.reduce((sum,entry)=>sum+Number(entry[3]||0),0);
+            if(!totals.length||count!==cases.length||skipped!==result.skipped||totals.some(entry=>entry[1]!=='passed'||Number(entry[4])!==0)
+              ||new Set(cases.map(entry=>entry[1])).size!==cases.length||!result.passed||result.failed)
+              throw Error('XCTest数量或结果不符：'+JSON.stringify(result));
+            return result;
+          }
+          console.log(JSON.stringify(xctestReport(readFileSync(process.argv[2],'utf8'))));
+          SDK_XCTEST_REPORT
+      - name: 执行Apple原生、Rust、Dart和构建合同回归
+        env:
+          SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
+          CITIZENSDK_TRANSACTION_DIAGNOSTICS: '1'
+        run: |
+          set -euo pipefail
+          work="$SDK_WORK_DIRECTORY"
+          project="$work/source"
+          qr="$work/macosx/qr"
+          fixture="$work/ffi.dylib"
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' header
+          xcrun --sdk macosx clang++ -std=c++17 -dynamiclib -fPIC -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror \
+            -Iinclude -Icore/cpp "-I$work/private" lib/test/cpp.cc \
+            "-Wl,-force_load,$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcitizensdk.a" \
+            "-Wl,-force_load,$qr/libcitizensdk_qr.a" "-Wl,-force_load,$qr/libcitizensdk_dart.a" "-Wl,-force_load,$qr/zxing/core/libZXing.a" \
+            -framework Security -framework SystemConfiguration -framework CoreFoundation -lsqlite3 -lc++ -lz -liconv -lresolv -o "$fixture"
+          xcrun --sdk macosx clang++ -std=c++17 -UNDEBUG -Wall -Wextra -Werror -Iinclude core/tests/cpp/contracts.cc "$fixture" -o "$work/cpp-contracts"
+          "$work/cpp-contracts"
+          cd "$project"
+          cargo test --manifest-path smoldot/Cargo.toml -p smoldot-light --lib --no-default-features --features std --locked runtime_query_tests -- --test-threads=1
+          cargo test --workspace --locked -- --include-ignored --test-threads=1
+          cat > analysis_options.yaml <<'SDK_DART_ANALYSIS'
+          include: package:flutter_lints/flutter.yaml
+          analyzer:
+            language:
+              strict-casts: true
+              strict-inference: true
+              strict-raw-types: true
+            errors:
+              invalid_use_of_visible_for_testing_member: error
+              missing_required_param: error
+              missing_return: error
+          linter:
+            rules:
+              avoid_dynamic_calls: false
+              directives_ordering: true
+              discarded_futures: true
+              prefer_final_locals: true
+              unawaited_futures: true
+          SDK_DART_ANALYSIS
+          "$FLUTTER_ROOT/bin/flutter" pub get --enforce-lockfile
+          "$FLUTTER_ROOT/bin/flutter" analyze --fatal-infos
+          "$FLUTTER_ROOT/bin/dart" run ffigen
+          cmp lib/platform/bind.dart "$GITHUB_WORKSPACE/lib/platform/bind.dart"
+          DYLD_INSERT_LIBRARIES="$fixture" CITIZENSDK_TEST_LIBRARY="$fixture" CITIZENSDK_TEST_WORK_DIR="$work" \
+            "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" "$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot" \
+            test --no-pub --reporter=expanded lib/test
+          cd "$GITHUB_WORKSPACE"
+          node --test lib/test/build.test.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
@@ -541,6 +949,10 @@ jobs:
           INTERNAL_TARGET: LinuxARM
         run: &desktop_build |
           set -euo pipefail
+          case "$INTERNAL_TARGET/$RUNNER_OS/$RUNNER_ARCH" in
+            LinuxARM/Linux/ARM64|Windows/Windows/X64) ;;
+            *) echo '当前宿主不能执行所选平台回归' >&2; exit 1 ;;
+          esac
           mkdir -p "$GITHUB_WORKSPACE/target/build"
           work="$(mktemp -d "$GITHUB_WORKSPACE/target/build/sdk-XXXXXXXX")"
           if [ "$RUNNER_OS" = Windows ]; then work="$(cygpath -u "$work")"; fi
@@ -578,9 +990,20 @@ jobs:
             args+=( "-DCITIZENSDK_CORE_IMPORT_LIBRARY=$(cygpath -m "$import_library")" )
             core="$(cygpath -m "$core")"
           fi
-          mkdir -m 700 "$work/test-state"
           test_state="$work/test-state"
-          if [ "$host" = windows ]; then test_state="$(cygpath -m "$test_state")"; fi
+          if [ "$host" = windows ]; then
+            mkdir "$test_state"
+            test_state="$(cygpath -m "$test_state")"
+          else
+            mkdir -m 700 "$test_state"
+          fi
+          node --input-type=module - "$project/$host/CMakeLists.txt" <<'SDK_HOST_VERSION'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path=process.argv[2], source=readFileSync(path,'utf8');
+          const declaration=/project\(CitizenSDKHost VERSION [0-9.]+/u;
+          if(!declaration.test(source)||!/^\d+\.\d+\.\d+$/u.test(process.env.SDK_VERSION))throw Error('SDK宿主版本声明无效');
+          writeFileSync(path,source.replace(declaration,'project(CitizenSDKHost VERSION '+process.env.SDK_VERSION));
+          SDK_HOST_VERSION
           cmake -S "$project/$host" -B "$work/host" -DCMAKE_BUILD_TYPE=Release \
             -DCITIZENSDK_BUILD_TESTS=ON "-DCITIZENSDK_TEST_WORK_DIR=$test_state" "-DCITIZENSDK_PLATFORM=$INTERNAL_TARGET" \
             "-DCITIZENSDK_CORE_LIBRARY=$core" "-DCITIZENSDK_INTERNAL_INCLUDE_DIR=$work/private" \
@@ -618,6 +1041,7 @@ jobs:
           const allowed = ['citizensdk_store_generation', 'citizensdk_store_generations', 'citizensdk_store_object'];
           coreSymbols(execFileSync(command, args, {encoding:'utf8'}), readFileSync('include/citizensdk.h','utf8'), allowed);
           SDK_SYMBOLS
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' flutter "$work" "$INTERNAL_TARGET" "$output"
           mkdir -p "$work/native" "$RUNNER_TEMP/artifact"
           cp -R "$output/." "$work/native/"
           if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·$INTERNAL_TARGET·v$SDK_VERSION.tgz" -C "$work/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·$INTERNAL_TARGET·v$SDK_VERSION.tgz" -C "$work/native" .; fi
@@ -725,8 +1149,10 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 240
     permissions:
-      contents: write
+      contents: read
       actions: read
+    outputs:
+      zip_sha256: ${{ steps.build.outputs.zip_sha256 }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -748,28 +1174,29 @@ jobs:
       - name: 解包累计真实原生件
         run: |
           mkdir -p "$RUNNER_TEMP/native"
-          for target in Android Apple LinuxARM Windows; do tar -xzf "${RUNNER_TEMP}/previous/公民SDK·${target}·v${SDK_VERSION}/公民SDK·${target}·v${SDK_VERSION}.tgz" -C "${RUNNER_TEMP}/native"; done
+          for target in Android Apple LinuxARM Windows; do
+            mkdir "$RUNNER_TEMP/native/$target"
+            tar -xzf "${RUNNER_TEMP}/previous/公民SDK·${target}·v${SDK_VERSION}/公民SDK·${target}·v${SDK_VERSION}.tgz" -C "$RUNNER_TEMP/native/$target"
+          done
       - name: 编译并汇总完整SDK
         id: build
         run: |
-          result="$(node scripts/build.mjs package "$RUNNER_TEMP/native")"
-          work="$(printf '%s' "$result" | jq -r .work)"
-          project="$(printf '%s' "$result" | jq -r .output)"
-          [[ "${work%/*}" = "$GITHUB_WORKSPACE/target/build" && "${work##*/}" =~ ^sdk-[A-Za-z0-9]+$ && "$project" = "$work/output" ]]
-          test "$(cd "$work" && pwd -P)" = "$work"
+          mkdir -p "$GITHUB_WORKSPACE/target/build"
+          work="$(mktemp -d "$GITHUB_WORKSPACE/target/build/sdk-XXXXXXXX")"
           printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
-          name="公民SDK·SDK·v$SDK_VERSION"
-          artifact="$RUNNER_TEMP/sdk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          mkdir "$artifact"
-          ditto -c -k --sequesterRsrc --keepParent "$project" "$artifact/$name.zip"
-          digest="$(shasum -a 256 "$artifact/$name.zip" | cut -d ' ' -f 1)"
-          jq -n --arg version "$SDK_VERSION" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg file "$name.zip" --arg digest "$digest" \
-            '{product_id:"citizensdk",platform:"sdk",software_version:$version,git_commit_sha:$sha,producer_run_id:$run,producer_run_attempt:$attempt,assets:[{name:$file,sha256:$digest}]}' > "$artifact/$name.json"
-          (cd "$artifact" && shasum -a 256 "$name.zip" "$name.json" > "$name.sha256")
-          node --input-type=module - "$artifact" <<'SDK_PACKAGE_PROOF'
+          project="$work/output"
+          mkdir "$project"
+          cp -R pubspec.yaml pubspec.lock Cargo.lock LICENSE LICENSE-MIT lib include chain "$project/"
+          cp -R "$RUNNER_TEMP/native/Android/android" "$RUNNER_TEMP/native/Apple/darwin" "$project/"
+          mkdir "$project/linux" "$project/windows"
+          cp -R "$RUNNER_TEMP/native/LinuxARM/." "$project/linux/"
+          cp -R "$RUNNER_TEMP/native/Windows/." "$project/windows/"
+          sed -i '' -E "s/^version: .+$/version: $SDK_VERSION/" "$project/pubspec.yaml"
+          SDK_VALIDATION="$(cat <<'SDK_VALIDATION'
           import {createHash} from 'node:crypto';
-          import {lstatSync, readFileSync, readdirSync} from 'node:fs';
-          import {join} from 'node:path';
+          import {existsSync,lstatSync,readFileSync,mkdirSync,mkdtempSync,readdirSync,renameSync,rmSync} from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          import {dirname,isAbsolute,join,relative} from 'node:path';
           const sdkName = version => '公民SDK·SDK·v'+version;
           async function verifyPackage(directory,{version,sourceRun,sourceAttempt,sourceSha}) {
             if(typeof version!=='string'||version.length>64||!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(version)||version.trim()!==version)throw Error('产物版本无效');
@@ -785,14 +1212,120 @@ jobs:
             if(!Array.isArray(proof.assets)||proof.assets.length!==1||proof.assets[0]?.name!==zip||proof.assets[0]?.sha256!==zipHash)throw Error('产物清单不一致');
             return proof;
           }
-          await verifyPackage(process.argv[2],{
-            version:process.env.SDK_VERSION,sourceRun:Number(process.env.GITHUB_RUN_ID),
-            sourceAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),sourceSha:process.env.GITHUB_SHA
-          });
-          SDK_PACKAGE_PROOF
-          CITIZENSDK_PACKAGE="$artifact" node scripts/build.mjs consume "$GITHUB_SHA" "$work/consumer" >/dev/null
+          function verifyComplete(project){
+           const requireFiles=names=>{
+            for(const name of names){
+             const file=lstatSync(join(project,name));
+             if(!file.isFile()||!file.size)throw Error('完整SDK产物缺失：'+name);
+            }
+           };
+           const gradle=readFileSync(join(project,'android/build.gradle'),'utf8');
+           const version=/implementation 'rustls:rustls-platform-verifier:([0-9]+\.[0-9]+\.[0-9]+)'/u.exec(gradle)?.[1];
+           if(!version)throw Error('Android证书组件声明无效');
+           const headers=['citizensdk.h','citizensdk_types.h','citizensdk_host.h','citizensdk_qr.h','citizensdk_dart.h'];
+           requireFiles(headers.map(name=>'include/'+name));
+           requireFiles(['Cargo.lock','pubspec.yaml','pubspec.lock','lib/platform/bind.dart','android/citizensdk.aar',
+            ...['aar','pom'].map(ext=>'android/maven/rustls/rustls-platform-verifier/'+version+'/rustls-platform-verifier-'+version+'.'+ext),
+            ...['manifest.json','chainspec.json','light_sync_state.json'].map(name=>'chain/'+name),
+            'android/src/main/jniLibs/arm64-v8a/libcitizensdk.so','android/src/main/jniLibs/arm64-v8a/libcitizensdk_jni.so','darwin/CitizenSDK.xcframework/Info.plist',
+            'linux/lib/LinuxARM/libcitizensdk.so','linux/lib/LinuxARM/libcitizensdk_host.so',
+            'windows/bin/Windows/citizensdk.dll','windows/bin/Windows/citizensdk_host.dll','windows/lib/Windows/citizensdk.dll.lib']);
+           for(const slice of ['ios-arm64','ios-arm64-simulator','macos-arm64']){
+            const base='darwin/CitizenSDK.xcframework/'+slice+'/CitizenSDK.framework/'+(slice==='macos-arm64'?'Versions/A/':'');
+            requireFiles([base+'CitizenSDK',...headers.filter(name=>name!=='citizensdk_host.h').map(name=>base+'Headers/'+name)]);
+           }
+           for(const [platform,target] of [['linux','LinuxARM'],['windows','Windows']]){
+            requireFiles(headers.map(name=>platform+'/include/'+name));
+            requireFiles(['CitizenSDKConfig.cmake','CitizenSDKConfigVersion.cmake','CitizenSDKTargets.cmake'].map(name=>platform+'/lib/'+target+'/cmake/CitizenSDK/'+name));
+           }
+          }
+
+
+          function verifyConsumer(project,source=process.cwd(),version){
+           verifyComplete(project);
+           const installed=readFileSync(join(project,'pubspec.yaml'),'utf8');
+           const actualVersion=version??/^version: (\S+)$/mu.exec(installed)?.[1];
+           if(!actualVersion||installed!==readFileSync(join(source,'pubspec.yaml'),'utf8').replace(/^version: .+$/mu,'version: '+actualVersion))throw Error('SDK包声明与锁定源码不符');
+           for(const name of ['Cargo.lock','pubspec.lock','include/citizensdk.h','include/citizensdk_types.h','include/citizensdk_host.h','include/citizensdk_qr.h','include/citizensdk_dart.h','lib/platform/bind.dart']){
+            if(!readFileSync(join(project,name)).equals(readFileSync(join(source,name))))throw Error('SDK交付与锁定源码接口不一致：'+name);
+           }
+           return project;
+          }
+
+          // 解包已经验过摘要的候选 ZIP，再核对包内布局与源码接口。
+          function inspectArchive(archive,destination,source,version){
+           const inspect=(args)=>execFileSync('unzip',args,{encoding:'utf8'});
+           const names=inspect(['-Z1',archive]).trimEnd().split('\n');
+           if(!names.length||names.length>65536||new Set(names).size!==names.length)throw Error('SDK归档条目无效');
+           const descriptions=inspect(['-Z','-l',archive]).split('\n').filter(line=>/^[dl-][rwxstST-]{9}\s/u.test(line));
+           if(descriptions.length!==names.length)throw Error('SDK归档类型信息不完整');
+           const prefix='output/darwin/CitizenSDK.xcframework/macos-arm64/CitizenSDK.framework/';
+           const links=new Map([['Versions/Current','A'],...['Headers','Modules','Resources','CitizenSDK'].map(name=>[name,'Versions/Current/'+name])]);
+           const symbolic=[];
+           let total=0;
+           for(const [index,name] of names.entries()){
+            const parts=name.replace(/\/$/u,'').split('/');
+            if(!['output','__MACOSX'].includes(parts[0])||parts.some(part=>!part||part==='.'||part==='..'||/[\s\\:\x00-\x1f<>|?*]/u.test(part)))throw Error('SDK归档路径无效');
+            const row=descriptions[index];
+            if(!row.endsWith(' '+name))throw Error('SDK归档条目和类型顺序不符');
+            const size=Number(row.split(/\s+/u)[3]);
+            if(!Number.isSafeInteger(size)||size<0||(total+=size)>8*1024**3)throw Error('SDK归档长度越界');
+            if(row[0]==='l'){
+             const target=name.startsWith(prefix)&&links.get(name.slice(prefix.length));
+             if(!target||size>128||inspect(['-p',archive,name])!==target)throw Error('SDK归档链接越界');
+             symbolic.push(name);
+            }else if((row[0]==='d')!==name.endsWith('/'))throw Error('SDK归档类型不符');
+           }
+           if(names.some(name=>symbolic.some(link=>name.startsWith(link+'/'))))throw Error('SDK归档禁止经链接写入');
+           mkdirSync(destination);
+           execFileSync('unzip',['-q',archive,'-d',destination],{stdio:'inherit'});
+           return verifyConsumer(join(destination,'output'),source,version);
+          }
+          async function consume({directory,sourceSha,output,source=process.cwd(),version,sourceRun,sourceAttempt,signal}={}){
+           signal?.throwIfAborted();
+           if(!directory||!output||!isAbsolute(directory)||!isAbsolute(output)||existsSync(output)||!existsSync(dirname(output)))
+            throw Error('SDK消费输入或输出无效');
+           const relation=relative(directory,output);
+           if(!relation||(!isAbsolute(relation)&&relation!=='..'&&!relation.startsWith('..'+(process.platform==='win32'?'\\':'/'))))
+            throw Error('SDK消费输入或输出无效');
+           const receipts=readdirSync(directory).filter(name=>name.endsWith('.json'));
+           const receipt=receipts.length===1&&join(directory,receipts[0]);
+           if(!receipt||!lstatSync(receipt).isFile()||lstatSync(receipt).size>65536)throw Error('SDK消费输入或输出无效');
+           const metadata=JSON.parse(readFileSync(receipt,'utf8'));
+           const proof=await verifyPackage(directory,{version:version??metadata.software_version,sourceRun:sourceRun??metadata.producer_run_id,
+            sourceAttempt:sourceAttempt??metadata.producer_run_attempt,sourceSha});
+           signal?.throwIfAborted();
+           const stage=mkdtempSync(join(dirname(output),'sdk-consume-'));
+           try{
+            const project=inspectArchive(join(directory,sdkName(proof.software_version)+'.zip'),join(stage,'extracted'),source,proof.software_version);
+            signal?.throwIfAborted();
+            if(existsSync(output))throw Error('SDK消费输出已存在');
+            renameSync(project,output);
+            return output;
+           }finally{rmSync(stage,{recursive:true,force:true});}
+          }
+          const [kind,...args]=process.argv.slice(1);
+          const identity={version:process.env.SDK_VERSION,sourceRun:Number(process.env.GITHUB_RUN_ID),sourceAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),sourceSha:process.env.GITHUB_SHA};
+          if(kind==='layout')verifyComplete(args[0]);
+          else if(kind==='archive')inspectArchive(...args);
+          else if(kind==='proof')await verifyPackage(args[0],identity);
+          else if(kind==='consume')await consume({...identity,directory:args[0],output:args[1],source:args[2]});
+          else throw Error('未知SDK包验收步骤');
+          SDK_VALIDATION
+          )"
+          node --input-type=module -e "$SDK_VALIDATION" layout "$project"
+          name="公民SDK·SDK·v$SDK_VERSION"
+          artifact="$RUNNER_TEMP/sdk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$artifact"
+          ditto -c -k --sequesterRsrc --keepParent "$project" "$artifact/$name.zip"
+          digest="$(shasum -a 256 "$artifact/$name.zip" | cut -d ' ' -f 1)"
+          jq -n --arg version "$SDK_VERSION" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg file "$name.zip" --arg digest "$digest" \
+            '{product_id:"citizensdk",platform:"sdk",software_version:$version,git_commit_sha:$sha,producer_run_id:$run,producer_run_attempt:$attempt,assets:[{name:$file,sha256:$digest}]}' > "$artifact/$name.json"
+          (cd "$artifact" && shasum -a 256 "$name.zip" "$name.json" > "$name.sha256")
+          node --input-type=module -e "$SDK_VALIDATION" proof "$artifact"
+          node --input-type=module -e "$SDK_VALIDATION" archive "$artifact/$name.zip" "$work/inspect" "$GITHUB_WORKSPACE" "$SDK_VERSION"
+          printf 'zip_sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
           printf 'path=%s\n' "$artifact" >> "$GITHUB_OUTPUT"
-          printf 'SDK_NAME=%s\n' "$name" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
@@ -800,10 +1333,149 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           overwrite: true
+      - name: 清理本轮SDK编译现场
+        continue-on-error: true
+        if: ${{ always() && steps.build.outputs.work != '' }}
+        env:
+          SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
+        run: |
+          [[ "${SDK_WORK_DIRECTORY%/*}" = "$GITHUB_WORKSPACE/target/build" && "${SDK_WORK_DIRECTORY##*/}" =~ ^sdk-[A-Za-z0-9]+$ ]]
+          test "$(cd "$SDK_WORK_DIRECTORY" && pwd -P)" = "$SDK_WORK_DIRECTORY"
+          rm -rf "$SDK_WORK_DIRECTORY"
+  consume_zip:
+    needs: [select, complete]
+    name: 公民SDK·${{ matrix.platform }}·v${{ needs.select.outputs.version }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Apple
+            host: darwin
+            runner: xcode-27
+          - platform: Android
+            host: android
+            runner: ubuntu-24.04
+          - platform: LinuxARM
+            host: linux
+            runner: ubuntu-24.04-arm
+          - platform: Windows
+            host: windows
+            runner: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      SDK_VERSION: ${{ needs.select.outputs.version }}
+      ZIP_SHA256: ${{ needs.complete.outputs.zip_sha256 }}
+      SDK_PLATFORM: ${{ matrix.platform }}
+      SDK_HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+          path: ${{ runner.temp }}/candidate
+      - name: 解包同一候选ZIP并验收各平台公开入口
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then tmp="$(cygpath -u "$tmp")"; fi
+          work="$(mktemp -d "$tmp/sdk-consume-XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          archive="$tmp/candidate/公民SDK·SDK·v$SDK_VERSION.zip"
+          [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          if [ "$RUNNER_OS" = macOS ]; then
+            printf '%s  %s\n' "$ZIP_SHA256" "$archive" | shasum -a 256 -c -
+          else
+            printf '%s  %s\n' "$ZIP_SHA256" "$archive" | sha256sum -c -
+          fi
+          validation="$(node --input-type=module -e 'import {readFileSync} from "node:fs";const s=readFileSync(".github/workflows/sdk.yml","utf8");const m=/<<\x27SDK_VALIDATION\x27\n([\s\S]*?)\n {10}SDK_VALIDATION\b/u.exec(s);if(!m)throw Error("SDK归档验收段缺失");process.stdout.write(m[1]);')"
+          node --input-type=module -e "$validation" consume "$tmp/candidate" "$work/installed" "$GITHUB_WORKSPACE"
+          if [ "$SDK_PLATFORM" = Apple ]; then
+            framework="$work/installed/darwin/CitizenSDK.xcframework/macos-arm64"
+            cat > "$work/consumer.c" <<'SDK_APPLE_CONSUMER'
+          #include <CitizenSDK/citizensdk.h>
+          int main(void) {
+            return citizensdk_abi_version() == CITIZENSDK_ABI_VERSION ? 0 : 1;
+          }
+          SDK_APPLE_CONSUMER
+            xcrun --sdk macosx clang -arch arm64 -std=c11 "$work/consumer.c" \
+              -F "$framework" -framework CitizenSDK -Wl,-rpath,"$framework" -o "$work/sdk-consumer"
+            "$work/sdk-consumer"
+            exit
+          fi
+          if [ "$SDK_PLATFORM" = Android ]; then
+            sdk="$work/installed/android"
+            aar="$sdk/citizensdk.aar"
+            unzip -p "$aar" classes.jar > "$work/classes.jar"
+            for library in libcitizensdk.so libcitizensdk_jni.so; do
+              unzip -p "$aar" "jni/arm64-v8a/$library" > "$work/$library"
+              cmp "$work/$library" "$sdk/src/main/jniLibs/arm64-v8a/$library"
+              readelf -h "$work/$library" > "$work/$library.header"
+              grep -Eq 'Machine:[[:space:]]*AArch64' "$work/$library.header"
+            done
+            cat > "$work/SdkConsumer.java" <<'SDK_ANDROID_CONSUMER'
+          import org.citizen.sdk.CitizenSdk;
+          public final class SdkConsumer {
+              public static Object readCapabilities(CitizenSdk sdk) {
+                  return sdk.getCapabilities();
+              }
+          }
+          SDK_ANDROID_CONSUMER
+            javac -cp "$work/classes.jar" -d "$work" "$work/SdkConsumer.java"
+            exit
+          fi
+          prefix="$work/installed/$SDK_HOST"
+          state="$work/state"
+          if [ "$RUNNER_OS" = Windows ]; then
+            mkdir "$state"
+            prefix="$(cygpath -m "$prefix")"
+            state="$(cygpath -m "$state")"
+          else
+            mkdir -m 700 "$state"
+          fi
+          cmake -S "$SDK_HOST/consumer" -B "$work/consumer" -DCMAKE_BUILD_TYPE=Release \
+            "-DCITIZENSDK_PLATFORM=$SDK_PLATFORM" "-DCITIZENSDK_CONSUMER_VERSION=$SDK_VERSION" \
+            "-DCITIZENSDK_CONSUMER_PREFIX=$prefix" "-DCITIZENSDK_TEST_WORK_DIR=$state" \
+            "-DCITIZENSDK_ASSET_DIR=$prefix/share/citizensdk/chain"
+          cmake --build "$work/consumer" --config Release --parallel
+          ctest --test-dir "$work/consumer" -C Release --no-tests=error --output-on-failure
+  publish:
+    needs: [select, complete, consume_zip]
+    name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+    runs-on: xcode-27
+    timeout-minutes: 240
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SDK_VERSION: ${{ needs.select.outputs.version }}
+      ZIP_SHA256: ${{ needs.complete.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: 公民SDK·SDK·v${{ needs.select.outputs.version }}
+          path: ${{ runner.temp }}/candidate
+      - name: 核对即将发布的同一候选ZIP
+        run: |
+          set -euo pipefail
+          name="公民SDK·SDK·v$SDK_VERSION"
+          artifact="$RUNNER_TEMP/candidate"
+          [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$ZIP_SHA256" "$artifact/$name.zip" | shasum -a 256 -c -
+          printf 'SDK_NAME=%s\n' "$name" >> "$GITHUB_ENV"
       - name: 生成并核对正式Release与Tag
         env:
           GH_TOKEN: ${{ github.token }}
-          SDK_ARTIFACT_DIRECTORY: ${{ steps.build.outputs.path }}
+          SDK_ARTIFACT_DIRECTORY: ${{ runner.temp }}/candidate
         run: |
           set -euo pipefail
           encoded="$(jq -rn --arg name "$SDK_NAME" '$name|@uri')"
@@ -857,42 +1529,64 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$encoded" | jq -e '.draft==false and .prerelease==false and .published_at!=null and .name==env.SDK_NAME and .tag_name==env.SDK_NAME and .target_commitish==env.GITHUB_SHA and (.assets|length)==3' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$encoded" | jq -e '.object.type=="commit" and .object.sha==env.GITHUB_SHA' >/dev/null
           trap - ERR
-      - name: 清理本轮SDK编译现场
-        continue-on-error: true
-        if: ${{ always() && steps.build.outputs.work != '' }}
-        env:
-          SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
-        run: |
-          [[ "${SDK_WORK_DIRECTORY%/*}" = "$GITHUB_WORKSPACE/target/build" && "${SDK_WORK_DIRECTORY##*/}" =~ ^sdk-[A-Za-z0-9]+$ ]]
-          test "$(cd "$SDK_WORK_DIRECTORY" && pwd -P)" = "$SDK_WORK_DIRECTORY"
-          rm -rf "$SDK_WORK_DIRECTORY"
   records:
-    needs: [select, android, apple, linux, windows, complete]
+    needs: [select, android, apple, linux, windows, complete, consume_zip, publish]
     if: ${{ always() && github.ref == 'refs/heads/main' }}
     name: 公民SDK·SDK·收尾
     runs-on: ubuntu-24.04
     permissions:
       actions: write
-      contents: read
+      contents: write
     env:
-      SDK_RESULTS: '{"select":"${{ needs.select.result }}","android":"${{ needs.android.result }}","apple":"${{ needs.apple.result }}","linux":"${{ needs.linux.result }}","windows":"${{ needs.windows.result }}","complete":"${{ needs.complete.result }}"}'
+      SDK_RESULTS: '{"select":"${{ needs.select.result }}","android":"${{ needs.android.result }}","apple":"${{ needs.apple.result }}","linux":"${{ needs.linux.result }}","windows":"${{ needs.windows.result }}","complete":"${{ needs.complete.result }}","consume_zip":"${{ needs.consume_zip.result }}","publish":"${{ needs.publish.result }}"}'
     steps:
-      - name: 保留正式Release来源及最新成功失败记录
+      - name: 保留最新成功失败记录
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/sdk-release-records.json"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/sdk.yml/runs?per_page=100" > "$RUNNER_TEMP/runs.json"
           result="$(jq -r 'if all(.[]; .=="success") then "success" else "failure" end' <<<"$SDK_RESULTS")"
-          jq --argjson current "$GITHUB_RUN_ID" --arg result "$result" --slurpfile releases "$RUNNER_TEMP/sdk-release-records.json" '
+          jq --argjson current "$GITHUB_RUN_ID" --arg result "$result" '
             [.[].workflow_runs[] | select(.status=="completed" or .id==$current) |
              . + {state:(if .id==$current then $result elif .conclusion=="success" then "success" else "failure" end)}] |
-            (group_by(.state) | map(sort_by(.run_number) | last.id)) +
-            [$releases[0][][] | select(.draft==false and .prerelease==false and .published_at!=null) |
-             .body | fromjson? | select(.product_id=="citizensdk" and .platform=="sdk") | .producer_run_id] |
-            unique' "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/keep.json"
+            group_by(.state) | map(max_by(.run_number).id)' "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/keep.json"
           jq -r --argjson current "$GITHUB_RUN_ID" --slurpfile keep "$RUNNER_TEMP/keep.json" '
             [.[].workflow_runs[] | select(.status=="completed" and .id!=$current)][] |
             select(.id as $id | $keep[0] | index($id) | not) | .id' "$RUNNER_TEMP/runs.json" |
           while IFS= read -r run; do gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$run"; done
+          repo="repos/$GITHUB_REPOSITORY"
+          releases="$(gh api --paginate --slurp "$repo/releases?per_page=100")"
+          obsolete="$(jq -r '
+            [.[][] | select((.tag_name // "")|startswith("公民SDK·SDK·v"))
+              | . + {proof:(.body|fromjson)}
+              | if .proof.product_id=="citizensdk" and .proof.platform=="sdk"
+                and (.proof.git_commit_sha|test("^[0-9a-f]{40}$"))
+                and .target_commitish==.proof.git_commit_sha
+                and .tag_name==("公民SDK·SDK·v"+.proof.software_version)
+                and (.id|type)=="number" then . else error("SDK历史Release归属不符") end]
+            | (map(select(.draft==false and .prerelease==false and .published_at!=null))
+               | max_by([.published_at,.id]) | .id) as $latest
+            | .[] | select(.id!=$latest) | [.id,(.tag_name|@uri),.proof.git_commit_sha] | @tsv' <<< "$releases")"
+          gone() {
+            local path="$1" reply status
+            for attempt in 1 2 3; do
+              status=0
+              reply="$(gh api --method GET --include --silent "$path" 2>&1)" || status=$?
+              if [ "$status" -ne 0 ] && grep -Eq '^HTTP/[0-9.]+[[:space:]]+404([[:space:]]|$)' <<< "$reply"; then return; fi
+              if [ "$status" -ne 0 ] || [ "$attempt" -eq 3 ]; then echo "无法确认旧SDK交付已删除：$path" >&2; return 1; fi
+              sleep 1
+            done
+          }
+          if [ -n "$obsolete" ]; then
+            while IFS=$'\t' read -r id tag sha; do
+              path="$repo/git/ref/tags/$tag"
+              if ref="$(gh api "$path")"; then
+                jq -e --arg sha "$sha" '.object.type=="commit" and .object.sha==$sha' <<< "$ref" >/dev/null
+                gh api --method DELETE "$repo/git/refs/tags/$tag"
+              fi
+              gone "$path"
+              gh api --method DELETE "$repo/releases/$id"
+              gone "$repo/releases/$id"
+            done <<< "$obsolete"
+          fi

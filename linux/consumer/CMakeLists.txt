@@ -169,7 +169,7 @@ foreach(test_name IN LISTS CITIZENSDK_LINUX_CONTRACT_TESTS)
 endforeach()
 
 set_tests_properties(
-  CitizenSDK.Linux.citizensdk_sqlite_test
+  citizensdk_sqlite_test
   PROPERTIES TIMEOUT 90
 )
 
