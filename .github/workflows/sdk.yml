@@ -224,6 +224,7 @@ env:
      const windows=target==='Windows',platform=windows?'windows':'linux';
      const sdk=createFlutterSourceView(project,join(work,'flutter-sdk'));
      cpSync(installed,join(sdk,platform),{recursive:true,verbatimSymlinks:true});
+     setVersion(sdk,env.SDK_VERSION);
      return configureDesktopFlutter({work,windows,platform,sdk,project,env,run:runImpl});
     }
     export async function configureDesktopFlutter({work,windows,platform,sdk,project,env,run}){
@@ -234,12 +235,26 @@ env:
      copyFileSync(join(project,'pubspec.lock'),join(runner,'pubspec.lock'));
      return runner;
     }
+    async function testDirectory(path){
+     mkdirSync(path,{mode:0o700});
+     if(process.platform!=='win32')return;
+     // 测试根沿用生产 Directory 的所有者、受保护 DACL 和单一用户 ACE。
+     const script=[
+      '$ErrorActionPreference = "Stop"',
+      '$path = $env:SDK_TEST_DIRECTORY',
+      '$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+      '$acl = Get-Acl -LiteralPath $path',
+      '$acl.SetSecurityDescriptorSddlForm("O:${sid}D:P(A;;FA;;;${sid})", [System.Security.AccessControl.AccessControlSections] "Owner,Access")',
+      'Set-Acl -LiteralPath $path -AclObject $acl'
+     ].join('; ');
+     await run('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{SDK_TEST_DIRECTORY:path}});
+    }
     async function testDesktopFlutter(project,work,env,target,installed){
      const windows=target==='Windows',platform=windows?'windows':'linux';
      const sdk=join(work,'flutter-sdk'),flutter=join(env.FLUTTER_ROOT,'bin',windows?'flutter.bat':'flutter');
      const runner=await createDesktopFlutter(project,work,env,target,installed);
      // 两平台均先创建本轮测试根，保留Windows夹具的owner/no-reparse检查。
-     const state=join(work,'flutter-state');mkdirSync(state,{mode:0o700});
+     const state=join(work,'flutter-state');await testDirectory(state);
      const cmake=join(runner,platform,'CMakeLists.txt'),before=readFileSync(cmake,'utf8'),marker='include(flutter/generated_plugins.cmake)';if(!before.includes(marker))throw Error('Flutter官方插件登记入口缺失');
      const settings=`set(CITIZENSDK_BUILD_TESTS ON)\nset(CITIZENSDK_TEST_WORK_DIR "${state.replaceAll('\\','/')}")\n${windows?'set(CITIZENSDK_APPLICATION_ID "org.citizensdk.flutterconsumer")\n':''}enable_testing()\n`;
      writeFileSync(cmake,before.replace(marker,settings+marker).replace('set(APPLICATION_ID "org.citizen.citizensdk_consumer")','set(APPLICATION_ID "org.citizensdk.flutterconsumer")'));
@@ -252,6 +267,7 @@ env:
      switch(step){
      case 'header': return headerChecks(process.cwd());
      case 'source': return createFlutterSourceView(process.cwd(),args[0]);
+     case 'test-directory': return testDirectory(args[0]);
      case 'junit': {
       const reports=readdirSync(args[0],{recursive:true}).filter(file=>file.endsWith('.xml'));
       return testReport(reports.map(file=>readFileSync(join(args[0],file),'utf8')));
@@ -992,11 +1008,9 @@ jobs:
           fi
           test_state="$work/test-state"
           if [ "$host" = windows ]; then
-            mkdir "$test_state"
             test_state="$(cygpath -m "$test_state")"
-          else
-            mkdir -m 700 "$test_state"
           fi
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' test-directory "$test_state"
           node --input-type=module - "$project/$host/CMakeLists.txt" <<'SDK_HOST_VERSION'
           import {readFileSync,writeFileSync} from 'node:fs';
           const path=process.argv[2], source=readFileSync(path,'utf8');
@@ -1435,12 +1449,10 @@ jobs:
           prefix="$work/installed/$SDK_HOST"
           state="$work/state"
           if [ "$RUNNER_OS" = Windows ]; then
-            mkdir "$state"
             prefix="$(cygpath -m "$prefix")"
             state="$(cygpath -m "$state")"
-          else
-            mkdir -m 700 "$state"
           fi
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' test-directory "$state"
           cmake -S "$SDK_HOST/consumer" -B "$work/consumer" -DCMAKE_BUILD_TYPE=Release \
             "-DCITIZENSDK_PLATFORM=$SDK_PLATFORM" "-DCITIZENSDK_CONSUMER_VERSION=$SDK_VERSION" \
             "-DCITIZENSDK_CONSUMER_PREFIX=$prefix" "-DCITIZENSDK_TEST_WORK_DIR=$state" \
