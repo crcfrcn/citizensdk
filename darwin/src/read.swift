@@ -265,16 +265,16 @@ internal enum Read {
             let accounts = try (0..<stateInfo.account_count).map { index -> CitizenWalletStateAccount in
                 var info = citizensdk_wallet_state_account_info_t()
                 prepare(&info.struct_size, &info.abi_version, citizensdk_wallet_state_account_info_t.self)
-                var ss58Required: UInt64 = 0, nameRequired: UInt64 = 0
+                var cc58Required: UInt64 = 0, nameRequired: UInt64 = 0
                 try Checks.requireOK(
                     citizensdk_result_get_wallet_state_account(result, index, &info, nil, 0,
-                                                               &ss58Required, nil, 0, &nameRequired),
+                                                               &cc58Required, nil, 0, &nameRequired),
                     "Core wallet state account size query failed"
                 )
-                let pair = try copyPair(ss58Required, nameRequired) { ss58, ss58Capacity, ss58Out,
+                let pair = try copyPair(cc58Required, nameRequired) { cc58, cc58Capacity, cc58Out,
                                                                        name, nameCapacity, nameOut in
-                    citizensdk_result_get_wallet_state_account(result, index, &info, ss58, ss58Capacity,
-                                                               ss58Out, name, nameCapacity, nameOut)
+                    citizensdk_result_get_wallet_state_account(result, index, &info, cc58, cc58Capacity,
+                                                               cc58Out, name, nameCapacity, nameOut)
                 }
                 guard let mode = CitizenWalletSignMode(rawValue: info.sign_mode),
                       info.has_account_index == 0 || info.has_account_index == 1,
@@ -286,7 +286,7 @@ internal enum Read {
                 return CitizenWalletStateAccount(
                     signMode: mode, walletIndex: info.wallet_index,
                     accountIndex: info.has_account_index == 1 ? info.account_index : nil,
-                    accountID: fixed(info.account_id.bytes, 32), ss58Address: try text(pair.0),
+                    accountID: fixed(info.account_id.bytes, 32), cc58Address: try text(pair.0),
                     name: try text(pair.1), createdAtMillis: info.created_at_millis,
                     isDefault: info.is_default == 1
                 )
@@ -314,7 +314,7 @@ internal enum Read {
                 }
                 let hotAccounts = accounts.filter { $0.signMode == .hot }.map {
                     CitizenWalletAccount(index: $0.accountIndex!, accountID: $0.accountID,
-                                         ss58Address: $0.ss58Address, name: $0.name,
+                                         cc58Address: $0.cc58Address, name: $0.name,
                                          createdAtMillis: $0.createdAtMillis,
                                          active: $0.accountID == fixed(profileInfo.active_account_id.bytes, 32))
                 }
@@ -347,11 +347,11 @@ internal enum Read {
                 prepare(&info.struct_size, &info.abi_version, citizensdk_wallet_diagnostic_info_v1_t.self)
                 try Checks.requireOK(citizensdk_wallet_state_get_diagnostic_at(result, index, &info), "诊断读取失败")
                 let id = fixed(info.account_id.bytes, 32)
-                guard info.has_ss58_address <= 1, info.sign_mode <= 2, (1...3).contains(info.diagnostic_reason),
+                guard info.has_cc58_address <= 1, info.sign_mode <= 2, (1...3).contains(info.diagnostic_reason),
                       info.cleanup_account_count <= UInt32(InputLimits.maximumWalletAccounts), info.delete_wallet_wide_key <= 1,
                       info.cleanup_account_count > 0 || info.delete_wallet_wide_key == 0,
-                      (1...120).contains(info.wallet_name_len), info.ss58_address_len <= 128,
-                      info.has_ss58_address != 0 || info.ss58_address_len == 0,
+                      (1...120).contains(info.wallet_name_len), info.cc58_address_len <= 128,
+                      info.has_cc58_address != 0 || info.cc58_address_len == 0,
                       walletIndices.insert(info.wallet_index).inserted, accountIDs.insert(id).inserted else {
                     throw CitizenSDKError(.integrity, "诊断事实不一致")
                 }
@@ -359,7 +359,7 @@ internal enum Read {
                     citizensdk_wallet_state_copy_diagnostic_text(result, index, 1, $0, $1, $2)
                 })
                 guard try InputLimits.accountName(name) == name else { throw CitizenSDKError(.integrity, "诊断名称无效") }
-                let address: String? = info.has_ss58_address == 0 ? nil : try text(copy(info.ss58_address_len) {
+                let address: String? = info.has_cc58_address == 0 ? nil : try text(copy(info.cc58_address_len) {
                     citizensdk_wallet_state_copy_diagnostic_text(result, index, 2, $0, $1, $2)
                 })
                 let cleanupIDs = try (0..<info.cleanup_account_count).map { accountIndex -> Data in
@@ -373,7 +373,7 @@ internal enum Read {
                 }
                 let targets = cleanupIDs.isEmpty ? nil : CitizenWalletCleanupTargets(accountIDs: cleanupIDs, deleteWalletWideKey: info.delete_wallet_wide_key == 1)
                 return CitizenWalletDiagnostic(walletIndex: info.wallet_index, walletName: name, accountID: id,
-                    ss58Address: address, diagnosticReason: info.diagnostic_reason,
+                    cc58Address: address, diagnosticReason: info.diagnostic_reason,
                     signMode: info.sign_mode == 0 ? nil : CitizenWalletSignMode(rawValue: info.sign_mode), cleanupTargets: targets)
             }
             var initialization: UInt32 = 0
@@ -735,19 +735,19 @@ internal enum Read {
         return try (0..<count).map { index in
             var info = citizensdk_wallet_account_info_t()
             prepare(&info.struct_size, &info.abi_version, citizensdk_wallet_account_info_t.self)
-            var ss58Required: UInt64 = 0
+            var cc58Required: UInt64 = 0
             var nameRequired: UInt64 = 0
             try Checks.requireOK(
-                citizensdk_result_get_wallet_account(result, index, &info, nil, 0, &ss58Required, nil, 0, &nameRequired),
+                citizensdk_result_get_wallet_account(result, index, &info, nil, 0, &cc58Required, nil, 0, &nameRequired),
                 "Core wallet account size query failed"
             )
-            let pair = try copyPair(ss58Required, nameRequired) { ss58, ss58Capacity, ss58Out, name, nameCapacity, nameOut in
-                citizensdk_result_get_wallet_account(result, index, &info, ss58, ss58Capacity, ss58Out,
+            let pair = try copyPair(cc58Required, nameRequired) { cc58, cc58Capacity, cc58Out, name, nameCapacity, nameOut in
+                citizensdk_result_get_wallet_account(result, index, &info, cc58, cc58Capacity, cc58Out,
                                                      name, nameCapacity, nameOut)
             }
             guard (info.is_active == 0 || info.is_active == 1), info.index <= InputLimits.maximumAccountIndex else { throw CitizenSDKError(.integrity, "Core wallet active flag is invalid") }
             return CitizenWalletAccount(index: info.index, accountID: fixed(info.account_id.bytes, 32),
-                                        ss58Address: try text(pair.0), name: pair.1.isEmpty ? nil : try text(pair.1),
+                                        cc58Address: try text(pair.0), name: pair.1.isEmpty ? nil : try text(pair.1),
                                         createdAtMillis: info.created_at_millis, active: info.is_active == 1)
         }
     }

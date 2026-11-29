@@ -75,7 +75,7 @@ macro_rules! assert_layout {
 
 #[test]
 fn original_public_layout_remains_frozen() {
-    assert_eq!(CITIZENSDK_ABI_VERSION, 2);
+    assert_eq!(CITIZENSDK_ABI_VERSION, 3);
     assert_eq!(CITIZENSDK_CAPABILITY_COUNT, 10);
     assert_eq!(CitizenSdkFailureStage::Admission as u32, 1);
     assert_eq!(CitizenSdkFailureStage::Validation as u32, 2);
@@ -354,7 +354,7 @@ fn account_wallet_and_history_layout_and_constants_are_exact() {
         is_active: 12,
         account_id: 16,
         created_at_millis: 48,
-        ss58_address_len: 56,
+        cc58_address_len: 56,
         name_len: 64,
     });
     assert_layout!(CitizenSdkWalletStateInfo, 64, 8, {
@@ -377,7 +377,7 @@ fn account_wallet_and_history_layout_and_constants_are_exact() {
         reserved: 28,
         account_id: 32,
         created_at_millis: 64,
-        ss58_address_len: 72,
+        cc58_address_len: 72,
         name_len: 80,
     });
     assert_layout!(CitizenSdkPreparedWalletInfo, 16, 8, {
@@ -524,9 +524,9 @@ const EXPECTED_EXPORTS: [&str; 163] = [
     "citizensdk_result_get_signature_bytes",
     "citizensdk_account_id_decode",
     "citizensdk_account_id_encode",
-    "citizensdk_ss58_decode",
-    "citizensdk_ss58_encode",
-    "citizensdk_ss58_prefix",
+    "citizensdk_cc58_decode",
+    "citizensdk_cc58_encode",
+    "citizensdk_cc58_prefix",
     "citizensdk_attach",
     "citizensdk_detach",
     "citizensdk_invoke",
@@ -602,7 +602,7 @@ const EXPECTED_EXPORTS: [&str; 163] = [
     "citizensdk_get_wallet_profile",
     "citizensdk_get_wallet_state",
     "citizensdk_import_cold_account_id",
-    "citizensdk_import_cold_account_ss58",
+    "citizensdk_import_cold_account_cc58",
     "citizensdk_import_state",
     "citizensdk_import_wallet",
     "citizensdk_last_error_copy",
@@ -1197,9 +1197,9 @@ fn base_wallet_and_qr_exports_are_exact_and_disjoint() {
     for symbol in [
         "citizensdk_account_id_decode",
         "citizensdk_account_id_encode",
-        "citizensdk_ss58_decode",
-        "citizensdk_ss58_encode",
-        "citizensdk_ss58_prefix",
+        "citizensdk_cc58_decode",
+        "citizensdk_cc58_encode",
+        "citizensdk_cc58_prefix",
         "citizensdk_decode_system_events",
         "citizensdk_hash_extrinsic",
     ] {
@@ -1257,7 +1257,7 @@ fn base_wallet_and_qr_exports_are_exact_and_disjoint() {
         "citizensdk_get_wallet_profile",
         "citizensdk_get_wallet_state",
         "citizensdk_import_cold_account_id",
-        "citizensdk_import_cold_account_ss58",
+        "citizensdk_import_cold_account_cc58",
         "citizensdk_reorder_wallet_accounts_without_default_change",
         "citizensdk_rename_account",
         "citizensdk_delete_account",

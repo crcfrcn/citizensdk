@@ -1170,31 +1170,31 @@ pub unsafe extern "C" fn citizensdk_import_cold_account_id(
 }
 
 #[no_mangle]
-/// Imports a public-only cold account from one canonical CitizenChain SS58 address.
+/// Imports a public-only cold account from one canonical CitizenChain CC58 address.
 ///
 /// # Safety
 /// Inputs are borrowed only for this call and `out_request_id` is writable.
-pub unsafe extern "C" fn citizensdk_import_cold_account_ss58(
+pub unsafe extern "C" fn citizensdk_import_cold_account_cc58(
     handle: CitizenSdkHandle,
-    ss58_address: CitizenSdkBytesView,
+    cc58_address: CitizenSdkBytesView,
     name: CitizenSdkBytesView,
     out_request_id: *mut CitizenSdkRequestId,
 ) -> i32 {
     #[cfg(not(feature = "wallet"))]
     {
-        let _ = (handle, ss58_address, name, out_request_id);
+        let _ = (handle, cc58_address, name, out_request_id);
         ffi_status(|| Err(module_unsupported("wallet")))
     }
     #[cfg(feature = "wallet")]
     {
         ffi_status(|| {
             let runtime = crate::abi::ownership::get_instance(handle)?;
-            let ss58_address = utf8(ss58_address, "cold account SS58", 64)?;
+            let cc58_address = utf8(cc58_address, "cold account CC58", 64)?;
             let name = utf8(name, "cold account name", MAX_NAME_INPUT_BYTES)?;
             accept_wallet_change_and_write(runtime, out_request_id, false, move |runtime, _, _| {
                 runtime.refresh_local_wallet_capabilities()?;
                 runtime
-                    .drive_local(runtime.engine().import_cold_wallet_ss58(ss58_address, name))??;
+                    .drive_local(runtime.engine().import_cold_wallet_cc58(cc58_address, name))??;
                 let state = runtime.drive_local(runtime.engine().wallet_state())??;
                 Ok(ResultPayload::WalletState(Box::new(state)))
             })
@@ -2797,7 +2797,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_at(
             CitizenSdkWalletDiagnosticInfoV1 {
                 wallet_index: record.wallet_index(),
                 diagnostic_reason: reason as u32,
-                has_ss58_address: u32::from(record.ss58_address().is_some()),
+                has_cc58_address: u32::from(record.cc58_address().is_some()),
                 sign_mode: match record.known_sign_mode() {
                     Some(WalletSignMode::Hot) => 1,
                     Some(WalletSignMode::Cold) => 2,
@@ -2805,7 +2805,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_at(
                 },
                 account_id: account_id_to_abi(record.account_id()),
                 wallet_name_len: record.wallet_name().len() as u64,
-                ss58_address_len: record.ss58_address().map_or(0, str::len) as u64,
+                cc58_address_len: record.cc58_address().map_or(0, str::len) as u64,
                 cleanup_account_count: cleanup.as_ref().map_or(0, |(ids, _)| ids.len() as u32),
                 delete_wallet_wide_key: cleanup.as_ref().map_or(0, |(_, wide)| u32::from(*wide)),
                 ..CitizenSdkWalletDiagnosticInfoV1::default()
@@ -2862,7 +2862,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_copy_diagnostic_text(
             .ok_or_else(|| FfiError::invalid("异常记录索引越界"))?;
         let bytes = match field {
             1 => record.wallet_name().as_bytes(),
-            2 => record.ss58_address().unwrap_or("").as_bytes(),
+            2 => record.cc58_address().unwrap_or("").as_bytes(),
             _ => return Err(FfiError::invalid("未知诊断文本字段")),
         };
         ensure_copy_destination(bytes, buffer, capacity, "diagnostic text")?;
@@ -3100,9 +3100,9 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state_account(
     result: CitizenSdkResultHandle,
     index: u32,
     out_info: *mut CitizenSdkWalletStateAccountInfo,
-    ss58_buffer: *mut u8,
-    ss58_capacity: u64,
-    out_ss58_required: *mut u64,
+    cc58_buffer: *mut u8,
+    cc58_capacity: u64,
+    out_cc58_required: *mut u64,
     name_buffer: *mut u8,
     name_capacity: u64,
     out_name_required: *mut u64,
@@ -3119,7 +3119,7 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state_account(
             .copied()
             .ok_or_else(|| FfiError::invalid("wallet state account index is out of range"))?;
 
-        let (sign_mode, wallet_index, account_index, created_at_millis, ss58, name) =
+        let (sign_mode, wallet_index, account_index, created_at_millis, cc58, name) =
             if let Some(account) = state
                 .profile()
                 .and_then(|profile| profile.account_by_id(account_id))
@@ -3129,7 +3129,7 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state_account(
                     crate::wallet::model::CITIZEN_WALLET_INDEX,
                     Some(account.index()),
                     account.created_at_millis(),
-                    account.ss58_address(),
+                    account.cc58_address(),
                     account.name(),
                 )
             } else if let Some(account) = state.cold_account_by_id(account_id) {
@@ -3138,7 +3138,7 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state_account(
                     account.wallet_index(),
                     None,
                     account.created_at_millis(),
-                    account.ss58_address(),
+                    account.cc58_address(),
                     account.name(),
                 )
             } else {
@@ -3149,10 +3149,10 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state_account(
             };
 
         copy_pair(
-            ss58.as_bytes(),
-            ss58_buffer,
-            ss58_capacity,
-            out_ss58_required,
+            cc58.as_bytes(),
+            cc58_buffer,
+            cc58_capacity,
+            out_cc58_required,
             name.as_bytes(),
             name_buffer,
             name_capacity,
@@ -3171,7 +3171,7 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state_account(
                 is_default: u32::from(index == 0),
                 account_id: account_id_to_abi(account_id),
                 created_at_millis,
-                ss58_address_len: ss58.len() as u64,
+                cc58_address_len: cc58.len() as u64,
                 name_len: name.len() as u64,
                 ..CitizenSdkWalletStateAccountInfo::default()
             },
@@ -3210,9 +3210,9 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_account(
     result: CitizenSdkResultHandle,
     index: u32,
     out_info: *mut CitizenSdkWalletAccountInfo,
-    ss58_buffer: *mut u8,
-    ss58_capacity: u64,
-    out_ss58_required: *mut u64,
+    cc58_buffer: *mut u8,
+    cc58_capacity: u64,
+    out_cc58_required: *mut u64,
     name_buffer: *mut u8,
     name_capacity: u64,
     out_name_required: *mut u64,
@@ -3225,10 +3225,10 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_account(
             .get(index as usize)
             .ok_or_else(|| FfiError::invalid("wallet account index is out of range"))?;
         copy_pair(
-            account.ss58_address().as_bytes(),
-            ss58_buffer,
-            ss58_capacity,
-            out_ss58_required,
+            account.cc58_address().as_bytes(),
+            cc58_buffer,
+            cc58_capacity,
+            out_cc58_required,
             account.name().as_bytes(),
             name_buffer,
             name_capacity,
@@ -3241,7 +3241,7 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_account(
                 is_active: u32::from(active == Some(account.account_id())),
                 account_id: account_id_to_abi(account.account_id()),
                 created_at_millis: account.created_at_millis(),
-                ss58_address_len: account.ss58_address().len() as u64,
+                cc58_address_len: account.cc58_address().len() as u64,
                 name_len: account.name().len() as u64,
                 ..CitizenSdkWalletAccountInfo::default()
             },

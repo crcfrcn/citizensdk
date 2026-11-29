@@ -814,7 +814,7 @@ jlong native_import_cold_id(JNIEnv *env, jobject, jlong raw,
   });
 }
 
-jlong native_import_cold_ss58(JNIEnv *env, jobject, jlong raw,
+jlong native_import_cold_cc58(JNIEnv *env, jobject, jlong raw,
                               jbyteArray address_bytes, jbyteArray name_bytes) {
   auto bridge = bridge_from(env, raw);
   std::vector<uint8_t> address;
@@ -823,7 +823,7 @@ jlong native_import_cold_ss58(JNIEnv *env, jobject, jlong raw,
       !take_bytes(env, name_bytes, &name))
     return 0;
   return begin_request(env, bridge, [&address, &name](auto handle, auto *out) {
-    return citizensdk_import_cold_account_ss58(handle, view(address),
+    return citizensdk_import_cold_account_cc58(handle, view(address),
                                                view(name), out);
   });
 }
@@ -2040,9 +2040,9 @@ const JNINativeMethod kMethods[] = {
     {const_cast<char *>("nativeImportColdAccountId"),
      const_cast<char *>("(J[B[B)J"),
      reinterpret_cast<void *>(native_import_cold_id)},
-    {const_cast<char *>("nativeImportColdAccountSs58"),
+    {const_cast<char *>("nativeImportColdAccountCc58"),
      const_cast<char *>("(J[B[B)J"),
-     reinterpret_cast<void *>(native_import_cold_ss58)},
+     reinterpret_cast<void *>(native_import_cold_cc58)},
     {const_cast<char *>("nativeReorderWalletAccounts"),
      const_cast<char *>("(JJ[BI)J"),
      reinterpret_cast<void *>(native_reorder_wallet)},

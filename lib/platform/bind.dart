@@ -42,15 +42,15 @@ class Bindings {
   late final _citizensdk_create_options_size =
       _citizensdk_create_options_sizePtr.asFunction<int Function()>();
 
-  int citizensdk_ss58_prefix() {
-    return _citizensdk_ss58_prefix();
+  int citizensdk_cc58_prefix() {
+    return _citizensdk_cc58_prefix();
   }
 
-  late final _citizensdk_ss58_prefixPtr =
+  late final _citizensdk_cc58_prefixPtr =
       _lookup<ffi.NativeFunction<ffi.Uint16 Function()>>(
-        'citizensdk_ss58_prefix',
+        'citizensdk_cc58_prefix',
       );
-  late final _citizensdk_ss58_prefix = _citizensdk_ss58_prefixPtr
+  late final _citizensdk_cc58_prefix = _citizensdk_cc58_prefixPtr
       .asFunction<int Function()>();
 
   int citizensdk_account_id_decode(
@@ -112,14 +112,14 @@ class Bindings {
         )
       >();
 
-  int citizensdk_ss58_decode(
+  int citizensdk_cc58_decode(
     citizensdk_bytes_view_t input,
     ffi.Pointer<citizensdk_account_id_t> output,
   ) {
-    return _citizensdk_ss58_decode(input, output);
+    return _citizensdk_cc58_decode(input, output);
   }
 
-  late final _citizensdk_ss58_decodePtr =
+  late final _citizensdk_cc58_decodePtr =
       _lookup<
         ffi.NativeFunction<
           citizensdk_error_code_t Function(
@@ -127,8 +127,8 @@ class Bindings {
             ffi.Pointer<citizensdk_account_id_t>,
           )
         >
-      >('citizensdk_ss58_decode');
-  late final _citizensdk_ss58_decode = _citizensdk_ss58_decodePtr
+      >('citizensdk_cc58_decode');
+  late final _citizensdk_cc58_decode = _citizensdk_cc58_decodePtr
       .asFunction<
         int Function(
           citizensdk_bytes_view_t,
@@ -136,16 +136,16 @@ class Bindings {
         )
       >();
 
-  int citizensdk_ss58_encode(
+  int citizensdk_cc58_encode(
     ffi.Pointer<citizensdk_account_id_t> account,
     ffi.Pointer<ffi.Uint8> buffer,
     int capacity,
     ffi.Pointer<ffi.Uint64> out_required,
   ) {
-    return _citizensdk_ss58_encode(account, buffer, capacity, out_required);
+    return _citizensdk_cc58_encode(account, buffer, capacity, out_required);
   }
 
-  late final _citizensdk_ss58_encodePtr =
+  late final _citizensdk_cc58_encodePtr =
       _lookup<
         ffi.NativeFunction<
           citizensdk_error_code_t Function(
@@ -155,8 +155,8 @@ class Bindings {
             ffi.Pointer<ffi.Uint64>,
           )
         >
-      >('citizensdk_ss58_encode');
-  late final _citizensdk_ss58_encode = _citizensdk_ss58_encodePtr
+      >('citizensdk_cc58_encode');
+  late final _citizensdk_cc58_encode = _citizensdk_cc58_encodePtr
       .asFunction<
         int Function(
           ffi.Pointer<citizensdk_account_id_t>,
@@ -2401,21 +2401,21 @@ class Bindings {
             )
           >();
 
-  int citizensdk_import_cold_account_ss58(
+  int citizensdk_import_cold_account_cc58(
     int handle,
-    citizensdk_bytes_view_t ss58_address,
+    citizensdk_bytes_view_t cc58_address,
     citizensdk_bytes_view_t name,
     ffi.Pointer<citizensdk_request_id_t> out_request_id,
   ) {
-    return _citizensdk_import_cold_account_ss58(
+    return _citizensdk_import_cold_account_cc58(
       handle,
-      ss58_address,
+      cc58_address,
       name,
       out_request_id,
     );
   }
 
-  late final _citizensdk_import_cold_account_ss58Ptr =
+  late final _citizensdk_import_cold_account_cc58Ptr =
       _lookup<
         ffi.NativeFunction<
           citizensdk_error_code_t Function(
@@ -2425,9 +2425,9 @@ class Bindings {
             ffi.Pointer<citizensdk_request_id_t>,
           )
         >
-      >('citizensdk_import_cold_account_ss58');
-  late final _citizensdk_import_cold_account_ss58 =
-      _citizensdk_import_cold_account_ss58Ptr
+      >('citizensdk_import_cold_account_cc58');
+  late final _citizensdk_import_cold_account_cc58 =
+      _citizensdk_import_cold_account_cc58Ptr
           .asFunction<
             int Function(
               int,
@@ -4299,9 +4299,9 @@ class Bindings {
     int result,
     int index,
     ffi.Pointer<citizensdk_wallet_state_account_info_t> out_info,
-    ffi.Pointer<ffi.Uint8> ss58_buffer,
-    int ss58_capacity,
-    ffi.Pointer<ffi.Uint64> out_ss58_required,
+    ffi.Pointer<ffi.Uint8> cc58_buffer,
+    int cc58_capacity,
+    ffi.Pointer<ffi.Uint64> out_cc58_required,
     ffi.Pointer<ffi.Uint8> name_buffer,
     int name_capacity,
     ffi.Pointer<ffi.Uint64> out_name_required,
@@ -4310,9 +4310,9 @@ class Bindings {
       result,
       index,
       out_info,
-      ss58_buffer,
-      ss58_capacity,
-      out_ss58_required,
+      cc58_buffer,
+      cc58_capacity,
+      out_cc58_required,
       name_buffer,
       name_capacity,
       out_name_required,
@@ -4491,9 +4491,9 @@ class Bindings {
     int result,
     int index,
     ffi.Pointer<citizensdk_wallet_account_info_t> out_info,
-    ffi.Pointer<ffi.Uint8> ss58_buffer,
-    int ss58_capacity,
-    ffi.Pointer<ffi.Uint64> out_ss58_required,
+    ffi.Pointer<ffi.Uint8> cc58_buffer,
+    int cc58_capacity,
+    ffi.Pointer<ffi.Uint64> out_cc58_required,
     ffi.Pointer<ffi.Uint8> name_buffer,
     int name_capacity,
     ffi.Pointer<ffi.Uint64> out_name_required,
@@ -4502,9 +4502,9 @@ class Bindings {
       result,
       index,
       out_info,
-      ss58_buffer,
-      ss58_capacity,
-      out_ss58_required,
+      cc58_buffer,
+      cc58_capacity,
+      out_cc58_required,
       name_buffer,
       name_capacity,
       out_name_required,
@@ -6127,7 +6127,7 @@ final class citizensdk_wallet_account_info extends ffi.Struct {
   external int created_at_millis;
 
   @ffi.Uint64()
-  external int ss58_address_len;
+  external int cc58_address_len;
 
   @ffi.Uint64()
   external int name_len;
@@ -6236,7 +6236,7 @@ final class citizensdk_wallet_diagnostic_info_v1 extends ffi.Struct {
   external int diagnostic_reason;
 
   @ffi.Uint32()
-  external int has_ss58_address;
+  external int has_cc58_address;
 
   @ffi.Uint32()
   external int sign_mode;
@@ -6247,7 +6247,7 @@ final class citizensdk_wallet_diagnostic_info_v1 extends ffi.Struct {
   external int wallet_name_len;
 
   @ffi.Uint64()
-  external int ss58_address_len;
+  external int cc58_address_len;
 
   @ffi.Uint32()
   external int cleanup_account_count;
@@ -6290,7 +6290,7 @@ final class citizensdk_wallet_state_account_info extends ffi.Struct {
   external int created_at_millis;
 
   @ffi.Uint64()
-  external int ss58_address_len;
+  external int cc58_address_len;
 
   @ffi.Uint64()
   external int name_len;
@@ -6559,7 +6559,7 @@ typedef citizensdk_transaction_history_record_info_t =
 typedef citizensdk_qr_image_status_t = ffi.Int32;
 typedef Dartcitizensdk_qr_image_status_t = int;
 
-const int CITIZENSDK_ABI_VERSION = 2;
+const int CITIZENSDK_ABI_VERSION = 3;
 
 const int CITIZENSDK_CAPABILITY_COUNT = 10;
 

@@ -11,7 +11,7 @@
 /* Public numeric constants use direct typed literals so C, C++ and Swift all
  * consume the same exported ABI names without platform-specific projections. */
 
-#define CITIZENSDK_ABI_VERSION 2U
+#define CITIZENSDK_ABI_VERSION 3U
 #define CITIZENSDK_CAPABILITY_COUNT 10U
 
 /* Immutable instance module selection. Transactions and history require chain.
@@ -622,7 +622,7 @@ typedef struct citizensdk_wallet_account_info {
   uint32_t is_active;
   citizensdk_account_id_t account_id;
   uint64_t created_at_millis;
-  uint64_t ss58_address_len;
+  uint64_t cc58_address_len;
   uint64_t name_len;
 } citizensdk_wallet_account_info_t;
 
@@ -673,17 +673,17 @@ typedef struct citizensdk_wallet_state_info {
 } citizensdk_wallet_state_info_t;
 
 /* 同次快照中的只读异常事实，不可用于普通签名；原因1=模式、2=身份、3=结构。
- * has_ss58_address=0表示原记录不能提供唯一地址，不以空串伪造地址。 */
+ * has_cc58_address=0表示原记录不能提供唯一地址，不以空串伪造地址。 */
 typedef struct citizensdk_wallet_diagnostic_info_v1 {
   uint32_t struct_size;
   uint32_t abi_version;
   uint32_t wallet_index;
   uint32_t diagnostic_reason;
-  uint32_t has_ss58_address;
+  uint32_t has_cc58_address;
   uint32_t sign_mode; /* 0=原文无已知值；1=hot、2=cold，仅展示事实。 */
   citizensdk_account_id_t account_id;
   uint64_t wallet_name_len;
-  uint64_t ss58_address_len;
+  uint64_t cc58_address_len;
   uint32_t cleanup_account_count; /* 0=无可信目标，非空最多19890605项；实际分配仍受记录字节边界约束。 */
   uint32_t delete_wallet_wide_key;
 } citizensdk_wallet_diagnostic_info_v1_t;
@@ -699,7 +699,7 @@ typedef struct citizensdk_wallet_state_account_info {
   uint32_t reserved;
   citizensdk_account_id_t account_id;
   uint64_t created_at_millis;
-  uint64_t ss58_address_len;
+  uint64_t cc58_address_len;
   uint64_t name_len;
 } citizensdk_wallet_state_account_info_t;
 

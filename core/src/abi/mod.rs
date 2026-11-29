@@ -436,8 +436,8 @@ pub extern "C" fn citizensdk_abi_version() -> u32 {
 }
 
 #[no_mangle]
-pub extern "C" fn citizensdk_ss58_prefix() -> u16 {
-    crate::wallet::model::CITIZEN_SS58_PREFIX
+pub extern "C" fn citizensdk_cc58_prefix() -> u16 {
+    crate::wallet::model::CITIZEN_CC58_PREFIX
 }
 
 /// 校验账户文本；输出为 NULL 时只校验。
@@ -455,11 +455,11 @@ pub unsafe extern "C" fn citizensdk_account_id_decode(
 /// # Safety
 /// 输入视图须可读，输出须可写。
 #[no_mangle]
-pub unsafe extern "C" fn citizensdk_ss58_decode(
+pub unsafe extern "C" fn citizensdk_cc58_decode(
     input: CitizenSdkBytesView,
     output: *mut CitizenSdkAccountId,
 ) -> i32 {
-    decode_account(input, output, 64, crate::wallet::model::parse_citizen_ss58_address)
+    decode_account(input, output, 64, crate::wallet::model::parse_citizen_cc58_address)
 }
 
 unsafe fn decode_account(
@@ -501,7 +501,7 @@ pub unsafe extern "C" fn citizensdk_account_id_encode(
 /// # Safety
 /// 账户须可读，输出缓冲及长度指针遵循公开 C 头的复制合同。
 #[no_mangle]
-pub unsafe extern "C" fn citizensdk_ss58_encode(
+pub unsafe extern "C" fn citizensdk_cc58_encode(
     account: *const CitizenSdkAccountId,
     buffer: *mut u8,
     capacity: u64,
@@ -512,7 +512,7 @@ pub unsafe extern "C" fn citizensdk_ss58_encode(
         buffer,
         capacity,
         out_required,
-        crate::wallet::model::citizen_ss58_address,
+        crate::wallet::model::citizen_cc58_address,
     )
 }
 

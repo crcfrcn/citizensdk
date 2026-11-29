@@ -15,7 +15,7 @@ use citizensdk::store::codec::encode_wallet_state;
 use citizensdk::store::codec::HostCodecErrorKind;
 use citizensdk::store::codec::HostRecordDomain;
 use citizensdk::store::codec::HOST_RECORD_FORMAT_VERSION;
-use citizensdk::wallet::model::citizen_ss58_address;
+use citizensdk::wallet::model::citizen_cc58_address;
 use citizensdk::chain::AccountId32;
 use citizensdk::store::contract::ChainDatabaseSnapshot;
 use citizensdk::wallet::model::ColdWalletAccount;
@@ -184,7 +184,7 @@ fn diagnostic_profile_fixture() -> citizensdk::wallet::model::WalletProfile {
         0,
         account_id,
         secret_ref(0, 1, 2, 4),
-        citizen_ss58_address(account_id),
+        citizen_cc58_address(account_id),
         "账户名称",
         100,
     )
@@ -256,12 +256,12 @@ fn wallet_v3_round_trips_hot_and_cold_diagnostics_with_strict_identity_boundarie
     let profile = diagnostic_profile_fixture();
     let mut hot = WalletRecord::from_profile(&profile);
     if let WalletRecord::Profile { accounts, .. } = &mut hot {
-        accounts[0].ss58_address = "bad-address".to_owned();
+        accounts[0].cc58_address = "bad-address".to_owned();
     }
     let cold = ColdWalletAccount::try_new(
         1,
         AccountId32::from_bytes([9; 32]),
-        citizen_ss58_address(AccountId32::from_bytes([9; 32])),
+        citizen_cc58_address(AccountId32::from_bytes([9; 32])),
         "冷钱包",
         101,
     )
@@ -625,7 +625,7 @@ fn wallet_v3_round_trips_selection_and_rejects_old_versions_without_fallback() {
     let cold = ColdWalletAccount::try_new(
         1,
         account_id,
-        citizen_ss58_address(account_id),
+        citizen_cc58_address(account_id),
         "离线账户",
         123,
     )
@@ -767,7 +767,7 @@ fn wallet_v3_round_trips_independent_hot_name_without_changing_account_label() {
         0,
         account_id,
         secret_ref(0, 1, 2, 4),
-        citizen_ss58_address(account_id),
+        citizen_cc58_address(account_id),
         "账户名称",
         100,
     )
@@ -814,7 +814,7 @@ fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
         0,
         master,
         secret_ref(0, 1, 2, 4),
-        citizen_ss58_address(master),
+        citizen_cc58_address(master),
         "账户0",
         1,
     )
@@ -823,7 +823,7 @@ fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
         MAX_WALLET_ACCOUNT_INDEX,
         child,
         secret_ref(0, 1, 3, 5),
-        citizen_ss58_address(child),
+        citizen_cc58_address(child),
         "高序号",
         2,
     )
@@ -842,7 +842,7 @@ fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
     let cold = ColdWalletAccount::try_new(
         cold_index,
         cold_id,
-        citizen_ss58_address(cold_id),
+        citizen_cc58_address(cold_id),
         "独立冷账户",
         3,
     )

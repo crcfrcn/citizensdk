@@ -23,13 +23,13 @@ fn original_app_router_rejection_vectors_remain_closed_in_core() {
         value["k"] = bad;
         assert!(parse_at(&value.to_string(), 99).is_err());
     }
-    for extra in ["display_name", "x", "ss58_address"] {
+    for extra in ["display_name", "x", "cc58_address"] {
         let mut value = contact.clone();
         value["b"][extra] = "not-authoritative".into();
         assert!(parse_at(&value.to_string(), 99).is_err());
     }
     let legacy = serde_json::json!({"p":"QR_V1","k":3,"b":{
-            "cid_number":"CID-7","ss58_address":"old-format","display_name":"name"}});
+            "cid_number":"CID-7","cc58_address":"old-format","display_name":"name"}});
     assert!(parse_at(&legacy.to_string(), 99).is_err());
     for cid in ["\u{200b}CID-7", "\u{200b}\u{200b}"] {
         let mut value = contact.clone();

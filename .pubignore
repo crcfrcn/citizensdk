@@ -57,7 +57,7 @@
 !/linux/cmake/flutter.cmake
 
 # CitizenSDK普通业务由Dart直接调用唯一C ABI；平台通道只承载系统资源、认证与UI。
-# lib/models/account.dart 只负责公开 AccountId/SS58 投影，不处理秘密。
+# lib/models/account.dart 只负责公开 AccountId/CC58 投影，不处理秘密。
 
 # Android Flutter直接编译唯一Kotlin门面；独立AAR构建描述、C++源码与测试只归审计包。
 # 共享JNI保留规则仍由正式Flutter Gradle入口消费，必须随包保留。

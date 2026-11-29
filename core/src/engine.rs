@@ -1458,15 +1458,15 @@ impl CitizenEngine {
         Box::pin(async move { service?.import_cold_account(account_id, &name).await })
     }
 
-    pub fn import_cold_wallet_ss58(
+    pub fn import_cold_wallet_cc58(
         &self,
-        ss58_address: String,
+        cc58_address: String,
         name: String,
     ) -> EngineFuture<'_, crate::wallet::model::ColdWalletAccount> {
         let service = self.local_wallet_service(&[CapabilityName::WalletProfile]);
         Box::pin(async move {
             service?
-                .import_cold_ss58_account(&ss58_address, &name)
+                .import_cold_cc58_account(&cc58_address, &name)
                 .await
         })
     }

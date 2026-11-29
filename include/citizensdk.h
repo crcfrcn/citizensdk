@@ -25,15 +25,15 @@ CITIZENSDK_API uint32_t citizensdk_create_options_size(void);
 
 /* 无状态账户编解码。解码仅在成功后写入非空输出，NULL 只校验。
  * 编码输出为 UTF-8，无 NUL；空缓冲加零容量查询所需字节数。 */
-CITIZENSDK_API uint16_t citizensdk_ss58_prefix(void);
+CITIZENSDK_API uint16_t citizensdk_cc58_prefix(void);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_account_id_decode(
     citizensdk_bytes_view_t input, citizensdk_account_id_t *output);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_account_id_encode(
     const citizensdk_account_id_t *account, uint8_t *buffer, uint64_t capacity,
     uint64_t *out_required);
-CITIZENSDK_API citizensdk_error_code_t citizensdk_ss58_decode(
+CITIZENSDK_API citizensdk_error_code_t citizensdk_cc58_decode(
     citizensdk_bytes_view_t input, citizensdk_account_id_t *output);
-CITIZENSDK_API citizensdk_error_code_t citizensdk_ss58_encode(
+CITIZENSDK_API citizensdk_error_code_t citizensdk_cc58_encode(
     const citizensdk_account_id_t *account, uint8_t *buffer, uint64_t capacity,
     uint64_t *out_required);
 
@@ -411,8 +411,8 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_get_initializatio
 CITIZENSDK_API citizensdk_error_code_t citizensdk_import_cold_account_id(
     citizensdk_handle_t handle, const citizensdk_account_id_t *account_id,
     citizensdk_bytes_view_t name, citizensdk_request_id_t *out_request_id);
-CITIZENSDK_API citizensdk_error_code_t citizensdk_import_cold_account_ss58(
-    citizensdk_handle_t handle, citizensdk_bytes_view_t ss58_address,
+CITIZENSDK_API citizensdk_error_code_t citizensdk_import_cold_account_cc58(
+    citizensdk_handle_t handle, citizensdk_bytes_view_t cc58_address,
     citizensdk_bytes_view_t name, citizensdk_request_id_t *out_request_id);
 /* Optimistic concurrency and the unchanged-first-item rule close the ordinary
  * reorder path against stale writes and default-account changes. */
@@ -658,8 +658,8 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_wallet_state(
 CITIZENSDK_API citizensdk_error_code_t
 citizensdk_result_get_wallet_state_account(
     citizensdk_result_handle_t result, uint32_t index,
-    citizensdk_wallet_state_account_info_t *out_info, uint8_t *ss58_buffer,
-    uint64_t ss58_capacity, uint64_t *out_ss58_required,
+    citizensdk_wallet_state_account_info_t *out_info, uint8_t *cc58_buffer,
+    uint64_t cc58_capacity, uint64_t *out_cc58_required,
     uint8_t *name_buffer, uint64_t name_capacity,
     uint64_t *out_name_required);
 CITIZENSDK_API citizensdk_error_code_t
@@ -684,8 +684,8 @@ citizensdk_result_get_wallet_account_count(citizensdk_result_handle_t result,
                                            uint32_t *out_count);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_wallet_account(
     citizensdk_result_handle_t result, uint32_t index,
-    citizensdk_wallet_account_info_t *out_info, uint8_t *ss58_buffer,
-    uint64_t ss58_capacity, uint64_t *out_ss58_required,
+    citizensdk_wallet_account_info_t *out_info, uint8_t *cc58_buffer,
+    uint64_t cc58_capacity, uint64_t *out_cc58_required,
     uint8_t *name_buffer, uint64_t name_capacity,
     uint64_t *out_name_required);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_signature_bytes(

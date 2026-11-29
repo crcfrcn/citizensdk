@@ -156,7 +156,7 @@ extension Wallet on CitizenSdk {
     _requiredProfile,
   );
 
-  /// 导入规范 AccountId 或公民链 SS58 地址，由 Core 校验并写入钱包目录。
+  /// 导入规范 AccountId 或公民链 CC58 地址，由 Core 校验并写入钱包目录。
   CitizenSdkOperation<CitizenWalletState> importColdAccount(
     String account, {
     String name = '',
@@ -168,7 +168,7 @@ extension Wallet on CitizenSdk {
             m.view(name, 120),
             out,
           )
-        : _api.citizensdk_import_cold_account_ss58(
+        : _api.citizensdk_import_cold_account_cc58(
             _handle,
             m.view(account, 64),
             m.view(name, 120),
@@ -411,7 +411,7 @@ CitizenWalletProfile? _readProfile(_Memory m, int result) {
     return CitizenAccount(
       index: account.index,
       accountId: _accountIdText(account.account_id.bytes),
-      ss58Address: utf8.decode(address.asTypedList(a.value)),
+      cc58Address: utf8.decode(address.asTypedList(a.value)),
       name: utf8.decode(name.asTypedList(n.value)),
       createdAtMillis: _unsigned(account.created_at_millis),
       isActive: _boolean(account.is_active),
@@ -482,7 +482,7 @@ CitizenWalletState _readWallet(_Memory m, int result) {
         walletIndex: v.wallet_index,
         accountIndex: _boolean(v.has_account_index) ? v.account_index : null,
         accountId: _accountIdText(v.account_id.bytes),
-        ss58Address: utf8.decode(address.asTypedList(a.value)),
+        cc58Address: utf8.decode(address.asTypedList(a.value)),
         name: utf8.decode(name.asTypedList(n.value)),
         createdAtMillis: _unsigned(v.created_at_millis),
         isDefault: _boolean(v.is_default),
@@ -547,7 +547,7 @@ CitizenWalletState _readWallet(_Memory m, int result) {
         120,
       ),
       accountId: _accountIdText(v.account_id.bytes),
-      ss58Address: _boolean(v.has_ss58_address)
+      cc58Address: _boolean(v.has_cc58_address)
           ? m.text(
               (b, cap, n) => _api.citizensdk_wallet_state_copy_diagnostic_text(
                 result,

@@ -152,7 +152,7 @@ mod operations {
     }
     use crate::abi::value::{CitizenSdkBytesView, CitizenSdkDefaultAccountChangeInfo, CitizenSdkErrorCode, CitizenSdkExternalSignerTransport, CitizenSdkSigningOutcomeInfo, CitizenSdkSigningOutcomeStatus, CitizenSdkU128, CitizenSdkWalletSignMode, CitizenSdkWalletStateAccountInfo, CitizenSdkWalletStateInfo, CitizenSdkWalletWordCount};
     use crate::{
-        wallet::model::{citizen_ss58_address, ColdWalletAccount, WalletState},
+        wallet::model::{citizen_cc58_address, ColdWalletAccount, WalletState},
         chain::{AccountId32, Hash32},
         sign::{SigningCompletion, Sr25519Signature},
     };
@@ -894,7 +894,7 @@ mod operations {
             56
         );
         assert_eq!(
-            offset_of!(CitizenSdkWalletDiagnosticInfoV1, ss58_address_len),
+            offset_of!(CitizenSdkWalletDiagnosticInfoV1, cc58_address_len),
             64
         );
         assert_eq!(
@@ -910,7 +910,7 @@ mod operations {
             wallet_index: 1,
             sign_mode: "invalid".into(),
             account_id: AccountId32::from_bytes([0x41; 32]),
-            ss58_address: String::new(),
+            cc58_address: String::new(),
             name: "异常钱包".into(),
             created_at_millis: 17,
         };
@@ -953,8 +953,8 @@ mod operations {
                 (
                     info.wallet_index,
                     info.diagnostic_reason,
-                    info.has_ss58_address,
-                    info.ss58_address_len
+                    info.has_cc58_address,
+                    info.cc58_address_len
                 ),
                 (1, 1, 1, 0)
             );
@@ -1094,8 +1094,8 @@ mod operations {
         use crate::abi::ownership::{self, OwnedResult, ResultPayload};
 
         let account_id = AccountId32::from_bytes([0xc1; 32]);
-        let ss58 = citizen_ss58_address(account_id);
-        let cold = ColdWalletAccount::try_new(19_890_605, account_id, ss58.clone(), "离线签名", 17)
+        let cc58 = citizen_cc58_address(account_id);
+        let cold = ColdWalletAccount::try_new(19_890_605, account_id, cc58.clone(), "离线签名", 17)
             .expect("冷账户");
         let state = WalletState::try_from_catalog_parts(
             3,
@@ -1118,7 +1118,7 @@ mod operations {
 
         let mut state_info = CitizenSdkWalletStateInfo::default();
         let mut account_info = CitizenSdkWalletStateAccountInfo::default();
-        let mut ss58_required = 0;
+        let mut cc58_required = 0;
         let mut name_required = 0;
         unsafe {
             assert_eq!(
@@ -1157,7 +1157,7 @@ mod operations {
                     &mut account_info,
                     std::ptr::null_mut(),
                     0,
-                    &mut ss58_required,
+                    &mut cc58_required,
                     std::ptr::null_mut(),
                     0,
                     &mut name_required,
@@ -1171,22 +1171,22 @@ mod operations {
             assert_eq!(account_info.wallet_index, 19_890_605);
             assert_eq!(account_info.has_account_index, 0);
             assert_eq!(account_info.is_default, 1);
-            assert_eq!(ss58_required, ss58.len() as u64);
+            assert_eq!(cc58_required, cc58.len() as u64);
             assert_eq!(name_required, "离线签名".len() as u64);
 
             let unchanged = account_info;
-            let mut ss58_output = vec![0xaa; ss58.len()];
+            let mut cc58_output = vec![0xaa; cc58.len()];
             let mut short_name = [0xbb; 1];
-            ss58_required = u64::MAX;
+            cc58_required = u64::MAX;
             name_required = u64::MAX;
             assert_eq!(
                 super::citizensdk_result_get_wallet_state_account(
                     result,
                     0,
                     &mut account_info,
-                    ss58_output.as_mut_ptr(),
-                    ss58_output.len() as u64,
-                    &mut ss58_required,
+                    cc58_output.as_mut_ptr(),
+                    cc58_output.len() as u64,
+                    &mut cc58_required,
                     short_name.as_mut_ptr(),
                     short_name.len() as u64,
                     &mut name_required,
@@ -1194,9 +1194,9 @@ mod operations {
                 CitizenSdkErrorCode::InvalidArgument.as_i32()
             );
             assert_eq!(account_info, unchanged);
-            assert!(ss58_output.iter().all(|byte| *byte == 0xaa));
+            assert!(cc58_output.iter().all(|byte| *byte == 0xaa));
             assert_eq!(short_name, [0xbb]);
-            assert_eq!(ss58_required, u64::MAX);
+            assert_eq!(cc58_required, u64::MAX);
             assert_eq!(name_required, u64::MAX);
 
             assert_eq!(
@@ -1206,7 +1206,7 @@ mod operations {
                     &mut account_info,
                     std::ptr::null_mut(),
                     0,
-                    &mut ss58_required,
+                    &mut cc58_required,
                     std::ptr::null_mut(),
                     0,
                     &mut name_required,
@@ -1272,7 +1272,7 @@ mod operations {
             0,
             account_id,
             reference,
-            citizen_ss58_address(account_id),
+            citizen_cc58_address(account_id),
             "账户",
             1,
         )
@@ -1337,7 +1337,7 @@ mod operations {
                 );
                 assert_eq!(count, 1);
                 let mut account = super::CitizenSdkWalletAccountInfo::default();
-                let mut ss58 = 0;
+                let mut cc58 = 0;
                 let mut name = 0;
                 assert_eq!(
                     super::citizensdk_result_get_wallet_account(
@@ -1346,7 +1346,7 @@ mod operations {
                         &mut account,
                         std::ptr::null_mut(),
                         0,
-                        &mut ss58,
+                        &mut cc58,
                         std::ptr::null_mut(),
                         0,
                         &mut name
@@ -1355,7 +1355,7 @@ mod operations {
                 );
                 assert_eq!(account.account_id.bytes, [0xe7; 32]);
                 assert_eq!(account.is_active, 1);
-                assert!(ss58 > 0 && name > 0);
+                assert!(cc58 > 0 && name > 0);
                 let mut required = 99;
                 assert_eq!(
                     super::citizensdk_wallet_profile_copy_name(

@@ -90,7 +90,7 @@ internal object Bindings {
     @JvmStatic external fun nativeChangeDiagnostic(bridge: Long, token: Long, index: Long, action: Int, name: ByteArray?): Long
     @JvmStatic external fun nativeReleaseWalletInspection(bridge: Long, token: Long)
     @JvmStatic external fun nativeImportColdAccountId(bridge: Long, accountId: ByteArray, name: ByteArray): Long
-    @JvmStatic external fun nativeImportColdAccountSs58(bridge: Long, address: ByteArray, name: ByteArray): Long
+    @JvmStatic external fun nativeImportColdAccountCc58(bridge: Long, address: ByteArray, name: ByteArray): Long
     @JvmStatic external fun nativeReorderWalletAccounts(bridge: Long, expectedRevision: Long, accountIds: ByteArray, count: Int): Long
     @JvmStatic external fun nativeSetActiveWallet(bridge: Long, revision: Long, walletIndex: Long): Long
     @JvmStatic external fun nativeRenameWallet(bridge: Long, revision: Long, walletIndex: Long, name: ByteArray): Long

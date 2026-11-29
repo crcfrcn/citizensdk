@@ -114,11 +114,11 @@ ABI_SIZE(citizensdk_wallet_diagnostic_info_v1_t, 80);
 ABI_ALIGN(citizensdk_wallet_diagnostic_info_v1_t, 8);
 ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, wallet_index, 8);
 ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, diagnostic_reason, 12);
-ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, has_ss58_address, 16);
+ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, has_cc58_address, 16);
 ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, sign_mode, 20);
 ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, account_id, 24);
 ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, wallet_name_len, 56);
-ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, ss58_address_len, 64);
+ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, cc58_address_len, 64);
 ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, cleanup_account_count, 72);
 ABI_OFFSET(citizensdk_wallet_diagnostic_info_v1_t, delete_wallet_wide_key, 76);
 ABI_FUNCTION(citizensdk_wallet_state_get_diagnostic_cleanup_account,
@@ -162,7 +162,7 @@ ABI_OFFSET(citizensdk_wallet_state_account_info_t, account_index, 20);
 ABI_OFFSET(citizensdk_wallet_state_account_info_t, is_default, 24);
 ABI_OFFSET(citizensdk_wallet_state_account_info_t, account_id, 32);
 ABI_OFFSET(citizensdk_wallet_state_account_info_t, created_at_millis, 64);
-ABI_OFFSET(citizensdk_wallet_state_account_info_t, ss58_address_len, 72);
+ABI_OFFSET(citizensdk_wallet_state_account_info_t, cc58_address_len, 72);
 ABI_OFFSET(citizensdk_wallet_state_account_info_t, name_len, 80);
 
 ABI_SIZE(citizensdk_signing_outcome_info_t, 112);
@@ -355,7 +355,7 @@ ABI_OFFSET(citizensdk_wallet_account_info_t, index, 8);
 ABI_OFFSET(citizensdk_wallet_account_info_t, is_active, 12);
 ABI_OFFSET(citizensdk_wallet_account_info_t, account_id, 16);
 ABI_OFFSET(citizensdk_wallet_account_info_t, created_at_millis, 48);
-ABI_OFFSET(citizensdk_wallet_account_info_t, ss58_address_len, 56);
+ABI_OFFSET(citizensdk_wallet_account_info_t, cc58_address_len, 56);
 ABI_OFFSET(citizensdk_wallet_account_info_t, name_len, 64);
 
 ABI_SIZE(citizensdk_prepared_wallet_info_t, 16);
@@ -511,14 +511,14 @@ _Static_assert(CITIZENSDK_TRANSACTION_HISTORY_FINALIZED_FAILED == 5,
                "transaction history status ABI");
 
 ABI_FUNCTION(citizensdk_abi_version, uint32_t, void);
-ABI_FUNCTION(citizensdk_ss58_prefix, uint16_t, void);
+ABI_FUNCTION(citizensdk_cc58_prefix, uint16_t, void);
 ABI_FUNCTION(citizensdk_account_id_decode, citizensdk_error_code_t,
              citizensdk_bytes_view_t, citizensdk_account_id_t *);
 ABI_FUNCTION(citizensdk_account_id_encode, citizensdk_error_code_t,
              const citizensdk_account_id_t *, uint8_t *, uint64_t, uint64_t *);
-ABI_FUNCTION(citizensdk_ss58_decode, citizensdk_error_code_t,
+ABI_FUNCTION(citizensdk_cc58_decode, citizensdk_error_code_t,
              citizensdk_bytes_view_t, citizensdk_account_id_t *);
-ABI_FUNCTION(citizensdk_ss58_encode, citizensdk_error_code_t,
+ABI_FUNCTION(citizensdk_cc58_encode, citizensdk_error_code_t,
              const citizensdk_account_id_t *, uint8_t *, uint64_t, uint64_t *);
 ABI_FUNCTION(citizensdk_create_options_size, uint32_t, void);
 ABI_FUNCTION(citizensdk_validate_modules, citizensdk_error_code_t, uint32_t);
@@ -609,7 +609,7 @@ ABI_FUNCTION(citizensdk_get_wallet_state, citizensdk_error_code_t,
 ABI_FUNCTION(citizensdk_import_cold_account_id, citizensdk_error_code_t,
              citizensdk_handle_t, const citizensdk_account_id_t *,
              citizensdk_bytes_view_t, citizensdk_request_id_t *);
-ABI_FUNCTION(citizensdk_import_cold_account_ss58, citizensdk_error_code_t,
+ABI_FUNCTION(citizensdk_import_cold_account_cc58, citizensdk_error_code_t,
              citizensdk_handle_t, citizensdk_bytes_view_t,
              citizensdk_bytes_view_t, citizensdk_request_id_t *);
 ABI_FUNCTION(citizensdk_reorder_wallet_accounts_without_default_change,

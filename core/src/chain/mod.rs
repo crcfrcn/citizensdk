@@ -100,7 +100,7 @@ impl fmt::Debug for Hash32 {
     }
 }
 
-/// CitizenChain AccountId32；与字符串形式的 SS58 展示地址分离。
+/// CitizenChain AccountId32；与字符串形式的 CC58 展示地址分离。
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct AccountId32([u8; 32]);
 

@@ -1,9 +1,9 @@
-// 通过Core校验和转换规范AccountId与公民链SS58地址。
+// 通过Core校验和转换规范AccountId与公民链CC58地址。
 
 part of '../citizen_sdk.dart';
 
-/// 由公民链 Core 公布的 SS58 前缀。
-final int citizenSs58Prefix = _api.citizensdk_ss58_prefix();
+/// 由公民链 Core 公布的 CC58 前缀。
+final int citizenCc58Prefix = _api.citizensdk_cc58_prefix();
 
 /// 只接受 Core 定义的规范 AccountId 文本。
 bool isCitizenAccountId(String value) => _withMemory((m) {
@@ -26,28 +26,28 @@ Uint8List citizenAccountIdBytes(String accountId) => _withMemory((m) {
   return Uint8List.fromList(out.cast<Uint8>().asTypedList(32));
 });
 
-String citizenSs58FromAccountId(String accountId) => _withMemory(
+String citizenCc58FromAccountId(String accountId) => _withMemory(
   (m) => _encodeAccount(
     m,
     _decodeAccountId(m, accountId),
-    _api.citizensdk_ss58_encode,
+    _api.citizensdk_cc58_encode,
   ),
 );
 
-String citizenSs58FromAccountIdBytes(List<int> bytes) => _withMemory(
+String citizenCc58FromAccountIdBytes(List<int> bytes) => _withMemory(
   (m) =>
-      _encodeAccount(m, _accountBytes(m, bytes), _api.citizensdk_ss58_encode),
+      _encodeAccount(m, _accountBytes(m, bytes), _api.citizensdk_cc58_encode),
 );
 
-Uint8List citizenAccountIdBytesFromSs58(String address) => _withMemory((m) {
+Uint8List citizenAccountIdBytesFromCc58(String address) => _withMemory((m) {
   final out = m.alloc<c.citizensdk_account_id>(
     sizeOf<c.citizensdk_account_id>(),
   );
   final status = address.length > 64
       ? c.CITIZENSDK_ERROR_INVALID_ARGUMENT
-      : _api.citizensdk_ss58_decode(m.view(address), out);
+      : _api.citizensdk_cc58_decode(m.view(address), out);
   if (status == c.CITIZENSDK_ERROR_INVALID_ARGUMENT) {
-    throw const FormatException('地址不是规范的公民链 SS58 地址');
+    throw const FormatException('地址不是规范的公民链 CC58 地址');
   }
   _status(status);
   return Uint8List.fromList(out.cast<Uint8>().asTypedList(32));
@@ -106,7 +106,7 @@ final class CitizenAccount {
   CitizenAccount({
     required this.index,
     required this.accountId,
-    required this.ss58Address,
+    required this.cc58Address,
     required this.name,
     required this.createdAtMillis,
     required this.isActive,
@@ -117,7 +117,7 @@ final class CitizenAccount {
   /// 钱包派生序号；这是公开账户资料，不是秘密派生输入。
   final int index;
   final String accountId;
-  final String ss58Address;
+  final String cc58Address;
   final String name;
   final BigInt createdAtMillis;
   final bool isActive;

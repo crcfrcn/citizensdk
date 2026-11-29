@@ -324,7 +324,7 @@ jobject wallet(JNIEnv *env, uint64_t result) {
         },
         120);
     std::vector<uint8_t> address;
-    if (value.has_ss58_address)
+    if (value.has_cc58_address)
       address = copy(
           env,
           [&](auto b, auto n, auto r) {
@@ -352,7 +352,7 @@ jobject wallet(JNIEnv *env, uint64_t result) {
         "CitizenWalletSignMode;Lorg/citizen/sdk/CitizenWalletCleanupTargets;)V",
         static_cast<jlong>(value.wallet_index), text(env, name),
         bytes(env, value.account_id.bytes, 32),
-        value.has_ss58_address ? text(env, address) : nullptr,
+        value.has_cc58_address ? text(env, address) : nullptr,
         static_cast<jint>(value.diagnostic_reason),
         value.sign_mode
             ? enumeration(env, "CitizenWalletSignMode", value.sign_mode)

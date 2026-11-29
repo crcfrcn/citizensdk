@@ -408,13 +408,13 @@ class CitizenSdk private constructor(
         }
     }
 
-    fun importColdAccount(ss58Address: String, name: String = ""): CitizenSdkOperation<CitizenWalletState> {
-        require(ss58Address.isNotEmpty() && ss58Address.toByteArray(Charsets.UTF_8).size <= 64) {
-            "cold account SS58 is invalid"
+    fun importColdAccount(cc58Address: String, name: String = ""): CitizenSdkOperation<CitizenWalletState> {
+        require(cc58Address.isNotEmpty() && cc58Address.toByteArray(Charsets.UTF_8).size <= 64) {
+            "cold account CC58 is invalid"
         }
         val normalized = if (name.isEmpty()) "" else checkedAccountName(name)
         return requestOperation({ (call {
-        Bindings.nativeImportColdAccountSs58(it, ss58Address.toByteArray(Charsets.UTF_8), normalized.toByteArray(Charsets.UTF_8))
+        Bindings.nativeImportColdAccountCc58(it, cc58Address.toByteArray(Charsets.UTF_8), normalized.toByteArray(Charsets.UTF_8))
     }) }) {
             (it.value as CitizenWalletState)
         }

@@ -5,7 +5,7 @@ use crate::error::ContractError;
 use crate::error::ContractErrorCode;
 use crate::error::ContractResult;
 use crate::chain::CITIZENCHAIN_GENESIS_HASH;
-use crate::wallet::model::CITIZEN_SS58_PREFIX;
+use crate::wallet::model::CITIZEN_CC58_PREFIX;
 use http_body_util::BodyExt;
 use http_body_util::Empty;
 use hyper_rustls::HttpsConnectorBuilder;
@@ -95,7 +95,7 @@ pub(crate) fn merge_bootnodes(chain_spec: &str, bytes: &[u8]) -> ContractResult<
             "protocol_id",
             "genesis_hash",
             "state_root",
-            "ss58_format",
+            "cc58_format",
             "token_symbol",
             "token_decimals",
         ],
@@ -146,8 +146,8 @@ pub(crate) fn merge_bootnodes(chain_spec: &str, bytes: &[u8]) -> ContractResult<
         || spec["protocolId"] != chain["protocol_id"]
         || remote_genesis != genesis_hash
         || spec["genesis"]["stateRootHash"] != remote_state
-        || chain["ss58_format"] != CITIZEN_SS58_PREFIX
-        || spec["properties"]["ss58Format"] != chain["ss58_format"]
+        || chain["cc58_format"] != CITIZEN_CC58_PREFIX
+        || spec["properties"]["cc58Format"] != chain["cc58_format"]
         || chain["token_symbol"] != "GMB"
         || chain["token_decimals"] != 2
     {
@@ -324,7 +324,7 @@ fn rejects_wrong_identity_or_authority_even_with_valid_bootnodes() {
             format!("0x{}", "11".repeat(32)).into(),
         ),
         ("/chain/state_root", format!("0x{}", "22".repeat(32)).into()),
-        ("/chain/ss58_format", 42.into()),
+        ("/chain/cc58_format", 42.into()),
         ("/chain/token_symbol", "OTHER".into()),
         ("/chain/token_decimals", 12.into()),
         ("/light_client/mode", "rpc".into()),

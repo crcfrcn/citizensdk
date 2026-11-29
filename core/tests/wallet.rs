@@ -612,12 +612,12 @@ fn cold_accounts_share_one_order_and_never_call_the_secret_vault() {
             .import_cold_account(first_id, " 冷钱包1 ")
             .await
             .expect("AccountId 导入冷账户");
-        let second_address = crate::wallet::model::citizen_ss58_address(second_id);
+        let second_address = crate::wallet::model::citizen_cc58_address(second_id);
         let second = harness
             .service
-            .import_cold_ss58_account(&second_address, "冷钱包2")
+            .import_cold_cc58_account(&second_address, "冷钱包2")
             .await
-            .expect("SS58 导入冷账户");
+            .expect("CC58 导入冷账户");
         assert_eq!((first.wallet_index(), second.wallet_index()), (1, 2));
         assert_eq!(first.name(), "冷钱包1");
         assert_eq!(
@@ -902,8 +902,8 @@ fn cold_reimport_never_treats_secrets_keys_errors_or_bad_identity_as_absence() {
                 .unwrap();
             let mut raw = broken_mode(WalletRecord::from_cold_account(&account));
             if case == 4 {
-                if let WalletRecord::Account { ss58_address, .. } = &mut raw {
-                    *ss58_address = "invalid".to_owned();
+                if let WalletRecord::Account { cc58_address, .. } = &mut raw {
+                    *cc58_address = "invalid".to_owned();
                 }
             }
             if case == 5 {
@@ -1100,7 +1100,7 @@ fn missing_account_references_never_authorize_unprovable_cleanup() {
             accounts.clear();
         }
         let before = seed_diagnostic(&harness, raw.clone());
-        assert_eq!(raw.ss58_address(), None);
+        assert_eq!(raw.cc58_address(), None);
         assert!(harness
             .service
             .delete_diagnostic_wallet(before.revision(), &raw)

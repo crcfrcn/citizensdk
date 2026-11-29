@@ -12,7 +12,7 @@
   "telemetryEndpoints": null,
   "protocolId": "citizenchain",
   "properties": {
-    "ss58Format": 2027,
+    "cc58Format": 2027,
     "tokenDecimals": 2,
     "tokenSymbol": "GMB"
   },

@@ -54,7 +54,7 @@ const MAX_CHAIN_ID_BYTES: usize = 128;
 const RUNTIME_CONTEXT_FIXED_TYPED_BYTES: usize = 55;
 const MAX_ORDERED_WALLET_ACCOUNTS: usize = MAX_WALLET_ACCOUNTS + MAX_COLD_WALLET_ACCOUNTS;
 const MAX_NAME_STORED_BYTES: usize = 120;
-const MAX_SS58_BYTES: usize = 128;
+const MAX_CC58_BYTES: usize = 128;
 const MAX_POOL_REASON_BYTES: usize = 1024;
 const MAX_PALLET_NAME_BYTES: usize = 128;
 const MAX_ENCRYPTED_ENVELOPE_BYTES: usize = 64 * 1024;
@@ -579,7 +579,7 @@ fn encode_cold_record(
         wallet_index,
         sign_mode,
         account_id,
-        ss58_address,
+        cc58_address,
         name,
         created_at_millis,
     } = record
@@ -589,7 +589,7 @@ fn encode_cold_record(
     writer.u32(*wallet_index);
     writer.string(sign_mode, 32)?;
     writer.fixed(account_id.as_bytes());
-    writer.string(ss58_address, MAX_SS58_BYTES)?;
+    writer.string(cc58_address, MAX_CC58_BYTES)?;
     writer.string(name, MAX_NAME_STORED_BYTES)?;
     writer.u64(*created_at_millis);
     Ok(())
@@ -600,7 +600,7 @@ fn decode_cold_record(reader: &mut TypedReader<'_>) -> Result<WalletRecord, Host
         wallet_index: reader.u32()?,
         sign_mode: reader.string(32)?,
         account_id: AccountId32::from_bytes(reader.fixed()?),
-        ss58_address: reader.string(MAX_SS58_BYTES)?,
+        cc58_address: reader.string(MAX_CC58_BYTES)?,
         name: reader.string(MAX_NAME_STORED_BYTES)?,
         created_at_millis: reader.u64()?,
     };
@@ -653,7 +653,7 @@ fn encode_profile_record(
         writer.u32(account.index);
         writer.fixed(account.account_id.as_bytes());
         encode_secret_ref(writer, account.secret_ref);
-        writer.string(&account.ss58_address, MAX_SS58_BYTES)?;
+        writer.string(&account.cc58_address, MAX_CC58_BYTES)?;
         writer.string(&account.name, MAX_NAME_STORED_BYTES)?;
         writer.u64(account.created_at_millis);
     }
@@ -680,7 +680,7 @@ fn decode_profile_record(reader: &mut TypedReader<'_>) -> Result<WalletRecord, H
             index: reader.u32()?,
             account_id: AccountId32::from_bytes(reader.fixed()?),
             secret_ref: decode_secret_ref(reader)?,
-            ss58_address: reader.string(MAX_SS58_BYTES)?,
+            cc58_address: reader.string(MAX_CC58_BYTES)?,
             name: reader.string(MAX_NAME_STORED_BYTES)?,
             created_at_millis: reader.u64()?,
         });

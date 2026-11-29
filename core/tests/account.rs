@@ -730,7 +730,7 @@ fn outdated_rebind_schema_is_rejected_before_new_account_signing() {
 
 fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
     use citizensdk::{
-        wallet::model::{citizen_ss58_address, ColdWalletAccount, WalletState},
+        wallet::model::{citizen_cc58_address, ColdWalletAccount, WalletState},
         capability::CapabilityName,
         transaction::{TransactionExecutionId, TransactionHistoryCursor, TransactionHistoryIndex, TransactionHistoryMutation, TransactionHistoryQueryKind, TransactionHistoryRecordBatch, TransactionHistoryRecordSnapshot},
         store::contract::{TransactionHistoryStore, WalletProfileStore},
@@ -922,7 +922,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
         1,
         None,
         vec![
-            ColdWalletAccount::try_new(2, account, citizen_ss58_address(account), "合成钱包", 0)
+            ColdWalletAccount::try_new(2, account, citizen_cc58_address(account), "合成钱包", 0)
                 .expect("synthetic cold account"),
         ]
         .into_iter()
@@ -931,7 +931,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
                 ColdWalletAccount::try_new(
                     1,
                     previous,
-                    citizen_ss58_address(previous),
+                    citizen_cc58_address(previous),
                     "原冷账户",
                     0,
                 )

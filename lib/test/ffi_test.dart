@@ -550,7 +550,7 @@ void main() {
     );
   });
 
-  test('原生 AccountId 和 SS58 共用冻结钱包向量', () {
+  test('原生 AccountId 和 CC58 共用冻结钱包向量', () {
     final golden =
         jsonDecode(File('core/tests/derivation.json').readAsStringSync())
             as Map<String, dynamic>;
@@ -559,14 +559,14 @@ void main() {
           (entry as Map<String, dynamic>)['accounts'] as List<dynamic>;
       for (final value in accounts) {
         final row = value as Map<String, dynamic>;
-        final address = row['ss58'] as String?;
+        final address = row['cc58'] as String?;
         if (address == null) continue;
         final id = row['account_id'] as String;
-        final bytes = citizenAccountIdBytesFromSs58(address);
+        final bytes = citizenAccountIdBytesFromCc58(address);
         expect(citizenAccountIdFromBytes(bytes), id);
         expect(citizenAccountIdBytes(id), orderedEquals(bytes));
-        expect(citizenSs58FromAccountIdBytes(bytes), address);
-        expect(citizenSs58FromAccountId(id), address);
+        expect(citizenCc58FromAccountIdBytes(bytes), address);
+        expect(citizenCc58FromAccountId(id), address);
         expect(isCitizenAccountId(id), isTrue);
       }
     }
@@ -588,7 +588,7 @@ void main() {
       );
     }
   });
-  test('账户文本、字节与 SS58 的无效输入均由正式入口拒绝', () {
+  test('账户文本、字节与 CC58 的无效输入均由正式入口拒绝', () {
     final id = account(0xab);
     for (final invalid in [
       id.toUpperCase(),
@@ -605,9 +605,9 @@ void main() {
       List<int>.filled(32, 256),
     ]) {
       expect(() => citizenAccountIdFromBytes(invalid), throwsArgumentError);
-      expect(() => citizenSs58FromAccountIdBytes(invalid), throwsArgumentError);
+      expect(() => citizenCc58FromAccountIdBytes(invalid), throwsArgumentError);
     }
-    final address = citizenSs58FromAccountId(id);
+    final address = citizenCc58FromAccountId(id);
     final corrupt =
         address.substring(0, address.length - 1) +
         (address.endsWith('1') ? '2' : '1');
@@ -617,7 +617,7 @@ void main() {
       corrupt,
     ]) {
       expect(
-        () => citizenAccountIdBytesFromSs58(invalid),
+        () => citizenAccountIdBytesFromCc58(invalid),
         throwsFormatException,
       );
     }
@@ -762,14 +762,14 @@ void main() {
       await sdk.close();
     }
   });
-  test('手填 AccountId 与 SS58 使用同一冷账户目录', () async {
+  test('手填 AccountId 与 CC58 使用同一冷账户目录', () async {
     final sdk = await wallet();
     try {
       final id = account(4);
-      final address = citizenSs58FromAccountId(id);
+      final address = citizenCc58FromAccountId(id);
       final byId = await sdk.importColdAccount(id).result;
       expect(byId.accounts.single.accountId, id);
-      expect(byId.accounts.single.ss58Address, address);
+      expect(byId.accounts.single.cc58Address, address);
       await expectLater(
         sdk.importColdAccount(address).result,
         throwsA(
@@ -805,10 +805,10 @@ void main() {
       expect(afterRejections.accounts.single.accountId, id);
 
       final otherId = account(7);
-      final otherAddress = citizenSs58FromAccountId(otherId);
+      final otherAddress = citizenCc58FromAccountId(otherId);
       final byAddress = await sdk.importColdAccount(otherAddress).result;
       expect(byAddress.accounts.map((entry) => entry.accountId), [id, otherId]);
-      expect(byAddress.accounts.last.ss58Address, otherAddress);
+      expect(byAddress.accounts.last.cc58Address, otherAddress);
       expect(byAddress.revision, byId.revision + BigInt.one);
     } finally {
       await sdk.close();

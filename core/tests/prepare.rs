@@ -240,7 +240,7 @@ fn v5_persisted_transactions_revalidate_authentication_and_reject_tampering() {
 
 #[test]
 fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
-    use crate::wallet::model::{citizen_ss58_address, ColdWalletAccount, WalletState};
+    use crate::wallet::model::{citizen_cc58_address, ColdWalletAccount, WalletState};
     use crate::wallet::WalletStateSnapshot;
     // 沿用call9金标的结构；仅在内存同步现行Identity名称，不改历史原件或版本。
     let metadata = hex::decode(
@@ -270,8 +270,8 @@ fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
         7,
         None,
         vec![
-            ColdWalletAccount::try_new(1, old, citizen_ss58_address(old), "原账户", 0).unwrap(),
-            ColdWalletAccount::try_new(2, target, citizen_ss58_address(target), "新账户", 0)
+            ColdWalletAccount::try_new(1, old, citizen_cc58_address(old), "原账户", 0).unwrap(),
+            ColdWalletAccount::try_new(2, target, citizen_cc58_address(target), "新账户", 0)
                 .unwrap(),
         ],
         vec![old, target],

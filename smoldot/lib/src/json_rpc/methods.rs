@@ -18,7 +18,7 @@
 //! List of requests and how to answer them.
 
 use super::parse;
-use crate::{header, identity::ss58};
+use crate::{header, identity::cc58};
 
 use alloc::{
     borrow::Cow,
@@ -646,7 +646,7 @@ pub enum RemoveMetadataLengthPrefixError {
 
 /// Contains the public key of an account.
 ///
-/// The deserialization involves decoding an SS58 address into this public key.
+/// The deserialization involves decoding an CC58 address into this public key.
 #[derive(Debug, Clone)]
 pub struct AccountId(pub Vec<u8>);
 
@@ -666,7 +666,7 @@ impl<'a> serde::Deserialize<'a> for AccountId {
         D: serde::Deserializer<'a>,
     {
         let string = <&str>::deserialize(deserializer)?;
-        let decoded = match ss58::decode(string) {
+        let decoded = match cc58::decode(string) {
             Ok(d) => d,
             Err(err) => return Err(serde::de::Error::custom(err.to_string())),
         };

@@ -130,7 +130,7 @@ fn full_node_authoring_and_keystore_sources_are_absent() {
         );
     }
 
-    assert!(IDENTITY.contains("pub mod ss58;"));
+    assert!(IDENTITY.contains("pub mod cc58;"));
     assert!(!IDENTITY.contains("pub mod keystore;"));
     assert!(!IDENTITY.contains("pub mod seed_phrase;"));
 }
@@ -202,7 +202,7 @@ fn workspace_contains_only_light_client_crates() {
     assert!(!POW_WORKSPACE.contains("\"wasm-node/rust\""));
     assert!(!LIB.contains("pub mod author;"));
     assert!(LIB.contains("pub mod identity;"));
-    assert!(IDENTITY.contains("pub mod ss58;"));
+    assert!(IDENTITY.contains("pub mod cc58;"));
 }
 
 #[test]
@@ -280,7 +280,7 @@ const EXECUTOR: &str = include_str!("../../../smoldot/lib/src/executor.rs");
 const FULL_SQLITE: &str = include_str!("../../../smoldot/lib/src/database/full_sqlite.rs");
 const IDENTITY: &str = include_str!("../../../smoldot/lib/src/identity.rs");
 const JSON_RPC: &str = include_str!("../../../smoldot/lib/src/json_rpc.rs");
-const SS58: &str = include_str!("../../../smoldot/lib/src/identity/ss58.rs");
+const CC58: &str = include_str!("../../../smoldot/lib/src/identity/cc58.rs");
 const TRIE: &str = include_str!("../../../smoldot/lib/src/trie.rs");
 
 #[test]
@@ -323,12 +323,12 @@ fn required_light_client_state_and_runtime_modules_remain_present() {
 }
 
 #[test]
-fn identity_namespace_contains_only_public_ss58_capability() {
-    assert!(IDENTITY.contains("pub mod ss58;"));
+fn identity_namespace_contains_only_public_cc58_capability() {
+    assert!(IDENTITY.contains("pub mod cc58;"));
     assert!(!IDENTITY.contains("pub mod keystore;"));
     assert!(!IDENTITY.contains("pub mod seed_phrase;"));
-    assert!(SS58.contains("pub fn encode("));
-    assert!(SS58.contains("pub fn decode("));
+    assert!(CC58.contains("pub fn encode("));
+    assert!(CC58.contains("pub fn decode("));
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../smoldot/lib");
     for relative in ["src/identity/keystore.rs", "src/identity/seed_phrase.rs"] {
@@ -341,7 +341,7 @@ fn identity_namespace_contains_only_public_ss58_capability() {
 
 #[test]
 fn product_features_are_absent_from_state_runtime_roots() {
-    let sources = [DATABASE, EXECUTOR, IDENTITY, JSON_RPC, SS58, TRIE];
+    let sources = [DATABASE, EXECUTOR, IDENTITY, JSON_RPC, CC58, TRIE];
     for forbidden in [
         "chat_mls",
         "openmls",

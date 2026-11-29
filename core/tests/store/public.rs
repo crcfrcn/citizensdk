@@ -539,8 +539,8 @@ mod contract {
     use std::task::Poll;
     use std::task::Waker;
 
-    use citizensdk::wallet::model::citizen_ss58_address;
-    use citizensdk::wallet::model::parse_citizen_ss58_address;
+    use citizensdk::wallet::model::citizen_cc58_address;
+    use citizensdk::wallet::model::parse_citizen_cc58_address;
     use citizensdk::chain::AccountId32;
     use citizensdk::store::contract::ChainDatabaseSnapshot;
     use citizensdk::store::contract::ChainDatabaseStore;
@@ -839,7 +839,7 @@ mod contract {
             index,
             AccountId32::from_bytes([account_byte; 32]),
             secret_ref_for(1, owner, account_byte),
-            citizen_ss58_address(AccountId32::from_bytes([account_byte; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([account_byte; 32])),
             format!("account-{index}"),
             100 + u64::from(index),
         ))
@@ -886,14 +886,14 @@ mod contract {
     }
 
     #[test]
-    fn citizen_ss58_profile_address_matches_the_existing_wallet_golden_vector() {
+    fn citizen_cc58_profile_address_matches_the_existing_wallet_golden_vector() {
         let account_id = AccountId32::from_bytes([
             0x2a, 0xfb, 0xa9, 0x27, 0x8e, 0x30, 0xcc, 0xf6, 0xa6, 0xce, 0xb3, 0xa8, 0xb6, 0xe3, 0x36,
             0xb7, 0x00, 0x68, 0xf0, 0x45, 0xc6, 0x66, 0xf2, 0xe7, 0xf4, 0xf9, 0xcc, 0x5f, 0x47, 0xdb,
             0x89, 0x72,
         ]);
         assert_eq!(
-            citizen_ss58_address(account_id),
+            citizen_cc58_address(account_id),
             "w5CZACAABUbK4jspzPB5be9trhtSgRCRZFafGe7kvFPvxq8M2"
         );
         let secret_ref = SecretRef::account_mini_secret(
@@ -904,14 +904,14 @@ mod contract {
         );
         assert!(WalletAccount::try_new(0, account_id, secret_ref, "wrong", "", 0).is_err());
 
-        let encoded = citizen_ss58_address(account_id);
+        let encoded = citizen_cc58_address(account_id);
         assert_eq!(
-            value_or_panic(parse_citizen_ss58_address(&encoded)),
+            value_or_panic(parse_citizen_cc58_address(&encoded)),
             account_id
         );
-        assert!(parse_citizen_ss58_address(&format!("{encoded}1")).is_err());
+        assert!(parse_citizen_cc58_address(&format!("{encoded}1")).is_err());
         assert!(
-            parse_citizen_ss58_address("5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXQaE4iAqYvFfu").is_err()
+            parse_citizen_cc58_address("5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXQaE4iAqYvFfu").is_err()
         );
     }
 
@@ -923,7 +923,7 @@ mod contract {
         let cold = value_or_panic(ColdWalletAccount::try_new(
             1,
             cold_id,
-            citizen_ss58_address(cold_id),
+            citizen_cc58_address(cold_id),
             " 冷账户 ",
             200,
         ));
@@ -964,7 +964,7 @@ mod contract {
         let duplicates_hot = value_or_panic(ColdWalletAccount::try_new(
             1,
             hot_id,
-            citizen_ss58_address(hot_id),
+            citizen_cc58_address(hot_id),
             "重复",
             200,
         ));
@@ -992,7 +992,7 @@ mod contract {
         )
         .is_err());
         assert!(
-            ColdWalletAccount::try_new(0, cold_id, citizen_ss58_address(cold_id), "非法", 200,)
+            ColdWalletAccount::try_new(0, cold_id, citizen_cc58_address(cold_id), "非法", 200,)
                 .is_err()
         );
     }
@@ -1005,7 +1005,7 @@ mod contract {
             0,
             first_id,
             secret_ref(10, 4),
-            citizen_ss58_address(first_id),
+            citizen_cc58_address(first_id),
             "first",
             100,
         ));
@@ -1013,7 +1013,7 @@ mod contract {
             0,
             AccountId32::from_bytes([5; 32]),
             secret_ref(2, 5),
-            citizen_ss58_address(AccountId32::from_bytes([5; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([5; 32])),
             "second",
             101,
         ));
@@ -1035,7 +1035,7 @@ mod contract {
                 1,
                 account_id,
                 secret_ref(owner, 8),
-                citizen_ss58_address(account_id),
+                citizen_cc58_address(account_id),
                 "owner",
                 102,
             ));
@@ -1061,7 +1061,7 @@ mod contract {
             1,
             AccountId32::from_bytes([6; 32]),
             foreign_ref,
-            citizen_ss58_address(AccountId32::from_bytes([6; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([6; 32])),
             "foreign",
             102,
         ));
@@ -1086,7 +1086,7 @@ mod contract {
             1,
             AccountId32::from_bytes([7; 32]),
             foreign_generation_ref,
-            citizen_ss58_address(AccountId32::from_bytes([7; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([7; 32])),
             "generation",
             103,
         ));
@@ -1110,7 +1110,7 @@ mod contract {
             1,
             master,
             secret_ref(1, 4),
-            citizen_ss58_address(master),
+            citizen_cc58_address(master),
             "master",
             100,
         ));
@@ -1130,7 +1130,7 @@ mod contract {
             0,
             wrong_zero_id,
             secret_ref(2, 5),
-            citizen_ss58_address(wrong_zero_id),
+            citizen_cc58_address(wrong_zero_id),
             "wrong-zero",
             100,
         ));
@@ -1149,7 +1149,7 @@ mod contract {
             0,
             master,
             secret_ref(3, 4),
-            citizen_ss58_address(master),
+            citizen_cc58_address(master),
             "master",
             100,
         ));
@@ -1158,7 +1158,7 @@ mod contract {
             MAX_WALLET_ACCOUNT_INDEX,
             maximum_id,
             secret_ref(4, 6),
-            citizen_ss58_address(maximum_id),
+            citizen_cc58_address(maximum_id),
             "maximum",
             101,
         ));
@@ -1177,7 +1177,7 @@ mod contract {
             MAX_WALLET_ACCOUNT_INDEX + 1,
             maximum_id,
             secret_ref(5, 6),
-            citizen_ss58_address(maximum_id),
+            citizen_cc58_address(maximum_id),
             "too-high",
             100,
         ));
@@ -1519,7 +1519,7 @@ mod contract {
     fn diagnostic_identity_is_nullable_not_fabricated_and_cleanup_never_crosses_lifecycles() {
         let mut record = WalletRecord::from_profile(&wallet_profile(vec![wallet_account(0, 2, 4)]));
         if let WalletRecord::Profile { accounts, .. } = &mut record {
-            accounts[0].ss58_address = "invalid-address".to_owned();
+            accounts[0].cc58_address = "invalid-address".to_owned();
         }
         assert_eq!(
             record.diagnostic_reason(),
@@ -1534,7 +1534,7 @@ mod contract {
         if let WalletRecord::Profile { accounts, .. } = &mut record {
             accounts.clear();
         }
-        assert_eq!(record.ss58_address(), None);
+        assert_eq!(record.cc58_address(), None);
         assert_eq!(
             record.diagnostic_reason(),
             Some(WalletDiagnosticReason::InvalidStructure)
@@ -1575,7 +1575,7 @@ mod contract {
         } = &mut record
         {
             *sign_mode = "cold".into();
-            accounts[0].ss58_address = citizen_ss58_address(AccountId32::from_bytes([9; 32]));
+            accounts[0].cc58_address = citizen_cc58_address(AccountId32::from_bytes([9; 32]));
         }
         assert_eq!(
             record.known_sign_mode(),
@@ -1597,7 +1597,7 @@ mod contract {
             wallet_index: 1,
             sign_mode: "unknown".into(),
             account_id: AccountId32::from_bytes([4; 32]),
-            ss58_address: citizen_ss58_address(AccountId32::from_bytes([9; 32])),
+            cc58_address: citizen_cc58_address(AccountId32::from_bytes([9; 32])),
             name: "异常".into(),
             created_at_millis: 1,
         };
@@ -1612,7 +1612,7 @@ mod contract {
         let account = value_or_panic(ColdWalletAccount::try_new(
             1,
             AccountId32::from_bytes([9; 32]),
-            citizen_ss58_address(AccountId32::from_bytes([9; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([9; 32])),
             "冷钱包",
             7,
         ));
@@ -1640,7 +1640,7 @@ mod contract {
         let other = value_or_panic(ColdWalletAccount::try_new(
             2,
             account.account_id(),
-            account.ss58_address(),
+            account.cc58_address(),
             "正常",
             8,
         ));
@@ -1718,7 +1718,7 @@ mod contract {
         let cold = value_or_panic(ColdWalletAccount::try_new(
             index,
             id,
-            citizen_ss58_address(id),
+            citizen_cc58_address(id),
             "独立冷账户",
             200,
         ));

@@ -701,7 +701,7 @@ Future<CitizenEvmAccount> resolveCitizenEvmAddress(
       mapped ?? Uint8List.fromList([...bytes, ...List.filled(12, 0xee)]);
   return (
     accountId: citizenAccountIdFromBytes(account),
-    ss58Address: citizenSs58FromAccountIdBytes(account),
+    cc58Address: citizenCc58FromAccountIdBytes(account),
     block: block,
   );
 }

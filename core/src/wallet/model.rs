@@ -23,8 +23,8 @@ pub const MAX_WALLET_ACCOUNT_INDEX: u32 = 19_890_604;
 pub const MAX_WALLET_ACCOUNTS: usize = MAX_WALLET_ACCOUNT_INDEX as usize + 1;
 /// 当前已验证公民链热钱包只有一只无根钱包，固定使用 wallet index 0。
 pub const CITIZEN_WALLET_INDEX: u32 = 0;
-/// CitizenChain Runtime 使用的 SS58 前缀，经公开 ABI 交付给调用方。
-pub const CITIZEN_SS58_PREFIX: u16 = 2027;
+/// CitizenChain Runtime 使用的 CC58 前缀，经公开 ABI 交付给调用方。
+pub const CITIZEN_CC58_PREFIX: u16 = 2027;
 /// 本机钱包及账户名称最多包含 10 个 Unicode scalar，与现有 Dart `runes.length` 一致。
 pub const MAX_WALLET_ACCOUNT_NAME_SCALARS: usize = 10;
 /// 冷账户是独立导入的公开身份；容量独立约束宿主持久化分配，wallet index 不受热派生序号上限限制。
@@ -50,7 +50,7 @@ pub struct WalletAccount {
     index: u32,
     account_id: AccountId32,
     secret_ref: SecretRef,
-    ss58_address: String,
+    cc58_address: String,
     name: String,
     created_at_millis: u64,
 }
@@ -60,24 +60,24 @@ impl WalletAccount {
         index: u32,
         account_id: AccountId32,
         secret_ref: SecretRef,
-        ss58_address: impl Into<String>,
+        cc58_address: impl Into<String>,
         name: impl Into<String>,
         created_at_millis: u64,
     ) -> ContractResult<Self> {
-        let ss58_address = ss58_address.into();
+        let cc58_address = cc58_address.into();
         let name = normalize_wallet_account_name(name.into())?;
-        if secret_ref.account_id() != account_id || ss58_address != citizen_ss58_address(account_id)
+        if secret_ref.account_id() != account_id || cc58_address != citizen_cc58_address(account_id)
         {
             return Err(ContractError::new(
                 ContractErrorCode::InvalidArgument,
-                "钱包账户、秘密引用和 SS58 展示地址不一致",
+                "钱包账户、秘密引用和 CC58 展示地址不一致",
             ));
         }
         Ok(Self {
             index,
             account_id,
             secret_ref,
-            ss58_address,
+            cc58_address,
             name,
             created_at_millis,
         })
@@ -95,8 +95,8 @@ impl WalletAccount {
         self.secret_ref
     }
 
-    pub fn ss58_address(&self) -> &str {
-        &self.ss58_address
+    pub fn cc58_address(&self) -> &str {
+        &self.cc58_address
     }
 
     pub fn name(&self) -> &str {
@@ -113,7 +113,7 @@ impl WalletAccount {
             self.index,
             self.account_id,
             self.secret_ref,
-            self.ss58_address.clone(),
+            self.cc58_address.clone(),
             name,
             self.created_at_millis,
         )
@@ -125,7 +125,7 @@ impl WalletAccount {
 pub struct ColdWalletAccount {
     wallet_index: u32,
     account_id: AccountId32,
-    ss58_address: String,
+    cc58_address: String,
     name: String,
     created_at_millis: u64,
 }
@@ -134,23 +134,23 @@ impl ColdWalletAccount {
     pub fn try_new(
         wallet_index: u32,
         account_id: AccountId32,
-        ss58_address: impl Into<String>,
+        cc58_address: impl Into<String>,
         name: impl Into<String>,
         created_at_millis: u64,
     ) -> ContractResult<Self> {
-        let ss58_address = ss58_address.into();
+        let cc58_address = cc58_address.into();
         if wallet_index < FIRST_COLD_WALLET_INDEX
-            || ss58_address != citizen_ss58_address(account_id)
+            || cc58_address != citizen_cc58_address(account_id)
         {
             return Err(ContractError::new(
                 ContractErrorCode::InvalidArgument,
-                "冷账户必须使用非零 wallet index 且 AccountId 与规范 SS58 地址一致",
+                "冷账户必须使用非零 wallet index 且 AccountId 与规范 CC58 地址一致",
             ));
         }
         Ok(Self {
             wallet_index,
             account_id,
-            ss58_address,
+            cc58_address,
             name: normalize_wallet_account_name(name.into())?,
             created_at_millis,
         })
@@ -164,8 +164,8 @@ impl ColdWalletAccount {
         self.account_id
     }
 
-    pub fn ss58_address(&self) -> &str {
-        &self.ss58_address
+    pub fn cc58_address(&self) -> &str {
+        &self.cc58_address
     }
 
     pub fn name(&self) -> &str {
@@ -180,21 +180,21 @@ impl ColdWalletAccount {
         Self::try_new(
             self.wallet_index,
             self.account_id,
-            self.ss58_address.clone(),
+            self.cc58_address.clone(),
             name,
             self.created_at_millis,
         )
     }
 }
 
-/// 由 AccountId32 生成唯一规范的 CitizenChain SS58 展示地址。
-pub fn citizen_ss58_address(account_id: AccountId32) -> String {
+/// 由 AccountId32 生成唯一规范的 CitizenChain CC58 展示地址。
+pub fn citizen_cc58_address(account_id: AccountId32) -> String {
     let mut payload = Vec::with_capacity(36);
-    payload.extend_from_slice(&ss58_prefix_bytes(CITIZEN_SS58_PREFIX));
+    payload.extend_from_slice(&cc58_prefix_bytes(CITIZEN_CC58_PREFIX));
     payload.extend_from_slice(account_id.as_bytes());
 
     let mut hasher = Blake2b512::new();
-    hasher.update(b"SS58PRE");
+    hasher.update(&[0x53, 0x53, 0x35, 0x38, 0x50, 0x52, 0x45]);
     hasher.update(&payload);
     let checksum = hasher.finalize();
     payload.extend_from_slice(&checksum[..2]);
@@ -202,38 +202,38 @@ pub fn citizen_ss58_address(account_id: AccountId32) -> String {
 }
 
 /// 严格解析 CitizenChain AccountId32 地址，并拒绝其它网络、坏校验和及非规范 Base58。
-pub fn parse_citizen_ss58_address(address: &str) -> ContractResult<AccountId32> {
-    // AccountId32 的双字节 prefix SS58 地址当前为 49 字符；先设小的硬上限再进入 Base58。
+pub fn parse_citizen_cc58_address(address: &str) -> ContractResult<AccountId32> {
+    // AccountId32 的双字节 prefix CC58 地址当前为 49 字符；先设小的硬上限再进入 Base58。
     if address.is_empty() || address.len() > 64 {
-        return Err(invalid_ss58());
+        return Err(invalid_cc58());
     }
     let decoded = bs58::decode(address)
         .into_vec()
-        .map_err(|_| invalid_ss58())?;
+        .map_err(|_| invalid_cc58())?;
     if decoded.len() != 36 {
-        return Err(invalid_ss58());
+        return Err(invalid_cc58());
     }
     let mut account_id = [0_u8; 32];
     account_id.copy_from_slice(&decoded[2..34]);
     let account_id = AccountId32::from_bytes(account_id);
     // 同一编码器复核网络前缀、校验和及 Base58 表达。
-    if citizen_ss58_address(account_id) != address {
-        return Err(invalid_ss58());
+    if citizen_cc58_address(account_id) != address {
+        return Err(invalid_cc58());
     }
     Ok(account_id)
 }
 
-fn ss58_prefix_bytes(prefix: u16) -> [u8; 2] {
+fn cc58_prefix_bytes(prefix: u16) -> [u8; 2] {
     [
         ((prefix & 0b0000_0000_1111_1100) as u8) >> 2 | 0b0100_0000,
         ((prefix >> 8) as u8) | ((prefix & 0b11) as u8) << 6,
     ]
 }
 
-fn invalid_ss58() -> ContractError {
+fn invalid_cc58() -> ContractError {
     ContractError::new(
         ContractErrorCode::InvalidArgument,
-        "必须提供校验和正确的规范 CitizenChain SS58 地址",
+        "必须提供校验和正确的规范 CitizenChain CC58 地址",
     )
 }
 
@@ -638,13 +638,13 @@ pub struct WalletRecordAccount {
     pub index: u32,
     pub account_id: AccountId32,
     pub secret_ref: SecretRef,
-    pub ss58_address: String,
+    pub cc58_address: String,
     pub name: String,
     pub created_at_millis: u64,
 }
 impl WalletRecordAccount {
     fn validate_shape(&self) -> ContractResult<()> {
-        if self.ss58_address.len() > 128
+        if self.cc58_address.len() > 128
             || self.name.len() > 120
             || normalize_wallet_account_name(self.name.clone())? != self.name
         {
@@ -658,7 +658,7 @@ impl WalletRecordAccount {
             self.index,
             self.account_id,
             self.secret_ref,
-            self.ss58_address.clone(),
+            self.cc58_address.clone(),
             self.name.clone(),
             self.created_at_millis,
         )
@@ -668,7 +668,7 @@ impl WalletRecordAccount {
             index: value.index(),
             account_id: value.account_id(),
             secret_ref: value.secret_ref(),
-            ss58_address: value.ss58_address().to_owned(),
+            cc58_address: value.cc58_address().to_owned(),
             name: value.name().to_owned(),
             created_at_millis: value.created_at_millis(),
         }
@@ -694,7 +694,7 @@ pub enum WalletRecord {
         wallet_index: u32,
         sign_mode: String,
         account_id: AccountId32,
-        ss58_address: String,
+        cc58_address: String,
         name: String,
         created_at_millis: u64,
     },
@@ -722,7 +722,7 @@ impl WalletRecord {
             wallet_index: value.wallet_index(),
             sign_mode: "cold".to_owned(),
             account_id: value.account_id(),
-            ss58_address: value.ss58_address().to_owned(),
+            cc58_address: value.cc58_address().to_owned(),
             name: value.name().to_owned(),
             created_at_millis: value.created_at_millis(),
         }
@@ -749,10 +749,10 @@ impl WalletRecord {
             }
             Self::Account {
                 wallet_index,
-                ss58_address,
+                cc58_address,
                 ..
             } => {
-                if *wallet_index < FIRST_COLD_WALLET_INDEX || ss58_address.len() > 128 {
+                if *wallet_index < FIRST_COLD_WALLET_INDEX || cc58_address.len() > 128 {
                     return Err(invalid_wallet_record());
                 }
             }
@@ -796,7 +796,7 @@ impl WalletRecord {
             _ => None,
         }
     }
-    /// 公开关联清理只投影精确拥有的账户，不携带秘密引用或把SS58别名扩大成目标。
+    /// 公开关联清理只投影精确拥有的账户，不携带秘密引用或把CC58别名扩大成目标。
     pub fn cleanup_targets(&self) -> ContractResult<(Vec<AccountId32>, bool)> {
         self.validate_shape()?;
         match self {
@@ -814,12 +814,12 @@ impl WalletRecord {
             Self::Account { .. } => None,
         }
     }
-    pub fn ss58_address(&self) -> Option<&str> {
+    pub fn cc58_address(&self) -> Option<&str> {
         match self {
-            Self::Account { ss58_address, .. } => Some(ss58_address),
+            Self::Account { cc58_address, .. } => Some(cc58_address),
             Self::Profile { accounts, .. } => {
                 accounts.iter().find(|account| account.account_id == self.account_id())
-                    .map(|account| account.ss58_address.as_str())
+                    .map(|account| account.cc58_address.as_str())
             }
         }
     }
@@ -861,7 +861,7 @@ impl WalletRecord {
         let Self::Account {
             wallet_index,
             account_id,
-            ss58_address,
+            cc58_address,
             name,
             created_at_millis,
             ..
@@ -872,7 +872,7 @@ impl WalletRecord {
         ColdWalletAccount::try_new(
             *wallet_index,
             *account_id,
-            ss58_address.clone(),
+            cc58_address.clone(),
             name.clone(),
             *created_at_millis,
         )
@@ -885,15 +885,15 @@ impl WalletRecord {
             return Some(WalletDiagnosticReason::InvalidSignMode);
         }
         if self
-            .ss58_address()
-            .is_some_and(|address| address != citizen_ss58_address(self.account_id()))
+            .cc58_address()
+            .is_some_and(|address| address != citizen_cc58_address(self.account_id()))
         {
             return Some(WalletDiagnosticReason::InvalidIdentity);
         }
         if let Self::Profile { accounts, .. } = self {
             if accounts.iter().any(|account| {
                 account.account_id != account.secret_ref.account_id()
-                    || account.ss58_address != citizen_ss58_address(account.account_id)
+                    || account.cc58_address != citizen_cc58_address(account.account_id)
             }) {
                 return Some(WalletDiagnosticReason::InvalidIdentity);
             }
@@ -943,8 +943,8 @@ impl WalletRecord {
     }
     pub fn account_ids(&self) -> BTreeSet<AccountId32> {
         let mut ids = BTreeSet::from([self.account_id()]);
-        if let Some(address) = self.ss58_address() {
-            if let Ok(account_id) = parse_citizen_ss58_address(address) {
+        if let Some(address) = self.cc58_address() {
+            if let Ok(account_id) = parse_citizen_cc58_address(address) {
                 ids.insert(account_id);
             }
         }
@@ -952,7 +952,7 @@ impl WalletRecord {
             for account in accounts {
                 ids.insert(account.account_id);
                 ids.insert(account.secret_ref.account_id());
-                if let Ok(account_id) = parse_citizen_ss58_address(&account.ss58_address) {
+                if let Ok(account_id) = parse_citizen_cc58_address(&account.cc58_address) {
                     ids.insert(account_id);
                 }
             }
@@ -1537,7 +1537,7 @@ pub(crate) const MAX_CLEANUP_QUEUE: usize = 64;
 mod tests {
     //! 验证公开账户、钱包目录、准确nonce及费用策略的强类型合同。
 
-    use crate::wallet::model::citizen_ss58_address;
+    use crate::wallet::model::citizen_cc58_address;
     use crate::chain::AccountId32;
 
     use crate::error::ContractResult;
@@ -1568,7 +1568,7 @@ mod tests {
                 SecretOwner::from_bytes([owner_byte; 16]),
                 account_id,
             ),
-            citizen_ss58_address(account_id),
+            citizen_cc58_address(account_id),
             format!("账户 {index}"),
             100 + u64::from(index),
         ))

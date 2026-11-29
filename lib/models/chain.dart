@@ -223,7 +223,7 @@ final class CitizenRuntimeContext {
 
 
 /// 已验证的 EVM 地址映射及其准确 finalized 块。
-typedef CitizenEvmAccount = ({String accountId, String ss58Address, CitizenBlockRef block});
+typedef CitizenEvmAccount = ({String accountId, String cc58Address, CitizenBlockRef block});
 
 /// 可显式导入/导出的 smoldot finalized database；不是旧 App 钱包迁移格式。
 final class CitizenChainState {

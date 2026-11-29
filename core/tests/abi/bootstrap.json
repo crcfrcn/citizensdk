@@ -8,7 +8,7 @@
     "protocol_id": "citizenchain",
     "genesis_hash": "0x18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd",
     "state_root": "0x1f74a2ca094fc3ebb2143f504d807a6b4f4f9b0a3d13ac808ae84efc7cb12111",
-    "ss58_format": 2027,
+    "cc58_format": 2027,
     "token_symbol": "GMB",
     "token_decimals": 2
   },

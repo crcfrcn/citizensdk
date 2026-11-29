@@ -1912,17 +1912,17 @@ var account = try core.cAccount((InputLimits.accountID(accountID)))
         return try core.importColdAccountID(account, name: checkedName)
     }
 
-    public func importColdAccount(ss58Address: String, name: String = "") throws -> CitizenSDKOperation<CitizenWalletState> {
+    public func importColdAccount(cc58Address: String, name: String = "") throws -> CitizenSDKOperation<CitizenWalletState> {
         let core=self.core
 
-        guard !ss58Address.isEmpty, ss58Address.utf8.count <= 64 else {
-            throw CitizenSDKError(.invalidArgument, "cold account SS58 is invalid")
+        guard !cc58Address.isEmpty, cc58Address.utf8.count <= 64 else {
+            throw CitizenSDKError(.invalidArgument, "cold account CC58 is invalid")
         }
         let checkedName = name.isEmpty ? "" : try InputLimits.accountName(name)
-let address = Data((ss58Address).utf8), nameBytes = Data((checkedName).utf8)
+let address = Data((cc58Address).utf8), nameBytes = Data((checkedName).utf8)
         return try (core.withView(address) { addressView in
             try core.withView(nameBytes) { nameView in
-                try core.begin(accept: { citizensdk_import_cold_account_ss58(core.handle, addressView, nameView, $0) },
+                try core.begin(accept: { citizensdk_import_cold_account_cc58(core.handle, addressView, nameView, $0) },
                           decode: Read.walletState)
             }
         })

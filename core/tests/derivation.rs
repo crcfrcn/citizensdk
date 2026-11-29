@@ -1,9 +1,9 @@
-//! 以冻结向量核对BIP39密码、硬派生、公钥和SS58结果。
+//! 以冻结向量核对BIP39密码、硬派生、公钥和CC58结果。
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use crate::error::EngineError;
-use crate::wallet::model::citizen_ss58_address;
+use crate::wallet::model::citizen_cc58_address;
 use crate::error::ContractErrorCode;
 use crate::wallet::vault::SecretBuffer;
 use crate::wallet::model::MAX_WALLET_ACCOUNT_INDEX;
@@ -30,13 +30,13 @@ impl WalletEntropySource for FixedEntropy {
 }
 
 #[test]
-fn frozen_json_derivation_vectors_match_every_secret_public_key_and_ss58() {
+fn frozen_json_derivation_vectors_match_every_secret_public_key_and_cc58() {
     let golden: Value = serde_json::from_str(DERIVATION_GOLDEN).expect("派生金标必须是有效 JSON");
     assert_eq!(golden["format_version"], 1);
     assert_eq!(golden["chain_id"], "citizenchain");
     assert_eq!(golden["algorithm"], "sr25519");
     assert_eq!(golden["signing_context"], "substrate");
-    assert_eq!(golden["ss58_prefix"], 2027);
+    assert_eq!(golden["cc58_prefix"], 2027);
 
     let mnemonic = SecretBuffer::try_new(
         golden["mnemonic"]
@@ -71,10 +71,10 @@ fn frozen_json_derivation_vectors_match_every_secret_public_key_and_ss58() {
             );
             assert_eq!(actual.index(), expected["index"].as_u64().unwrap() as u32);
             assert_eq!(actual.public_key().as_bytes(), &expected_public);
-            if let Some(ss58) = expected.get("ss58").and_then(Value::as_str) {
+            if let Some(cc58) = expected.get("cc58").and_then(Value::as_str) {
                 assert_eq!(
-                    citizen_ss58_address(crate::chain::AccountId32::from_bytes(expected_public,)),
-                    ss58
+                    citizen_cc58_address(crate::chain::AccountId32::from_bytes(expected_public,)),
+                    cc58
                 );
             }
             let secret = actual.into_secret();

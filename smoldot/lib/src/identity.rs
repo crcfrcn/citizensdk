@@ -15,12 +15,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! CitizenSDK keeps only Substrate SS58 public-account address encoding and decoding in this
+//! CitizenSDK keeps only Substrate CC58 public-account address encoding and decoding in this
 //! module. Private-key secret strings, BIP-39 parsing, derivation paths and keystore support are
 //! deliberately excluded; wallet secrets are created and signed through the SDK sr25519 wallet
 //! layer and device hardware vault instead of a second smoldot identity entry point.
 //!
-//! ## Public keys (SS58)
+//! ## Public keys (CC58)
 //!
 //! Examples:
 //!
@@ -37,10 +37,10 @@
 //! blockchain than the one the address was generated for.
 //!
 //! A registry of existing network identifiers can be found
-//! [here](https://wiki.polkadot.network/docs/build-ss58-registry).
+//! [here](https://github.com/crcfrcn/cc58).
 //!
 //! The checksum is verified when the human-readable format is turned into a public key. Its
 //! presence guarantees that simple copying mistakes will be caught.
 //!
 
-pub mod ss58;
+pub mod cc58;

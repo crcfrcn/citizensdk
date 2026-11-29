@@ -9,9 +9,9 @@ use std::sync::OnceLock;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
-use crate::wallet::model::citizen_ss58_address;
+use crate::wallet::model::citizen_cc58_address;
 use crate::sign::encode_signing_payload;
-use crate::wallet::model::parse_citizen_ss58_address;
+use crate::wallet::model::parse_citizen_cc58_address;
 use crate::chain::AccountId32;
 use crate::wallet::model::MAX_CLEANUP_QUEUE;
 use crate::store::contract::EncryptedSecretBlobState;
@@ -830,13 +830,13 @@ impl WalletService {
         self.import_cold_account_locked(account_id, name).await
     }
 
-    /// SS58 导入先在合同层严格还原 AccountId，再进入与 AccountId 导入相同的唯一写路径。
-    pub async fn import_cold_ss58_account(
+    /// CC58 导入先在合同层严格还原 AccountId，再进入与 AccountId 导入相同的唯一写路径。
+    pub async fn import_cold_cc58_account(
         &self,
-        ss58_address: &str,
+        cc58_address: &str,
         name: &str,
     ) -> Result<ColdWalletAccount, EngineError> {
-        let account_id = parse_citizen_ss58_address(ss58_address)?;
+        let account_id = parse_citizen_cc58_address(cc58_address)?;
         let _guard = wallet_operation_gate().lock().await;
         self.import_cold_account_locked(account_id, name).await
     }
@@ -1396,7 +1396,7 @@ impl WalletService {
                 derived.index(),
                 account_id,
                 secret_ref,
-                citizen_ss58_address(account_id),
+                citizen_cc58_address(account_id),
                 name,
                 created_at,
             )?;
@@ -1709,7 +1709,7 @@ impl WalletService {
                     index,
                     account_id,
                     secret_ref,
-                    citizen_ss58_address(account_id),
+                    citizen_cc58_address(account_id),
                     format!("{kind}账户{index}"),
                     created_at,
                 )?);
@@ -2447,7 +2447,7 @@ impl WalletService {
         let account = ColdWalletAccount::try_new(
             wallet_index,
             account_id,
-            citizen_ss58_address(account_id),
+            citizen_cc58_address(account_id),
             name,
             self.clock.now_millis()?,
         )?;

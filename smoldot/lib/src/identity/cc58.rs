@@ -18,13 +18,13 @@
 use alloc::{string::String, vec::Vec};
 use core::fmt;
 
-/// Decoded version of an SS58 address.
+/// Decoded version of an CC58 address.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Decoded<P> {
     /// Identifier indicating which chain is concerned.
     ///
     /// The mapping between chains and this prefix can be found in this central registry:
-    /// <https://github.com/paritytech/ss58-registry/blob/main/ss58-registry.json>.
+    /// <https://github.com/crcfrcn/cc58/blob/main/cc58-registry.json>.
     pub chain_prefix: ChainPrefix,
 
     /// Public key of the account.
@@ -34,7 +34,7 @@ pub struct Decoded<P> {
 /// Identifier indicating which chain is concerned.
 ///
 /// The mapping between chains and this prefix can be found in this central registry:
-/// <https://github.com/paritytech/ss58-registry/blob/main/ss58-registry.json>.
+/// <https://github.com/crcfrcn/cc58/blob/main/cc58-registry.json>.
 ///
 /// This prefix is a 14 bits unsigned integer.
 //
@@ -77,7 +77,7 @@ impl From<ChainPrefix> for u16 {
     }
 }
 
-/// Turns a decoded SS58 address into a string.
+/// Turns a decoded CC58 address into a string.
 pub fn encode(decoded: Decoded<impl AsRef<[u8]>>) -> String {
     let prefix = decoded.chain_prefix.0;
     let public_key = decoded.public_key.as_ref();
@@ -100,7 +100,7 @@ pub fn encode(decoded: Decoded<impl AsRef<[u8]>>) -> String {
     bs58::encode(&bytes).into_string()
 }
 
-/// Decodes an SS58 address from a string.
+/// Decodes an CC58 address from a string.
 pub fn decode(encoded: &str) -> Result<Decoded<impl AsRef<[u8]>>, DecodeError> {
     let mut bytes = bs58::decode(encoded)
         .into_vec()
@@ -145,12 +145,12 @@ pub fn decode(encoded: &str) -> Result<Decoded<impl AsRef<[u8]>>, DecodeError> {
     })
 }
 
-/// Error while decoding an SS58 address.
+/// Error while decoding an CC58 address.
 #[derive(Debug, Clone, derive_more::Display, derive_more::Error)]
 pub enum DecodeError {
-    /// SS58 is too short to possibly be valid.
+    /// CC58 is too short to possibly be valid.
     TooShort,
-    /// Invalid SS58 prefix encoding.
+    /// Invalid CC58 prefix encoding.
     InvalidPrefix,
     /// Invalid BS58 format.
     #[display("{_0}")]
@@ -166,7 +166,7 @@ pub struct Bs58DecodeError(#[error(not(source))] bs58::decode::Error);
 
 fn calculate_checksum(data: &[u8]) -> [u8; 2] {
     let mut hasher = blake2_rfc::blake2b::Blake2b::new(64);
-    hasher.update(b"SS58PRE");
+    hasher.update(&[0x53, 0x53, 0x35, 0x38, 0x50, 0x52, 0x45]);
     hasher.update(data);
 
     let hash = hasher.finalize();

@@ -81,8 +81,8 @@ final class CitizenQrScanResult {
   final CitizenQrDocument document;
   String get canonicalText => document.canonicalText;
   String? get accountId => document.accountId;
-  String? get ss58Address =>
-      accountId == null ? null : citizenSs58FromAccountId(accountId!);
+  String? get cc58Address =>
+      accountId == null ? null : citizenCc58FromAccountId(accountId!);
 }
 
 /// 相机尺寸与朝向是采集事实；裁剪、遮罩、提示和按钮仍由各App绘制。

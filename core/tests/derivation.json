@@ -3,7 +3,7 @@
   "chain_id": "citizenchain",
   "algorithm": "sr25519",
   "signing_context": "substrate",
-  "ss58_prefix": 2027,
+  "cc58_prefix": 2027,
   "mnemonic": "bottom drive obey lake curtain smoke basket hold race lonely fit walk",
   "cases": [
     {
@@ -12,19 +12,19 @@
         {
           "index": 0,
           "account_id": "0x2afba9278e30ccf6a6ceb3a8b6e336b70068f045c666f2e7f4f9cc5f47db8972",
-          "ss58": "w5CZACAABUbK4jspzPB5be9trhtSgRCRZFafGe7kvFPvxq8M2",
+          "cc58": "w5CZACAABUbK4jspzPB5be9trhtSgRCRZFafGe7kvFPvxq8M2",
           "child_mini_secret": "0x914dded06277afbe5b0e8a30bce539ec8a9552a784d08e530dc7c2915c478393"
         },
         {
           "index": 1,
           "account_id": "0xb606fc73f57f03cdb4c932d475ab426043e429cecc2ffff0d2672b0df8398c48",
-          "ss58": "w5FhUDLW4BxsE1QXK4sNjPZ8rqSnK2QeVpUfXzqczpWdxChxV",
+          "cc58": "w5FhUDLW4BxsE1QXK4sNjPZ8rqSnK2QeVpUfXzqczpWdxChxV",
           "child_mini_secret": "0x4433c3ada0cf37c3050d5435321872f4f84ef53d8b5f1f1560689d500b882245"
         },
         {
           "index": 2,
           "account_id": "0x46f136b564e1fad55031404dd84e5cd3fa76bfe7cc7599b39d38fd06663bbc0a",
-          "ss58": "w5DBpRvbgkersZohanGQiXa4qQLS1n7VQaSFwBaq4irJmgDn5",
+          "cc58": "w5DBpRvbgkersZohanGQiXa4qQLS1n7VQaSFwBaq4irJmgDn5",
           "child_mini_secret": "0x5418179cea7224f2d9d2ab437773c2fdb266e52ef7fa52c0d9c15c6ca6068748"
         }
       ]

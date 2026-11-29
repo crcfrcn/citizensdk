@@ -32,7 +32,7 @@ final class CitizenWalletDiagnostic {
     required this.walletIndex,
     required this.walletName,
     required this.accountId,
-    required this.ss58Address,
+    required this.cc58Address,
     required this.diagnosticReason,
     required this.signMode,
     required this.cleanupTargets,
@@ -40,7 +40,7 @@ final class CitizenWalletDiagnostic {
   final int walletIndex;
   final String walletName;
   final String accountId;
-  final String? ss58Address;
+  final String? cc58Address;
   final CitizenWalletDiagnosticReason diagnosticReason;
   final CitizenWalletSignMode? signMode;
   final CitizenWalletCleanupTargets? cleanupTargets;
@@ -185,7 +185,7 @@ final class CitizenWalletStateAccount {
     required this.walletIndex,
     required this.accountIndex,
     required this.accountId,
-    required this.ss58Address,
+    required this.cc58Address,
     required this.name,
     required this.createdAtMillis,
     required this.isDefault,
@@ -195,7 +195,7 @@ final class CitizenWalletStateAccount {
   final int walletIndex;
   final int? accountIndex;
   final String accountId;
-  final String ss58Address;
+  final String cc58Address;
   final String name;
   final BigInt createdAtMillis;
   final bool isDefault;

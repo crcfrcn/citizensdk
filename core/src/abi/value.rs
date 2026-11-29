@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-pub const CITIZENSDK_ABI_VERSION: u32 = 2;
+pub const CITIZENSDK_ABI_VERSION: u32 = 3;
 pub const CITIZENSDK_CAPABILITY_COUNT: usize = 10;
 
 pub type CitizenSdkHandle = u64;
@@ -646,7 +646,7 @@ pub struct CitizenSdkWalletAccountInfo {
     pub is_active: u32,
     pub account_id: CitizenSdkAccountId,
     pub created_at_millis: u64,
-    pub ss58_address_len: u64,
+    pub cc58_address_len: u64,
     pub name_len: u64,
 }
 
@@ -659,7 +659,7 @@ impl Default for CitizenSdkWalletAccountInfo {
             is_active: 0,
             account_id: CitizenSdkAccountId::default(),
             created_at_millis: 0,
-            ss58_address_len: 0,
+            cc58_address_len: 0,
             name_len: 0,
         }
     }
@@ -721,11 +721,11 @@ pub struct CitizenSdkWalletDiagnosticInfoV1 {
     pub abi_version: u32,
     pub wallet_index: u32,
     pub diagnostic_reason: u32,
-    pub has_ss58_address: u32,
+    pub has_cc58_address: u32,
     pub sign_mode: u32,
     pub account_id: CitizenSdkAccountId,
     pub wallet_name_len: u64,
-    pub ss58_address_len: u64,
+    pub cc58_address_len: u64,
     pub cleanup_account_count: u32,
     pub delete_wallet_wide_key: u32,
 }
@@ -737,11 +737,11 @@ impl Default for CitizenSdkWalletDiagnosticInfoV1 {
             abi_version: CITIZENSDK_ABI_VERSION,
             wallet_index: 0,
             diagnostic_reason: 0,
-            has_ss58_address: 0,
+            has_cc58_address: 0,
             sign_mode: 0,
             account_id: CitizenSdkAccountId::default(),
             wallet_name_len: 0,
-            ss58_address_len: 0,
+            cc58_address_len: 0,
             cleanup_account_count: 0,
             delete_wallet_wide_key: 0,
         }
@@ -762,7 +762,7 @@ pub struct CitizenSdkWalletStateAccountInfo {
     pub reserved: u32,
     pub account_id: CitizenSdkAccountId,
     pub created_at_millis: u64,
-    pub ss58_address_len: u64,
+    pub cc58_address_len: u64,
     pub name_len: u64,
 }
 
@@ -848,7 +848,7 @@ impl Default for CitizenSdkWalletStateAccountInfo {
             reserved: 0,
             account_id: CitizenSdkAccountId::default(),
             created_at_millis: 0,
-            ss58_address_len: 0,
+            cc58_address_len: 0,
             name_len: 0,
         }
     }

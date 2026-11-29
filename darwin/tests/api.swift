@@ -95,14 +95,14 @@ final class ApiTests: XCTestCase {
     func testReadOnlyDiagnosticsAreNotSigningAccountsAndKeepOriginalFacts() {
         let id = Data(repeating: 1, count: 32)
         let diagnostic = CitizenWalletDiagnostic(walletIndex: 0, walletName: "异常", accountID: id,
-            ss58Address: nil, diagnosticReason: 3, signMode: .hot,
+            cc58Address: nil, diagnosticReason: 3, signMode: .hot,
             cleanupTargets: CitizenWalletCleanupTargets(accountIDs: [id, Data(repeating: 2, count: 32)], deleteWalletWideKey: true))
         let state = CitizenWalletState(revision: 7, hotProfile: nil, accounts: [], initializationState: 1,
             cleanupPending: false, activeWalletIndex: 0, diagnostics: [diagnostic])
         XCTAssertNil(state.defaultAccount); XCTAssertNil(state.hotProfile)
         XCTAssertEqual(state.diagnostics.first?.cleanupTargets?.accountIDs.count, 2)
         XCTAssertEqual(state.diagnostics.first?.signMode, .hot)
-        XCTAssertNil(state.diagnostics.first?.ss58Address)
+        XCTAssertNil(state.diagnostics.first?.cc58Address)
     }
 
     func testHostProjectsOnlySelectedResourceGroupsWithoutOpeningStores() throws {
@@ -392,7 +392,7 @@ final class AbiTests: XCTestCase {
         ]))
         XCTAssertTrue(names.isSuperset(of: [
             "citizensdk_account_id_decode", "citizensdk_account_id_encode",
-            "citizensdk_ss58_decode", "citizensdk_ss58_encode", "citizensdk_ss58_prefix",
+            "citizensdk_cc58_decode", "citizensdk_cc58_encode", "citizensdk_cc58_prefix",
         ]))
         XCTAssertTrue(names.isDisjoint(with: ["citizensdk_set_secret_presence_provider", "citizensdk_encrypted_secret_record_has_secret"]))
         XCTAssertTrue(names.isSuperset(of: ["citizensdk_review_qr_sign_request", "citizensdk_sign_qr_request", "citizensdk_result_copy_qr"]))

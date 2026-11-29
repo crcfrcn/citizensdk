@@ -239,7 +239,7 @@ public struct CitizenFeeSnapshot: Equatable, Sendable {
 public struct CitizenWalletAccount: Equatable, Sendable {
     public let index: UInt32
     public let accountID: Data
-    public let ss58Address: String
+    public let cc58Address: String
     public let name: String?
     public let createdAtMillis: UInt64
     public let active: Bool
@@ -262,7 +262,7 @@ public struct CitizenWalletStateAccount: Equatable, Sendable {
     public let walletIndex: UInt32
     public let accountIndex: UInt32?
     public let accountID: Data
-    public let ss58Address: String
+    public let cc58Address: String
     public let name: String
     public let createdAtMillis: UInt64
     public let isDefault: Bool
@@ -279,7 +279,7 @@ public struct CitizenWalletDiagnostic: Equatable, Sendable {
     public let walletIndex: UInt32
     public let walletName: String
     public let accountID: Data
-    public let ss58Address: String?
+    public let cc58Address: String?
     public let diagnosticReason: UInt32
     public let signMode: CitizenWalletSignMode?
     public let cleanupTargets: CitizenWalletCleanupTargets?

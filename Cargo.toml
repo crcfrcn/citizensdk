@@ -172,4 +172,4 @@ path = "core/tests/abi/boundary.rs"
 
 [patch.crates-io]
 # CC58 中国链地址注册表：固定组织维护的源码，保持 2027 与既有地址字节兼容。
-ss58-registry = { git = "https://github.com/crcfrcn/cc58.git", rev = "f34f207329263a2db4c232f67322ab696e685186" }
+cc58 = { git = "https://github.com/crcfrcn/cc58.git", rev = "20e1bc040416442663e528ce4294dd0f23e15356" }
