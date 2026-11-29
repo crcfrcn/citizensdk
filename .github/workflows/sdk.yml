@@ -1008,6 +1008,7 @@ jobs:
             -DCITIZENSDK_BUILD_TESTS=ON "-DCITIZENSDK_TEST_WORK_DIR=$test_state" "-DCITIZENSDK_PLATFORM=$INTERNAL_TARGET" \
             "-DCITIZENSDK_CORE_LIBRARY=$core" "-DCITIZENSDK_INTERNAL_INCLUDE_DIR=$work/private" \
             "-DCITIZENSDK_SQLITE_INCLUDE_DIR=$CITIZENSDK_SQLITE_INCLUDE_DIR" "-DCITIZENSDK_SQLITE_ARCHIVE=$CITIZENSDK_SQLITE_ARCHIVE" \
+            "-DCITIZENSDK_DART_INCLUDE_DIR=$FLUTTER_ROOT/bin/cache/dart-sdk/include" \
             "-DCITIZENSDK_ZXING_SOURCE_DIR=$CITIZENSDK_ZXING_SOURCE_DIR" "${args[@]}"
           cmake --build "$work/host" --config Release --parallel
           ctest --test-dir "$work/host" -C Release --no-tests=error --output-on-failure
