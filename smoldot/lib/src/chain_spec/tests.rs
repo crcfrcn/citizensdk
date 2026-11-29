@@ -167,8 +167,8 @@ fn pow_state_root_hash_allows_genesis_checkpoint() {
     // App 携带完整创世存储。
     let chain_spec = ChainSpec::from_json_bytes(
         br#"{
-            "name": "CitizenChain",
-            "id": "citizenchain",
+            "name": "CitizenChainCN",
+            "id": "citizenchain-cn",
             "bootNodes": [],
             "properties": null,
             "genesis": {

@@ -13,7 +13,7 @@ use crate::chain::CITIZENCHAIN_GENESIS_HASH;
 
 const CHAIN_SPEC: &str = include_str!("../../../chain/chainspec.json");
 const INVALID_CHAIN_SPEC: &str =
-    r#"{"name":"CitizenChain","id":"citizenchain","protocolId":"citizenchain"}"#;
+    r#"{"name":"CitizenChainCN","id":"citizenchain-cn","protocolId":"citizenchain-cn"}"#;
 
 fn assert_verified_client<T: VerifiedChainClient>() {}
 

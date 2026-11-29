@@ -12,12 +12,12 @@ use crate::abi::error::FfiError;
 use crate::abi::error::FfiResult;
 
 const EXPECTED_PRODUCT_ID: &str = "citizensdk";
-const EXPECTED_CHAIN_ID: &str = "citizenchain";
-const EXPECTED_PROTOCOL_ID: &str = "citizenchain";
+const EXPECTED_CHAIN_ID: &str = "citizenchain-cn";
+const EXPECTED_PROTOCOL_ID: &str = "citizenchain-cn";
 const EXPECTED_GENESIS_HASH: &str =
     "0x18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd";
 const EXPECTED_CHAINSPEC_SHA256: &str =
-    "0b83708924800f89a87de814dd2f7910fe803b6b525befb388c7f44719293531";
+    "5fa2cce7de410d5b0b10b7a60028cfc6815fa3a62093679afafc175cb65abf90";
 const EXPECTED_LIGHT_SYNC_STATE_SHA256: &str =
     "014802836a0f6e01a9f1bf7173b8e04c9df8fc3f057565f855abdccdc7361ab6";
 const EXPECTED_SDK_MIN_VERSION: &str = "1.0.0";
@@ -79,7 +79,7 @@ pub fn verify_assets(
     let protocol_id = chain.get("protocolId").and_then(Value::as_str);
     if chain_id != Some(EXPECTED_CHAIN_ID) || protocol_id != Some(EXPECTED_PROTOCOL_ID) {
         return Err(FfiError::invalid(
-            "chainspec id/protocolId does not match citizenchain",
+            "chainspec id/protocolId does not match citizenchain-cn",
         ));
     }
 

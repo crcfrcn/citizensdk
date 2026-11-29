@@ -33,7 +33,7 @@ impl WalletEntropySource for FixedEntropy {
 fn frozen_json_derivation_vectors_match_every_secret_public_key_and_cc58() {
     let golden: Value = serde_json::from_str(DERIVATION_GOLDEN).expect("派生金标必须是有效 JSON");
     assert_eq!(golden["format_version"], 1);
-    assert_eq!(golden["chain_id"], "citizenchain");
+    assert_eq!(golden["chain_id"], "citizenchain-cn");
     assert_eq!(golden["algorithm"], "sr25519");
     assert_eq!(golden["signing_context"], "substrate");
     assert_eq!(golden["cc58_prefix"], 2027);

@@ -140,8 +140,8 @@ pub(crate) fn merge_bootnodes(chain_spec: &str, bytes: &[u8]) -> ContractResult<
         .as_str()
         .ok_or_else(invalid)?
         .to_ascii_lowercase();
-    if chain["chain_id"] != "citizenchain"
-        || chain["protocol_id"] != "citizenchain"
+    if chain["chain_id"] != "citizenchain-cn"
+        || chain["protocol_id"] != "citizenchain-cn"
         || spec["id"] != chain["chain_id"]
         || spec["protocolId"] != chain["protocol_id"]
         || remote_genesis != genesis_hash

@@ -3,7 +3,7 @@
   "source": {
     "behavior": "CitizenApp transfer_with_remark and immortal V5 General transaction",
     "runtime_metadata": "mldsa.json#metadata",
-    "network": "citizenchain",
+    "network": "citizenchain-cn",
     "genesis_hash": "18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd"
   },
   "runtime": {

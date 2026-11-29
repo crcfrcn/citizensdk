@@ -67,8 +67,8 @@ fn hex_bytes(value: &str) -> Vec<u8> {
 
 fn identity(genesis: u8) -> ChainIdentity {
     match ChainIdentity::try_new(
-        "citizenchain",
-        "citizenchain",
+        "citizenchain-cn",
+        "citizenchain-cn",
         Hash32::from_bytes([genesis; 32]),
     ) {
         Ok(identity) => identity,

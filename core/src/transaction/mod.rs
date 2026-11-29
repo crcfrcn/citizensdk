@@ -1388,8 +1388,8 @@ mod build_tests {
         .is_err());
 
         let wrong = value_or_panic(ChainIdentity::try_new(
-            "citizenchain",
-            "citizenchain",
+            "citizenchain-cn",
+            "citizenchain-cn",
             Hash32::from_bytes([0; 32]),
         ));
         let nonce = value_or_panic(AccountNonce::try_new(&identity, best, account_id, 0));

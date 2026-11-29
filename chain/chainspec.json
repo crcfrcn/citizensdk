@@ -1,6 +1,6 @@
 {
-  "name": "CitizenChain",
-  "id": "citizenchain",
+  "name": "CitizenChainCN",
+  "id": "citizenchain-cn",
   "chainType": "Live",
   "bootNodes": [
     "/dns4/nrcgch.crcfrcn.com/tcp/30333/wss/p2p/12D3KooWHepcMGD3h9VC1XNWmrac3pXo63RimV5jhTU2nC2TLAyS",
@@ -10,7 +10,7 @@
     "/dns4/prchbs.crcfrcn.com/tcp/30333/wss/p2p/12D3KooWMXQoZ9F6nxMuoC2ZnzxEKAn4z2qPKAugP2CZFEcXDqkT"
   ],
   "telemetryEndpoints": null,
-  "protocolId": "citizenchain",
+  "protocolId": "citizenchain-cn",
   "properties": {
     "cc58Format": 2027,
     "tokenDecimals": 2,

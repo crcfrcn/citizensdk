@@ -214,7 +214,7 @@ impl SmoldotProviderConfig {
         {
             return Err(contract_error(
                 ContractErrorCode::Integrity,
-                "chainspec 的 id 与 protocolId 必须均为 citizenchain",
+                "chainspec 的 id 与 protocolId 必须均为 citizenchain-cn",
             ));
         }
 
@@ -679,9 +679,9 @@ mod tests {
 use super::*;
 
 const VALID_SPEC: &str = r#"{
-        "name":"CitizenChain",
-        "id":"citizenchain",
-        "protocolId":"citizenchain",
+        "name":"CitizenChainCN",
+        "id":"citizenchain-cn",
+        "protocolId":"citizenchain-cn",
         "genesis":{"stateRootHash":"0x00"}
     }"#;
 
@@ -749,7 +749,7 @@ fn selected_bootnode_rejects_unlisted_and_non_wss_addresses() {
 fn config_fixes_chain_and_protocol_identity() {
     assert!(SmoldotProviderConfig::try_new(VALID_SPEC, "test", "1").is_ok());
     let wrong = VALID_SPEC.replace(
-        "\"protocolId\":\"citizenchain\"",
+        "\"protocolId\":\"citizenchain-cn\"",
         "\"protocolId\":\"other\"",
     );
     let Err(error) = SmoldotProviderConfig::try_new(wrong, "test", "1") else {

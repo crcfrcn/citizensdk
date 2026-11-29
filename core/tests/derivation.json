@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "chain_id": "citizenchain",
+  "chain_id": "citizenchain-cn",
   "algorithm": "sr25519",
   "signing_context": "substrate",
   "cc58_prefix": 2027,

@@ -17,8 +17,8 @@ use crate::transaction::SignedExtrinsic;
 use crate::transaction::SubmittedExtrinsic;
 
 /// CitizenSDK 唯一正式链身份；不得由绑定层另造网络别名。
-pub const CITIZENCHAIN_CHAIN_ID: &str = "citizenchain";
-pub const CITIZENCHAIN_PROTOCOL_ID: &str = "citizenchain";
+pub const CITIZENCHAIN_CHAIN_ID: &str = "citizenchain-cn";
+pub const CITIZENCHAIN_PROTOCOL_ID: &str = "citizenchain-cn";
 /// 单次 finalized ancestry/history 请求允许的最大连续块数；Engine 与 provider 共用本常量。
 pub const MAX_FINALIZED_BLOCKS_PER_BATCH: u64 = 120;
 /// Public exact-block reads are bounded before provider allocation or host projection.
@@ -1163,7 +1163,7 @@ mod tests {
     }
 
     fn identity() -> ContractResult<ChainIdentity> {
-        ChainIdentity::try_new("citizenchain", "citizenchain", Hash32::from_bytes([1; 32]))
+        ChainIdentity::try_new("citizenchain-cn", "citizenchain-cn", Hash32::from_bytes([1; 32]))
     }
 
     struct FakeChainClient;
@@ -1371,8 +1371,8 @@ mod tests {
         assert!(matches!(event, ExtrinsicWatchEvent::InBlock { .. }));
 
         let exported = value_or_panic(block_on(client.export_state()));
-        assert_eq!(exported.identity().chain_id(), "citizenchain");
-        assert_eq!(exported.identity().protocol_id(), "citizenchain");
+        assert_eq!(exported.identity().chain_id(), "citizenchain-cn");
+        assert_eq!(exported.identity().protocol_id(), "citizenchain-cn");
         assert_eq!(exported.finalized().number(), 7);
     }
 
@@ -1425,8 +1425,8 @@ mod account_tests {
 
     fn wrong_identity() -> ChainIdentity {
         value_or_panic(ChainIdentity::try_new(
-            "citizenchain",
-            "citizenchain",
+            "citizenchain-cn",
+            "citizenchain-cn",
             Hash32::from_bytes([0xff; 32]),
         ))
     }
