@@ -532,7 +532,7 @@ jobs:
           printf 'sdk.dir=%s\ncmake.dir=%s\n' "$ANDROID_HOME" "$(dirname "$(dirname "$(command -v cmake)")")" > "$work/gradle-project/local.properties"
           CITIZENSDK_SOURCE_DIR="$output" CITIZENSDK_WORK_DIR="$work" CITIZENSDK_ANDROID_BUILD_DIR="$work/gradle-output" \
             CITIZENSDK_ANDROID_CORE_DIR="$work/core/arm64-v8a" CITIZENSDK_INTERNAL_INCLUDE_DIR="$work/private" \
-            CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -p "$work/gradle-project" :native:assembleRelease :native:testReleaseUnitTest
+            CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false -p "$work/gradle-project" :native:assembleRelease :native:testReleaseUnitTest
           aar="$work/gradle-output/native/outputs/aar/native-release.aar"
           jni="$work/aar/jni/arm64-v8a/libcitizensdk_jni.so"
           unzip -q "$aar" jni/arm64-v8a/libcitizensdk_jni.so -d "$work/aar"
@@ -558,7 +558,7 @@ jobs:
           cp "$aar" "$output/android/citizensdk.aar"
           cp "$core" "$jni" "$output/android/src/main/jniLibs/arm64-v8a/"
           CITIZENSDK_SOURCE_DIR="$output" CITIZENSDK_WORK_DIR="$work" CITIZENSDK_ANDROID_BUILD_DIR="$work/gradle-output" \
-            CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -p "$work/gradle-project" :testReleaseUnitTest
+            CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false -p "$work/gradle-project" :testReleaseUnitTest
           node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' junit "$work/gradle-output/native/test-results/testReleaseUnitTest"
           node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' junit "$work/gradle-output/flutter/test-results/testReleaseUnitTest"
           mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
@@ -960,7 +960,7 @@ jobs:
           project="$work/source"
           output="$work/output"
           mkdir -p "$project" "$output" "$work/private"
-          cp -R Cargo.toml Cargo.lock core smoldot include linux windows chain "$project/"
+          cp -R Cargo.toml Cargo.lock core smoldot include lib linux windows chain "$project/"
           chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
           git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
           printf '%s' "$SDK_PRIVATE_HEADER" > "$work/private/citizensdk_internal.h"
@@ -1089,6 +1089,8 @@ jobs:
       - name: 使用Runner官方MSVC开发环境
         shell: pwsh
         run: |
+          # VS Developer Shell 会按行解析环境变量，只在本步骤移除多行脚本文本。
+          Remove-Item Env:SDK_RUNNER,Env:SDK_PRIVATE_HEADER
           $installation = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           Import-Module "$installation/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $installation -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
