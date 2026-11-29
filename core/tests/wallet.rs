@@ -1308,8 +1308,6 @@ fn hot_default_account_change_signs_the_frozen_order_and_commits_once() {
     block_on(async {
         let harness = Harness::new();
         let profile = harness.service.import(&known_mnemonic(), "").await.unwrap();
-        let hot = profile.master_account_id();
-        let quantum = profile.accounts()[1].account_id();
         let cold = AccountId32::from_bytes([0xb0; 32]);
         harness
             .service
@@ -1318,18 +1316,26 @@ fn hot_default_account_change_signs_the_frozen_order_and_commits_once() {
             .unwrap();
         let engine = harness.engine(Modules::try_new(Modules::WALLET | Modules::SIGNING).unwrap());
         let before = engine.wallet_state().await.unwrap();
+        let expected_before = profile
+            .accounts()
+            .iter()
+            .map(|account| account.account_id())
+            .chain(std::iter::once(cold))
+            .collect::<Vec<_>>();
+        let mut expected_after = expected_before.clone();
+        expected_after.rotate_right(1);
         let authorization = engine
-            .prepare_default_wallet_account_change(before.revision(), vec![cold, hot, quantum], 120)
+            .prepare_default_wallet_account_change(before.revision(), expected_after.clone(), 120)
             .await
             .unwrap();
 
-        assert_eq!(authorization.before_account_ids(), &[hot, quantum, cold]);
-        assert_eq!(authorization.ordered_account_ids(), &[cold, hot, quantum]);
+        assert_eq!(authorization.before_account_ids(), expected_before.as_slice());
+        assert_eq!(authorization.ordered_account_ids(), expected_after.as_slice());
         let committed = engine
             .authorize_hot_default_wallet_account_change(authorization)
             .await
             .unwrap();
-        assert_eq!(committed.ordered_account_ids(), &[cold, hot, quantum]);
+        assert_eq!(committed.ordered_account_ids(), expected_after.as_slice());
         assert_eq!(committed.default_account_id(), Some(cold));
         assert_eq!(committed.revision(), before.revision() + 1);
         engine.dispose().unwrap();
@@ -1390,7 +1396,6 @@ fn default_account_authorization_rejects_stale_or_expired_snapshots() {
         let harness = Harness::new();
         let profile = harness.service.import(&known_mnemonic(), "").await.unwrap();
         let hot = profile.master_account_id();
-        let quantum = profile.accounts()[1].account_id();
         let cold = AccountId32::from_bytes([0xb2; 32]);
         harness
             .service
@@ -1399,8 +1404,11 @@ fn default_account_authorization_rejects_stale_or_expired_snapshots() {
             .unwrap();
         let engine = harness.engine(Modules::try_new(Modules::WALLET | Modules::SIGNING).unwrap());
         let before = engine.wallet_state().await.unwrap();
+        let target_order = std::iter::once(cold)
+            .chain(profile.accounts().iter().map(|account| account.account_id()))
+            .collect::<Vec<_>>();
         let stale_authorization = engine
-            .prepare_default_wallet_account_change(before.revision(), vec![cold, hot, quantum], 120)
+            .prepare_default_wallet_account_change(before.revision(), target_order.clone(), 120)
             .await
             .unwrap();
         engine
@@ -1420,7 +1428,7 @@ fn default_account_authorization_rejects_stale_or_expired_snapshots() {
         let current = engine.wallet_state().await.unwrap();
         let expired_authorization = harness
             .service
-            .prepare_default_account_change(current.revision(), vec![cold, hot, quantum], 1)
+            .prepare_default_account_change(current.revision(), target_order, 1)
             .await
             .unwrap();
         harness
@@ -1458,9 +1466,10 @@ fn hot_wallet_changes_preserve_cold_accounts_and_cross_mode_duplicates_fail() {
         let mnemonic = known_mnemonic();
         let hot = harness.service.import(&mnemonic, "").await.unwrap();
         let hot_id = hot.master_account_id();
-        let quantum_id = hot.accounts()[1].account_id();
+        let mut expected_order = vec![cold_id];
+        expected_order.extend(hot.accounts().iter().map(|account| account.account_id()));
         let state = harness.profiles.snapshot();
-        assert_eq!(state.ordered_account_ids(), &[cold_id, hot_id, quantum_id]);
+        assert_eq!(state.ordered_account_ids(), expected_order.as_slice());
         assert_eq!(state.cold_accounts().len(), 1);
         assert_contract_code(
             harness
@@ -1473,18 +1482,19 @@ fn hot_wallet_changes_preserve_cold_accounts_and_cross_mode_duplicates_fail() {
 
         let child = harness
             .service
-            .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
             .await
             .unwrap()
-            .account_by_index(1)
+            .account_by_index(3)
             .unwrap()
             .account_id();
+        expected_order.push(child);
         assert_eq!(
             harness.profiles.snapshot().ordered_account_ids(),
-            &[cold_id, hot_id, quantum_id, child]
+            expected_order.as_slice()
         );
         let removed = harness.service.sign_and_delete_wallet().await.unwrap();
-        assert_eq!(removed.removed_accounts().len(), 3);
+        assert_eq!(removed.removed_accounts().len(), hot.accounts().len() + 1);
         assert!(!removed.removed_accounts().contains(&cold_id));
         let state = harness.profiles.snapshot();
         assert!(state.profile().is_none());
@@ -1539,8 +1549,8 @@ fn wallet_name_is_independent_and_survives_account_mutations() {
         );
         assert_eq!(renamed.ordered_account_ids(), before.ordered_account_ids());
         assert_eq!(h.vault.open_calls.load(Ordering::SeqCst), calls);
-        let expanded = h.service.add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default()).await.unwrap();
-        let child = expanded.account_by_index(1).unwrap().account_id();
+        let expanded = h.service.add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default()).await.unwrap();
+        let child = expanded.account_by_index(3).unwrap().account_id();
         assert_eq!(expanded.wallet_name(), "我的钱包");
         assert_eq!(
             h.service
@@ -1793,30 +1803,33 @@ fn every_supported_word_count_round_trips_backup_import_accounts_and_deletion() 
                 let restored = Harness::new();
                 let imported = restored.service.import(&backup, password).await.unwrap();
                 assert_eq!(profile.master_account_id(), imported.master_account_id());
+                assert!(profile.accounts().iter().map(|account| account.account_id()).eq(
+                    imported.accounts().iter().map(|account| account.account_id())
+                ));
                 let accounts = restored
                     .service
-                    .add_accounts(&backup, password, &[1989, 1], mldsa::AccountAlgorithm::default())
+                    .add_accounts(&backup, password, &[1989, 3], mldsa::AccountAlgorithm::default())
                     .await
                     .unwrap();
                 assert_eq!(
                     accounts
                         .accounts()
                         .iter()
-                        .filter(|account| account.index() != 0)
+                        .skip(imported.accounts().len())
                         .map(|account| account.index())
                         .collect::<Vec<_>>(),
-                    vec![1, 1989]
+                    vec![3, 1989]
                 );
                 let before = restored.profiles.snapshot();
                 assert!(restored
                     .service
-                    .add_accounts(&backup, "wrong!", &[2], mldsa::AccountAlgorithm::default())
+                    .add_accounts(&backup, "wrong!", &[4], mldsa::AccountAlgorithm::default())
                     .await
                     .is_err());
                 assert_eq!(restored.profiles.snapshot(), before);
                 restored
                     .service
-                    .delete_account(accounts.account_by_index(1).unwrap().account_id())
+                    .delete_account(accounts.account_by_index(3).unwrap().account_id())
                     .await
                     .unwrap();
                 restored.service.wipe_wallets(Ok(())).await.unwrap();
@@ -1828,7 +1841,7 @@ fn every_supported_word_count_round_trips_backup_import_accounts_and_deletion() 
 }
 
 #[test]
-fn creating_or_importing_both_zero_accounts_opens_the_hardware_vault_once() {
+fn creating_or_importing_initial_accounts_opens_the_hardware_vault_once() {
     block_on(async {
         for create in [true, false] {
             let harness = Harness::new();
@@ -1839,15 +1852,50 @@ fn creating_or_importing_both_zero_accounts_opens_the_hardware_vault_once() {
             } else {
                 harness.service.import(&known_mnemonic(), "").await.unwrap()
             };
-            assert_eq!(profile.accounts().len(), 2);
-            assert_eq!(harness.secrets.envelope_count(), 2);
+            let expected = if mldsa::legacy_derivation_allowed() {
+                vec![
+                    (0, "经典账户0"),
+                    (0, "量子账户0"),
+                    (1, "经典账户1"),
+                    (1, "量子账户1"),
+                    (2, "经典账户2"),
+                    (2, "量子账户2"),
+                ]
+            } else {
+                vec![(0, "量子账户0"), (1, "量子账户1"), (2, "量子账户2")]
+            };
+            assert_eq!(
+                profile
+                    .accounts()
+                    .iter()
+                    .map(|account| (account.index(), account.name()))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(harness.secrets.envelope_count(), expected.len());
+            let saved = harness.service.state().await.unwrap();
+            assert_eq!(saved.profile(), Some(&profile));
+            let primary = profile.accounts()[0].account_id();
+            assert_eq!(saved.default_account_id(), Some(primary));
+            assert_eq!(profile.master_account_id(), primary);
             assert_eq!(harness.vault.ensure_calls.load(Ordering::SeqCst), 1);
             assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), 1);
             assert_eq!(harness.vault.authorize_calls.load(Ordering::SeqCst), 0);
-            // 两份账户密文与持久归属均须保留，不能以少存一个账户来减少认证。
+            // 先验证初始化的金库次数，再逐个使用已持久保存的账户签名。
             for account in profile.accounts() {
                 assert!(harness.secrets.has_envelope(account.secret_ref()));
-                assert_eq!(account.index(), 0);
+                let account_id = account.account_id();
+                let message = b"initial wallet signing regression";
+                let signature = harness
+                    .signing_service()
+                    .sign(account_id, message.to_vec())
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    matches!(&signature, crate::sign::AccountSignature::Sr25519(_)),
+                    account.name().starts_with("经典")
+                );
+                assert!(crate::sign::verify(account_id, message, signature).unwrap());
             }
         }
     });
@@ -1860,7 +1908,6 @@ fn create_add_accounts_usability_and_local_signing_form_one_complete_lifecycle()
         let (created_profile, mnemonic) =
             create_confirmed(&harness.service, WalletWordCount::Words12, "Aa1!中华").await;
         assert_eq!(created_profile.origin(), WalletOrigin::Created);
-        assert_eq!(created_profile.accounts().len(), 2);
         assert_eq!(
             harness.service.usable_profile().await.unwrap(),
             Some(created_profile.clone())
@@ -1882,32 +1929,32 @@ fn create_add_accounts_usability_and_local_signing_form_one_complete_lifecycle()
 
         let added = harness
             .service
-            .add_accounts(&mnemonic, "Aa1!中华", &[2, 1], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "Aa1!中华", &[4, 3], mldsa::AccountAlgorithm::default())
             .await
             .expect("追加账户按 index 排序");
         assert_eq!(
             added
                 .accounts()
                 .iter()
-                .filter(|account| account.index() != 0)
+                .skip(created_profile.accounts().len())
                 .map(|account| account.index())
                 .collect::<Vec<_>>(),
-            vec![1, 2]
+            vec![3, 4]
         );
-        let child_one = added.account_by_index(1).unwrap().account_id();
+        let child = added.account_by_index(3).unwrap().account_id();
         let active = harness
             .service
-            .set_active_account(child_one)
+            .set_active_account(child)
             .await
             .expect("切换 active account");
-        assert_eq!(active.active_account_id(), child_one);
+        assert_eq!(active.active_account_id(), child);
         let renamed = harness
             .service
-            .rename_account(child_one, " 日常账户 ")
+            .rename_account(child, " 日常账户 ")
             .await
             .expect("重命名账户");
-        assert_eq!(renamed.account_by_id(child_one).unwrap().name(), "日常账户");
-        assert_eq!(harness.secrets.envelope_count(), 4);
+        assert_eq!(renamed.account_by_id(child).unwrap().name(), "日常账户");
+        assert_eq!(harness.secrets.envelope_count(), created_profile.accounts().len() + 2);
         assert_eq!(
             harness.service.usable_profile().await.unwrap(),
             Some(renamed)
@@ -1917,7 +1964,7 @@ fn create_add_accounts_usability_and_local_signing_form_one_complete_lifecycle()
         assert_contract_code(
             harness
                 .service
-                .add_accounts(&mnemonic, "wrong!", &[3], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "wrong!", &[5], mldsa::AccountAlgorithm::default())
                 .await
                 .expect_err("错误 password 不得追加账户"),
             ContractErrorCode::AuthenticationRequired,
@@ -2037,7 +2084,7 @@ fn public_profile_and_rename_need_no_unlock_and_invalid_names_never_commit() {
             .await
             .is_err());
         assert_eq!(harness.profiles.snapshot(), before);
-        assert_eq!(harness.secrets.envelope_count(), 2);
+        assert_eq!(harness.secrets.envelope_count(), profile.accounts().len());
         assert_eq!(harness.vault.delete_wallet_calls.load(Ordering::SeqCst), 0);
     });
 }
@@ -2051,7 +2098,7 @@ fn missing_key_or_any_existing_child_blocks_append_before_new_facts() {
             let profile = harness.service.import(&mnemonic, "").await.unwrap();
             let child = harness
                 .service
-                .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
                 .await
                 .unwrap();
             if missing_key {
@@ -2064,14 +2111,14 @@ fn missing_key_or_any_existing_child_blocks_append_before_new_facts() {
             } else {
                 harness
                     .secrets
-                    .remove_without_contract(child.account_by_index(1).unwrap().secret_ref());
+                    .remove_without_contract(child.account_by_index(3).unwrap().secret_ref());
             }
             let before = harness.profiles.snapshot();
             let count = harness.secrets.envelope_count();
             assert!(harness.service.usable_profile().await.unwrap().is_none());
             assert!(harness
                 .service
-                .add_accounts(&mnemonic, "", &[2], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[4], mldsa::AccountAlgorithm::default())
                 .await
                 .is_err());
             assert_eq!(harness.profiles.snapshot(), before);
@@ -2159,9 +2206,9 @@ fn create_converges_when_profile_and_ciphertext_cas_throw_after_writing() {
         );
         assert_eq!(
             harness.service.usable_profile().await.unwrap(),
-            Some(profile)
+            Some(profile.clone())
         );
-        assert_eq!(harness.secrets.envelope_count(), 2);
+        assert_eq!(harness.secrets.envelope_count(), profile.accounts().len());
     });
 }
 
@@ -2246,7 +2293,7 @@ fn signed_deletion_authorizes_account_zero_but_plain_wipe_does_not_open_a_secret
             .unwrap();
         let opens = wipe.vault.open_calls.load(Ordering::SeqCst);
         let receipt = wipe.service.wipe_wallets(Ok(())).await.unwrap();
-        assert_eq!(receipt.removed_accounts().len(), 3);
+        assert_eq!(receipt.removed_accounts().len(), profile.accounts().len() + 1);
         assert!(receipt.removed_accounts().contains(&cold));
         assert!(receipt
             .removed_accounts()
@@ -2279,7 +2326,7 @@ fn wallet_wipe_receipt_preserves_committed_scope_when_cleanup_fails() {
         *harness.secrets.next_fault.lock().unwrap() = WriteFault::BeforeWrite;
         let receipt = harness.service.wipe_wallets(Ok(())).await.unwrap();
         assert!(receipt.ordered_account_ids().is_empty());
-        assert_eq!(receipt.removed_accounts().len(), 3);
+        assert_eq!(receipt.removed_accounts().len(), hot.accounts().len() + 1);
         assert!(receipt
             .removed_accounts()
             .contains(&hot.master_account_id()));
@@ -2329,7 +2376,7 @@ fn headless_next_account_is_atomic_and_does_not_reuse_a_deleted_hole() {
     block_on(async {
         let harness = Harness::new();
         let mnemonic = known_mnemonic();
-        harness.service.import(&mnemonic, "").await.unwrap();
+        let base = harness.service.import(&mnemonic, "").await.unwrap();
         let (first, second) = futures::join!(
             harness.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()),
             harness.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()),
@@ -2339,11 +2386,11 @@ fn headless_next_account_is_atomic_and_does_not_reuse_a_deleted_hole() {
             second.unwrap().accounts().len(),
         ];
         counts.sort();
-        assert_eq!(counts, [3, 4]);
+        assert_eq!(counts, [base.accounts().len() + 1, base.accounts().len() + 2]);
         let profile = harness.service.profile().await.unwrap().unwrap();
         harness
             .service
-            .delete_account(profile.account_by_index(1).unwrap().account_id())
+            .delete_account(profile.account_by_index(3).unwrap().account_id())
             .await
             .unwrap();
         let profile = harness
@@ -2351,8 +2398,8 @@ fn headless_next_account_is_atomic_and_does_not_reuse_a_deleted_hole() {
             .add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
-        assert!(profile.account_by_index(1).is_none());
-        assert!(profile.account_by_index(3).is_some());
+        assert!(profile.account_by_index(3).is_none());
+        assert!(profile.account_by_index(5).is_some());
         let before = harness.profiles.snapshot();
         assert!(harness
             .service
@@ -2476,7 +2523,7 @@ fn concurrent_instances_loser_never_deletes_the_winner_wallet() {
         assert!(harness
             .vault
             .has_key(winner.wallet_index(), winner.generation()));
-        assert_eq!(harness.secrets.envelope_count(), 2);
+        assert_eq!(harness.secrets.envelope_count(), winner.accounts().len());
     });
 }
 
@@ -2519,10 +2566,10 @@ fn add_accounts_write_after_errors_preserve_active_and_every_added_account() {
         let profile = harness.service.import(&mnemonic, "").await.unwrap();
         let first = harness
             .service
-            .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
             .await
             .unwrap()
-            .account_by_index(1)
+            .account_by_index(3)
             .unwrap()
             .clone();
         harness
@@ -2536,16 +2583,22 @@ fn add_accounts_write_after_errors_preserve_active_and_every_added_account() {
         // 追加返回完整profile；原账户与新增账户必须同时保留。
         let added = harness
             .service
-            .add_accounts(&mnemonic, "", &[3, 2], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "", &[5, 4], mldsa::AccountAlgorithm::default())
             .await
             .expect("profile/首个密文写后异常均应收敛");
+        let expected_indices = profile
+            .accounts()
+            .iter()
+            .map(|account| account.index())
+            .chain([3, 4, 5])
+            .collect::<Vec<_>>();
         assert_eq!(
             added
                 .accounts()
                 .iter()
                 .map(|account| account.index())
                 .collect::<Vec<_>>(),
-            vec![0, 0, 1, 2, 3]
+            expected_indices
         );
 
         let current = harness.service.profile().await.unwrap().unwrap();
@@ -2557,7 +2610,7 @@ fn add_accounts_write_after_errors_preserve_active_and_every_added_account() {
                 .iter()
                 .map(|account| account.index())
                 .collect::<Vec<_>>(),
-            vec![0, 0, 1, 2, 3]
+            expected_indices
         );
         assert!(current
             .accounts()
@@ -2578,11 +2631,11 @@ fn child_anchor_and_whole_wallet_deletion_honor_exact_ownership() {
         let base = harness.service.import(&mnemonic, "").await.unwrap();
         let added = harness
             .service
-            .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
-        let child_one = added.account_by_index(1).unwrap().clone();
-        let child_two = added.account_by_index(2).unwrap().clone();
+        let child_one = added.account_by_index(3).unwrap().clone();
+        let child_two = added.account_by_index(4).unwrap().clone();
         harness
             .service
             .set_active_account(child_one.account_id())
@@ -2615,16 +2668,20 @@ fn child_anchor_and_whole_wallet_deletion_honor_exact_ownership() {
             .delete_account(child_two.account_id())
             .await
             .unwrap();
-        // 删除子账户不会移除导入时建立的经典/量子账户0。
+        // 删除追加的子账户后，初始化账户仍完整保留。
         let remaining = harness.service.profile().await.unwrap().unwrap();
         assert_eq!(remaining.accounts(), base.accounts());
-        for account in remaining.accounts() {
+        for account in remaining
+            .accounts()
+            .iter()
+            .filter(|account| account.index() == 0)
+        {
             assert_contract_code(
                 harness
                     .service
                     .delete_account(account.account_id())
                     .await
-                    .expect_err("另一个账户0仍存在时不得单独删除锚点"),
+                    .expect_err("仍有其他账户时不得单独删除锚点"),
                 ContractErrorCode::InvalidState,
             );
         }
@@ -3093,10 +3150,10 @@ fn private_key_view_rejects_missing_ciphertext_invalidated_key_and_wrong_account
         let profile = harness.service.import(&mnemonic, "").await.unwrap();
         let child = harness
             .service
-            .add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
             .await
             .unwrap()
-            .account_by_index(1)
+            .account_by_index(3)
             .unwrap()
             .clone();
         let master = profile.account_by_id(profile.master_account_id()).unwrap();
@@ -3294,7 +3351,7 @@ fn append_reuses_original_key_for_next_and_explicit_accounts() {
             .unwrap();
         assert_eq!(first.generation(), generation);
         assert_eq!(final_profile.generation(), generation);
-        assert_eq!(final_profile.accounts().len(), 5);
+        assert_eq!(final_profile.accounts().len(), profile.accounts().len() + 3);
         assert_eq!(
             harness.vault.ensure_calls.load(Ordering::SeqCst),
             1,
@@ -3389,7 +3446,7 @@ fn append_authenticates_once_for_next_single_and_batch_without_opening_accounts(
             original
         );
         // 新账户实际可签名；验收读取不作为追加流程的一部分。
-        for index in [1, 7, 1989, 12, 4] {
+        for index in [3, 7, 1989, 12, 4] {
             h.signing_service()
                 .sign(
                     profile.account_by_index(index).unwrap().account_id(),
@@ -3406,12 +3463,12 @@ fn invalid_append_and_cancelled_authentication_leave_no_new_facts() {
     block_on(async {
         let h = Harness::new();
         let mnemonic = known_mnemonic();
-        h.service.import(&mnemonic, "").await.unwrap();
+        let base = h.service.import(&mnemonic, "").await.unwrap();
         let before = h.profiles.snapshot();
         for indices in [
             &[][..],
             &[0],
-            &[1, 1],
+            &[3, 3],
             &[MAX_WALLET_ACCOUNT_INDEX + 1],
             &[8, MAX_WALLET_ACCOUNT_INDEX + 1],
         ] {
@@ -3423,21 +3480,21 @@ fn invalid_append_and_cancelled_authentication_leave_no_new_facts() {
         }
         assert!(h
             .service
-            .add_accounts(&mnemonic, "wrong!", &[1], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "wrong!", &[3], mldsa::AccountAlgorithm::default())
             .await
             .is_err());
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 0);
         *h.vault.authorize_error.lock().unwrap() = Some(ContractErrorCode::AuthenticationCancelled);
         assert_contract_code(
             h.service
-                .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
                 .await
                 .unwrap_err(),
             ContractErrorCode::AuthenticationCancelled,
         );
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
         assert_eq!(h.profiles.snapshot(), before);
-        assert_eq!(h.secrets.envelope_count(), 2);
+        assert_eq!(h.secrets.envelope_count(), base.accounts().len());
     });
 }
 
@@ -3447,7 +3504,7 @@ fn append_rejects_late_authorization_after_cancellation_or_state_replacement() {
         for replace in [false, true] {
             let h = Harness::new();
             let mnemonic = known_mnemonic();
-            h.service.import(&mnemonic, "").await.unwrap();
+            let base = h.service.import(&mnemonic, "").await.unwrap();
             let before = h.profiles.snapshot();
             let cancelled = Arc::new(AtomicBool::new(false));
             let service = WalletService::new(
@@ -3462,7 +3519,7 @@ fn append_rejects_late_authorization_after_cancellation_or_state_replacement() {
             let (entered, waiting) = futures::channel::oneshot::channel();
             *h.vault.authorize_gate.lock().unwrap() = Some(gate);
             *h.vault.authorize_entered.lock().unwrap() = Some(entered);
-            let work = Box::pin(service.add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default()));
+            let work = Box::pin(service.add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default()));
             let work = match futures::future::select(work, waiting).await {
                 futures::future::Either::Right((Ok(()), work)) => work,
                 _ => panic!("必须进入追加认证"),
@@ -3481,7 +3538,7 @@ fn append_rejects_late_authorization_after_cancellation_or_state_replacement() {
                     ContractErrorCode::AuthenticationCancelled
                 },
             );
-            assert_eq!(h.secrets.envelope_count(), 2);
+            assert_eq!(h.secrets.envelope_count(), base.accounts().len());
             assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
             if !replace {
                 assert_eq!(h.profiles.snapshot(), before);
@@ -3500,15 +3557,15 @@ fn append_storage_failure_rolls_back_without_another_authentication() {
         let opens = h.vault.open_calls.load(Ordering::SeqCst);
         assert!(h
             .service
-            .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
             .await
             .is_err());
-        assert_eq!(h.service.profile().await.unwrap(), Some(base));
-        assert_eq!(h.secrets.envelope_count(), 2);
+        assert_eq!(h.service.profile().await.unwrap(), Some(base.clone()));
+        assert_eq!(h.secrets.envelope_count(), base.accounts().len());
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
         assert_eq!(h.vault.open_calls.load(Ordering::SeqCst), opens);
         h.service
-            .add_accounts(&mnemonic, "", &[1, 2], mldsa::AccountAlgorithm::default())
+            .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
         assert_eq!(
@@ -3526,7 +3583,7 @@ fn append_checks_fresh_persistent_envelope_instead_of_trusting_cas_response() {
         let mnemonic = known_mnemonic();
         let base = h.service.import(&mnemonic, "").await.unwrap();
         h.secrets.corrupt_next_write.store(true, Ordering::SeqCst);
-        assert!(h.service.add_accounts(&mnemonic, "", &[1], mldsa::AccountAlgorithm::default()).await.is_err());
+        assert!(h.service.add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default()).await.is_err());
         // 返回成功的CAS没有证明持久字节正确；损坏的新账户必须回滚。
         assert_eq!(h.service.profile().await.unwrap(), Some(base));
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
@@ -3538,14 +3595,14 @@ fn sparse_high_indices_roundtrip_sign_and_stop_sequential_append_at_upper_bound(
     block_on(async {
         let h = Harness::new();
         let mnemonic = known_mnemonic();
-        h.service.import(&mnemonic, "").await.unwrap();
+        let base = h.service.import(&mnemonic, "").await.unwrap();
         let max = MAX_WALLET_ACCOUNT_INDEX;
         let profile = h
             .service
             .add_accounts(&mnemonic, "", &[max - 1, 1990, 1989], mldsa::AccountAlgorithm::default())
             .await
             .unwrap();
-        assert_eq!(profile.accounts().len(), 5);
+        assert_eq!(profile.accounts().len(), base.accounts().len() + 3);
         let profile = h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.unwrap();
         assert!(profile.account_by_index(max).is_some());
         let before = h.profiles.snapshot();
@@ -3555,7 +3612,7 @@ fn sparse_high_indices_roundtrip_sign_and_stop_sequential_append_at_upper_bound(
         // 到顶只禁止max+1，仍可指定空缺；回读和签名只使用实际选择的账户。
         h.service.add_accounts(&mnemonic, "", &[8], mldsa::AccountAlgorithm::default()).await.unwrap();
         let reloaded = h.service.profile().await.unwrap().unwrap();
-        assert_eq!(reloaded.accounts().len(), 7);
+        assert_eq!(reloaded.accounts().len(), base.accounts().len() + 5);
         for index in [8, 1989, 1990, max - 1, max] {
             h.signing_service()
                 .sign(
@@ -3569,21 +3626,11 @@ fn sparse_high_indices_roundtrip_sign_and_stop_sequential_append_at_upper_bound(
 }
 
 #[test]
-fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm() {
+fn shared_mnemonic_appends_next_index_for_each_signature_algorithm() {
     use {crate::capability::Modules, crate::sign::SigningIntent, crate::sign::SigningTransform};
     block_on(async {
         let harness = Harness::new();
         let profile = harness.service.import(&known_mnemonic(), "").await.unwrap();
-        assert_eq!(
-            profile
-                .accounts()
-                .iter()
-                .map(|item| item.index())
-                .collect::<Vec<_>>(),
-            vec![0, 0]
-        );
-        assert_eq!(profile.accounts()[0].name(), "经典账户0");
-        assert_eq!(profile.accounts()[1].name(), "量子账户0");
         let account = profile.accounts()[1].account_id();
         assert_eq!(
             hex::encode(account.as_bytes()),
@@ -3599,7 +3646,10 @@ fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm
             .await
             .unwrap();
         assert_eq!(appended.master_account_id(), profile.master_account_id());
-        let next = appended.accounts().last().unwrap().account_id();
+        let quantum = appended.accounts().last().unwrap();
+        assert_eq!(quantum.index(), 3);
+        assert_eq!(quantum.name(), "量子账户3");
+        let next = quantum.account_id();
         assert_ne!(next, account);
         let both = harness
             .service
@@ -3611,8 +3661,8 @@ fn shared_mnemonic_creates_both_zero_accounts_and_appends_the_selected_algorithm
             .await
             .unwrap();
         let classic = both.accounts().last().unwrap();
-        assert_eq!(classic.index(), 1);
-        assert_eq!(classic.name(), "经典账户1");
+        assert_eq!(classic.index(), 3);
+        assert_eq!(classic.name(), "经典账户3");
         assert_ne!(classic.account_id(), next);
         assert!(harness
             .service

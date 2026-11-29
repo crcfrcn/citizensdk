@@ -1684,48 +1684,47 @@ impl WalletService {
         let generation_bytes = mint_owner(self.entropy.as_ref(), &BTreeSet::new())?;
         let generation = VaultGeneration::from_bytes(generation_bytes);
         let mut forbidden = BTreeSet::from([generation_bytes]);
-        let derived = derive_wallet_accounts(mnemonic, password, &[0])?
-            .pop()
-            .ok_or_else(|| error(ContractErrorCode::Internal, "账户0派生未返回结果"))?;
-        let sr_id = AccountId32::from_bytes(*derived.public_key().as_bytes());
-        let pq_id = derived.pq_account_id()?;
-        // 开发期同一助记词建立两种账户0；运行期仅建立量子账户0。
-        let account_ids = if mldsa::legacy_derivation_allowed() {
-            vec![(sr_id, "经典账户0"), (pq_id, "量子账户0")]
-        } else {
-            vec![(pq_id, "量子账户0")]
-        };
-        let primary_id = match mldsa::AccountAlgorithm::default() {
-            mldsa::AccountAlgorithm::Sr25519 => sr_id,
-            mldsa::AccountAlgorithm::Mldsa65 => pq_id,
-        };
+        let derived = derive_wallet_accounts(mnemonic, password, &[0, 1, 2])?;
+        let legacy_allowed = mldsa::legacy_derivation_allowed();
+        let count = derived.len() * if legacy_allowed { 2 } else { 1 };
         let created_at = self.clock.now_millis()?;
-        let secret = derived.into_secret();
-        let mut accounts = Vec::with_capacity(account_ids.len());
-        let mut pending = Vec::with_capacity(account_ids.len());
-        for (account_id, name) in account_ids {
-            let owner_bytes = mint_owner(self.entropy.as_ref(), &forbidden)?;
-            forbidden.insert(owner_bytes);
-            let secret_ref = SecretRef::account_mini_secret(
-                CITIZEN_WALLET_INDEX,
-                generation,
-                SecretOwner::from_bytes(owner_bytes),
-                account_id,
-            );
-            accounts.push(WalletAccount::try_new(
-                0,
-                account_id,
-                secret_ref,
-                citizen_ss58_address(account_id),
-                name,
-                created_at,
-            )?);
-            // 金库密文按真实账户绑定；受控缓冲区只在封装期间持有秘密副本。
-            pending.push(PendingSecret {
-                secret_ref,
-                secret: secret.with_secret(|bytes| SecretBuffer::try_new(bytes.to_vec()))?,
-            });
+        let mut accounts = Vec::with_capacity(count);
+        let mut pending = Vec::with_capacity(count);
+        for child in derived {
+            let index = child.index();
+            let classical = legacy_allowed
+                .then(|| (AccountId32::from_bytes(*child.public_key().as_bytes()), "经典"));
+            let quantum = (child.pq_account_id()?, "量子");
+            let secret = child.into_secret();
+            for (account_id, kind) in classical.into_iter().chain(std::iter::once(quantum)) {
+                let owner_bytes = mint_owner(self.entropy.as_ref(), &forbidden)?;
+                forbidden.insert(owner_bytes);
+                let secret_ref = SecretRef::account_mini_secret(
+                    CITIZEN_WALLET_INDEX,
+                    generation,
+                    SecretOwner::from_bytes(owner_bytes),
+                    account_id,
+                );
+                accounts.push(WalletAccount::try_new(
+                    index,
+                    account_id,
+                    secret_ref,
+                    citizen_ss58_address(account_id),
+                    format!("{kind}账户{index}"),
+                    created_at,
+                )?);
+                // 金库密文按真实账户绑定；受控缓冲区只在封装期间持有秘密副本。
+                pending.push(PendingSecret {
+                    secret_ref,
+                    secret: secret.with_secret(|bytes| SecretBuffer::try_new(bytes.to_vec()))?,
+                });
+            }
         }
+        // 目录仍从当前构建的默认签名方式的账户0开始。
+        let primary_id = accounts
+            .first()
+            .map(WalletAccount::account_id)
+            .ok_or_else(|| error(ContractErrorCode::Internal, "账户0派生未返回结果"))?;
         let operation_id = mint_owner(self.entropy.as_ref(), &forbidden)?;
         let refs = accounts.iter().map(WalletAccount::secret_ref).collect();
         let profile = WalletProfile::try_new(

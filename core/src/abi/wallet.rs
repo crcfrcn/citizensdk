@@ -1689,7 +1689,7 @@ pub unsafe extern "C" fn citizensdk_commit_wallet_creation(
 }
 
 #[no_mangle]
-/// 用同一助记词与可选密码导入钱包；开发期同时建立两种账户0。
+/// 用同一助记词与可选密码导入钱包，一次建立当前签名策略允许的 0、1、2 号账户。
 ///
 /// # Safety
 /// 秘密只在调用期间借用，请求编号输出指针必须可写。
