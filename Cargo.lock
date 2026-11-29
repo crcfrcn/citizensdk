@@ -7953,9 +7953,8 @@ dependencies = [
 
 [[package]]
 name = "ss58-registry"
-version = "1.51.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19409f13998e55816d1c728395af0b52ec066206341d939e22e7766df9b494b8"
+version = "1.51.1"
+source = "git+https://github.com/crcfrcn/cc58.git?rev=f34f207329263a2db4c232f67322ab696e685186#f34f207329263a2db4c232f67322ab696e685186"
 dependencies = [
  "Inflector",
  "num-format",
