@@ -27,6 +27,7 @@ env:
     #endif
   SDK_RUNNER: |
     import {spawn,spawnSync} from 'node:child_process';
+    import {createHash} from 'node:crypto';
     import {copyFileSync,cpSync,existsSync,lstatSync,mkdirSync,readFileSync,readdirSync,readlinkSync,realpathSync,rmdirSync,rmSync,symlinkSync,utimesSync,writeFileSync} from 'node:fs';
     import {basename,dirname,isAbsolute,join,relative,resolve,sep,win32} from 'node:path';
     const root=resolve(process.cwd());
@@ -263,9 +264,31 @@ env:
      const output=join(runner,'build',platform,windows?'x64':'arm64',windows?'':'release');await flutterChecks(output,windows?'WindowsFlutter':'LinuxFlutter',{env,testEnv:{...env,LD_LIBRARY_PATH:windows?undefined:join(sdk,'linux/lib/LinuxARM')+':'+join(runner,'linux/flutter/ephemeral')}});
     }
 
+    export function selectCc58(releases){
+     const candidates=releases.filter(release=>release.draft===false&&release.prerelease===false&&release.published_at
+      && /^v?(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/u.test(release.tag_name))
+      .sort((left,right)=>{
+       const a=left.tag_name.replace(/^v/u,'').split('.').map(BigInt),b=right.tag_name.replace(/^v/u,'').split('.').map(BigInt);
+       for(let i=0;i<3;i++)if(a[i]!==b[i])return a[i]>b[i]?-1:1;
+       return right.id-left.id;
+      });
+     if(!candidates.length)throw Error('CC58没有可用的正式版本');
+     return {tag:candidates[0].tag_name,version:candidates[0].tag_name.replace(/^v/u,'')};
+    }
+    export function applyDependencies(project,input=join(process.env.GITHUB_WORKSPACE,'target/dependencies')){
+     const proof=JSON.parse(readFileSync(join(input,'cc58.json'),'utf8'));
+     const lock=readFileSync(join(input,'Cargo.lock'));
+     if(!/^[a-f0-9]{40}$/u.test(proof.commit)||createHash('sha256').update(lock).digest('hex')!==proof.lock_sha256)
+      throw Error('CC58公共依赖锁不符');
+     const manifest=readFileSync(join(input,'Cargo.toml'),'utf8');
+     if(!manifest.includes('rev = "'+proof.commit+'"'))throw Error('CC58依赖声明不符');
+     for(const name of ['Cargo.toml','Cargo.lock'])copyFileSync(join(input,name),join(project,name));
+    }
+
     export async function runner([step,...args]){
      switch(step){
      case 'header': return headerChecks(process.cwd());
+     case 'dependencies': return applyDependencies(args[0]);
      case 'source': return createFlutterSourceView(process.cwd(),args[0]);
      case 'test-directory': return testDirectory(args[0]);
      case 'junit': {
@@ -340,6 +363,67 @@ jobs:
           }
           console.log('version='+version);
           NODE
+      - name: 一次选择最新正式CC58并解析公共Cargo锁
+        id: dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          input="$GITHUB_WORKSPACE/target/dependencies"
+          mkdir -p "$input"
+          gh api --paginate --slurp 'repos/crcfrcn/cc58/releases?per_page=100' > "$input/releases.json"
+          export SDK_DEPENDENCY_INPUT="$input"
+          node --input-type=module <<'CC58_SELECTION'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const runner=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64"));
+          const selected=runner.selectCc58(JSON.parse(readFileSync(process.env.SDK_DEPENDENCY_INPUT+'/releases.json')).flat());
+          writeFileSync(process.env.SDK_DEPENDENCY_INPUT+'/cc58.json',JSON.stringify(selected));
+          CC58_SELECTION
+          tag="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.env.SDK_DEPENDENCY_INPUT+"/cc58.json")).tag')"
+          git init "$input/cc58"
+          git -C "$input/cc58" fetch --depth=1 https://github.com/crcfrcn/cc58.git "refs/tags/$tag"
+          git -C "$input/cc58" checkout --detach FETCH_HEAD
+          chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs";process.stdout.write(chainRepository)')"
+          git clone --depth=1 --branch main "https://github.com/$chain_repo.git" "$input/citizenchain"
+          git -C "$input/citizenchain" rev-parse HEAD > "$input/chain-commit"
+          mkdir "$input/source"
+          cp -R Cargo.toml Cargo.lock core smoldot "$input/source/"
+          export CC58_SOURCE_COMMIT="$(git -C "$input/cc58" rev-parse HEAD)"
+          node --input-type=module <<'CC58_MANIFEST'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const input=process.env.SDK_DEPENDENCY_INPUT,proof=JSON.parse(readFileSync(input+'/cc58.json'));
+          const crate=readFileSync(input+'/cc58/Cargo.toml','utf8');
+          if(!crate.includes('name = "cc58"')||!crate.includes('version = "'+proof.version+'"'))throw Error('CC58正式标签与crate版本不符');
+          proof.commit=process.env.CC58_SOURCE_COMMIT;
+          const path=input+'/source/Cargo.toml',original=readFileSync(path,'utf8');
+          const patch=/cc58 = [{] git = "https:[/][/]github[.]com[/]crcfrcn[/]cc58[.]git", rev = "[a-f0-9]{40}" [}]/gu;
+          if([...original.matchAll(patch)].length!==1)throw Error('CC58依赖声明缺失或重复');
+          writeFileSync(path,original.replace(patch,'cc58 = { git = "https://github.com/crcfrcn/cc58.git", rev = "'+proof.commit+'" }'));
+          writeFileSync(input+'/cc58.json',JSON.stringify(proof));
+          CC58_MANIFEST
+          rustup toolchain install 1.97.1 --profile minimal
+          RUSTUP_TOOLCHAIN=1.97.1 cargo update --manifest-path "$input/source/Cargo.toml" -p cc58 --precise "$CC58_SOURCE_COMMIT"
+          cp "$input/source/Cargo.toml" "$input/source/Cargo.lock" "$input/"
+          node --input-type=module <<'CC58_LOCK'
+          import {createHash} from 'node:crypto';
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const input=process.env.SDK_DEPENDENCY_INPUT,path=input+'/cc58.json',proof=JSON.parse(readFileSync(path));
+          const lock=readFileSync(input+'/Cargo.lock');
+          if(!lock.toString().includes('#'+proof.commit))throw Error('CC58未进入公共Cargo锁');
+          proof.lock_sha256=createHash('sha256').update(lock).digest('hex');
+          writeFileSync(path,JSON.stringify(proof));
+          console.log('本轮CC58：'+proof.tag+' '+proof.commit);
+          CC58_LOCK
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 公民SDK·依赖·v${{ steps.version.outputs.version }}
+          path: |
+            target/dependencies/Cargo.toml
+            target/dependencies/Cargo.lock
+            target/dependencies/cc58.json
+            target/dependencies/chain-commit
+          if-no-files-found: error
+
   android:
     needs: select
     name: 公民SDK·Android·v${{ needs.select.outputs.version }}
@@ -509,6 +593,12 @@ jobs:
             unzip -q "$RUNNER_TEMP/gradle.zip" -d target/cache/gradle
           fi
           printf '%s/target/cache/gradle/gradle-%s/bin\n' "$GITHUB_WORKSPACE" "$PRODUCT_GRADLE" >> "$GITHUB_PATH"
+      - &dependencies
+        name: 接收本轮唯一CC58版本和Cargo锁
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: 公民SDK·依赖·v${{ needs.select.outputs.version }}
+          path: target/dependencies
       - name: 编译真实内部宿主并汇入累计SDK
         id: build
         env:
@@ -531,6 +621,10 @@ jobs:
           cp -R Cargo.toml Cargo.lock core smoldot "$project/"
           chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
           git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
+          chain_commit="$(cat "$GITHUB_WORKSPACE/target/dependencies/chain-commit")"
+          git -C "$work/citizenchain" fetch --depth=1 origin "$chain_commit"
+          git -C "$work/citizenchain" checkout --detach FETCH_HEAD
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64"));await m.runner(["dependencies",process.argv[1]]);' "$project"
           rustup target add "$target"
           cargo rustc --manifest-path "$project/Cargo.toml" --locked --release --lib --crate-type cdylib --target "$target" -- -C link-arg=-Wl,-soname,libcitizensdk.so
           core="$work/core/arm64-v8a/libcitizensdk.so"
@@ -656,6 +750,7 @@ jobs:
           printf 'FLUTTER_ROOT=%s/target/cache/flutter\nPUB_CACHE=%s/target/cache/pub\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
       - name: 准备官方Flutter宿主
         run: '"$FLUTTER_ROOT/bin/flutter" precache --macos'
+      - *dependencies
       - name: 编译真实内部宿主并汇入累计SDK
         id: build
         env:
@@ -673,6 +768,10 @@ jobs:
           node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' source "$project"
           chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
           git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
+          chain_commit="$(cat "$GITHUB_WORKSPACE/target/dependencies/chain-commit")"
+          git -C "$work/citizenchain" fetch --depth=1 origin "$chain_commit"
+          git -C "$work/citizenchain" checkout --detach FETCH_HEAD
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64"));await m.runner(["dependencies",process.argv[1]]);' "$project"
           printf '%s' "$SDK_PRIVATE_HEADER" > "$work/private/citizensdk_internal.h"
           printf '%s\n' 'module CitizenSDKInternal { header "citizensdk_internal.h" export * }' > "$work/private/module.modulemap"
           cp -R darwin/. "$output/darwin/"
@@ -961,6 +1060,7 @@ jobs:
           printf 'FLUTTER_ROOT=%s/target/cache/flutter\nPUB_CACHE=%s/target/cache/pub\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
           # 原生图像包装先需要同版Dart头；由官方Flutter准备Linux桌面缓存。
           "$GITHUB_WORKSPACE/target/cache/flutter/bin/flutter" precache --linux
+      - *dependencies
       - name: 编译真实内部宿主并汇入累计SDK
         id: build
         env:
@@ -981,6 +1081,10 @@ jobs:
           cp -R Cargo.toml Cargo.lock core smoldot include lib linux windows chain "$project/"
           chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
           git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
+          chain_commit="$(cat "$GITHUB_WORKSPACE/target/dependencies/chain-commit")"
+          git -C "$work/citizenchain" fetch --depth=1 origin "$chain_commit"
+          git -C "$work/citizenchain" checkout --detach FETCH_HEAD
+          node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64"));await m.runner(["dependencies",process.argv[1]]);' "$project"
           printf '%s' "$SDK_PRIVATE_HEADER" > "$work/private/citizensdk_internal.h"
           args=()
           rustc_args=()
@@ -1147,6 +1251,7 @@ jobs:
         run: |
           & "$env:FLUTTER_ROOT/bin/flutter.bat" precache --windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - *dependencies
       - name: 编译真实内部宿主并汇入累计SDK
         id: build
         env:
@@ -1206,6 +1311,7 @@ jobs:
             mkdir "$RUNNER_TEMP/native/$target"
             tar -xzf "${RUNNER_TEMP}/previous/公民SDK·${target}·v${SDK_VERSION}/公民SDK·${target}·v${SDK_VERSION}.tgz" -C "$RUNNER_TEMP/native/$target"
           done
+      - *dependencies
       - name: 编译并汇总完整SDK
         id: build
         run: |
@@ -1215,6 +1321,7 @@ jobs:
           project="$work/output"
           mkdir "$project"
           cp -R pubspec.yaml pubspec.lock Cargo.lock LICENSE LICENSE-MIT lib include chain "$project/"
+          cp target/dependencies/Cargo.lock "$project/Cargo.lock"
           cp -R "$RUNNER_TEMP/native/Android/android" "$RUNNER_TEMP/native/Apple/darwin" "$project/"
           mkdir "$project/linux" "$project/windows"
           cp -R "$RUNNER_TEMP/native/LinuxARM/." "$project/linux/"
@@ -1237,6 +1344,10 @@ jobs:
             if(readFileSync(join(directory,sums),'utf8')!==zipHash+'  '+zip+'\n'+digest(json)+'  '+json+'\n')throw Error('产物摘要不一致');
             const proof=JSON.parse(readFileSync(join(directory,json),'utf8'));
             if(!Number.isSafeInteger(sourceRun)||sourceRun<1||!Number.isSafeInteger(sourceAttempt)||sourceAttempt<1||!/^[a-f0-9]{40}$/u.test(sourceSha)||proof?.product_id!=='citizensdk'||proof.platform!=='sdk'||proof.software_version!==version||proof.git_commit_sha!==sourceSha||proof.producer_run_id!==sourceRun||proof.producer_run_attempt!==sourceAttempt)throw Error('产物来源不一致');
+            const dependency=proof.dependencies?.cc58;
+            if(!dependency||!/^[a-f0-9]{40}$/u.test(dependency.commit)||!/^[a-f0-9]{64}$/u.test(dependency.lock_sha256)
+              ||!/^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/u.test(dependency.version)
+              ||![dependency.version,'v'+dependency.version].includes(dependency.tag))throw Error('CC58发布依赖回执无效');
             if(!Array.isArray(proof.assets)||proof.assets.length!==1||proof.assets[0]?.name!==zip||proof.assets[0]?.sha256!==zipHash)throw Error('产物清单不一致');
             return proof;
           }
@@ -1269,19 +1380,24 @@ jobs:
           }
 
 
-          function verifyConsumer(project,source=process.cwd(),version){
+          function verifyConsumer(project,source=process.cwd(),version,dependency){
            verifyComplete(project);
            const installed=readFileSync(join(project,'pubspec.yaml'),'utf8');
            const actualVersion=version??/^version: (\S+)$/mu.exec(installed)?.[1];
            if(!actualVersion||installed!==readFileSync(join(source,'pubspec.yaml'),'utf8').replace(/^version: .+$/mu,'version: '+actualVersion))throw Error('SDK包声明与锁定源码不符');
-           for(const name of ['Cargo.lock','pubspec.lock','include/citizensdk.h','include/citizensdk_types.h','include/citizensdk_host.h','include/citizensdk_qr.h','include/citizensdk_dart.h','lib/platform/bind.dart']){
+           const lock=readFileSync(join(project,'Cargo.lock'));
+           if(dependency){
+            if(createHash('sha256').update(lock).digest('hex')!==dependency.lock_sha256||!lock.toString().includes('#'+dependency.commit))
+             throw Error('CC58交付锁与发布回执不一致');
+           }else if(!lock.equals(readFileSync(join(source,'Cargo.lock'))))throw Error('SDK交付与锁定源码接口不一致：Cargo.lock');
+           for(const name of ['pubspec.lock','include/citizensdk.h','include/citizensdk_types.h','include/citizensdk_host.h','include/citizensdk_qr.h','include/citizensdk_dart.h','lib/platform/bind.dart']){
             if(!readFileSync(join(project,name)).equals(readFileSync(join(source,name))))throw Error('SDK交付与锁定源码接口不一致：'+name);
            }
            return project;
           }
 
           // 解包已经验过摘要的候选 ZIP，再核对包内布局与源码接口。
-          function inspectArchive(archive,destination,source,version){
+          function inspectArchive(archive,destination,source,version,dependency){
            const inspect=(args)=>execFileSync('unzip',args,{encoding:'utf8'});
            const names=inspect(['-Z1',archive]).trimEnd().split('\n');
            if(!names.length||names.length>65536||new Set(names).size!==names.length)throw Error('SDK归档条目无效');
@@ -1307,7 +1423,7 @@ jobs:
            if(names.some(name=>symbolic.some(link=>name.startsWith(link+'/'))))throw Error('SDK归档禁止经链接写入');
            mkdirSync(destination);
            execFileSync('unzip',['-q',archive,'-d',destination],{stdio:'inherit'});
-           return verifyConsumer(join(destination,'output'),source,version);
+           return verifyConsumer(join(destination,'output'),source,version,dependency);
           }
           async function consume({directory,sourceSha,output,source=process.cwd(),version,sourceRun,sourceAttempt,signal}={}){
            signal?.throwIfAborted();
@@ -1325,7 +1441,7 @@ jobs:
            signal?.throwIfAborted();
            const stage=mkdtempSync(join(dirname(output),'sdk-consume-'));
            try{
-            const project=inspectArchive(join(directory,sdkName(proof.software_version)+'.zip'),join(stage,'extracted'),source,proof.software_version);
+            const project=inspectArchive(join(directory,sdkName(proof.software_version)+'.zip'),join(stage,'extracted'),source,proof.software_version,proof.dependencies.cc58);
             signal?.throwIfAborted();
             if(existsSync(output))throw Error('SDK消费输出已存在');
             renameSync(project,output);
@@ -1335,7 +1451,7 @@ jobs:
           const [kind,...args]=process.argv.slice(1);
           const identity={version:process.env.SDK_VERSION,sourceRun:Number(process.env.GITHUB_RUN_ID),sourceAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),sourceSha:process.env.GITHUB_SHA};
           if(kind==='layout')verifyComplete(args[0]);
-          else if(kind==='archive')inspectArchive(...args);
+          else if(kind==='archive')inspectArchive(...args,JSON.parse(readFileSync('target/dependencies/cc58.json','utf8')));
           else if(kind==='proof')await verifyPackage(args[0],identity);
           else if(kind==='consume')await consume({...identity,directory:args[0],output:args[1],source:args[2]});
           else throw Error('未知SDK包验收步骤');
@@ -1347,8 +1463,8 @@ jobs:
           mkdir "$artifact"
           ditto -c -k --sequesterRsrc --keepParent "$project" "$artifact/$name.zip"
           digest="$(shasum -a 256 "$artifact/$name.zip" | cut -d ' ' -f 1)"
-          jq -n --arg version "$SDK_VERSION" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg file "$name.zip" --arg digest "$digest" \
-            '{product_id:"citizensdk",platform:"sdk",software_version:$version,git_commit_sha:$sha,producer_run_id:$run,producer_run_attempt:$attempt,assets:[{name:$file,sha256:$digest}]}' > "$artifact/$name.json"
+          jq -n --arg version "$SDK_VERSION" --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg file "$name.zip" --arg digest "$digest" --slurpfile dependencies target/dependencies/cc58.json \
+            '{product_id:"citizensdk",platform:"sdk",software_version:$version,git_commit_sha:$sha,producer_run_id:$run,producer_run_attempt:$attempt,dependencies:{cc58:$dependencies[0]},assets:[{name:$file,sha256:$digest}]}' > "$artifact/$name.json"
           (cd "$artifact" && shasum -a 256 "$name.zip" "$name.json" > "$name.sha256")
           node --input-type=module -e "$SDK_VALIDATION" proof "$artifact"
           node --input-type=module -e "$SDK_VALIDATION" archive "$artifact/$name.zip" "$work/inspect" "$GITHUB_WORKSPACE" "$SDK_VERSION"
