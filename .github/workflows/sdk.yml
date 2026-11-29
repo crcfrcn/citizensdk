@@ -550,9 +550,11 @@ jobs:
             CITIZENSDK_ANDROID_CORE_DIR="$work/core/arm64-v8a" CITIZENSDK_INTERNAL_INCLUDE_DIR="$work/private" \
             CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false -p "$work/gradle-project" :native:assembleRelease :native:testReleaseUnitTest
           aar="$work/gradle-output/native/outputs/aar/native-release.aar"
+          packaged_core="$work/aar/jni/arm64-v8a/libcitizensdk.so"
           jni="$work/aar/jni/arm64-v8a/libcitizensdk_jni.so"
-          unzip -q "$aar" jni/arm64-v8a/libcitizensdk_jni.so -d "$work/aar"
+          unzip -q "$aar" jni/arm64-v8a/libcitizensdk.so jni/arm64-v8a/libcitizensdk_jni.so -d "$work/aar"
           "$bin/llvm-readelf" -d "$core" | grep -E '\(SONAME\).*\[libcitizensdk\.so\]' >/dev/null
+          "$bin/llvm-readelf" -d "$packaged_core" | grep -E '\(SONAME\).*\[libcitizensdk\.so\]' >/dev/null
           needed="$("$bin/llvm-readelf" -d "$jni")"
           grep -E '\(NEEDED\).*\[libcitizensdk\.so\]' <<< "$needed" >/dev/null
           if grep -E '\(NEEDED\).*\[/' <<< "$needed" >/dev/null; then exit 1; fi
@@ -572,7 +574,7 @@ jobs:
           SDK_AUX_SYMBOLS
           mkdir -p "$output/android/src/main/jniLibs/arm64-v8a"
           cp "$aar" "$output/android/citizensdk.aar"
-          cp "$core" "$jni" "$output/android/src/main/jniLibs/arm64-v8a/"
+          cp "$packaged_core" "$jni" "$output/android/src/main/jniLibs/arm64-v8a/"
           CITIZENSDK_SOURCE_DIR="$output" CITIZENSDK_WORK_DIR="$work" CITIZENSDK_ANDROID_BUILD_DIR="$work/gradle-output" \
             CITIZENSDK_FLUTTER_ROOT="$FLUTTER_ROOT" gradle --no-daemon -Pandroid.onlyEnableUnitTestForTheTestedBuildType=false -p "$work/gradle-project" :testReleaseUnitTest
           node --input-type=module -e 'const m=await import("data:text/javascript;base64,"+Buffer.from(process.env.SDK_RUNNER).toString("base64")); await m.runner(process.argv.slice(1));' junit "$work/gradle-output/native/test-results/testReleaseUnitTest"
