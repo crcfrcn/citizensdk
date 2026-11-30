@@ -148,7 +148,7 @@ void secure_zero(std::vector<uint8_t> *bytes) {
   bytes->clear();
 }
 
-/** Owns a JNI secret copy and clears it on every success/error return path. */
+/** 持有 JNI 秘密数据副本，并在每条成功或错误返回路径上清除它。 / Owns a JNI secret copy and clears it on every success/error return path. */
 class SensitiveBytes final {
 public:
   SensitiveBytes() = default;
@@ -204,6 +204,7 @@ jlong begin_request(JNIEnv *env,
   if (code != kOk || request == 0 ||
       request > static_cast<uint64_t>(std::numeric_limits<jlong>::max())) {
     if (code == kOk && request != 0) {
+      // 核心接受了这项工作，但它的身份不能跨越Java 边界。 取消那个确切的请求，而不是创建一个孤儿。
       // The Core accepted the work but its identity cannot cross the Java
       // boundary. Cancel that exact request instead of creating an orphan.
       citizensdk_cancel_request(bridge->handle(), request);
@@ -260,7 +261,7 @@ bool accounts(JNIEnv *env, jbyteArray source, jint count,
   return true;
 }
 
-// JNI methods ----------------------------------------------------------------
+// JNI方法---------------------------------------------------------------- / JNI methods ----------------------------------------------------------------
 
 
 bool take_ascii(JNIEnv *env,jstring input,std::vector<uint8_t>*out,size_t limit) {
@@ -1106,6 +1107,7 @@ jlong native_sign(JNIEnv *env, jobject, jlong raw, jbyteArray account_bytes,
   });
 }
 
+// 通用签名故意将有效负载/域/操作视为 应用程序拥有的不透明值。 仅核心选择热库签名或 冷的外部会议。
 // Generic signing deliberately treats payload/domain/action as
 // application-owned opaque values. Core alone selects hot Vault signing or a
 // cold external session.
@@ -1590,6 +1592,7 @@ void native_release_prepared(JNIEnv *env, jobject, jlong raw, jlong token) {
   const int32_t code =
       citizensdk_prepared_wallet_release(bridge->handle(), prepared);
   if (code != kOk) {
+    // 释放被拒绝并未消耗 Core 句柄；应恢复不透明的外观层令牌，让调用方能够重试，避免秘密资源失去所有者。
     // A rejected release did not consume the Core handle. Restore the opaque
     // facade token so the caller can retry instead of orphaning the secret.
     bridge->remember_prepared(static_cast<uint64_t>(token), prepared);

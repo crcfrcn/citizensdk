@@ -7,14 +7,16 @@ use crate::chain::VerifiedBlockRef;
 
 use crate::error::EngineError;
 
-/// Maximum exact-block runtime contexts retained in process memory.
+/// 进程内存中保留的最大精确块运行时上下文。 / Maximum exact-block runtime contexts retained in process memory.
 ///
+/// 驱逐是决定性的FIFO，同时保护当前的最佳环境。 如果稍后提出请求，将获取并再次验证已驱逐的块。
 /// Eviction is deterministic FIFO while protecting the current best context.
 /// An evicted block is fetched and validated again if requested later.
 pub const MAX_RUNTIME_CONTEXTS: usize = 64;
 // 条数和metadata总字节同时受限，不改变合法读取结果的大小合同。 / The number of bars and the total byte of metadata are limited at the same time, and the size contract of the legal reading results does not change.
 pub(crate) const MAX_RUNTIME_CONTEXT_BYTES: usize = 64 * 1024 * 1024;
 
+/// 不透明的请求身份，用于保持飞行中延迟完成 替换较新的最佳头运行时上下文。
 /// Opaque request identity used to keep late in-flight completions from
 /// replacing a newer best-head runtime context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +31,7 @@ impl RuntimeContextRequest {
     }
 }
 
+/// 精确块运行时缓存。 条目对于其经过验证的块是不可变的； `current_best`仅通过最新的请求身份进行提升。
 /// Exact-block runtime cache. Entries are immutable for their verified block;
 /// `current_best` is advanced only by the latest request identity.
 #[derive(Debug, Default)]
@@ -69,6 +72,7 @@ impl RuntimeContextCache {
         request: RuntimeContextRequest,
         context: RuntimeContext,
     ) -> Result<RuntimeContext, EngineError> {
+        // 当相同的哈希/高度前进时，块的元数据是不可变的 从最好到最终确定。 仅重新绑定经过验证的最终标记； 任何哈希或高度差异仍然是一个硬上下文错误。
         // A block's metadata is immutable when the same hash/height advances
         // from best to finalized. Rebind only that verified finality marker;
         // any hash or height difference remains a hard context error.

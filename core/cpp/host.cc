@@ -158,7 +158,7 @@ HostLease acquire_host(citizensdk_host_handle_t handle,
     ++found->second->active_calls;
     return HostLease(found->second);
   } catch (...) {
-    // A C ABI lookup must never propagate a C++ synchronization exception.
+    // C ABI查找绝不能传播C++同步异常。 / A C ABI lookup must never propagate a C++ synchronization exception.
     return {};
   }
 }
@@ -174,16 +174,17 @@ citizensdk_error_code_t begin_retirement(citizensdk_host_handle_t handle,
   if (entry->retiring) {
     return abandon && entry->abandoned ? CITIZENSDK_OK : CITIZENSDK_ERROR_BUSY;
   }
-  // Never wait for another public call here. A callback-registration call may
+  // 此处绝不等待另一个公开调用；回调登记调用可能 / Never wait for another public call here. A callback-registration call may
 #if defined(_WIN32) // 系统差异 / System differences
-  // itself be waiting for this callback thread, and Win32 calls may be needed
+  // 回调登记调用本身可能正在等待当前回调线程，而完成 provider 还可能需要 Win32 调用。 / itself be waiting for this callback thread, and Win32 calls may be needed
 #else  // 系统差异 / System differences
-  // itself be waiting for this callback thread, and GTK calls may be needed
+  // 回调登记调用本身可能正在等待当前回调线程，而完成 provider 还可能需要 GTK 调用。 / itself be waiting for this callback thread, and GTK calls may be needed
 #endif // 系统差异 / System differences
-  // to finish a provider. Returning BUSY keeps both callers able to unwind.
+  // 上述平台调用可能用于完成 provider；返回 BUSY 让两个调用方都能继续退出调用栈。 / to finish a provider. Returning BUSY keeps both callers able to unwind.
   if (!abandon && entry->active_calls != 1)
     return CITIZENSDK_ERROR_BUSY;
   entry->retiring = true;
+  // 不要宣传成功的监督，直到其回调屏障和 工人的录取都已承诺。 并发放弃呼叫是BUSY 而这个第一个呼叫者仍然有一个可能的录取步骤需要执行。
   // Do not advertise successful supervision until its callback barrier and
   // worker admission have both committed. Concurrent abandon calls are BUSY
   // while this first caller still has a fallible admission step to perform.
@@ -271,7 +272,7 @@ void supervise_abandoned_host(
         }
         return;
       } catch (...) {
-        // Keep the supervisor's shared ownership and retry registry retirement.
+        // 保留 supervisor 的共享所有权，并重试从注册表退役。 / Keep the supervisor's shared ownership and retry registry retirement.
       }
     }
     try {
@@ -580,6 +581,7 @@ citizensdk_host_destroy(citizensdk_host_handle_t host_handle) {
       set_error("CitizenSDK closed Host registry ownership is inconsistent");
       return CITIZENSDK_ERROR_INTERNAL;
     }
+    // begin_retirement 只持有自己的租约时已准许 destroy，并关闭全部普通入口。随后 include_retiring 的 abandon 探针可能持有仅注册表租约，但看到 retiring/non-abandoned 状态后不能借用 Host。其 shared_ptr 会在本次擦除后继续保活条目，不能让已经成功关闭的 Host 永久卡在 retiring 状态。
     // begin_retirement admitted destroy with exactly its own lease and closed
     // all ordinary entries. A later include_retiring abandon probe may hold a
     // registry-only lease, but sees retiring/non-abandoned and cannot borrow
@@ -632,6 +634,7 @@ citizensdk_host_abandon(citizensdk_host_handle_t host_handle) {
   }
   std::thread supervisor;
   try {
+    // 此锁释放前，worker 无法观察到该条目，因此 committed 标志同时表示 detach 和回调屏障成功；第二次 abandon 不能把失败尝试报告为成功。
     // The worker cannot observe the entry before this lock is released. The
     // committed flag therefore means both detach and the callback barrier
     // succeeded; no second abandon can report success for a failed attempt.

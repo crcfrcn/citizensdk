@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.UUID
 import org.citizen.sdk.internal.SensitiveBytes
 
-/** Owns public Flutter session identities without exposing Core ownership IDs. */
+/** 持有公开 Flutter 会话身份，但不暴露 Core 的所有权 ID。 / Owns public Flutter session identities without exposing Core ownership IDs. */
 /** 诊断只接受闭集事实；保留最新128条，不接收异常、账户或会话标识。 / Diagnostics accept only a closed set of facts and retain the latest 128 entries; exceptions, accounts, and session identifiers are not accepted. */
 internal class Diagnostics(private val emit: (String) -> Unit) {
     enum class Phase { BEGIN, ADMISSION, DECODE, COMPLETE }
@@ -160,6 +160,7 @@ internal fun closeLifecycle(
             )
         }
     }
+    // 只有在停止持续后，正在运行的实例才会到达处置 检查站。 失败的停止使实例拥有并可重试。
     // A running instance reaches dispose only after stop has persisted its
     // checkpoint. A failed stop leaves the instance owned and retryable.
     return prerequisite.thenRun { dispose() }
@@ -189,7 +190,7 @@ internal fun interface RetryScheduler {
     fun schedule(delayMillis: Long, task: () -> Unit)
 }
 
-/** Process-owned strong registry for detach cleanup that must survive plugin GC. */
+/** 流程拥有的强大注册表，用于分离清理，必须在插件GC中幸存下来。 / Process-owned strong registry for detach cleanup that must survive plugin GC. */
 internal class OrphanSupervisor<T : Any>(
     private val scheduler: RetryScheduler,
     private val close: (T) -> CompletableFuture<Void>,
@@ -213,6 +214,7 @@ internal class OrphanSupervisor<T : Any>(
                 entries.remove(value, state)
                 return@whenComplete
             }
+            // 无限期重试，但保持计数器本身的边界，所以 永久不可用的提供商不能溢出。
             // Retry indefinitely, but keep the counter itself bounded so a
             // permanently unavailable provider cannot overflow it.
             if (state.failures < 128) state.failures++
@@ -388,7 +390,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
         snapshot().forEach { it.sdk.attachActivity(value) }
     }
 
-    /** Configuration changes only replace the UI host; sessions stay alive. */
+    /** 配置更改仅取代UI主机；会话保持活力。 / Configuration changes only replace the UI host; sessions stay alive. */
     fun detachActivity(value: FragmentActivity) {
         if (activity === value) activity = null
         snapshot().forEach { it.sdk.detachActivity(value) }
@@ -442,7 +444,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
         }
     }
 
-    /** Engine detach uses the same checkpointed stop-then-destroy path as close. */
+    /** 引擎分离与 close 共用先持久化检查点并停止、再销毁的路径。 / Engine detach uses the same checkpointed stop-then-destroy path as close. */
     fun closeAll(): CompletableFuture<Void> {
         val futures = snapshot().map { supervisedClose(it) }
         return CompletableFuture.allOf(*futures.toTypedArray())
@@ -503,7 +505,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
                     @Suppress("DEPRECATION")
                     val version = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
                     diagnostics.attachJournal(java.io.File(applicationContext.noBackupFilesDir.canonicalFile, journalName), "$version:${info.lastUpdateTime}")
-                } catch (_: Throwable) { /* 诊断故障不改变本实例实际结果。 */ }
+                } catch (_: Throwable) { /* 诊断故障不改变本实例实际结果。 / Diagnostic failures do not change this instance's actual result. */ }
             }
             val session = Session(opened, diagnostics)
             diagnostics.record("open", Diagnostics.Phase.COMPLETE,

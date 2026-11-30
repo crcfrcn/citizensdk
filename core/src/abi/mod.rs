@@ -123,7 +123,7 @@ const SAMPLE_ROUNDS: usize = 20;
 fn offline_chain_spec() -> String {
     let mut spec: serde_json::Value = serde_json::from_str(CHAIN_SPEC).expect("baseline chainspec");
     spec["bootNodes"] = serde_json::json!([]);
-    // 同步状态已经内嵌在同一国家文件中。
+    // 同步状态已经内嵌在同一国家文件中。 / The synchronization state is already embedded in the same country file.
     spec.to_string()
 }
 
@@ -432,7 +432,7 @@ pub extern "C" fn citizensdk_abi_version() -> u32 {
     CITIZENSDK_ABI_VERSION
 }
 
-/// 国家枚举只读编入目录，不分配实例或设备资源。
+/// 国家枚举只读编入目录，不分配实例或设备资源。 / Country enumeration reads only the compiled-in catalog and allocates no instance or device resources.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_networks(buffer:*mut u8,capacity:u64,out_required:*mut u64)->i32 {
     ffi_status(||copy_to_host(crate::chain::assets::countries()?.to_string(),buffer,capacity,out_required))
@@ -443,7 +443,7 @@ unsafe fn network_input(country:CitizenSdkBytesView,data:CitizenSdkBytesView)->F
     let bytes=copy_view(data,"network_config",MAX_ABI_INPUT_BYTES)?;
     crate::chain::assets::verify_network(code,&bytes)
 }
-/// 完整本地预检不创建provider、数据库、金库或请求句柄。
+/// 完整本地预检不创建provider、数据库、金库或请求句柄。 / Complete local preflight creates no provider, database, vault, or request handle.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_validate_network(country:CitizenSdkBytesView,data:CitizenSdkBytesView,modules:u32,
     buffer:*mut u8,capacity:u64,out_required:*mut u64)->i32 {
@@ -470,7 +470,7 @@ pub unsafe extern "C" fn citizensdk_instance_scope(handle:CitizenSdkHandle,buffe
 
 /// 校验账户文本；输出为 NULL 时只校验。 / Check the account text; only check when the output is NULL.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 输入视图须可读，非空输出须可写。 / The input view must be readable, and the non-empty output must be writeable.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_account_id_decode(
@@ -480,7 +480,7 @@ pub unsafe extern "C" fn citizensdk_account_id_decode(
     decode_account(input, output, 66, str::parse::<AccountId32>)
 }
 
-/// # Safety
+/// # # 安全要求 / Safety
 /// 输入视图须可读，输出须可写。 / The input view must be readable and the output must be written.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_cc58_decode(
@@ -519,7 +519,7 @@ unsafe fn decode_account(
     })
 }
 
-/// # Safety
+/// # # 安全要求 / Safety
 /// 账户须可读，输出缓冲及长度指针遵循公开 C 头的复制合同。 / The account must be readable, and the output buffer and length pointer follow the copy contract of the public C header.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_account_id_encode(
@@ -533,7 +533,7 @@ pub unsafe extern "C" fn citizensdk_account_id_encode(
     })
 }
 
-/// # Safety
+/// # # 安全要求 / Safety
 /// 账户须可读，输出缓冲及长度指针遵循公开 C 头的复制合同。 / The account must be readable, and the output buffer and length pointer follow the copy contract of the public C header.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_cc58_encode(
@@ -582,11 +582,12 @@ pub extern "C" fn citizensdk_validate_modules(modules: u32) -> i32 {
 
 /// 按固定模块集合创建实例；完整使用与按模块使用共用唯一装配实现。 / Create instances by fixed module collection; complete use and share unique assembly implementation by module use.
 ///
+/// # 安全要求 Options 及每个提供的宿主 vtable 必须可读，输出必须可写。已复制的宿主回调必须存活直到成功销毁。
 /// # Safety
 /// Options and every supplied host vtable must be readable; output must be
 /// writable. Copied host callbacks must live through successful destruction.
 /// Rust Store的唯一装配入口；资源调用留到已有请求工作线程。 / The only assembly entrance of Rust Store; the resource call is left to the existing request working thread.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 配置及其回调上下文必须存活到成功destroy；所有数据库回调同步完成。 / The configuration and its callback context must survive to successful destroy; all database callbacks must be completed synchronously.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_create(
@@ -647,6 +648,7 @@ pub(crate) unsafe fn create_instance(
 
 /// 纯验签复用既有 sr25519 实现，无实例、金库或链资源，也不开放原始签名密钥。 / Pure signature verification reuses the existing sr25519 implementation without instance, vault, or chain resources, and exposes no raw signing key.
 ///
+/// # 安全 帐户视图和字节视图必须是可读的；out_valid必须是可写的。
 /// # Safety
 /// Account and byte views must be readable; out_valid must be writable.
 #[no_mangle]
@@ -683,8 +685,9 @@ pub unsafe extern "C" fn citizensdk_verify_signature(
 }
 
 #[no_mangle]
-/// Destroys an instance after its requests and results have been drained.
+/// 在实例的请求和结果全部排空之后销毁实例。 / Destroys an instance after its requests and results have been drained.
 ///
+/// # 安全 `handle`必须是此库返回的值，并且不得是 被另一个主机线程同时销毁。
 /// # Safety
 /// `handle` must be a value returned by this library and must not be
 /// concurrently destroyed by another host thread.
@@ -692,6 +695,7 @@ pub unsafe extern "C" fn citizensdk_destroy(handle: CitizenSdkHandle) -> i32 {
     ffi_status(|| {
         let runtime = crate::abi::ownership::get_instance(handle)?;
         runtime.shutdown()?;
+        // 关闭流程已经拒绝全部未完成请求或结果，并等待回调结束。只有经过该提交点，拆卸才可丢弃此实例拥有的未提交恢复词会话。
         // Shutdown has already rejected every outstanding request/result and
         // joined callbacks. Only after that commit point may teardown discard
         // uncommitted recovery-phrase sessions owned by this instance.
@@ -704,8 +708,9 @@ pub unsafe extern "C" fn citizensdk_destroy(handle: CitizenSdkHandle) -> i32 {
 }
 
 #[no_mangle]
-/// Installs, replaces, or clears the per-instance event callback.
+/// 安装、替换或清除每个实例事件回调。 / Installs, replaces, or clears the per-instance event callback.
 ///
+/// # 安全要求 非空回调不得跨 C 边界展开栈。其 `context` 必须保持有效，直到回调替换或清除成功返回。
 /// # Safety
 /// A non-null callback must not unwind across the C boundary. Its `context`
 /// must remain valid until callback replacement/clear returns successfully.
@@ -718,8 +723,9 @@ pub unsafe extern "C" fn citizensdk_set_event_callback(
 }
 
 #[no_mangle]
-/// Copies the current ten-capability snapshot to host memory.
+/// 将当前十功能快照复制到主机内存中。 / Copies the current ten-capability snapshot to host memory.
 ///
+/// # 安全 `out_snapshot`必须是可写的，并且最初必须包含记录的 `struct_size`和`abi_version`值。
 /// # Safety
 /// `out_snapshot` must be writable and must initially contain the documented
 /// `struct_size` and `abi_version` values.
@@ -737,8 +743,9 @@ pub unsafe extern "C" fn citizensdk_get_capabilities(
 }
 
 #[no_mangle]
-/// Copies the current Engine lifecycle discriminant to host memory.
+/// 将当前的引擎生命周期复制到主机内存。 / Copies the current Engine lifecycle discriminant to host memory.
 ///
+/// # 安全 `out_lifecycle`必须是一个`u32`的可写的。
 /// # Safety
 /// `out_lifecycle` must be writable for one `u32`.
 pub unsafe extern "C" fn citizensdk_get_lifecycle(
@@ -757,8 +764,9 @@ pub unsafe extern "C" fn citizensdk_get_lifecycle(
 }
 
 #[no_mangle]
-/// Starts provider-driven capability change monitoring.
+/// 启动提供商驱动的能力变化监控。 / Starts provider-driven capability change monitoring.
 ///
+/// # 安全 `handle`必须是实时的，并且之前注册的回调/上下文 它必须保持有效，直到取消订阅成功。
 /// # Safety
 /// `handle` must be live, and the callback/context previously registered for
 /// it must remain valid until unsubscription succeeds.
@@ -767,8 +775,9 @@ pub unsafe extern "C" fn citizensdk_subscribe_capability_changes(handle: Citizen
 }
 
 #[no_mangle]
-/// Stops capability change monitoring and joins its monitor thread.
+/// 停止能力更改监控并加入其监控线程。 / Stops capability change monitoring and joins its monitor thread.
 ///
+/// # 安全 `handle`必须是实时的，不得同时销毁。 一个电话来自 实例回调被`BUSY`安全拒绝。
 /// # Safety
 /// `handle` must be live and must not be concurrently destroyed. A call from
 /// the instance callback is safely rejected with `BUSY`.
@@ -779,8 +788,9 @@ pub unsafe extern "C" fn citizensdk_unsubscribe_capability_changes(
 }
 
 #[no_mangle]
-/// Accepts asynchronous provider/Engine startup.
+/// 接受异步提供程序/引擎启动。 / Accepts asynchronous provider/Engine startup.
 ///
+/// # 安全要求 `out_request_id` 必须足以写入一个请求标识符；已登记回调及 context 必须保持有效直至完成。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier. The
 /// registered callback/context must remain valid through completion.
@@ -824,6 +834,7 @@ pub unsafe extern "C" fn citizensdk_start(
                                     Err(error) => Err(error),
                                 }
                             },
+                            // provider 导入后 CAS 失败时，实例已经进入不可逆的 StartFailed；provider 之前的校验错误仍保留 Created。发布准确生命周期，不替换其原始原因。
                             // A provider import followed by failed CAS is already one-way
                             // StartFailed; a pre-provider validation error remains Created.
                             // Publish either exact lifecycle without replacing its cause.
@@ -852,6 +863,7 @@ pub unsafe extern "C" fn citizensdk_start(
                             },
                         )?;
 
+                        // 状态刷新是启动验证的一部分。 曾经的提供者 开始有副作用，每次以后的失败都会趋同于 停止提供商和单向引擎StartFailed状态。
                         // Status refresh is part of startup validation. Once provider
                         // start has had side effects, every later failure converges to a
                         // stopped provider and one-way Engine StartFailed state.
@@ -874,6 +886,7 @@ pub unsafe extern "C" fn citizensdk_start(
                             }
                         }
 
+                        // `complete_provider_start` 通过 Engine 生命周期准入门应用已采样的 provider 就绪状态。
                         // `complete_provider_start` applies the already sampled provider
                         // readiness through the Engine lifecycle gate.
                         step.set(StartStep::Services);
@@ -899,8 +912,9 @@ pub unsafe extern "C" fn citizensdk_start(
 }
 
 #[no_mangle]
-/// Accepts asynchronous provider/Engine shutdown.
+/// 接受异步提供程序/引擎关闭。 / Accepts asynchronous provider/Engine shutdown.
 ///
+/// # 安全要求 `out_request_id` 必须足以写入一个请求标识符；已登记回调及 context 必须保持有效直至完成。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier. The
 /// registered callback/context must remain valid through completion.
@@ -923,6 +937,7 @@ pub unsafe extern "C" fn citizensdk_stop(
             let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             accept_and_write_lifecycle(runtime, out_request_id, |runtime, request_id, _| {
+                // 宿主组合的正常停止在全部 provider 和服务依赖仍存活时，持久化一份准确导出快照。直接 destroy 刻意不是正常停止持久化 API。
                 // A host-composed graceful stop persists one exact exported
                 // snapshot while every provider/service dependency is still live.
                 // Direct destroy is intentionally not a graceful persistence API.
@@ -961,8 +976,9 @@ pub unsafe extern "C" fn citizensdk_stop(
 }
 
 #[no_mangle]
-/// Requests cancellation of a pending cancellable operation.
+/// 请求取消待处理的可取消操作。 / Requests cancellation of a pending cancellable operation.
 ///
+/// # 安全 `handle`和`request_id`必须来自此库，不得 与销毁拥有实例同时使用。
 /// # Safety
 /// `handle` and `request_id` must originate from this library and must not be
 /// used concurrently with destruction of the owning instance.
@@ -974,8 +990,9 @@ pub unsafe extern "C" fn citizensdk_cancel_request(
 }
 
 #[no_mangle]
-/// Accepts an asynchronous provider readiness refresh.
+/// 接受异步提供商准备刷新。 / Accepts an asynchronous provider readiness refresh.
 ///
+/// # 安全要求 `out_request_id` 必须足以写入一个请求标识符；已登记回调及 context 必须保持有效直至完成。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier. The
 /// registered callback/context must remain valid through completion.
@@ -993,8 +1010,9 @@ pub unsafe extern "C" fn citizensdk_refresh_capabilities(
 }
 
 #[no_mangle]
-/// Accepts an asynchronous verified best-head query.
+/// 接受非同步验证的最佳头查询。 / Accepts an asynchronous verified best-head query.
 ///
+/// # 安全要求 `out_request_id` 必须足以写入一个请求标识符；已登记回调及 context 必须保持有效直至完成。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier. The
 /// registered callback/context must remain valid through completion.
@@ -1026,8 +1044,9 @@ pub unsafe extern "C" fn citizensdk_get_best_head(
 }
 
 #[no_mangle]
-/// Accepts an asynchronous verified finalized-head query.
+/// 接受异步验证的最终标题查询。 / Accepts an asynchronous verified finalized-head query.
 ///
+/// # 安全要求 `out_request_id` 必须足以写入一个请求标识符；已登记回调及 context 必须保持有效直至完成。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier. The
 /// registered callback/context must remain valid through completion.
@@ -1059,8 +1078,9 @@ pub unsafe extern "C" fn citizensdk_get_finalized_head(
 }
 
 #[no_mangle]
-/// Accepts one coherent typed light-node synchronization snapshot.
+/// 接受一个相干类型的光节点同步快照。 / Accepts one coherent typed light-node synchronization snapshot.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_get_sync_status(
@@ -1087,8 +1107,9 @@ pub unsafe extern "C" fn citizensdk_get_sync_status(
 }
 
 #[no_mangle]
-/// Resolves one height through the verified finalized canonical ancestry.
+/// 通过经过验证的最终确定的规范祖先来解决一个高度。 / Resolves one height through the verified finalized canonical ancestry.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_get_finalized_block_at(
@@ -1116,8 +1137,9 @@ pub unsafe extern "C" fn citizensdk_get_finalized_block_at(
 }
 
 #[no_mangle]
-/// Verifies one caller-supplied hash/height as a finalized canonical block.
+/// 将一个呼叫者提供的哈希/高度验证为最终的规范块。 / Verifies one caller-supplied hash/height as a finalized canonical block.
 ///
+/// # 安全 `hash_32`必须是可读的32字节，`out_request_id`必须是可写的。
 /// # Safety
 /// `hash_32` must be readable for 32 bytes and `out_request_id` must be writable.
 pub unsafe extern "C" fn citizensdk_resolve_finalized_block(
@@ -1147,8 +1169,9 @@ pub unsafe extern "C" fn citizensdk_resolve_finalized_block(
 }
 
 #[no_mangle]
-/// Reads a hash-bound header for one exact verified block.
+/// 读取一个精确验证块的哈希绑定标头。 / Reads a hash-bound header for one exact verified block.
 ///
+/// # 安全 `block`必须是可读和版本化的；`out_request_id`必须是可写的。
 /// # Safety
 /// `block` must be readable and versioned; `out_request_id` must be writable.
 pub unsafe extern "C" fn citizensdk_get_block_header_at(
@@ -1177,8 +1200,9 @@ pub unsafe extern "C" fn citizensdk_get_block_header_at(
 }
 
 #[no_mangle]
-/// Reads ordered opaque extrinsics for one exact verified block.
+/// 读取一个经过验证的精确块的有序不透明外在。 / Reads ordered opaque extrinsics for one exact verified block.
 ///
+/// # 安全 `block`必须是可读和版本化的；`out_request_id`必须是可写的。
 /// # Safety
 /// `block` must be readable and versioned; `out_request_id` must be writable.
 pub unsafe extern "C" fn citizensdk_get_block_body_at(
@@ -1207,8 +1231,9 @@ pub unsafe extern "C" fn citizensdk_get_block_body_at(
 }
 
 #[no_mangle]
-/// Reads raw `System.Events` bytes at one exact finalized block.
+/// 在一个精确的最终块上读取原始`System.Events`字节。 / Reads raw `System.Events` bytes at one exact finalized block.
 ///
+/// # 安全 `block`必须是可读和版本化的；`out_request_id`必须是可写的。
 /// # Safety
 /// `block` must be readable and versioned; `out_request_id` must be writable.
 pub unsafe extern "C" fn citizensdk_get_system_events_at(
@@ -1241,7 +1266,7 @@ pub unsafe extern "C" fn citizensdk_get_system_events_at(
 #[no_mangle]
 /// 解码完整 System.Events 字节；轻节点已验证锚点由调用此纯编解码入口的 SDK 读取层核对。 / Decode the complete System.Events byte; the light node has verified that the anchor point is checked by the SDK reading layer that calls this pure code and decoding entrance.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 两个输入在本调用期间可读，out_required 和提供的输出缓冲区可写。 / Two inputs are readable during this call, out_required and the output buffer provided are writable.
 pub unsafe extern "C" fn citizensdk_decode_system_events(
     metadata: CitizenSdkBytesView,
@@ -1274,7 +1299,7 @@ pub unsafe extern "C" fn citizensdk_decode_system_events(
 #[no_mangle]
 /// 对完整 SCALE extrinsic 字节计算公民链交易哈希。 / CitizenChain transaction hash calculation for the complete SCALE extrinsic byte.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// extrinsic 在本调用期间可读，out_hash_32 至少可写 32 字节。 / Extrinsic is readable during this call, and out_hash_32 can write at least 32 bytes.
 pub unsafe extern "C" fn citizensdk_hash_extrinsic(
     extrinsic: CitizenSdkBytesView,
@@ -1293,8 +1318,9 @@ pub unsafe extern "C" fn citizensdk_hash_extrinsic(
 }
 
 #[no_mangle]
-/// Accepts an exact-block verified storage query.
+/// 接受精确块验证的存储查询。 / Accepts an exact-block verified storage query.
 ///
+/// # 安全要求 `block` 必须指向可读的带版本区块引用，`key` 在声明长度内必须可读，`out_request_id` 必须可写。
 /// # Safety
 /// `block` must point to a readable versioned block reference, `key` must be
 /// readable for its declared length, and `out_request_id` must be writable.
@@ -1333,8 +1359,9 @@ pub unsafe extern "C" fn citizensdk_get_storage_at(
 }
 
 #[no_mangle]
-/// Accepts a bounded exact-block verified storage batch query.
+/// 接受有界精确块验证的存储批处理查询。 / Accepts a bounded exact-block verified storage batch query.
 ///
+/// # 安全要求 `block` 和 `keys[0..key_count]` 必须可读；每个 key 视图在声明长度内必须可读；`out_request_id` 必须可写。
 /// # Safety
 /// `block` and `keys[0..key_count]` must be readable; every key view must be
 /// readable for its declared length; `out_request_id` must be writable.
@@ -1391,8 +1418,9 @@ pub unsafe extern "C" fn citizensdk_get_storage_batch_at(
 }
 
 #[no_mangle]
-/// Reads one bounded page of opaque storage keys at an exact finalized block.
+/// 读取准确最终块上的一页有界不透明存储键。 / Reads one bounded page of opaque storage keys at an exact finalized block.
 ///
+/// # 安全 `block`、前缀/开始视图和`out_request_id`必须满足他们的普通ABI合同。
 /// # Safety
 /// `block`, prefix/start views and `out_request_id` must satisfy their ordinary ABI contracts.
 pub unsafe extern "C" fn citizensdk_get_storage_keys_paged(
@@ -1457,8 +1485,9 @@ pub unsafe extern "C" fn citizensdk_get_storage_keys_paged(
 }
 
 #[no_mangle]
-/// Executes one bounded opaque Runtime API call at an exact verified block.
+/// 在精确的验证块上执行一个有界的不透明运行时API呼叫。 / Executes one bounded opaque Runtime API call at an exact verified block.
 ///
+/// # 安全 所有指针/观点必须满足其普通的ABI合同。
 /// # Safety
 /// All pointers/views must satisfy their ordinary ABI contracts.
 pub unsafe extern "C" fn citizensdk_call_runtime_api(
@@ -1501,8 +1530,9 @@ pub unsafe extern "C" fn citizensdk_call_runtime_api(
 }
 
 #[no_mangle]
-/// Accepts an exact-block runtime-version and metadata query.
+/// 接受精确块运行时版本和元数据查询。 / Accepts an exact-block runtime-version and metadata query.
 ///
+/// # 安全 `block`必须指向可读版本化的块引用和 `out_request_id`必须为一个请求标识符写。
 /// # Safety
 /// `block` must point to a readable versioned block reference and
 /// `out_request_id` must be writable for one request identifier.
@@ -1536,8 +1566,9 @@ pub unsafe extern "C" fn citizensdk_get_runtime_context_at(
 }
 
 #[no_mangle]
-/// Accepts submission of an already signed extrinsic.
+/// 接受已签署的外在文件的提交。 / Accepts submission of an already signed extrinsic.
 ///
+/// # 安全 `extrinsic`必须是可读的，其声明的长度和 `out_request_id`必须为一个请求标识符写。
 /// # Safety
 /// `extrinsic` must be readable for its declared length and
 /// `out_request_id` must be writable for one request identifier.
@@ -1572,8 +1603,9 @@ pub unsafe extern "C" fn citizensdk_submit_extrinsic(
 }
 
 #[no_mangle]
-/// Accepts watching of an already signed extrinsic.
+/// 接受观看已签名的外在。 / Accepts watching of an already signed extrinsic.
 ///
+/// # 安全 `extrinsic`必须因其声明的长度而可读，`out_request_id` 必须是可写的，回调/上下文必须通过终端保持有效 完成或取消。
 /// # Safety
 /// `extrinsic` must be readable for its declared length, `out_request_id`
 /// must be writable, and callback/context must remain valid through terminal
@@ -1641,8 +1673,9 @@ pub unsafe extern "C" fn citizensdk_watch_extrinsic(
 }
 
 #[no_mangle]
-/// Accepts proof-oriented execution outcome verification at an exact block.
+/// 在精确的区块上接受以证明为导向的执行结果验证。 / Accepts proof-oriented execution outcome verification at an exact block.
 ///
+/// # 安全 `block`、`extrinsic`，以及`submitted_hash`的32字节必须是 可读；`out_request_id`必须是可写的。
 /// # Safety
 /// `block`, `extrinsic`, and exactly 32 bytes at `submitted_hash` must be
 /// readable; `out_request_id` must be writable.
@@ -1684,8 +1717,9 @@ pub unsafe extern "C" fn citizensdk_verify_transaction_at(
 }
 
 #[no_mangle]
-/// Accepts export of provider state anchored to verified finality.
+/// 接受锚定于验证最终性的提供商状态的导出。 / Accepts export of provider state anchored to verified finality.
 ///
+/// # 安全要求 `out_request_id` 必须足以写入一个请求标识符；已登记回调及 context 必须保持有效直至完成。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier. The
 /// registered callback/context must remain valid through completion.
@@ -1721,8 +1755,9 @@ pub unsafe extern "C" fn citizensdk_export_state(
 }
 
 #[no_mangle]
-/// Accepts a pre-start import of a bounded chain database snapshot.
+/// 接受有界链数据库快照的启动前导入。 / Accepts a pre-start import of a bounded chain database snapshot.
 ///
+/// # 安全 `finalized`必须指向可读版本化的最终引用， `database`必须以其声明的长度是可读的，并且 `out_request_id`必须是可写的。
 /// # Safety
 /// `finalized` must point to a readable versioned finalized reference,
 /// `database` must be readable for its declared length, and
@@ -1766,8 +1801,9 @@ pub unsafe extern "C" fn citizensdk_import_state(
 }
 
 #[no_mangle]
-/// Copies stable result metadata to a versioned output structure.
+/// 将稳定的结果元数据复制到版本化的输出结构中。 / Copies stable result metadata to a versioned output structure.
 ///
+/// # 安全 `out_info`必须是可写的，并且最初必须包含记录的 `struct_size`和`abi_version`值。
 /// # Safety
 /// `out_info` must be writable and must initially contain the documented
 /// `struct_size` and `abi_version` values.
@@ -1783,8 +1819,9 @@ pub unsafe extern "C" fn citizensdk_result_get_info(
 }
 
 #[no_mangle]
-/// Copies the product-independent stage retained by a ready failed result.
+/// 复制由现成失败结果保留的独立于产品的阶段。 / Copies the product-independent stage retained by a ready failed result.
 ///
+/// # 安全 `out_stage`必须是可写的。 成功的结果没有失败的阶段。
 /// # Safety
 /// `out_stage` must be writable. Successful results do not have a failure stage.
 pub unsafe extern "C" fn citizensdk_result_get_failure_stage(
@@ -1808,8 +1845,9 @@ pub unsafe extern "C" fn citizensdk_result_get_failure_stage(
 }
 
 #[no_mangle]
-/// Copies or size-queries the UTF-8 diagnostic owned by a result.
+/// 复制或大小-查询由结果拥有的UTF-8诊断程序。 / Copies or size-queries the UTF-8 diagnostic owned by a result.
 ///
+/// # 安全 `out_required`必须是可写的。 对于副本，`buffer`必须是可写的 至少`capacity`字节；对于大小查询，使用零容量的空值。
 /// # Safety
 /// `out_required` must be writable. For a copy, `buffer` must be writable for
 /// at least `capacity` bytes; for a size query use null with zero capacity.
@@ -1830,8 +1868,9 @@ pub unsafe extern "C" fn citizensdk_result_copy_error_message(
 }
 
 #[no_mangle]
-/// Copies a block-reference result into a versioned output structure.
+/// 将块引用结果复制到版本化的输出结构中。 / Copies a block-reference result into a versioned output structure.
 ///
+/// # 安全 `out_block`必须是可写的，并且最初必须包含记录的 `struct_size`和`abi_version`值。
 /// # Safety
 /// `out_block` must be writable and must initially contain the documented
 /// `struct_size` and `abi_version` values.
@@ -1851,8 +1890,9 @@ pub unsafe extern "C" fn citizensdk_result_get_block_ref(
 }
 
 #[no_mangle]
-/// Copies one coherent light-node synchronization snapshot.
+/// 复制一个相干光节点同步快照。 / Copies one coherent light-node synchronization snapshot.
 ///
+/// # 安全 `out_info`必须是可写的，并且使用支持的ABI前缀初始化。
 /// # Safety
 /// `out_info` must be writable and initialized with the supported ABI prefix.
 pub unsafe extern "C" fn citizensdk_result_get_sync_status(
@@ -1883,8 +1923,9 @@ pub unsafe extern "C" fn citizensdk_result_get_sync_status(
 }
 
 #[no_mangle]
-/// Copies a verified header descriptor and its complete SCALE Digest bytes.
+/// 复制经过验证的标题描述符及其完整的SCALE摘要字节。 / Copies a verified header descriptor and its complete SCALE Digest bytes.
 ///
+/// # 安全 `out_info`和`out_required`必须是可写的。 对于副本，`digest_buffer`必须是可写的 至少`digest_capacity`字节。
 /// # Safety
 /// `out_info` and `out_required` must be writable. For a copy, `digest_buffer` must be writable
 /// for at least `digest_capacity` bytes.
@@ -1924,8 +1965,9 @@ pub unsafe extern "C" fn citizensdk_result_get_block_header(
 }
 
 #[no_mangle]
-/// Copies fixed-width information for an ordered opaque block body.
+/// 复制有序不透明块体的固定宽度信息。 / Copies fixed-width information for an ordered opaque block body.
 ///
+/// # 安全 `out_info`必须是可写的，并且使用支持的ABI前缀初始化。
 /// # Safety
 /// `out_info` must be writable and initialized with the supported ABI prefix.
 pub unsafe extern "C" fn citizensdk_result_get_block_body_info(
@@ -1966,8 +2008,9 @@ pub unsafe extern "C" fn citizensdk_result_get_block_body_info(
 }
 
 #[no_mangle]
-/// Copies or size-queries one ordered opaque extrinsic from a block body.
+/// 副本或尺寸查询一个从块体订购的不透明外在物。 / Copies or size-queries one ordered opaque extrinsic from a block body.
 ///
+/// # 安全 `out_required`必须是可写的。 对于副本，`buffer`必须是`capacity`字节的可写的。
 /// # Safety
 /// `out_required` must be writable. For a copy, `buffer` must be writable for `capacity` bytes.
 pub unsafe extern "C" fn citizensdk_result_copy_block_body_extrinsic(
@@ -1991,8 +2034,9 @@ pub unsafe extern "C" fn citizensdk_result_copy_block_body_extrinsic(
 }
 
 #[no_mangle]
-/// Copies or size-queries an optional storage-value result.
+/// 复制或大小-查询可选的存储值结果。 / Copies or size-queries an optional storage-value result.
 ///
+/// # 安全 `out_present`和`out_required`必须是可写的。 一份副本，`buffer` 必须至少可以写`capacity`字节。
 /// # Safety
 /// `out_present` and `out_required` must be writable. For a copy, `buffer`
 /// must be writable for at least `capacity` bytes.
@@ -2020,8 +2064,9 @@ pub unsafe extern "C" fn citizensdk_result_copy_storage(
 }
 
 #[no_mangle]
-/// Copies the number of items in a storage-batch result.
+/// 复制存储批次结果中的项目数量。 / Copies the number of items in a storage-batch result.
 ///
+/// # 安全 `out_count`必须是一个`u32`的可写的。
 /// # Safety
 /// `out_count` must be writable for one `u32`.
 pub unsafe extern "C" fn citizensdk_result_get_storage_batch_count(
@@ -2042,8 +2087,9 @@ pub unsafe extern "C" fn citizensdk_result_get_storage_batch_count(
 }
 
 #[no_mangle]
-/// Copies or size-queries one optional storage-batch item.
+/// 复制或大小-询问一个可选的存储批次项目。 / Copies or size-queries one optional storage-batch item.
 ///
+/// # 安全 `out_present`和`out_required`必须是可写的。 一份副本，`buffer` 必须至少可以写`capacity`字节。
 /// # Safety
 /// `out_present` and `out_required` must be writable. For a copy, `buffer`
 /// must be writable for at least `capacity` bytes.
@@ -2075,8 +2121,9 @@ pub unsafe extern "C" fn citizensdk_result_copy_storage_batch_item(
 }
 
 #[no_mangle]
-/// Copies runtime context metadata and its versioned fixed-width descriptor.
+/// 复制运行时上下文元数据及其版本化的固定宽度描述符。 / Copies runtime context metadata and its versioned fixed-width descriptor.
 ///
+/// # 安全 `out_info`和`out_required`必须是可写的；`out_info`必须包含一个 支持的前缀。 对于副本，`metadata_buffer`必须符合其容量。
 /// # Safety
 /// `out_info` and `out_required` must be writable; `out_info` must contain a
 /// supported prefix. For a copy, `metadata_buffer` must fit its capacity.
@@ -2115,8 +2162,9 @@ pub unsafe extern "C" fn citizensdk_result_get_runtime_context(
 }
 
 #[no_mangle]
-/// Copies a 32-byte hash result.
+/// 复制32字节哈希结果。 / Copies a 32-byte hash result.
 ///
+/// # 安全 `out_hash`必须精确写32字节。
 /// # Safety
 /// `out_hash` must be writable for exactly 32 bytes.
 pub unsafe extern "C" fn citizensdk_result_get_hash(
@@ -2135,8 +2183,9 @@ pub unsafe extern "C" fn citizensdk_result_get_hash(
 }
 
 #[no_mangle]
-/// Copies a proof-oriented execution conclusion.
+/// 复制一个以证明为导向的执行结论。 / Copies a proof-oriented execution conclusion.
 ///
+/// # 安全 `out_info`必须是可写的，并且最初必须包含记录的 `struct_size`和`abi_version`值。
 /// # Safety
 /// `out_info` must be writable and must initially contain the documented
 /// `struct_size` and `abi_version` values.
@@ -2156,8 +2205,9 @@ pub unsafe extern "C" fn citizensdk_result_get_execution(
 }
 
 #[no_mangle]
-/// Copies one extrinsic-watch event result.
+/// 复制一个外在观察事件结果。 / Copies one extrinsic-watch event result.
 ///
+/// # 安全 `out_info`必须是可写的，并且最初必须包含记录的 `struct_size`和`abi_version`值。
 /// # Safety
 /// `out_info` must be writable and must initially contain the documented
 /// `struct_size` and `abi_version` values.
@@ -2177,8 +2227,9 @@ pub unsafe extern "C" fn citizensdk_result_get_watch_event(
 }
 
 #[no_mangle]
-/// Copies or size-queries an exported provider database and descriptor.
+/// 复制或大小查询导出的提供商数据库和描述符。 / Copies or size-queries an exported provider database and descriptor.
 ///
+/// # 安全 `out_info`和`out_required`必须是可写的；`out_info`必须包含一个 支持的前缀。 对于副本，`database_buffer`必须符合其容量。
 /// # Safety
 /// `out_info` and `out_required` must be writable; `out_info` must contain a
 /// supported prefix. For a copy, `database_buffer` must fit its capacity.
@@ -2217,8 +2268,9 @@ pub unsafe extern "C" fn citizensdk_result_get_exported_state(
 }
 
 #[no_mangle]
-/// Releases one owned result exactly once.
+/// 将一个拥有所有权的结果恰好释放一次。 / Releases one owned result exactly once.
 ///
+/// # 安全 `result`必须是此库发出的非零结果句柄。 使命感 同一句柄允许同时使用此功能，但只有一个 呼叫者成功。
 /// # Safety
 /// `result` must be a nonzero result handle emitted by this library. Calling
 /// this function concurrently for the same handle is permitted, but only one
@@ -2234,8 +2286,9 @@ pub unsafe extern "C" fn citizensdk_result_release(result: CitizenSdkResultHandl
 }
 
 #[no_mangle]
-/// Copies or size-queries this thread's last synchronous ABI diagnostic.
+/// 复制或大小查询此线程的最后一个同步 ABI 诊断程序。 / Copies or size-queries this thread's last synchronous ABI diagnostic.
 ///
+/// # 安全 `out_required`必须是可写的。 对于副本，`buffer`必须是可写的 至少`capacity`字节；对于大小查询，使用零容量的空值。
 /// # Safety
 /// `out_required` must be writable. For a copy, `buffer` must be writable for
 /// at least `capacity` bytes; for a size query use null with zero capacity.
@@ -2328,11 +2381,11 @@ where
 {
     match lifecycle_admission_policy(runtime.uses_host_services()) {
         LifecycleAdmissionPolicy::Shared => {
-            // SAFETY: forwarded from this helper's caller contract.
+            // SAFETY：从这个助手的呼叫者合同转发。 / SAFETY: forwarded from this helper's caller contract.
             unsafe { accept_and_write(runtime, out_request_id, operation) }
         }
         LifecycleAdmissionPolicy::Exclusive => {
-            // SAFETY: forwarded from this helper's caller contract.
+            // SAFETY：从这个助手的呼叫者合同转发。 / SAFETY: forwarded from this helper's caller contract.
             unsafe { accept_and_write_exclusive(runtime, out_request_id, operation) }
         }
     }
@@ -2467,6 +2520,7 @@ pub(crate) unsafe fn copy_to_host(
 }
 
 pub(crate) fn signed_extrinsic(view: CitizenSdkBytesView) -> FfiResult<SignedExtrinsic> {
+    // SAFETY：每个导出的呼叫者已经对视图负责 指针有效性；此助手在异步执行前复制它。
     // SAFETY: every exported caller is already responsible for the view's
     // pointer validity; this helper copies it before asynchronous execution.
     let bytes = unsafe { copy_view(view, "signed extrinsic", MAX_ABI_INPUT_BYTES)? };
@@ -2651,7 +2705,7 @@ pub(crate) fn wrong_result(expected: &str) -> FfiError {
 pub(crate) mod tests;
 
 /// 按值发送函数固定存活至detach或destroy完成；事件通过VM全局post复制，不借用栈指针。 / Send functions by value and survive to detach or destroy to complete; events are copied through VM global post without borrowing stack pointers.
-/// # Safety
+/// # # 安全要求 / Safety
 /// callback和post必须是有效函数并存活至接收端真实卸载；port必须属于该VM。 / Callback and post must be valid functions and survive to the real unloading of the receiver; port must belong to the VM.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_attach(
@@ -2663,7 +2717,7 @@ pub unsafe extern "C" fn citizensdk_attach(
     ffi_status(|| crate::abi::ownership::get_instance(handle)?.attach_value_callback(callback, post, port))
 }
 /// job只在当前调用线程同步执行；内部仍调用原有类型化C ABI，不另行解释业务。 / Job is only executed synchronously in the current call thread; the original typed C ABI is still called internally, and the business is not explained separately.
-/// # Safety
+/// # # 安全要求 / Safety
 /// job及context必须在本次同步调用期间有效，回调不能抛异常或保留借用输入。 / Job and context must be valid during this synchronous call, and callbacks cannot throw exceptions or retain borrowed input.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_invoke(
@@ -2691,7 +2745,7 @@ pub unsafe extern "C" fn citizensdk_invoke(
 }
 
 /// 撤销接收端并请求取消其真实在途操作；不提前释放认证借用，不触发回退。 / Revoke the receiving end and request to cancel its real in-way operation; do not release the authentication loan in advance, and do not trigger the return.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 绑定须在此调用成功前保有登记的发送函数和VM，不得先卸载其代码。 / Binding must retain the registered sending function and VM before this call is successful, and its code must not be uninstalled first.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_detach(handle: CitizenSdkHandle) -> i32 {

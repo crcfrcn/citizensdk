@@ -1,4 +1,4 @@
-//! 校验单文件国家资料；只读发行目录与实例网络上下文分离。
+//! 校验单文件国家资料；只读发行目录与实例网络上下文分离。 / Validate single-file country data; separate the read-only distribution catalog from the instance network context.
 use std::sync::Arc;
 use blake2::digest::{Update, VariableOutput};
 use blake2::Blake2bVar;
@@ -7,7 +7,7 @@ use crate::abi::error::{FfiError,FfiResult};
 use crate::error::{ContractError,ContractErrorCode,ContractResult};
 use super::{ChainIdentity,Hash32};
 
-/// 字段只在验证工厂中建立，实例只能借用只读网络事实。
+/// 字段只在验证工厂中建立，实例只能借用只读网络事实。 / Construct fields only in the validating factory; instances may borrow only read-only network facts.
 #[derive(Clone,Debug,Eq,PartialEq)]
 pub struct ChainConfig {
     pub(crate) country_code:String,
@@ -38,7 +38,7 @@ pub struct VerifiedAssets {
     pub config:Arc<ChainConfig>,
 }
 
-// 这里只索引同一来源文件，不维护第二份网络参数或摘要清单。
+// 这里只索引同一来源文件，不维护第二份网络参数或摘要清单。 / Index only the same source file, without maintaining duplicate network parameters or digest manifests.
 const FILES:&[(&str,&[u8])]=&[
     ("AD",include_bytes!("../../../chains/citizenchain-ad.json") as &[u8]),
     ("AE",include_bytes!("../../../chains/citizenchain-ae.json") as &[u8]),

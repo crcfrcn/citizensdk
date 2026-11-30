@@ -159,6 +159,7 @@ public:
   Sessions(const Sessions &) = delete;
   Sessions &operator=(const Sessions &) = delete;
 
+  // 所有入口点都属于注册商的UI线程。 调度员必须排队 进入该线程，并且绝不能在本机回调线程上内联执行。
   // All entry points belong to the registrar's UI thread. Scheduler must queue
   // onto that thread and must never execute inline on a native callback thread.
   void accept_request_sequence(const RequestEnvelope &request);

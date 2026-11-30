@@ -47,6 +47,7 @@ public final class CitizenSdkPlugin: NSObject, FlutterPlugin {
         instance.binding.eventChannel = events
         registrar.addMethodCallDelegate(instance, channel: method)
         events.setStreamHandler(instance.sessions)
+        // iOS 只对已发布登记的实例调用 detachFromEngine(for:)。FlutterMacOS 也会保留已发布值直到引擎关闭；当前 macOS 宿主可以调用同一个显式拆卸入口。
         // iOS invokes detachFromEngine(for:) only for published instances.
         // FlutterMacOS also retains the published value until engine shutdown;
         // current macOS hosts may call the same explicit teardown entry point.
@@ -90,6 +91,7 @@ public final class CitizenSdkPlugin: NSObject, FlutterPlugin {
         }
     }
 
+    /// 官方 iOS 引擎分离回调与 Darwin 共用的显式拆卸入口。FlutterMacOS 当前未在 registrar 协议声明此回调，但发布实例后，原生宿主可在关闭前访问同一个幂等入口。
     /// Official iOS engine-detach callback and the shared explicit Darwin
     /// teardown entry point. FlutterMacOS currently does not declare this
     /// callback in its registrar protocol, but publishing the instance gives a

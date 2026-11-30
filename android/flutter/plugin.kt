@@ -44,6 +44,7 @@ class CitizenSdkPlugin :
         registry.detachFfi()
         activity?.let(registry::detachActivity)
         activity = null
+        // 异步关闭先等待已受理工作完成，再执行带检查点持久化的停止，最后销毁。引擎分离绝不直接调用 destroy，也绝不把停止失败变成静默数据丢失。
         // The asynchronous close path first waits accepted work, then performs
         // checkpointed stop, then destroy. Engine detach never calls destroy
         // directly and never turns a stop failure into silent data loss.
@@ -119,6 +120,7 @@ class CitizenSdkPlugin :
     override fun onDetachedFromActivityForConfigChanges() = detachCurrentActivity()
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        // 配置更改仅替换 UI 主机。 会话，原生 实例、事件计数器和已接受的请求保持不变。
         // Configuration changes replace only the UI host. Sessions, native
         // instances, event counters and accepted requests remain intact.
         onAttachedToActivity(binding)

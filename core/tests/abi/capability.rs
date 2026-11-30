@@ -67,7 +67,7 @@ unsafe extern "C" fn unsubscribe_from_callback(
     SUB_INITIAL_EVENTS.fetch_add(1, Ordering::SeqCst);
     if SUB_ARMED.load(Ordering::SeqCst) && SUB_CODE.load(Ordering::SeqCst) == -1 {
         let handle = SUB_HANDLE.load(Ordering::SeqCst);
-        // SAFETY: this intentionally tests the callback-thread deadlock preflight.
+        // SAFETY：这是故意测试回调线程死锁预检的。 / SAFETY: this intentionally tests the callback-thread deadlock preflight.
         let code = unsafe { citizensdk_unsubscribe_capability_changes(handle) };
         SUB_CODE.store(code, Ordering::SeqCst);
     }
@@ -79,7 +79,7 @@ unsafe extern "C" fn subscribe_from_callback(
 ) {
     if START_SUB_ARMED.load(Ordering::SeqCst) && START_SUB_CODE.load(Ordering::SeqCst) == -1 {
         let handle = START_SUB_HANDLE.load(Ordering::SeqCst);
-        // SAFETY: this intentionally tests bounded-publication deadlock preflight.
+        // 安全要求：此处刻意测试有界发布的死锁预检。 / SAFETY: this intentionally tests bounded-publication deadlock preflight.
         let code = unsafe { citizensdk_subscribe_capability_changes(handle) };
         START_SUB_CODE.store(code, Ordering::SeqCst);
     }
@@ -91,7 +91,7 @@ fn snapshot_always_contains_ten_truthful_capabilities() {
         citizensdk::capability::Modules::CHAIN | citizensdk::capability::Modules::TRANSACTIONS,
     );
     let mut handle = 0;
-    // SAFETY: packaged inputs and output pointer are valid.
+    // SAFETY：打包输入和输出指针有效。 / SAFETY: packaged inputs and output pointer are valid.
     assert_eq!(
         unsafe {
             citizensdk_create(
@@ -104,7 +104,7 @@ fn snapshot_always_contains_ten_truthful_capabilities() {
         CitizenSdkErrorCode::Ok.as_i32()
     );
     let mut snapshot = CitizenSdkCapabilitySnapshot::default();
-    // SAFETY: versioned output and instance handle are valid.
+    // SAFETY：版本输出和实例句柄有效。 / SAFETY: versioned output and instance handle are valid.
     assert_eq!(
         unsafe { citizensdk_get_capabilities(handle, &mut snapshot) },
         CitizenSdkErrorCode::Ok.as_i32()
@@ -160,12 +160,12 @@ fn snapshot_always_contains_ten_truthful_capabilities() {
         );
     }
 
-    // SAFETY: callback has no context and remains valid for the registration.
+    // SAFETY：回调没有上下文，对注册仍然有效。 / SAFETY: callback has no context and remains valid for the registration.
     assert_eq!(
         unsafe { citizensdk_set_event_callback(handle, Some(ignore_event), std::ptr::null_mut()) },
         CitizenSdkErrorCode::Ok.as_i32()
     );
-    // SAFETY: registered callback receives the initial and later revisions.
+    // SAFETY：注册回调接收初始和后期修订。 / SAFETY: registered callback receives the initial and later revisions.
     assert_eq!(
         unsafe { citizensdk_subscribe_capability_changes(handle) },
         CitizenSdkErrorCode::Ok.as_i32()
@@ -292,6 +292,7 @@ fn subscribe_from_callback_is_rejected_before_monitor_start() {
         CitizenSdkErrorCode::Busy.as_i32()
     );
 
+    // BUSY是纯粹的预检：回调返回后，同样的 订阅仍然成功，并且可以干净利落地加入。
     // BUSY was a pure preflight: after the callback returns, the same
     // subscription still succeeds and can be cleanly joined.
     START_SUB_ARMED.store(false, Ordering::SeqCst);

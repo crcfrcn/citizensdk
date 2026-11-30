@@ -14,7 +14,7 @@ import org.citizen.sdk.CitizenSdk
 
 
 
-/**
+/** 公共关联身份加上完成接受的立面呼叫。 十进制`operationId`是在JNI入场前分配的，并且永远不会等于 或显示 Core 请求 ID。 它允许Flutter或Java寄存器相关性 在发送早期本地回调之前。
  * Public correlation identity plus completion for an accepted facade call.
  *
  * The decimal `operationId` is allocated before JNI admission and never equals
@@ -26,7 +26,7 @@ class CitizenSdkOperation<T> internal constructor(
     val future: CompletableFuture<T>,
     private val cancelAction: () -> Boolean,
 ) {
-    /**
+    /** 请求取消这项准确且已受理的 Core 操作。取消绝不销毁 SDK，也不在本地完成 [future]；future 保持未完成，直到 Core 发出唯一的 `CANCELLED` 终态完成通知，以保留自有结果和持久历史。
      * Requests cancellation of this exact accepted Core operation.
      *
      * Cancellation never destroys the SDK and never completes [future]
@@ -91,7 +91,7 @@ class CitizenSdkPreparedWallet private constructor(
     }
 }
 
-/**
+/** commit 与 release 共用的可重试单次状态。原生拒绝不会消耗 Core 的准备句柄，因此每次异常都要回退此状态，让同一所有者能够重试，避免丢失助记词内存的最后引用。
  * Retryable one-shot state shared by commit and release.
  *
  * Native rejects do not consume the Core prepared handle. The state therefore

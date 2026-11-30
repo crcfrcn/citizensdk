@@ -207,6 +207,7 @@ fn workspace_contains_only_light_client_crates() {
 
 #[test]
 fn validated_dependency_closure_is_retained_without_secret_sources() {
+    // 清单保留了CitizenApp经过验证的依赖声明。 Cargo.lock只能通过修剪无法到达的排除工作区来获得 成员，同时保留每个保留的注册表版本/校验和。
     // The manifest retains CitizenApp's validated dependency declarations.
     // Cargo.lock is derived only by pruning unreachable excluded workspace
     // members while preserving every retained registry version/checksum.

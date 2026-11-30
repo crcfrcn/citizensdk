@@ -46,6 +46,7 @@ impl TransactionHistoryService {
         Self { store, clock }
     }
 
+    /// 热钱包解锁或冷签二维码会话之前执行只读准入检查。提交 pending 记录前，在变更准入门内再次执行相同检查。
     /// Performs read-only admission before a hot-wallet unlock or cold QR
     /// session. The same checks are repeated under the mutation gate before a
     /// pending record is committed.
@@ -77,6 +78,7 @@ impl TransactionHistoryService {
         Ok(())
     }
 
+    /// 在提供者之前，原子地持续精确的回收材料 打电话。 开放的记录永远不会被驱逐；只有最古老的保留- 终端记录在同一修订过渡中被删除。
     /// Atomically persists exact recovery material before the provider is
     /// called. Open records are never evicted; only the oldest retention-
     /// terminal records are deleted in the same revision transition.
@@ -192,6 +194,7 @@ impl TransactionHistoryService {
         Ok((index, record))
     }
 
+    /// 验证底层提交路径不能绕过已持久化的待处理授权。此少见保护只扫描有界页面，绝不物化或改写完整历史值。
     /// Verifies that the low-level submit path cannot bypass a durable pending
     /// authorization. This uncommon guard scans bounded pages without ever
     /// materializing or rewriting the complete history value.
@@ -645,7 +648,7 @@ use crate::transaction::outcome::verify_transaction_outcome;
 use crate::transaction::outcome::TransactionEvidence;
 use crate::transaction::prepare::validate_persisted_transaction_execution;
 
-/// Engine lifecycle fence; every external await is followed by this check.
+/// Engine 生命周期栅栏；每次外部 await 之后都执行此检查。 / Engine lifecycle fence; every external await is followed by this check.
 pub(crate) trait FinalizedHistoryRunGuard: Send + Sync {
     fn ensure_current(&self) -> Result<(), EngineError>;
     fn poll_cancelled(&self, _: &mut std::task::Context<'_>) -> std::task::Poll<()> {
@@ -653,7 +656,7 @@ pub(crate) trait FinalizedHistoryRunGuard: Send + Sync {
     }
 }
 
-/// Cancellation wraps provider work only. Store CAS operations always drain.
+/// 取消只包裹 provider 工作；存储 CAS 操作始终排空。 / Cancellation wraps provider work only. Store CAS operations always drain.
 pub(crate) async fn cancellable_chain<T>(
     future: impl std::future::Future<Output = T>,
     guard: &dyn FinalizedHistoryRunGuard,

@@ -15,7 +15,7 @@ static_assert(std::is_standard_layout<
                   citizensdk_transaction_history_record_info_t>::value,
               "history record must be standard layout");
 
-/* Compile the same public function, structure, offset and constant assertion
+/* 编译相同的公共函数、结构、偏移量和常量断言 表格为C++17。 共享翻译单元为其选择C++类型特征 功能签名；这个拼写适配器覆盖了直接常数 断言，因此任何消费者合同都不能悄然飘荡。 / Compile the same public function, structure, offset and constant assertion
  * table as C++17. The shared translation unit selects C++ type traits for its
  * function signatures; this one spelling adapter covers the direct constant
  * assertions, so neither consumer contract can silently drift. */

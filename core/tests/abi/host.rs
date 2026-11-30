@@ -61,6 +61,7 @@ unsafe fn borrowed_bytes(view: CitizenSdkBytesView) -> Vec<u8> {
         return Vec::new();
     }
     assert!(!view.data.is_null());
+    // SAFETY：每个生产回调合同都保留其借用的输入 可读，直到此回调返回；假副本立即。
     // SAFETY: every production callback contract keeps its borrowed input
     // readable until this callback returns; the fake copies immediately.
     unsafe { std::slice::from_raw_parts(view.data, len) }.to_vec()
@@ -75,7 +76,7 @@ unsafe fn complete_status_ok(
         host_operation_id: operation_id,
         ..CitizenSdkHostStatusResultV1::default()
     };
-    // SAFETY: the result remains readable for this synchronous call.
+    // SAFETY：此同步调用的结果仍然可读。 / SAFETY: the result remains readable for this synchronous call.
     unsafe {
         completion.unwrap_or_else(|| panic!("status completion is missing"))(sdk_context, &result)
     };
@@ -93,7 +94,7 @@ struct FakeVault {
 
 unsafe fn fake_vault<'a>(context: *mut c_void) -> &'a FakeVault {
     assert!(!context.is_null());
-    // SAFETY: each test keeps the boxed fake alive through all completions.
+    // SAFETY：每次测试都让盒装假货在所有完成中保持活力。 / SAFETY: each test keeps the boxed fake alive through all completions.
     unsafe { &*(context.cast::<FakeVault>()) }
 }
 
@@ -108,7 +109,7 @@ unsafe extern "C" fn fake_vault_availability(
         availability: CitizenSdkHostVaultAvailability::Available as u32,
         ..CitizenSdkHostVaultAvailabilityResultV1::default()
     };
-    // SAFETY: the result remains readable for this synchronous call.
+    // SAFETY：此同步调用的结果仍然可读。 / SAFETY: the result remains readable for this synchronous call.
     unsafe {
         completion.unwrap_or_else(|| panic!("availability completion is missing"))(
             sdk_context,
@@ -163,7 +164,7 @@ unsafe extern "C" fn fake_vault_has(
         value: u8::from(present),
         ..CitizenSdkHostBoolResultV1::default()
     };
-    // SAFETY: the result remains readable for this synchronous call.
+    // SAFETY：此同步调用的结果仍然可读。 / SAFETY: the result remains readable for this synchronous call.
     unsafe {
         completion.unwrap_or_else(|| panic!("bool completion is missing"))(sdk_context, &result)
     };
@@ -188,7 +189,7 @@ unsafe extern "C" fn fake_vault_wrap(
     {
         return CitizenSdkErrorCode::KeyInvalidated.as_i32();
     }
-    // SAFETY: the SDK lends this exact view for the callback duration.
+    // SAFETY：SDK为回调持续时间借出此确切视图。 / SAFETY: the SDK lends this exact view for the callback duration.
     let dek = unsafe { borrowed_bytes(plaintext_dek) };
     assert_eq!(dek.len(), CITIZENSDK_HOST_DEK_BYTES as usize);
     unsafe { fake_vault(host_context) }
@@ -203,7 +204,7 @@ unsafe extern "C" fn fake_vault_wrap(
         bytes: input_view(&wrapped),
         ..CitizenSdkHostBytesResultV1::default()
     };
-    // SAFETY: the adapter copies the borrowed wrapped bytes synchronously.
+    // SAFETY：适配器同步复制借用的包装字节。 / SAFETY: the adapter copies the borrowed wrapped bytes synchronously.
     unsafe {
         completion.unwrap_or_else(|| panic!("wrapped DEK completion is missing"))(
             sdk_context,
@@ -229,6 +230,7 @@ unsafe extern "C" fn fake_vault_unwrap(
         .push(operation_id);
     assert_eq!(plaintext_dek_out.len, CITIZENSDK_HOST_DEK_BYTES);
     assert!(!plaintext_dek_out.data.is_null());
+    // SAFETY：此回调的两个视图都有效，SDK拥有 在完成返回之前，输出仍然是独家借出的。
     // SAFETY: both views are valid for this callback, and the SDK-owned
     // output remains exclusively lent until completion returns.
     let wrapped = unsafe { borrowed_bytes(wrapped_dek) };
@@ -237,12 +239,14 @@ unsafe extern "C" fn fake_vault_unwrap(
         .unwrap_mode
         .load(Ordering::SeqCst);
     if mode == 2 {
+        // 确定性地生产一个不同的完整的DEK。 一个常数 理论上，替换有与随机相等的机会 生产DEK，并将使这次安全测试成为可能性。
         // Deterministically produce a different complete DEK. A constant
         // replacement has a theoretical chance of equalling the random
         // production DEK and would make this security test probabilistic.
         dek[0] ^= 0xff;
     } else if mode == 1 {
         let final_index = dek.len() - 1;
+        // 故意污染此模式漏写的字节。SDK 缓冲区初始化为零，真实 DEK 的末字节也可能为零；没有此哨兵时，仅写 31 字节也可能偶然认证成功。安全要求：回调合同提供一个可写的 32 字节缓冲区，`final_index` 是此 32 字节 DEK 的最后一个索引。
         // Poison the byte this mode intentionally omits. The SDK buffer is
         // zero-initialized, and an actual DEK may also end in zero; without
         // this sentinel a 31-byte host write could accidentally authenticate.
@@ -256,13 +260,14 @@ unsafe extern "C" fn fake_vault_unwrap(
         };
     }
     let copied = if mode == 1 { dek.len() - 1 } else { dek.len() };
+    // SAFETY：输出正好是32字节，并由此生成的包装DEK 假的正是32字节。 模式1故意留下一个字节 与预期的DEK不等，因此AES-GCM必须拒绝不完整 结果。
     // SAFETY: output is exactly 32 bytes, and wrapped DEKs produced by this
     // fake are exactly 32 bytes. Mode 1 intentionally leaves one byte
     // unequal to the expected DEK so AES-GCM must reject the incomplete
     // result.
     unsafe { std::ptr::copy_nonoverlapping(dek.as_ptr(), plaintext_dek_out.data, copied) };
     dek.zeroize();
-    // SAFETY: completion terminates the mutable output borrow.
+    // SAFETY：完成终止可变输出借用。 / SAFETY: completion terminates the mutable output borrow.
     unsafe { complete_status_ok(operation_id, sdk_context, completion) };
     CitizenSdkErrorCode::Ok.as_i32()
 }
@@ -294,7 +299,7 @@ unsafe extern "C" fn fake_vault_retire(
 ) -> i32 {
     // SAFETY: 退休只改变本测试拥有的合成金库。 / SAFETY: Retirement only changes the synthetic vault owned by this test.
     *unsafe { fake_vault(host_context) }.retired.lock().unwrap() = true;
-    // SAFETY: the fake completes synchronously after its durable no-op.
+    // SAFETY：假货在持久无操作后同步完成。 / SAFETY: the fake completes synchronously after its durable no-op.
     unsafe { complete_status_ok(operation_id, sdk_context, completion) };
     CitizenSdkErrorCode::Ok.as_i32()
 }
@@ -587,6 +592,7 @@ fn rust_aes_gcm_round_trip_binds_every_secret_ref_field_and_hides_the_secret() {
         );
     }
 
+    // SecretKind 的 v1 只有一个可构造值。验证显式类型标签属于 AAD，未来或宿主伪造的 kind 标签不得复用密文。
     // SecretKind has one constructible v1 value.  Prove its explicit tag
     // is part of AAD; a future/host-forged kind tag cannot reuse ciphertext.
     let mut different_kind_aad = secret_aad(expected);
@@ -758,6 +764,7 @@ fn every_non_null_completion_rejects_crossed_real_identities_before_claim() {
         )
         .unwrap_or_else(|error| panic!("unwrapped DEK reserve failed: {error}"));
 
+    // 每个结果都故意携带另一个实时操作的ID。 足够的 回调接收自己的真实令牌，因此五种操作中没有一个 可能会从待定到完成或结算其接收者。
     // Every result deliberately carries another live operation's ID. The
     // callback receives its own real token, so none of the five operations
     // may move from pending to completing or settle its receiver.
@@ -816,6 +823,7 @@ fn every_non_null_completion_rejects_crossed_real_identities_before_claim() {
         5
     );
 
+    // 空结果没有结果ID交叉检查和故意 保持由其真实令牌选择的操作的终端。
     // Null results have no result ID to cross-check and intentionally
     // remain terminal for the operation selected by their real token.
     unsafe {
@@ -857,7 +865,7 @@ fn mismatched_result_id_is_ignored_but_null_first_completion_is_terminal() {
     unsafe { production_status_completion(operation_token(status_id), std::ptr::null()) };
     assert_terminal_integrity(status_receiver);
 
-    // A later non-null completion cannot repair the null-terminated op.
+    // 稍后的非空完成无法修复空终止的操作。 / A later non-null completion cannot repair the null-terminated op.
     let corrected = CitizenSdkHostStatusResultV1 {
         host_operation_id: status_id,
         ..CitizenSdkHostStatusResultV1::default()
@@ -942,6 +950,7 @@ fn operation_gate_linearizes_close_reserve_scan_and_reopen() {
             .unwrap_or_else(|_| panic!("reserve thread panicked"));
         match reserved {
             Ok((operation_id, receiver)) => {
+                // 若 reserve 先完成线性化，close 返回时条目必已可见，因此扫描不能漏掉它。
                 // If reserve linearized first, the entry is already visible
                 // when close returns and therefore cannot be missed by scan.
                 assert_eq!(
@@ -958,6 +967,7 @@ fn operation_gate_linearizes_close_reserve_scan_and_reopen() {
                 unsafe { production_status_completion(operation_token(operation_id), &result) };
             }
             Err(error) => {
+                // 若 close 先完成线性化，reserve 会被拒绝，且不存在隐藏的 pending 条目。
                 // If close linearized first, the reserve is rejected and no
                 // hidden pending entry exists.
                 assert_eq!(error.code(), ContractErrorCode::InvalidState);
@@ -1004,6 +1014,7 @@ fn claimed_completion_remains_outstanding_until_sdk_completion_finishes() {
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap_or_else(|error| panic!("completion was not claimed: {error}"));
 
+    // 这是关闭后销毁使用的确切未完成的扫描 主机操作门。 待定条目已被宣告，但是 完成路径仍然验证/复制主机内存，并且必须保持 在BUSY中销毁，而不是允许释放实例拥有的状态。
     // This is the exact outstanding scan used by destroy after closing the
     // host-operation gate. The pending entry has already been claimed, but
     // the completion path still validates/copies host memory and must keep
@@ -1081,6 +1092,7 @@ fn cancelled_future_keeps_pending_state_until_safe_late_completion() {
             .unwrap_or_else(|error| panic!("pending count failed: {error}")),
         0
     );
+    // 重复延迟完成是一个安全的无操作，并且永远不会取消引用 实例指针（sdk_context只是整数操作令牌）。
     // Duplicate late completion is a safe no-op and never dereferences an
     // instance pointer (sdk_context is only the integer operation token).
     unsafe {
@@ -1128,6 +1140,7 @@ fn cancelled_wrap_future_keeps_rust_owned_dek_valid_only_until_completion() {
         .take()
         .unwrap_or_else(|| panic!("wrap dispatch did not run"));
     assert_eq!(dek_len, CITIZENSDK_HOST_DEK_BYTES);
+    // SAFETY：取消仅丢弃接收器；待注册 拥有这个归零缓冲区，直到下面的第一个完成。
     // SAFETY: cancellation drops only the receiver; the pending registry
     // owns this zeroizing buffer until the first completion below.
     assert_eq!(
@@ -1158,6 +1171,7 @@ fn cancelled_wrap_future_keeps_rust_owned_dek_valid_only_until_completion() {
             .unwrap_or_else(|error| panic!("pending count failed: {error}")),
         0
     );
+    // 完成之后故意不再读取此指针：其所有者已在该线性化点将内存清零并释放。
     // The pointer is deliberately never read after completion: its owner
     // has zeroized and released the allocation at that linearization point.
 }

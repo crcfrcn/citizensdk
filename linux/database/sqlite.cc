@@ -92,7 +92,7 @@ void sqlite_test_shm_diagnostic(const char *stage, int system_error) noexcept {
 
 }  // namespace
 
-/* A private SQLite VFS is used instead of a /proc/self/fd pathname. Every
+/* 使用私有SQLite VFS代替/proc/self/fd路径名。 每一个 命名的数据库、日志和WAL文件相对于已经打开 使用O_NOFOLLOW验证了数据根描述符；然后所有SQLite I/O都保持 在那个确切的描述词上。 实施故意没有回退 到SQLite的路径打开Unix VFS。 / A private SQLite VFS is used instead of a /proc/self/fd pathname. Every
  * named database, journal and WAL file is opened relative to the already
  * validated data-root descriptor with O_NOFOLLOW; all SQLite I/O then stays
  * on that exact descriptor. The implementation deliberately has no fallback
@@ -192,7 +192,7 @@ class OpenAtSQLiteVfs final {
         !S_ISREG(opened.st_mode) || opened.st_uid != ::geteuid()) {
       return false;
     }
-    // O_TMPFILE objects have no directory entry and are deliberately private.
+    // O_TMPFILE对象没有目录条目，并且是故意私密的。 / O_TMPFILE objects have no directory entry and are deliberately private.
     if (state.name.empty()) return opened.st_nlink == 0;
     struct stat path {};
     return opened.st_nlink == 1 &&
@@ -405,7 +405,7 @@ class OpenAtSQLiteVfs final {
   }
 
   static void *dl_open_callback(sqlite3_vfs *, const char *) noexcept {
-    // CitizenSDK never permits a database to load process extensions.
+    // CitizenSDK从来不允许数据库加载进程扩展。 / CitizenSDK never permits a database to load process extensions.
     return nullptr;
   }
   static void dl_error_callback(sqlite3_vfs *, int capacity,
@@ -463,7 +463,7 @@ class OpenAtSQLiteVfs final {
   }
   static int set_system_call_callback(sqlite3_vfs *, const char *,
                                       sqlite3_syscall_ptr) noexcept {
-    // An embedding process cannot replace filesystem syscalls used by this VFS.
+    // 嵌入过程不能取代此VFS使用的文件系统系统调用。 / An embedding process cannot replace filesystem syscalls used by this VFS.
     return SQLITE_NOTFOUND;
   }
   static sqlite3_syscall_ptr get_system_call_callback(
@@ -809,6 +809,7 @@ class OpenAtSQLiteVfs final {
       }
       if (state->shared_memory_descriptor < 0) {
         state->shared_memory_name = state->name + "-shm";
+        // xShmLock可能跟随一个非扩展的xShmMap，该Z返回空值 地区。 即使没有页面，也要为WAL锁保留经过验证的描述符 尚未存在；`extend`控制下面的映射大小，而不是SHM打开。
         // xShmLock may follow a non-extending xShmMap that returned a null
         // region. Keep a validated descriptor for WAL locks even when no page
         // exists yet; `extend` controls mapping size below, not SHM opening.
@@ -1041,6 +1042,7 @@ void SQLiteStore::Statement::bind(int index, const std::string &value) {
 }
 
 void SQLiteStore::Statement::bind(int index, const Bytes &value) {
+  // 非空零长度视图表示空的BLOB，而不是SQL NULL。 生计 对于严格的C++构建，两个条件操作数都是相同的指针类型。
   // A non-null zero-length view denotes an empty BLOB, not SQL NULL. Keep
   // both conditional operands the same pointer type for strict C++ builds.
   static constexpr uint8_t empty_blob = 0;
@@ -1184,6 +1186,7 @@ SQLiteStore::SQLiteStore(const std::filesystem::path &directory,
   UniqueFd directory_handle(open_private_directory(directory));
   directory_fd_ = directory_handle.release();
   try {
+    // 在SQLite看到路径之前，预检所有现有的SQLite伴侣。 SQLITE_OPEN_NOFOLLOW保护主数据库最终组件； 描述符支援的私有目录和重复的inode检查保护 数据库、回滚日志、WAL和共享内存文件之前和 在SQLite创建日志状态后。
     // Preflight all existing SQLite companions before SQLite sees the path.
     // SQLITE_OPEN_NOFOLLOW protects the main database final component; the
     // descriptor-backed private directory and repeated inode checks protect

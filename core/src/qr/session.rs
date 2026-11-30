@@ -45,7 +45,7 @@ impl QrSession {
         self.consumed
     }
 
-    /// The transform is local session state and is never inferred from opaque QR action values.
+    /// 变换是本地会话状态，永远不会从不透明的QR操作值中推断出来。 / The transform is local session state and is never inferred from opaque QR action values.
     pub const fn transform(&self) -> &SigningTransform {
         &self.transform
     }
@@ -80,6 +80,7 @@ impl<C: QrClock> QrSessionStore<C> {
         )
     }
 
+    /// 创建一个传输会话，其加密转换由呼叫者固定 通用签名意图。 `action`仍然是不透明的传输元数据。
     /// Creates one transport session whose cryptographic transform is fixed by the caller's
     /// generic signing intent. `action` remains opaque transport metadata.
     pub fn create_with_transform(
@@ -115,6 +116,7 @@ impl<C: QrClock> QrSessionStore<C> {
         )
     }
 
+    /// 创建在已冻结 Unix 时间戳到期的会话。SDK 钱包变更使用此入口，使签名到期时间与传输到期时间逐字节一致。
     /// Creates a session ending at an already frozen Unix timestamp. SDK wallet mutations use
     /// this so their signed expiry and transport expiry are exactly the same bytes.
     pub fn create_with_transform_until(

@@ -35,7 +35,7 @@ use crate::chain::codec::signed_extension_identifiers;
 use crate::chain::codec::validate_opaque_runtime_call;
 use crate::chain::codec::decode_metadata_strict;
 
-/// Engine-owned material that must never be projected into language bindings.
+/// 永远不能投射到语言绑定中的引擎拥有的材料。 / Engine-owned material that must never be projected into language bindings.
 pub(crate) struct PreparedTransaction {
     summary: PreparedTransactionSummary,
     identity: ChainIdentity,
@@ -300,7 +300,7 @@ impl PreparedTransactionRegistry {
         self.entries.remove(&id)
     }
 
-    /// Move the only prepared value into execution while keeping its source single-flight gate.
+    /// 将唯一的准备值转入执行，同时保留来源的 single-flight（同一时刻仅一项执行）准入门。 / Move the only prepared value into execution while keeping its source single-flight gate.
     pub(crate) fn claim(&mut self, id: TransactionPreparationId) -> Option<PreparedTransaction> {
         self.entries.remove(&id)
     }
@@ -327,7 +327,7 @@ impl PreparedTransactionRegistry {
     }
 }
 
-/// Build one exact, unsigned transaction preparation without touching any wallet secret.
+/// 构造一项准确且未签名的交易准备资源，不接触任何钱包秘密。 / Build one exact, unsigned transaction preparation without touching any wallet secret.
 pub(crate) async fn build_prepared_transaction(
     chain_client: &dyn VerifiedChainClient,
     nonce_source: &dyn AccountNonceSource,
@@ -412,8 +412,9 @@ pub(crate) async fn build_prepared_transaction(
     Ok(prepared)
 }
 
-/// Reconstruct a persisted generic authorization from its opaque call and exact current runtime.
+/// 根据不透明调用和准确的当前 Runtime，重建已持久化的通用授权。 / Reconstruct a persisted generic authorization from its opaque call and exact current runtime.
 ///
+/// 恢复流程绝不重新签名；本检查确认已存账户、调用、nonce、Runtime、签名及完整编码 extrinsic 与最初授权字节完全一致，之后才允许调用方重新提交这些字节。
 /// Recovery never signs again. This check proves that the stored account, call, nonce, runtime,
 /// signature and complete encoded extrinsic are the same bytes originally authorized before the
 /// caller is allowed to resubmit those bytes.

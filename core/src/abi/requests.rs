@@ -69,6 +69,7 @@ where
     accept_on(runtime, cancellable, false, false, operation, executor)
 }
 
+/// 仅当没有早期异步请求时，才接受生命周期操作 优秀，然后阻止每个新的异步请求，直到完成。
 /// Accepts a lifecycle operation only when no earlier asynchronous request is
 /// outstanding, then blocks every new asynchronous request until completion.
 pub fn accept_exclusive<F>(
@@ -88,6 +89,7 @@ where
     accept_on(runtime, false, true, false, operation, executor)
 }
 
+/// 通过独立有界池受理长期链观察，确保原始观察和高层钱包终态观察无法耗尽生命周期、有限读取、状态变更或提交所需的全部 worker。
 /// Accept a long-lived chain watch on a separate bounded pool so raw watches
 /// and high-level wallet terminal observation can never consume every worker
 /// needed by lifecycle, finite reads, state mutation, or submit.
@@ -292,7 +294,7 @@ use crate::abi::value::CitizenSdkEventType;
 use crate::runtime::Runtime;
 
 unsafe extern "C" fn completion_callback(context: *mut c_void, event: *const CitizenSdkEvent) {
-    // SAFETY: this test owns both pointers through runtime shutdown.
+    // SAFETY：此测试通过运行时关闭拥有两个指针。 / SAFETY: this test owns both pointers through runtime shutdown.
     let sender = unsafe { &*(context.cast::<mpsc::Sender<u64>>()) };
     let event = unsafe { &*event };
     if event.event_type == CitizenSdkEventType::RequestCompleted as u32 && event.result != 0 {

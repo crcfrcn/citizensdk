@@ -529,7 +529,7 @@ unsafe fn vault_key(
     })
 }
 /// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
 /// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
 #[no_mangle]
@@ -568,11 +568,11 @@ pub unsafe extern "C" fn citizensdk_store_generation(
     })
 }
 /// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
 /// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
 /// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
 /// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
 #[no_mangle]
@@ -609,7 +609,7 @@ pub unsafe extern "C" fn citizensdk_store_generations(
 }
 
 /// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
 /// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
 #[no_mangle]
@@ -977,7 +977,7 @@ fn streaming_stop_is_scoped_to_the_current_scan_and_query_keeps_total_budget() {
 
 use {crate::abi::value::CitizenSdkSqlValue, crate::abi::value::CitizenSdkStoreV1, crate::abi::value::CitizenSdkStoresV1};
 
-// 宿主共享同一套空间认领规则；只持有目录租约，不保存另一份国家配置。
+// 宿主共享同一套空间认领规则；只持有目录租约，不保存另一份国家配置。 / Hosts share the same space-claiming rules and hold only directory leases, without storing another country configuration.
 pub(crate) struct StorageLease {
     _file:std::fs::File,
     path:std::path::PathBuf,

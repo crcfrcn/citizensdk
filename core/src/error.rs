@@ -6,24 +6,26 @@
 
 use core::fmt;
 
+/// 在C ABI之前使用的稳定的Rust侧故障类别将它们映射到 数字公开错误代码。
 /// Stable Rust-side failure categories used before the C ABI maps them to
 /// numeric public error codes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EngineError {
-    /// Runtime metadata is malformed, unsupported, or has trailing bytes.
+    /// 运行时元数据格式不正常、不受支持或有尾随字节。 / Runtime metadata is malformed, unsupported, or has trailing bytes.
     InvalidMetadata(String),
-    /// `System.Events` cannot be decoded completely with the exact metadata.
+    /// `System.Events`无法用确切的元数据完全解码。 / `System.Events` cannot be decoded completely with the exact metadata.
     InvalidEvents(String),
-    /// Evidence combines different blocks or contradicts its verified anchor.
+    /// 证据结合了不同的块或与其经过验证的锚点相矛盾。 / Evidence combines different blocks or contradicts its verified anchor.
     BlockContextMismatch(String),
-    /// A capability dependency is unavailable for the requested operation.
+    /// 请求的操作没有能力依赖性。 / A capability dependency is unavailable for the requested operation.
     CapabilityUnavailable(String),
+    /// 提供商、打字店或已验证的合同拒绝了操作。 稳定的类型代码一直保留到语言绑定。
     /// A provider, typed store, or validated contract rejected an operation.
     /// The stable typed code is retained all the way to language bindings.
     Contract(ContractError),
     /// SDK 自有查看已撤销；区别于金库返回的生物认证取消。 / The SDK-owned reveal operation has been revoked; distinguish this from biometric-authentication cancellation returned by the vault.
     Cancelled,
-    /// Internal synchronized state was poisoned and is no longer trustworthy.
+    /// 内部同步状态被毒害，不再值得信赖。 / Internal synchronized state was poisoned and is no longer trustworthy.
     StatePoisoned,
 }
 

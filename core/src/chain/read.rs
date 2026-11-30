@@ -690,6 +690,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
                     return;
                 }
             };
+            // 新的上游API报告撤回为`block: null`；保留 仅需要先前验证的包含块进行投影 现有的通用手表合同。
             // The new upstream API reports retraction as `block: null`; retain
             // only the previously verified inclusion block needed to project
             // the existing generic watch contract.
@@ -1415,6 +1416,7 @@ fn decode_verified_header(
         digest.extend_from_slice(&encoded);
     }
 
+    // 重建规范的SCALE标头，并独立地将每个返回的字段绑定到 呼叫者的确切哈希。 `validate_exact_block`证明了规范性/最终性；此检查证明了 JSON投影既没有跨块混合，也没有无声截断。
     // Rebuild the canonical SCALE Header and independently bind every returned field to the
     // caller's exact hash. `validate_exact_block` proves canonicality/finality; this check proves
     // the JSON projection was neither mixed across blocks nor silently truncated.

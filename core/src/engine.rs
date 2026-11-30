@@ -107,7 +107,7 @@ use crate::transaction::prepare::PreparedTransaction;
 #[cfg(feature = "chain")]
 use crate::transaction::prepare::PreparedTransactionRegistry;
 
-/// Engine async return type; the embedding layer chooses the executor.
+/// 引擎异步返回类型；嵌入层选择执行器。 / Engine async return type; the embedding layer chooses the executor.
 pub type EngineFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, EngineError>> + Send + 'a>>;
 
 /// 每个实例只组合实际启用的模块；链与钱包都可以缺席，绝不注入假 provider。 / Each instance only combines the actually enabled modules; chains and wallets can be absent, and never inject fake provider.
@@ -291,7 +291,7 @@ impl CitizenEngine {
     }
 }
 
-/// Product-independent CitizenSDK Core Engine.
+/// 独立于产品的CitizenSDK核心引擎。 / Product-independent CitizenSDK Core Engine.
 pub struct CitizenEngine {
     network: Option<Arc<crate::chain::assets::ChainConfig>>,
     scope: String,
@@ -311,10 +311,10 @@ pub struct CitizenEngine {
     capabilities: Mutex<EngineCapabilityState>,
     state: Arc<Mutex<EngineState>>,
     chain_monitor: Mutex<crate::engine::ChainMonitorState>,
-    /// Non-persistent, instance-scoped transaction preparations. Entries contain no wallet secret.
+    /// 不持久化、仅属于当前实例的交易准备资源；条目不包含钱包秘密。 / Non-persistent, instance-scoped transaction preparations. Entries contain no wallet secret.
     #[cfg(feature = "chain")]
     prepared_transactions: Mutex<PreparedTransactionRegistry>,
-    /// Claimed cold-sign executions; each value is the sole owner of its frozen signer material.
+    /// 声称的冷签名执行；每个价值都是其冻结签名材料的唯一所有者。 / Claimed cold-sign executions; each value is the sole owner of its frozen signer material.
     #[cfg(feature = "chain")]
     transaction_executions: Mutex<HashMap<TransactionExecutionId, ClaimedTransactionExecution>>,
 }
@@ -325,6 +325,7 @@ struct ClaimedTransactionExecution {
     prepared: PreparedTransaction,
 }
 
+/// `execute`的引擎完成：热帐户是终端，冷帐户只暴露一个 适配器就绪意图，FFI立即绑定到现有的QR_V1会话存储。
 /// Engine completion of `execute`: hot accounts are terminal, cold accounts expose only an
 /// adapter-ready intent which the FFI immediately binds to the existing QR_V1 session store.
 #[derive(Clone, Debug)]
@@ -431,6 +432,7 @@ impl CitizenEngine {
         }))
     }
 
+    /// 原子替换宿主及 provider 的能力事实。revision 的所有权留在 Engine 内部，防止绑定层生成分歧计数。
     /// Atomically replace host/provider capability facts. Revision ownership
     /// remains inside the Engine so bindings cannot create divergent counters.
     pub fn update_capabilities(
@@ -533,6 +535,7 @@ impl CitizenEngine {
             .cloned())
     }
 
+    /// 当前引擎自有的生命周期。 绑定可以观察它，但不能设置 它绕过状态导入门。
     /// Current Engine-owned lifecycle. Bindings may observe it but cannot set
     /// it to bypass state import gates.
     pub fn lifecycle(&self) -> Result<EngineLifecycle, EngineError> {
@@ -561,6 +564,7 @@ impl CitizenEngine {
         Ok(self.network()?.identity.genesis_hash())
     }
 
+    /// 通过引擎功能读取提供商经过验证的最佳头 和生命周期门。 装订必须使用这种方法，而不是保留 或者暴露提供者本身。
     /// Read the provider's verified best head through the Engine capability
     /// and lifecycle gate. Bindings must use this method instead of retaining
     /// or exposing the provider itself.
@@ -574,7 +578,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Read the provider's independently verified finalized head.
+    /// 阅读提供商的独立验证的最终标题。 / Read the provider's independently verified finalized head.
     pub fn finalized_head(&self) -> EngineFuture<'_, FinalizedBlockRef> {
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::ChainRead])?;
@@ -597,7 +601,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Resolve one height through the provider's verified finalized ancestry.
+    /// 通过提供商经过验证的最终祖先来解决一个高度。 / Resolve one height through the provider's verified finalized ancestry.
     pub fn finalized_block_at(&self, number: u64) -> EngineFuture<'_, FinalizedBlockRef> {
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::ChainRead])?;
@@ -622,7 +626,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Prove that a caller-supplied hash/height pair is the finalized canonical block.
+    /// 证明调用方提供的哈希/高度对是最终的规范块。 / Prove that a caller-supplied hash/height pair is the finalized canonical block.
     pub fn resolve_finalized_block(
         &self,
         hash: Hash32,
@@ -637,7 +641,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Read and cryptographically bind the decoded header to one exact verified block.
+    /// 读取并加密地将解码的标头绑定到一个精确的验证块上。 / Read and cryptographically bind the decoded header to one exact verified block.
     pub fn block_header_at(
         &self,
         block: VerifiedBlockRef,
@@ -651,7 +655,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Read the ordered opaque extrinsics of one exact verified block.
+    /// 读取一个经过验证的精确块的有序不透明外在。 / Read the ordered opaque extrinsics of one exact verified block.
     pub fn block_body_at(&self, block: VerifiedBlockRef) -> EngineFuture<'_, VerifiedBlockBody> {
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::ChainRead])?;
@@ -662,7 +666,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Read one storage key at one exact, provider-verified block.
+    /// 在 provider 已验证的准确区块上读取一个存储键。 / Read one storage key at one exact, provider-verified block.
     pub fn storage_at(
         &self,
         block: VerifiedBlockRef,
@@ -677,6 +681,7 @@ impl CitizenEngine {
         })
     }
 
+    /// 在同一准确区块上批量读取存储键，保留输入顺序与重复条目。
     /// Read a batch of storage keys at one exact block while preserving input
     /// order and duplicate entries.
     pub fn storage_batch_at(
@@ -726,6 +731,7 @@ impl CitizenEngine {
         })
     }
 
+    /// 返回最终块中原始 `System.Events` 字节。事件解码及全部产品语义归接入应用；SDK 只固定协议存储键和锚点。
     /// Return raw finalized `System.Events` bytes. Event decoding and all product semantics stay
     /// in the integrating application; the SDK only fixes the protocol storage key and anchor.
     #[cfg(feature = "chain")]
@@ -794,8 +800,9 @@ impl CitizenEngine {
         })
     }
 
-    /// Prepare one application-owned opaque RuntimeCall without reading or using any wallet key.
+    /// 准备一项应用拥有的不透明 RuntimeCall，不读取或使用任何钱包密钥。 / Prepare one application-owned opaque RuntimeCall without reading or using any wallet key.
     ///
+    /// 该准备工作是非持久的、实例绑定和一次性的。 一个来源帐户可能 只有一个机上或准备好的条目；不相关的来源帐户保持并行。
     /// The preparation is non-persistent, instance-bound and single-use. One source account may
     /// have only one in-flight or prepared entry; unrelated source accounts remain concurrent.
     #[cfg(feature = "chain")]
@@ -901,7 +908,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Cancel one instance-owned preparation. Unknown or already-consumed identities fail closed.
+    /// 取消当前实例拥有的一项准备资源；身份未知或已经消耗时直接拒绝。 / Cancel one instance-owned preparation. Unknown or already-consumed identities fail closed.
     #[cfg(feature = "chain")]
     pub fn cancel_prepared_transaction(
         &self,
@@ -943,7 +950,7 @@ impl CitizenEngine {
             .and_then(|execution| execution.prepared.rebind_wallet().cloned()))
     }
 
-    /// Atomically consume one preparation and run the generic hot/cold execution closure.
+    /// 原子消耗一个制剂，并运行通用热/冷执行闭包。 / Atomically consume one preparation and run the generic hot/cold execution closure.
     #[cfg(feature = "chain")]
     pub fn execute_prepared_transaction(
         &self,
@@ -1069,7 +1076,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Continue one claimed cold execution after the QR_V1 adapter verified its exact response.
+    /// 在QR_V1适配器验证其确切响应后，继续进行一次声称的冷执行。 / Continue one claimed cold execution after the QR_V1 adapter verified its exact response.
     #[cfg(feature = "chain")]
     pub fn complete_external_transaction_execution(
         &self,
@@ -1112,7 +1119,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Cancel only a not-yet-persisted cold execution. Durable/broadcast facts are never removed.
+    /// 仅取消尚未坚持的冷执行。 持久/广播事实永远不会被删除。 / Cancel only a not-yet-persisted cold execution. Durable/broadcast facts are never removed.
     #[cfg(feature = "chain")]
     pub fn cancel_transaction_execution(
         &self,
@@ -1757,8 +1764,9 @@ impl CitizenEngine {
         })
     }
 
-    /// Product-independent hot signing path for a validated opaque intent.
+    /// 与产品无关的热签名路径，用于经过验证的不透明意图。 / Product-independent hot signing path for a validated opaque intent.
     ///
+    /// 路由以 WalletState 为权威。冷账户绝不能落入 Vault；返回签名在越过 Engine 边界前必须与冻结的变换结果核验。
     /// WalletState is authoritative for routing. Cold accounts are never allowed to fall through
     /// to Vault, and the returned signature is verified against the frozen transform before it
     /// crosses the Engine boundary.
@@ -1823,7 +1831,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Freeze a default-account mutation using the current SDK wallet revision and CSPRNG nonce.
+    /// 用当前 SDK 钱包 revision 和 CSPRNG nonce 冻结默认账户变更。 / Freeze a default-account mutation using the current SDK wallet revision and CSPRNG nonce.
     pub fn prepare_default_wallet_account_change(
         &self,
         expected_revision: u64,
@@ -1838,7 +1846,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Commit only a signature over the exact immutable authorization returned above.
+    /// 只提交对上面返回的准确且不可变授权所作的签名。 / Commit only a signature over the exact immutable authorization returned above.
     pub fn commit_default_wallet_account_change<'a>(
         &'a self,
         authorization: &'a DefaultAccountChangeAuthorization,
@@ -1853,6 +1861,7 @@ impl CitizenEngine {
         })
     }
 
+    /// 热钱包默认账户变更使用同一个通用签名意图，再采用与外部签名完全相同的准确 CAS 提交；账户模式绝不由调用方提供。
     /// Hot default changes use the same generic signing intent, then the same exact CAS commit as
     /// external signatures. The account mode is never supplied by the caller.
     pub fn authorize_hot_default_wallet_account_change(
@@ -2039,7 +2048,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Reads a deterministic public page from the local execution-only store.
+    /// 从本地仅执行存储中读取确定性公共页面。 / Reads a deterministic public page from the local execution-only store.
     #[cfg(feature = "chain")]
     pub fn get_transaction_history(
         &self,
@@ -2053,7 +2062,7 @@ impl CitizenEngine {
         })
     }
 
-    /// Reconciles at most 32 non-terminal SDK executions against finalized chain evidence.
+    /// 最多根据最终的链证据对32非终端SDK执行进行核对。 / Reconciles at most 32 non-terminal SDK executions against finalized chain evidence.
     #[cfg(feature = "chain")]
     pub fn sync_transaction_history(&self) -> EngineFuture<'_, TransactionHistoryIndex> {
         let preparation = self.prepare_finalized_history_runtime(&[
@@ -2147,7 +2156,7 @@ impl CitizenEngine {
         Ok(self.chain_client()?.watch_extrinsic(extrinsic))
     }
 
-    /// Reserve the one-way transition into provider startup.
+    /// 保留向提供商启动的单向过渡。 / Reserve the one-way transition into provider startup.
     pub fn begin_provider_start(&self) -> Result<(), EngineError> {
         self.chain_client()?;
         let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
@@ -2162,6 +2171,7 @@ impl CitizenEngine {
         self.refresh_capabilities_while_state_locked(EngineLifecycle::Starting)
     }
 
+    /// 只有在提供商独立公开后才能完成启动 经过验证的最终负责人。 回归的临时进口或 冲突将引擎移动到`StartFailed`；提供商适配器必须 然后在创建新引擎之前销毁其失败的实例。
     /// Complete startup only after the provider exposes an independently
     /// verified finalized head. A provisional import that regresses or
     /// conflicts moves the Engine to `StartFailed`; the provider adapter must
@@ -2223,6 +2233,7 @@ impl CitizenEngine {
         })
     }
 
+    /// 在不允许同一引擎的情况下记录提供商启动失败 恢复到可进口状态。
     /// Record a provider startup failure without allowing the same Engine to
     /// return to the importable state.
     pub fn mark_provider_start_failed(&self) -> Result<(), EngineError> {
@@ -2298,7 +2309,7 @@ impl CitizenEngine {
         self.refresh_capabilities_while_state_locked(EngineLifecycle::Disposed)
     }
 
-    /// Load a context at one exact block and reject provider cross-block data.
+    /// 在一个精确的块上加载上下文，并拒绝提供商跨块数据。 / Load a context at one exact block and reject provider cross-block data.
     pub fn runtime_context_at(&self, block: VerifiedBlockRef) -> EngineFuture<'_, RuntimeContext> {
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::ChainRead])?;
@@ -2362,9 +2373,11 @@ impl CitizenEngine {
         })
     }
 
+    /// 收集 provider 解析出的准确最终块证据，并返回失败即拒绝的执行结论。
     /// Gather evidence for an exact provider-resolved finalized block and return a fail-closed
     /// execution conclusion.
     ///
+    /// `VerifiedBlockRef`是可序列化的主机输入，而不是不可证明的证明令牌。 所以 此边界要求`VerifiedChainClient`将提供的哈希/高度解析到其 在读取运行时/正文/事件之前，最终确定了规范链。 呼叫者提供的最终点 永远无法制造`Success`或`Failed`，而历史上的最终追赶仍然存在 头部前进后可用。
     /// `VerifiedBlockRef` is serializable host input, not an unforgeable proof token. Therefore
     /// this boundary asks `VerifiedChainClient` to resolve the supplied hash/height onto its
     /// finalized canonical chain before reading Runtime/body/events. A caller-provided finality bit
@@ -2476,6 +2489,7 @@ impl CitizenEngine {
         })
     }
 
+    /// 在提供商看到数据库字节之前验证所有导入门，然后 要求其收据来保留确切的最终锚点。
     /// Validate all import gates before the provider sees database bytes, then
     /// require its receipt to preserve the exact finalized anchor.
     pub fn import_state(
@@ -2496,6 +2510,7 @@ impl CitizenEngine {
         })
     }
 
+    /// 恢复由配置选择的精确不透明光客户端状态 输入商店。 空荡荡的商店是一个成功的无机。 每个非空值 通过相同的导入门，提供商收据检查，修订版CAS和 单向后提供商失败语义作为显式导入。
     /// Restore the exact opaque light-client state selected by the configured
     /// typed store. An empty store is a successful no-op. Every non-empty value
     /// passes the same import gates, provider receipt check, revision CAS and
@@ -2509,6 +2524,7 @@ impl CitizenEngine {
             })?);
             let stored = store.load().await.map_err(EngineError::from)?;
             let Some(imported) = stored.state().cloned() else {
+                // 针对启动/导入将空结果线性化。 返回 当另一个生命周期过渡已经获胜时，没有 在提供商启动之前错误地声称恢复已完成。
                 // Linearize the empty result against startup/import. Returning
                 // None while another lifecycle transition already won would
                 // falsely claim restore completed before provider startup.
@@ -2551,7 +2567,7 @@ impl CitizenEngine {
                 "provider identity does not match CitizenChain".to_owned(),
             ));
         }
-        // Prove revision capacity before the irreversible provider import.
+        // 在不可逆的提供商导入之前证明修订能力。 / Prove revision capacity before the irreversible provider import.
         let expected_persisted = next_chain_database_snapshot(&stored, imported.clone())?;
         let expected = imported.finalized();
         reservation.mark_provider_invoked()?;
@@ -2565,6 +2581,7 @@ impl CitizenEngine {
                 "state import receipt changed the finalized anchor".to_owned(),
             ));
         }
+        // 即使加载状态等于候选者，CAS也证明没有其他 在提供商导入飞行时，流程更改了该修订版。
         // Even when the loaded state equals the candidate, CAS proves no other
         // process changed that revision while provider import was in flight.
         persist_chain_database_exact(&store, stored.revision(), expected_persisted).await?;
@@ -2572,6 +2589,7 @@ impl CitizenEngine {
         Ok(receipt)
     }
 
+    /// 仅从一个稳定运行代次导出，且 provider 已验证的最终块头在序列化前后必须保持不变。
     /// Export only from one stable running generation and require the
     /// provider's verified finalized head to remain unchanged across
     /// serialization.
@@ -2579,6 +2597,7 @@ impl CitizenEngine {
         self.export_state_inner(false, true)
     }
 
+    /// 导出一个稳定 provider 快照，在释放 Engine 代次之前，将其原子持久化到已配置的类型化链数据库。
     /// Export one stable provider snapshot and atomically persist it to the
     /// configured typed chain database before releasing the Engine generation.
     pub fn export_and_persist_state(&self) -> EngineFuture<'_, ExportedChainState> {
@@ -2618,6 +2637,7 @@ impl CitizenEngine {
                     )
                 })?;
                 let snapshot = store.load().await.map_err(EngineError::from)?;
+                // 在询问提供商之前，拒绝损坏的持久信封 序列化另一个数据库。
                 // Reject corrupt persisted envelopes before asking the provider
                 // to serialize another database.
                 let _ = validate_persisted_chain_state(&self.network()?.identity,&snapshot)?;
@@ -2910,6 +2930,7 @@ impl CitizenEngine {
         Ok(())
     }
 
+    /// 调用方仍持有 Engine 状态锁时，刷新由生命周期导出的快照。每条双锁路径都采用 state -> capabilities 顺序。
     /// Refresh a lifecycle-derived snapshot while the caller still owns the
     /// Engine state lock. Every dual-lock path uses state -> capabilities.
     fn refresh_capabilities_while_state_locked(
@@ -3330,7 +3351,7 @@ impl CitizenEngine {
         result
     }
 
-    /// Runs one bounded generic execution reconciliation batch.
+    /// 运行一个有界的通用执行对账批次。 / Runs one bounded generic execution reconciliation batch.
     #[cfg(feature = "chain")]
     pub fn poll_chain_monitor(&self) -> EngineFuture<'_, crate::engine::ChainMonitorUpdate> {
         Box::pin(async move {
@@ -3642,6 +3663,7 @@ fn next_generation(current: u64) -> Result<u64, EngineError> {
         .ok_or_else(|| lifecycle_error("engine lifecycle generation overflowed"))
 }
 
+/// 在任何 provider 变更之前校验已持久化的公开轻客户端快照。类型化宿主编解码器约束二进制结构，CitizenChain 身份、格式、大小和创世语义仍归 Engine。
 /// Validate a persisted public light-client snapshot before any provider
 /// mutation. The typed host codec protects its binary shape; the Engine still
 /// owns CitizenChain identity, format, size and genesis semantics.
@@ -3661,6 +3683,7 @@ fn validate_persisted_chain_state(
     Ok(Some(state.finalized()))
 }
 
+/// 构造链数据库 CAS 后预期的唯一准确带修订事实。在 provider 导入前计算它，先确认 revision 容量，再允许 provider 接受不可逆数据库变更。
 /// Build the one exact revisioned fact expected after a chain-database CAS.
 /// Computing this before a provider import proves revision capacity before the
 /// provider receives the irreversible database mutation.
@@ -3675,6 +3698,7 @@ fn next_chain_database_snapshot(
     Ok(ChainDatabaseSnapshot::new(revision, Some(candidate)))
 }
 
+/// 坚持一个精确的链数据库候选，只收敛模棱两可的 “写已提交，然后主机报告失败”案例。 仅限州的比赛在 另一个修订是故意不充分的：修订是 持久的事实，并防止竞争作家被误认为是这个 操作。
 /// Persist one exact chain-database candidate and converge only the ambiguous
 /// "write committed, then host reported failure" case. A state-only match at
 /// another revision is deliberately insufficient: revision is part of the
@@ -3828,9 +3852,9 @@ pub(crate) struct ChainMonitorState {
     pub(crate) chain_revision: u64,
     pub(crate) synced_chain_revision: u64,
     pub(crate) needs_catchup: bool,
-    /// Per-process generic recovery progress. Durable facts stay exclusively in the typed store.
+    /// 每个流程的通用恢复进度。 耐用的事实只留在打字的商店里。 / Per-process generic recovery progress. Durable facts stay exclusively in the typed store.
     pub(crate) execution_positions: std::collections::BTreeMap<TransactionExecutionId, u64>,
-    /// Exact signed bytes are resubmitted at most once per running monitor generation.
+    /// 每个运行中监控器代次至多重新提交一次准确的已签名字节。 / Exact signed bytes are resubmitted at most once per running monitor generation.
     pub(crate) rebroadcasted_executions: std::collections::BTreeSet<TransactionExecutionId>,
 }
 

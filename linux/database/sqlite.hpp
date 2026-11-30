@@ -70,6 +70,7 @@ class SQLiteStore {
       execute(database, "BEGIN IMMEDIATE");
       try {
         auto value = function(database);
+        // 所有可能失败的安全检查都在仍可回滚时执行，COMMIT 是最后一步，因此不能因随后附带权限检查失败，将已经提交的变更报告为拒绝。
         // Every fallible security check runs while rollback is still
         // possible. COMMIT is the final operation, so a committed mutation is
         // never subsequently reported as rejected merely because a companion

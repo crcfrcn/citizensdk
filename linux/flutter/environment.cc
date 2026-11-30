@@ -62,6 +62,7 @@ int main() {
   expect_failure([&] { (void)Environment::resolve(inputs); },
                  CITIZENSDK_ERROR_INTEGRITY);
 
+  // 无头注册商没有发明的主动/默认GTK父级。 它可能 解析链配置，而实际的钱包流仍然是主机的 明确的原生-UI决定。
   // A headless registrar has no invented active/default GTK parent. It may
   // resolve chain configuration, while an actual wallet flow remains Host's
   // explicit native-UI decision.

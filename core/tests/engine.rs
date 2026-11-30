@@ -1076,6 +1076,7 @@ fn lifecycle_closes_chain_capabilities_before_start_and_after_stop() {
 
 #[test]
 fn concurrent_probe_updates_cannot_reopen_capabilities_after_stop() {
+    // 重复触发边界以覆盖两种调度顺序。生产锁顺序为 state -> capabilities，因此与 stop 重叠的更新要么先于 stop 发布，要么观察到 Stopped；绝不在生命周期转换完成后发布过期 Running 快照。
     // Repeat the boundary to exercise both scheduling orders. The production
     // lock order is state -> capabilities, so an update that overlaps stop
     // either publishes before stop or observes Stopped; it can never publish a

@@ -156,28 +156,28 @@ use blake2::Blake2bVar;
 use crate::chain::AccountId32;
 use crate::chain::Hash32;
 
-/// Hot signing may accept sizeable opaque documents while still placing a hard allocation bound.
+/// 热签名可能会接受相当大的不透明文件，同时仍然放置硬分配约束。 / Hot signing may accept sizeable opaque documents while still placing a hard allocation bound.
 pub const MAX_SIGNING_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
-/// A domain is a protocol discriminator, not an unbounded application message.
+/// 域是协议判别器，而不是无限的应用程序消息。 / A domain is a protocol discriminator, not an unbounded application message.
 pub const MAX_SIGNING_DOMAIN_BYTES: usize = 32;
-/// All external signing sessions share the same bounded lifetime contract.
+/// 所有外部签署会议共享相同的有限终身合同。 / All external signing sessions share the same bounded lifetime contract.
 pub const MAX_EXTERNAL_SIGNING_TTL_SECONDS: u64 = 300;
-/// The existing independent CitizenWallet uses QR_V1 action 12 for this SDK wallet mutation.
+/// 现有的独立CitizenWallet使用QR_V1动作12进行此SDK钱包突变。 / The existing independent CitizenWallet uses QR_V1 action 12 for this SDK wallet mutation.
 pub const DEFAULT_ACCOUNT_CHANGE_QR_ACTION: u16 = 12;
-/// CitizenChain's stable domain for the local default-account mutation: `GMB || 0x21`.
+/// CitizenChain 本地默认账户变更使用的稳定域：`GMB || 0x21`。 / CitizenChain's stable domain for the local default-account mutation: `GMB || 0x21`.
 pub const DEFAULT_ACCOUNT_CHANGE_DOMAIN: &[u8] = b"GMB\x21";
-/// The wallet mutation payload deliberately remains compatible with the independent wallet.
+/// 钱包变更载荷刻意保持与独立钱包的兼容。 / The wallet mutation payload deliberately remains compatible with the independent wallet.
 pub const DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES: usize = 16;
-/// A bounded full account permutation prevents hostile payload amplification.
+/// 有界的全帐户排列可以防止敌对有效负载放大。 / A bounded full account permutation prevents hostile payload amplification.
 pub const MAX_DEFAULT_ACCOUNT_CHANGE_ACCOUNTS: usize = 256;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SigningTransform {
-    /// Sign the opaque payload byte-for-byte.
+    /// 在不透明的有效负载上按字节签名。 / Sign the opaque payload byte-for-byte.
     Raw,
     /// 原生交易审阅材料；两种算法均签署账户绑定的 V5 摘要。 / Native transaction review materials; both algorithms sign the V5 summary of account binding.
     SubstrateSigningPayload,
-    /// Sign `blake2_256(domain || payload)` without assigning meaning to the domain bytes.
+    /// 在不给域字节分配含义的情况下签署`blake2_256(domain || payload)`。 / Sign `blake2_256(domain || payload)` without assigning meaning to the domain bytes.
     Blake2Domain(Vec<u8>),
 }
 
@@ -192,7 +192,7 @@ impl SigningTransform {
     }
 }
 
-/// An application-neutral request to sign bytes with one account already present in WalletState.
+/// 使用WalletState中已经存在的一个帐户签署字节的应用程序中立请求。 / An application-neutral request to sign bytes with one account already present in WalletState.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SigningIntent {
     account_id: AccountId32,
@@ -229,17 +229,18 @@ impl SigningIntent {
         &self.transform
     }
 
-    /// Rebuild the exact bytes that the selected account must sign.
+    /// 重建所选帐户必须签名的确切字节。 / Rebuild the exact bytes that the selected account must sign.
     pub fn signing_message(&self) -> ContractResult<Vec<u8>> {
         signing_message_for_account(self.account_id, &self.payload, &self.transform, 0)
     }
 
-    /// Stable correlation hash over the original opaque payload, independent of its transform.
+    /// 原始不透明有效载荷上的稳定相关哈希，独立于其变换。 / Stable correlation hash over the original opaque payload, independent of its transform.
     pub fn payload_hash(&self) -> ContractResult<Hash32> {
         Ok(Hash32::from_bytes(blake2_256(&self.payload)?))
     }
 }
 
+/// 无需查找钱包即可应用通用转换。 传输适配器使用此来 验证已绑定的会话；应用程序代码通常应构建[`SigningIntent`]。
 /// Apply a generic transform without requiring a wallet lookup. Transport adapters use this to
 /// verify an already-bound session; application code should normally construct [`SigningIntent`].
 pub fn apply_signing_transform(
@@ -397,7 +398,7 @@ pub fn encode_signing_payload(input: SigningPayload<'_>) -> ContractResult<Vec<u
     }
 }
 
-/// Immutable authorization snapshot for the SDK-owned default-account list mutation.
+/// SDK 拥有的默认账户列表变更所用的不可变授权快照。 / Immutable authorization snapshot for the SDK-owned default-account list mutation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DefaultAccountChangeAuthorization {
     expected_revision: u64,

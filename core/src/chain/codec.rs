@@ -18,44 +18,47 @@ use subxt_core::Metadata;
 
 use crate::error::EngineError;
 
-/// `twox128("System") ++ twox128("Events")`, a chain protocol storage key.
+/// `twox128("System") ++ twox128("Events")`，链协议定义的存储键。 / `twox128("System") ++ twox128("Events")`, a chain protocol storage key.
 pub(crate) const SYSTEM_EVENTS_STORAGE_KEY: [u8; 32] = [
     0x26, 0xaa, 0x39, 0x4e, 0xea, 0x56, 0x30, 0xe0, 0x7c, 0x48, 0xae, 0x0c, 0x95, 0x58, 0xce, 0xf7,
     0x80, 0xd4, 0x1e, 0x5e, 0x16, 0x05, 0x67, 0x65, 0xbc, 0x84, 0x61, 0x85, 0x10, 0x72, 0xc9, 0xd7,
 ];
 
+/// 动态解码的`DispatchError`证据来自 `System.ExtrinsicFailed`。
 /// Dynamically decoded `DispatchError` evidence from
 /// `System.ExtrinsicFailed`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DecodedDispatchFailure {
-    /// SCALE variant index read directly from the DispatchError field bytes.
+    /// SCALE变体索引直接从DispatchError字段字节读取。 / SCALE variant index read directly from the DispatchError field bytes.
     pub variant_index: u8,
-    /// Runtime variant name such as `BadOrigin` or `Module`.
+    /// 运行时变体名称，如`BadOrigin`或`Module`。 / Runtime variant name such as `BadOrigin` or `Module`.
     pub variant: String,
-    /// Pallet index when the runtime returned `DispatchError::Module`.
+    /// 运行时返回`DispatchError::Module`时的托盘索引。 / Pallet index when the runtime returned `DispatchError::Module`.
     pub module_index: Option<u8>,
-    /// First module error byte when the runtime returned `Module`.
+    /// 当运行时返回`Module`时，第一个模块错误字节。 / First module error byte when the runtime returned `Module`.
     pub error_index: Option<u8>,
-    /// Pallet name resolved from the exact block metadata for Module errors.
+    /// 托盘名称从模块错误的确切块元数据中解析出来。 / Pallet name resolved from the exact block metadata for Module errors.
     pub pallet_name: Option<String>,
-    /// Pallet error name resolved from the exact block metadata.
+    /// 从确切的块元数据中解析的托盘错误名称。 / Pallet error name resolved from the exact block metadata.
     pub error_name: Option<String>,
-    /// Lossless diagnostic rendering of the dynamically decoded error value.
+    /// 动态解码错误值的无损诊断渲染。 / Lossless diagnostic rendering of the dynamically decoded error value.
     pub detail: String,
 }
 
-/// Explicit System outcome for one exact extrinsic index.
+/// 一个精确的外在指数的显式系统结果。 / Explicit System outcome for one exact extrinsic index.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DecodedSystemOutcome {
-    /// The runtime emitted `System.ExtrinsicSuccess` for the target index.
+    /// 运行时为目标索引发出的`System.ExtrinsicSuccess`。 / The runtime emitted `System.ExtrinsicSuccess` for the target index.
     Success,
-    /// The runtime emitted `System.ExtrinsicFailed` for the target index.
+    /// 运行时为目标索引发出的`System.ExtrinsicFailed`。 / The runtime emitted `System.ExtrinsicFailed` for the target index.
     Failed(DecodedDispatchFailure),
 }
 
+/// 解码所有事件并返回单个显式系统结果 `extrinsic_index`。
 /// Decode all events and return the single explicit System outcome for
 /// `extrinsic_index`.
 ///
+/// 即使在候选结果之后，整个SCALE向量也会被消耗掉 发现。 畸形的尾随事件、尾随字节或矛盾秒 结果使证据无效，而不是允许早期成功。
 /// The entire SCALE vector is consumed even after a candidate outcome is
 /// found. A malformed trailing event, trailing byte, or contradictory second
 /// outcome invalidates the evidence instead of allowing an early success.
@@ -312,7 +315,7 @@ use crate::transaction::OpaqueTransactionCall;
 use subxt_core::ext::scale_encode::EncodeAsType;
 use subxt_core::ext::scale_value;
 
-/// Decode the metadata outer RuntimeCall through EOF and require a byte-identical re-encoding.
+/// 通过EOF解码元数据外部RuntimeCall，并要求字节相同的重新编码。 / Decode the metadata outer RuntimeCall through EOF and require a byte-identical re-encoding.
 pub(crate) fn validate_opaque_runtime_call(
     metadata: &Metadata,
     call: &OpaqueTransactionCall,
@@ -594,7 +597,7 @@ pub(crate) fn chain_codec(metadata: &[u8], request: &[u8]) -> Result<Vec<u8>, En
             if account_id.len() != 32 {
                 return Err(invalid_call("AccountId 必须为 32 字节"));
             }
-            // Match the pinned Runtime AccountId32Mapper byte for byte.
+            // 匹配固定的运行时AccountId32Mapper字节。 / Match the pinned Runtime AccountId32Mapper byte for byte.
             return Ok(if account_id[20..] == [0xee; 12] {
                 account_id[..20].to_vec()
             } else {

@@ -346,14 +346,14 @@ impl SignedTransactionBuild {
 
 // 定义交易准备身份、执行关联和公开摘要，限制调用字节及准备资源。 / Define transaction preparation identity, execute association and public summary, and limit call bytes and preparation resources.
 
-/// Maximum opaque RuntimeCall accepted by every CitizenSDK binding.
+/// 每个CitizenSDK绑定都接受的最大不透明RuntimeCall。 / Maximum opaque RuntimeCall accepted by every CitizenSDK binding.
 pub const MAX_TRANSACTION_CALL_DATA_BYTES: usize = 1024 * 1024;
-/// Maximum live or in-flight preparations retained by one Engine instance.
+/// 一个引擎实例保留的最大活期或空中准备。 / Maximum live or in-flight preparations retained by one Engine instance.
 pub const MAX_PREPARED_TRANSACTIONS: usize = 256;
 /// V5 原生交易仅增加有界认证证明与交易扩展，不改变 callData。 / V5 native transactions only add bounded authentication certificates and transaction extensions, and do not change callData.
 pub const MAX_TRANSACTION_SIGNED_EXTRINSIC_BYTES: usize = MAX_TRANSACTION_CALL_DATA_BYTES + 8192;
 
-/// Unpredictable, instance-bound identity for one non-persistent preparation.
+/// 一个非持久准备的不可投影的实例绑定身份。 / Unpredictable, instance-bound identity for one non-persistent preparation.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TransactionPreparationId([u8; 16]);
 
@@ -401,7 +401,7 @@ impl TransactionExecutionId {
     }
 }
 
-/// The only externally observable terminal states of a submitted generic transaction.
+/// 已提交的通用交易对外可观察的终态闭集。 / The only externally observable terminal states of a submitted generic transaction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TransactionExecutionResolution {
     Finalized(ExecutionConclusion),
@@ -411,7 +411,7 @@ pub enum TransactionExecutionResolution {
     },
 }
 
-/// Safe terminal projection; signing material and the signed extrinsic stay inside Core/store.
+/// 安全终端投影；签名材料和签名的外在留在核心/商店内。 / Safe terminal projection; signing material and the signed extrinsic stay inside Core/store.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionExecutionCompleted {
     execution_id: TransactionExecutionId,
@@ -455,7 +455,7 @@ impl TransactionExecutionCompleted {
     }
 }
 
-/// Bounded opaque SCALE RuntimeCall supplied by an application.
+/// 由应用程序提供的有界不透明的SCALE RuntimeCall。 / Bounded opaque SCALE RuntimeCall supplied by an application.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OpaqueTransactionCall(Vec<u8>);
 
@@ -483,7 +483,7 @@ impl OpaqueTransactionCall {
     }
 }
 
-/// Public, non-sensitive facts for one Engine-owned transaction preparation.
+/// 一个引擎拥有的交易准备的公开、非敏感的事实。 / Public, non-sensitive facts for one Engine-owned transaction preparation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PreparedTransactionSummary {
     preparation_id: TransactionPreparationId,
@@ -557,7 +557,7 @@ pub const MAX_TRANSACTION_HISTORY_DURABLE_WEIGHT_BYTES: usize = 31 * 1024 * 1024
 /// 覆盖 execution 固定字段以及所有通用状态变体的保守逐条开销。 / Override the execution fixed field and the conservative one-by-line overhead of all general state variants.
 const TRANSACTION_HISTORY_RECORD_FIXED_WEIGHT_BYTES: usize = 1024;
 
-/// Durable state of an SDK-submitted transaction. Inclusion is not success.
+/// SDK提交的交易的持久状态。 包容不是成功。 / Durable state of an SDK-submitted transaction. Inclusion is not success.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HistoryTransactionStatus {
     Pending,
@@ -568,7 +568,7 @@ pub enum HistoryTransactionStatus {
         reason: String,
         replacement_hash: Option<Hash32>,
     },
-    /// Only a finalized, same-index System outcome is persistable.
+    /// 只有最终确定的、相同索引的系统结果才能持久。 / Only a finalized, same-index System outcome is persistable.
     Execution(ExecutionConclusion),
 }
 
@@ -637,6 +637,7 @@ impl HistoryTransactionStatus {
         }
     }
 
+    /// 证据只能加强。 池子拒绝以后可能会被取代 通过在对账期间发现的精确最终执行。
     /// Evidence can only strengthen. A pool rejection may later be superseded
     /// by an exact finalized execution discovered during reconciliation.
     pub fn allows_transition_to(&self, next: &Self) -> bool {
@@ -673,8 +674,9 @@ fn status_is_persistable(status: &HistoryTransactionStatus) -> bool {
     }
 }
 
-/// Complete durable authorization written before the provider is called.
+/// 在调用 provider 之前写入的完整持久授权。 / Complete durable authorization written before the provider is called.
 ///
+/// `call_data`和`signed_extrinsic`是私人回收材料。 同好 历史投影是明确的字段白名单，永远不会暴露它们。
 /// `call_data` and `signed_extrinsic` are private recovery material. Public
 /// history projection is an explicit field whitelist and never exposes them.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -874,7 +876,7 @@ impl TransactionExecutionRecord {
     }
 }
 
-/// Safe public whitelist projection of one durable execution.
+/// 一次持久执行的安全公共白名单投影。 / Safe public whitelist projection of one durable execution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionHistoryRecord {
     execution_id: TransactionExecutionId,
@@ -954,8 +956,9 @@ impl TransactionHistoryPage {
     }
 }
 
-/// O(1) aggregate facts for the execution-only store.
+/// O（1）仅执行存储的汇总事实。 / O(1) aggregate facts for the execution-only store.
 ///
+/// 主机只能索引这些与产品无关的资源事实。 帐户ID， 调用数据和签名的外在值保持在不透明的每记录值内。
 /// Hosts may index only these product-independent resource facts. Account IDs,
 /// call data and signed extrinsics remain inside the opaque per-record value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1035,6 +1038,7 @@ impl Default for TransactionHistoryIndex {
     }
 }
 
+/// 稳定的记录位置。 订购总是包括执行ID，所以相等 时间戳不能在页面之间复制或省略记录。
 /// Stable record position. Ordering always includes the execution ID so equal
 /// timestamps cannot duplicate or omit records between pages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1058,7 +1062,7 @@ impl TransactionHistoryCursor {
     }
 }
 
-/// Closed query vocabulary for generic history storage.
+/// 通用历史存储的查询词汇闭集。 / Closed query vocabulary for generic history storage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TransactionHistoryQueryKind {
     Newest,
@@ -1066,7 +1070,7 @@ pub enum TransactionHistoryQueryKind {
     OldestReconcilable,
 }
 
-/// One revision-fenced record lookup.
+/// 一个修订的记录查询。 / One revision-fenced record lookup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionHistoryRecordSnapshot {
     index: TransactionHistoryIndex,
@@ -1091,7 +1095,7 @@ impl TransactionHistoryRecordSnapshot {
     }
 }
 
-/// At most one public page of records from one exact store revision.
+/// 最多来自一个确切商店修订版的公共记录页面。 / At most one public page of records from one exact store revision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransactionHistoryRecordBatch {
     index: TransactionHistoryIndex,
@@ -1141,6 +1145,7 @@ impl TransactionHistoryRecordBatch {
     }
 }
 
+/// 一次原子修正过渡。 删除和不插入变得可见 下一个总索引，或者它们都没有。
 /// One atomic revision transition. Deletes and upserts become visible with the
 /// next aggregate index or none of them do.
 #[derive(Clone, Debug, Eq, PartialEq)]

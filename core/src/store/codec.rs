@@ -73,10 +73,12 @@ pub enum HostRecordDomain {
 }
 
 impl HostRecordDomain {
+    /// 在任何拥有的结果之前接受的最大序列化类型有效载荷是 分配的。 限制是故意独立于每个合同的。
     /// Maximum serialized typed payload accepted before any owned result is
     /// allocated.  The limits are intentionally independent per contract.
     pub const fn max_payload_bytes(self) -> usize {
         match self {
+            // Engine 当前将已验证轻客户端数据库限制为 256 KiB；外层信封允许有界的结构开销。
             // The verified light-client database is currently capped at 256
             // KiB by Engine.  The envelope allows bounded schema overhead.
             Self::ChainDatabase => 512 * 1024,
@@ -85,12 +87,15 @@ impl HostRecordDomain {
             Self::RuntimeCache => {
                 MAX_PERSISTED_RUNTIME_METADATA_BYTES + RUNTIME_CONTEXT_FIXED_TYPED_BYTES
             }
+            // 热点和仅公开的冷帐户描述符以及生命周期 计划仍然不受历史增长的限制。
             // Hot and public-only cold account descriptors plus lifecycle
             // plans remain bounded independently of history growth.
             Self::WalletProfile => 1024 * 1024,
+            // 历史是最持久的记录，并且仍然很难 敌对/腐败的主机响应的分配上限。
             // History is the largest durable record and still has a hard
             // allocation ceiling for hostile/corrupt host responses.
             Self::TransactionHistory => 32 * 1024 * 1024,
+            // 只包含经过认证的加密信封与墓碑元数据，绝不包含秘密明文。
             // This contains only an authenticated encrypted envelope and
             // tombstone metadata, never plaintext secret material.
             Self::EncryptedSecretBlob => 64 * 1024,
@@ -113,7 +118,7 @@ impl HostRecordDomain {
     }
 }
 
-/// Stable failure categories used while validating an opaque host record.
+/// 验证不透明主机记录时使用的稳定失败类别。 / Stable failure categories used while validating an opaque host record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostCodecErrorKind {
     Malformed,
@@ -125,7 +130,7 @@ pub enum HostCodecErrorKind {
     IntegrityMismatch,
 }
 
-/// An error contains no persisted bytes and is therefore safe to propagate.
+/// 错误不包含持久的字节，因此可以安全地传播。 / An error contains no persisted bytes and is therefore safe to propagate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostCodecError {
     kind: HostCodecErrorKind,
@@ -145,7 +150,7 @@ impl HostCodecError {
         self.message
     }
 
-    /// Maps codec failures to the already frozen public error vocabulary.
+    /// 将编解码器故障映射到已经冻结的公共错误词汇。 / Maps codec failures to the already frozen public error vocabulary.
     pub const fn contract_code(&self) -> ContractErrorCode {
         match self.kind {
             HostCodecErrorKind::IntegrityMismatch | HostCodecErrorKind::DomainMismatch => {
@@ -168,6 +173,7 @@ impl std::fmt::Display for HostCodecError {
 
 impl std::error::Error for HostCodecError {}
 
+/// 成功解码的记录借用了呼叫者拥有的信封。 不是 在所有结构检查通过之前，会创建额外的有效负载缓冲区。
 /// A successfully decoded record borrows the caller-owned envelope.  No
 /// additional payload buffer is created before all structural checks pass.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -186,7 +192,7 @@ impl<'a> DecodedHostRecord<'a> {
     }
 }
 
-/// Encodes one already-serialized typed value for its dedicated store.
+/// 为其专用存储编码一个已序列化的类型值。 / Encodes one already-serialized typed value for its dedicated store.
 pub fn encode_host_record(
     domain: HostRecordDomain,
     payload: &[u8],
@@ -221,6 +227,7 @@ pub fn encode_host_record(
     Ok(encoded)
 }
 
+/// 仅当不透明记录属于确切键入的回调时，才对它进行解码 要求它。
 /// Decodes an opaque record only when it belongs to the exact typed callback
 /// that requested it.
 pub fn decode_host_record<'a>(
@@ -362,6 +369,7 @@ fn read_u64(bytes: &[u8], offset: usize) -> u64 {
     ])
 }
 
+// ------------------------------------------------------------------------ 严格打字的有效负载编解码器。 这些功能是唯一的翻译 在主机拥有的不透明记录和合同层值对象之间。
 // -------------------------------------------------------------------------
 // Strict typed payload codecs.  These functions are the only translation
 // between host-owned opaque records and contracts-layer value objects.
@@ -1055,6 +1063,7 @@ pub fn encode_encrypted_secret_blob_snapshot(
     snapshot: &EncryptedSecretBlobSnapshot,
 ) -> Result<Vec<u8>, HostCodecError> {
     encode_typed(HostRecordDomain::EncryptedSecretBlob, |writer| {
+        // 宿主回调以 SecretRef 为键，不透明值还会再次绑定该身份，防止宿主在不同槽位之间交换仍带合法信封的 sealed 或 tombstone 记录。
         // The host callback is keyed by SecretRef, but the opaque value binds
         // that identity again.  This prevents a host from crossing sealed or
         // tombstone records between slots while preserving a valid envelope.

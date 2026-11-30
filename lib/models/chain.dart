@@ -431,7 +431,7 @@ final class CitizenScaleWriter {
 
 typedef CitizenCallBuilder = Future<Uint8List> Function(String pallet, String method, Object fields);
 
-// 网络快照只由Core校验；实例始终持有自己的不可变国家文件。
+// 网络快照只由Core校验；实例始终持有自己的不可变国家文件。 / Only Core validates network snapshots; each instance always owns its immutable country file.
 String _networkText(int Function(Pointer<Uint8>, int, Pointer<Uint64>) copy) =>
     _withMemory((m) => utf8.decode(m.copy(copy)));
 
@@ -470,7 +470,7 @@ final class CitizenNetwork {
   String get _scope => '$chainId-${genesisHash.replaceFirst("0x", "")}';
 }
 
-/// 网络身份和持久空间共同限定缓存与异步结果的归属。
+/// 网络身份和持久空间共同限定缓存与异步结果的归属。 / Network identity and persistent space jointly constrain ownership of caches and asynchronous results.
 final class CitizenStorageScope {
   CitizenStorageScope(this.network, this.value) {
     if (!value.startsWith('${network._scope}/')) throw ArgumentError('存储空间不属于所选网络');

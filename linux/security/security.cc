@@ -170,6 +170,7 @@ void SecretVault::unwrap_dek(uint64_t host_operation_id, const WalletKey &key,
 void SecretVault::retire_wallet_kek(
     const WalletKey &key, const std::array<uint8_t, 16> &operation_id) {
   std::lock_guard<std::recursive_mutex> guard(generation_lock_);
+  // 墓碑是不可逆提交点。随后才移除 TPM 物理 blob，因此崩溃绝不能复活该代际。
   // The tombstone is the irreversible commit point. Physical TPM blobs are
   // removed only afterwards, so a crash can never resurrect the generation.
   secure_store_.retire_generation(key, operation_id);
@@ -217,6 +218,7 @@ TpmErrorMapping map_tpm2_error(uint32_t response,
                               citizensdk_error_code_t mapped) noexcept {
   if (response == TSS2_RC_SUCCESS) return {CITIZENSDK_OK, false};
 
+  // TPM2-TSS 4.1.3在tss2_common.h中以16..23为位定义层。 只有原始的TPM和资源管理器转发的TPM响应携带TPM 格式一选择器。 ESAPI/SYS/MU/TCTI/RESMGR错误属于不同的 数字域，即使它们的低位类似于TPM响应。
   // TPM2-TSS 4.1.3 defines the layer in bits 16..23 in tss2_common.h.
   // Only raw TPM and resource-manager-forwarded TPM responses carry TPM
   // format-one selectors. ESAPI/SYS/MU/TCTI/RESMGR errors belong to different
@@ -228,6 +230,7 @@ TpmErrorMapping map_tpm2_error(uint32_t response,
   TPM2_RC base = response & ~TSS2_RC_LAYER_MASK;
   if ((base & UINT32_C(0xffff0000)) != 0) return {mapped, false};
   if ((base & TPM2_RC_FMT1) != 0) {
+    // Tss2_tpm2_types.h对外的句柄/会话/参数选择器进行编码 六位格式一错误编号。 保留格式位本身。
     // tss2_tpm2_types.h encodes the handle/session/parameter selectors outside
     // the six-bit format-one error number. Preserve the format bit itself.
     base &= static_cast<TPM2_RC>(TPM2_RC_FMT1 | UINT32_C(0x3f));
@@ -428,14 +431,15 @@ uint32_t read_tpm_property(ESYS_CONTEXT *context, uint32_t property) {
 }
 
 void require_tpm_security_state(ESYS_CONTEXT *context) {
+  // TPM 2.0 Library Specification 中的 TPMA_PERMANENT.ownerAuthSet（第 0 位）。CitizenSDK 创建临时 primary 时刻意使用空的 owner 授权；因此平台管理的非空 owner auth 无法满足此 Host 实现，绝不能报告就绪。
   // TPM 2.0 Library Specification, TPMA_PERMANENT.ownerAuthSet (bit 0).
   // CitizenSDK deliberately uses an empty owner authorization when creating
   // its transient primary. A platform-managed non-empty owner auth therefore
   // cannot satisfy this Host implementation and must not be reported ready.
   constexpr uint32_t kOwnerAuthSet = uint32_t{1} << 0;
-  // TPM 2.0 Library Specification, TPMA_PERMANENT.inLockout (bit 9).
+  // TPM 2.0库规范，TPMA_PERMANENT.inLockout（位9）。 / TPM 2.0 Library Specification, TPMA_PERMANENT.inLockout (bit 9).
   constexpr uint32_t kPermanentInLockout = uint32_t{1} << 9;
-  // TPM 2.0 Library Specification, TPMA_STARTUP_CLEAR.shEnable (bit 1).
+  // TPM 2.0库规范，TPMA_STARTUP_CLEAR.shEnable（位1）。 / TPM 2.0 Library Specification, TPMA_STARTUP_CLEAR.shEnable (bit 1).
   constexpr uint32_t kStorageHierarchyEnabled = uint32_t{1} << 1;
   const uint32_t permanent = read_tpm_property(context, TPM2_PT_PERMANENT);
   const uint32_t startup_clear =
@@ -485,6 +489,7 @@ ESYS_TR create_primary(ESYS_CONTEXT *context) {
   TPM2B_CREATION_DATA *creation = nullptr;
   TPM2B_DIGEST *hash = nullptr;
   TPMT_TK_CREATION *ticket = nullptr;
+  // owner 授权刻意为空，此处 ESYS_TR_PASSWORD 不携带密码或钱包材料。每个携带子对象认证或秘密参数的命令，都使用下面带盐且加密的 HMAC 会话。
   // Owner authorization is deliberately empty. ESYS_TR_PASSWORD here carries
   // no password or wallet material; every command that carries child auth or
   // secret parameters uses the salted encrypted HMAC session below.
@@ -619,6 +624,7 @@ ESYS_TR load_child(ESYS_CONTEXT *context, ESYS_TR primary, ESYS_TR session,
 TpmAvailability Tpm2::availability() const noexcept {
   try {
     TpmContext context;
+    // 安全状态检查包括对准确 primary 与 OAEP 参数组合执行 TPM2_TestParms。该命令才是权威就绪探测；只枚举部分或分页算法名称，无法证明所需 RSA 密钥长度、对称模式与 OAEP 哈希组合受支持。
     // Security-state checks include TPM2_TestParms for the exact primary and
     // OAEP parameter sets. That command is the authoritative readiness probe;
     // a partial/paginated algorithm-name enumeration cannot prove support for

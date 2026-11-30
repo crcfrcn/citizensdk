@@ -830,7 +830,7 @@ mod operations {
             data: bytes.as_ptr(),
             len: bytes.len() as u64,
         };
-        // SAFETY: the fixed test array remains readable through the synchronous copy.
+        // SAFETY：固定测试阵列仍然可以通过同步副本读取。 / SAFETY: the fixed test array remains readable through the synchronous copy.
         assert!(unsafe { secret_utf8(view, "test secret", bytes.len()) }.is_err());
     }
 
@@ -842,6 +842,7 @@ mod operations {
         let mut second_output = [0xbb; 2];
         let mut first_required = u64::MAX;
         let mut second_required = u64::MAX;
+        // SAFETY：所有测试指针对其声明的容量有效。 足够的 第二种容量故意太小，必须原子失效。
         // SAFETY: all test pointers are valid for their declared capacities. The
         // second capacity is deliberately too small and must fail atomically.
         let result = unsafe {

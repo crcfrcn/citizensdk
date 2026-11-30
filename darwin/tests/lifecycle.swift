@@ -27,6 +27,7 @@ private final class LockedFlag: @unchecked Sendable {
     func get() -> Bool { lock.lock(); defer { lock.unlock() }; return value }
 }
 
+/// XCTest的预期被故意放在一个记录的后面 在他们越过Dispatch的`@Sendable`闭合边界之前，可发送中继。
 /// XCTest expectations are intentionally kept behind one documented
 /// Sendable relay before they cross Dispatch's `@Sendable` closure boundary.
 private final class ExpectationRelay: @unchecked Sendable {
@@ -390,6 +391,7 @@ final class LifecycleTests: XCTestCase {
     }
 
     func testSupervisedCloseUsesCoreLifecycleInsteadOfDelayedFacadeCache() throws {
+        // 公共事件缓存可能仍然在Core之后说正在运行 完成停止。 恢复必须改用注入的C生命周期。
         // The public event cache may still say running after Core has already
         // completed stop. Recovery must use the injected C lifecycle instead.
         let delayedFacadeCache = CitizenSDKLifecycle.running
@@ -530,6 +532,7 @@ final class LifecycleTests: XCTestCase {
             simulatedCallLock.unlock()
             completedRelay.fulfill()
         })
+        // 串行围栏在门包装机的`defer`之后运行，而不仅仅是 测试工作信号`completed`后。
         // The serial fence runs after the gate wrapper's `defer`, not merely
         // after the test work signals `completed`.
         queue.async { drainedRelay.fulfill() }

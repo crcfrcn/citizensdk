@@ -159,7 +159,7 @@ private:
     if (marker < 254)
       return marker;
     // Flutter 官方 size 使用宿主整数序；Windows 与本机 macOS 验证均为 / Flutter official size uses host integer order; Windows and local macOS verification are both
-    // little-endian。 memcpy
+    // 小端序。memcpy / little-endian。 memcpy
     // 不要求输入地址对齐；保留官方允许的两种扩展长度表示。 / Input address alignment is not required; retain the two extended length representations allowed by the official.
     if (marker == 254) {
       uint16_t result{};
@@ -186,6 +186,7 @@ FlValue *owned_fl_string(const std::string &text) {
   return value;
 }
 
+// 这是一个使用Flutter官方虚拟的内部表示适配器 钩子。 它从不发出自定义线标签：文本仍然是标准字符串标签7。
 // This is an internal representation adapter using Flutter's official virtual
 // hooks. It never emits a custom wire tag: text remains standard string tag 7.
 typedef struct _CitizenSdkStringCodec {
@@ -328,7 +329,7 @@ gboolean write_string_value(FlStandardMessageCodec *codec, GByteArray *buffer,
       return TRUE;
     }
     if (value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_STRING) {
-      (void)fl_string(value); // Reject malformed native UTF-8, too.
+      (void)fl_string(value); // 也拒绝畸形的原生UTF-8。 / Reject malformed native UTF-8, too.
     }
     return FL_STANDARD_MESSAGE_CODEC_CLASS(
                citizen_sdk_string_codec_parent_class)

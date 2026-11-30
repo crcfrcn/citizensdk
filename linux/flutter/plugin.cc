@@ -22,6 +22,7 @@ namespace {
 using namespace citizen_sdk::flutter;
 
 // 必须排队到已确认的 GTK 主上下文；禁止在 handler 销毁栈或原生回调线程内联进入 Flutter。 / Must queue up to the confirmed GTK main context; it is forbidden to enter Flutter in the handler destruction stack or native callback thread.
+// 始终新建并入队一个 source；g_main_context_invoke_full 由上下文所有者调用时可能内联执行，导致 Flutter 尚未清除旧 user_data 指针就重入 handler 销毁回调。
 // Always enqueue a new source: g_main_context_invoke_full may execute inline
 // when called by the context owner, which would re-enter Flutter's handler
 // destroy callback before Flutter has cleared its old user_data pointer.
@@ -38,7 +39,7 @@ void post(GMainContext *context, std::function<void()> work) {
         try {
           (*static_cast<std::function<void()> *>(data))();
         } catch (...) {
-          // Never log request arguments or native error payloads.
+          // 绝不记录请求参数或原生错误载荷。 / Never log request arguments or native error payloads.
           g_warning("CitizenSDK Flutter UI task failed");
         }
         return G_SOURCE_REMOVE;
@@ -231,6 +232,7 @@ sequence(request.method == Method::open
     try {
       finish({false, error_details(code, message, session, sequence, method, stage), code, message});
     } catch (...) {
+      // 即使构建结构化错误详细信息失败，保留的活 FlMethodCall必须在其最后一个引用被删除之前回答。
       // Even if constructing structured error details fails, a retained live
       // FlMethodCall must be answered before its last reference is dropped.
       done = true;
@@ -250,12 +252,14 @@ sequence(request.method == Method::open
 };
 
 struct RegistrationState final {
+  // 由相应渠道的官方销毁通知清除。 替换的注册属于其新所有者，不得删除。
   // Cleared by the corresponding channel's official destroy notification.
   // A replaced registration belongs to its new owner and must not be removed.
   bool owned = false;
 };
 
 struct PluginState final {
+  // 以下登记证明当前准确 GTK 平台上下文的所有权；无关的线程默认上下文绝不能接收 Flutter 对象。
   // Registration below proves ownership of this exact GTK platform context;
   // an unrelated thread-default context must never receive Flutter objects.
   GMainContext *context = g_main_context_ref(g_main_context_default());
@@ -285,6 +289,7 @@ struct PluginState final {
     // handler 销毁既可能是引擎关闭，也可能只是活引擎替换同名 channel。 / Handler destruction may either shut down the engine or just replace the channel of the same name with the live engine.
     // 先撤销业务回调，但保留全部未回复 FlMethodCall 到销毁栈外的 UI cleanup； / Cancel the business callback first, but keep all unreplied FlMethodCall to the UI cleanup outside the destruction stack;
     // 直接丢句柄会违反 Flutter 回应契约，并使活引擎内的 Dart Future 悬空。 / Directly losing the handle will violate the Flutter response contract and suspend the Dart Future in the live engine.
+    // 这并不表示已受理原生操作已经完成或取消；其检查点持久化关闭及原生资源仍由 Sessions 拥有。
     // This does not claim accepted native operations have finished/cancelled;
     // Sessions still owns their checkpointed shutdown and native resources.
     if (textures.detach) textures.detach();
@@ -344,11 +349,13 @@ void begin_detach(CitizenSdkPlugin *plugin) noexcept {
   if (state->cleanup_queued) return;
   state->cleanup_queued = true;
   // 先撤销新请求和订阅，再异步解除 channel；原生已接纳操作仍由 Sessions 收口。 / Cancel the new request and subscription first, and then cancel the channel asynchronously; the native accepted operation is still closed by Sessions.
+  // Flutter 通常在 GTK 平台线程销毁 handler。若嵌入方 messenger 不遵循此约定，应延后全部会话与 GTK 工作；只有 GObject 引用计数及 GWeakRef 可以跨越该边界。
   // Flutter normally destroys handlers on the GTK platform thread. If an
   // embedding messenger violates that expectation, defer *all* session and
   // GTK work; only GObject ref-counting/GWeakRef may cross this boundary.
   const bool already_ui = std::this_thread::get_id() == state->ui_thread;
   if (already_ui) state->invalidate();
+  // 最终清理不得进入 Flutter 当前 handler 销毁调用栈。若连 idle 任务分配都失败，刻意将此对象保留至进程结束，避免重入导致二次销毁。
   // Keep finalization out of Flutter's current handler-destroy stack. If even
   // allocating the idle task fails, deliberately retain this one object until
   // process teardown instead of risking a re-entrant double destroy.
@@ -357,6 +364,7 @@ void begin_detach(CitizenSdkPlugin *plugin) noexcept {
     post(state->context, [retained] {
       PluginState *current = retained->state;
       if (!current->detached) current->invalidate();
+      // 在 channel_closed_cb 之外处理：旧 method channel 仍拥有自己的 messenger 和 codec，即使其他 handler 已接管同名通道，也能结算待处理调用。官方 send_response 同样能安全处理已经退出的引擎；绝不猜测该状态。
       // Outside channel_closed_cb: the old method channel still owns its
       // messenger and codec, so it can settle pending calls even if another
       // handler now owns the channel name. Official send_response also safely
@@ -381,6 +389,7 @@ void begin_detach(CitizenSdkPlugin *plugin) noexcept {
       g_object_unref(retained);
     });
   } catch (...) {
+    // 准入已经撤销；分配失败时绝不同步重入 Flutter 销毁回调。保留适配器也同时保留待回复句柄，避免未回复就丢弃。
     // Admission is already revoked; never synchronously re-enter the Flutter
     // destroy callback on an allocation failure. Retaining the adapter also
     // retains pending response handles instead of dropping them unanswered.
@@ -503,6 +512,7 @@ FlMethodErrorResponse *listen(FlEventChannel *, FlValue *arguments,
       auto value = to_fl_value(event_value);
       g_autoptr(GError) error = nullptr;
       if (!fl_event_channel_send(owner->state->event_channel, value.get(), nullptr, &error)) {
+        // 撤销订阅；永远不要重播失败的事件，就好像它是 新接受的操作或记录其有效载荷。
         // Revoke the subscription; never replay a failed event as if it were
         // a newly accepted operation or log its payload.
         owner->state->sessions->cancel_events();
@@ -709,6 +719,7 @@ Environment::Environment(GtkWidget *view)
 Environment::~Environment() { g_weak_ref_clear(&view_); }
 
 void Environment::detach() noexcept {
+  // 插件与会话生命周期调用仅限 UI 线程。清除弱引用既不销毁 GTK 窗口，也不延长其生命周期。
   // Plugin/session lifecycle calls are UI-thread confined. Clearing a weak
   // reference does not destroy a GTK window or prolong its lifetime.
   if (std::this_thread::get_id() != ui_thread_) return;
@@ -732,7 +743,7 @@ Config Environment::resolve(const Inputs &inputs, uint32_t modules) {
   Config config;
   config.storage_root = inputs.user_data;
   config.asset_root = assets;
-  // Host remains the authority for its stricter lowercase reverse-DNS rule.
+  // 更严格的小写反向 DNS 规则仍以 Host 为权威。 / Host remains the authority for its stricter lowercase reverse-DNS rule.
   config.application_id = inputs.application_id;
   config.modules = modules;
   return config;
@@ -768,6 +779,7 @@ OpenEnvironment Environment::open(uint32_t modules) const {
     GtkWidget *top = gtk_widget_get_toplevel(view);
     if (!gtk_widget_in_destruction(view) && GTK_IS_WINDOW(top) &&
         !gtk_widget_in_destruction(top)) {
+      // 属于另一个GApplication的窗口不能借给CitizenSDK一个 演示身份。 无头/独立视图不是无声的 被一些不相关的应用程序的活动窗口所取代。
       // A window belonging to another GApplication cannot lend CitizenSDK a
       // presentation identity. Headless/detached views are not silently
       // replaced by the active window of some unrelated application.
@@ -780,6 +792,7 @@ OpenEnvironment Environment::open(uint32_t modules) const {
       result.config.parent = top;
     }
   }
+  // 没有视图/窗口对只读链工作有效。 主机的原生钱包UI 明确拒绝在没有活父母的情况下进行演示；不要发明。
   // No view/window is valid for read-only chain work. Host's native wallet UI
   // explicitly refuses presentation without a live parent; do not invent one.
   return result;

@@ -109,6 +109,7 @@ void require_result(citizensdk_result_handle_t result,
 
 std::string random_session_id();
 
+// 此适配器不包含链/钱包算法。 每一种被接受的方法都去 直接到原生C/C++绑定使用的相同已安装的主机/核心。
 // This adapter contains no chain/wallet algorithm. Every accepted method goes
 // directly to the same installed Host/Core used by the native C/C++ binding.
 class Resources final : public std::enable_shared_from_this<Resources> {
@@ -1335,6 +1336,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
   EventSink sink;
   // 仅系统资源控制留在平台线程，普通业务已由Dart直接调用Core。 / Only the system resource control remains in the platform thread, and the general business has been directly called Core by Dart.
 
+  // 回调线程在此锁下采样 epoch；全部 Flutter 对象始终归 UI 线程所有，绝不从该回调线程访问。
   // The callback thread snapshots epoch under this lock; all Flutter objects
   // remain UI-owned and are never accessed from that thread.
   std::mutex epoch_lock;
@@ -1394,7 +1396,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
         !current(session))
       return;
     if (session->next_event == std::numeric_limits<int64_t>::max()) {
-      // Fail closed instead of wrapping/reusing an event sequence.
+      // 遇到事件序号回绕或复用风险时立即拒绝，而不是继续使用该序号。 / Fail closed instead of wrapping/reusing an event sequence.
       cancel_events();
       throw ContractFailure(CITIZENSDK_ERROR_INTEGRITY,
                             "CitizenSDK event sequence is exhausted");
@@ -1418,6 +1420,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
           }
       });
     } catch (...) {
+      // 直到下一次 UI 派发或排空之前，Route::ready 仍是权威状态。此恢复路径不保存任何借用结果或回调指针。
       // Route::ready remains authoritative until the next UI dispatch/drain.
       // No borrowed result or callback pointer is stored in this recovery path.
     }
@@ -1565,7 +1568,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
         throw ContractFailure(module_code,
                               "CitizenSDK module selection is invalid");
       auto source = environment(
-          request.modules); // keeps upgraded parent alive through Host creation
+          request.modules); // 通过主机创建保持升级的父项 / keeps upgraded parent alive through Host creation
       session = std::make_shared<Session>();
       session->id = random_session_id();
       source.config.modules = request.modules;
@@ -1644,9 +1647,11 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
       outcome =
           failure(CITIZENSDK_ERROR_INTERNAL, "CitizenSDK open failed", request);
     }
+    // 用户/信使代码在本机资源回滚之外。 一次会议 插入了，抛出测试回调不得让我们回复两次。
     // User/messenger code is outside native resource rollback. Once a session
     // was inserted, a throwing test callback must not make us reply twice.
     reply(std::move(*outcome));
+    // 与其他官方绑定保持一致：先发布 open 响应，再发布首批会话事件，使 Dart 先知道随机会话 ID。重入的 close 会移除会话，让快照操作成为空操作。
     // Match the other official bindings: publish the open response before the
     // first session events, so Dart learns the random session ID first. A
     // reentrant close removes the session and makes snapshots a no-op.
@@ -1841,6 +1846,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
         submit(session, route);
         return;
       }
+      // 仍有存活结果或回调栈帧时，Host::close 以 BUSY 拒绝关闭；该状态可重试且保留全部所有权，绝不提前报告已销毁。
       // Host::close rejects still-live result/callback frames as BUSY. This is
       // retryable and retains all ownership; never report disposed beforehand.
       session->transport->close();
@@ -2073,6 +2079,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
     detach_started = true;
 #else  // 系统差异 / System differences
 #endif // 系统差异 / System differences
+       // 插件 dispose 在其所属线程同步调用本方法，且发生在 messenger 句柄退役之前。Host 回调从不等待此 UI 线程，因此 Host 的回调屏障不会使其死锁。
        // This method is called synchronously by plugin dispose on its owner
     // thread, before messenger handles are retired. Host callbacks never wait
     // for this UI thread, so Host's callback barrier cannot deadlock it.

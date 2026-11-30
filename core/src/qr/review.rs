@@ -127,6 +127,7 @@ pub(crate) fn decode_review(
     request
         .encode()
         .map_err(|_| decode("二维码请求不符合固定协议"))?;
+    // 通用QR运输将动作视为不透明。 仅此可选的链式审查工具绑定 在显示托盘/呼叫元数据之前，将其到实际的SCALE运行时呼叫索引。
     // Generic QR transport treats action as opaque. This optional chain-review tool alone binds
     // it to the actual SCALE Runtime call index before presenting pallet/call metadata.
     if request.review_payload.len() < 2

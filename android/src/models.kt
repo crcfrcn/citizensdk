@@ -53,7 +53,7 @@ enum class CitizenCapabilityReason {
     STORAGE_UNAVAILABLE,
 }
 
-/** Exact unsigned 128-bit value with a Java-safe decimal representation. */
+/** 具有Java安全十进制表示的精确无符号128位值。 / Exact unsigned 128-bit value with a Java-safe decimal representation. */
 class CitizenU128(decimal: String) {
     val decimal: String
     @get:JvmSynthetic
@@ -62,6 +62,7 @@ class CitizenU128(decimal: String) {
     internal val high: Long
 
     init {
+        // 规范的u128最多有39十进制数字。 拒绝O（1） 正则表达式或BigInteger执行比例工作之前的字符串长度。
         // A canonical u128 has at most 39 decimal digits. Reject by O(1)
         // String length before regex or BigInteger performs proportional work.
         require(decimal.length in 1..MAX_DECIMAL_DIGITS) { "u128 is out of range" }
@@ -143,7 +144,7 @@ class CitizenRuntimeContext(
     fun metadata(): ByteArray = metadataValue.clone()
 }
 
-/** Explicit smoldot state transport only; this is not a legacy-app migration envelope. */
+/** 仅明确的smoldot状态传输；这不是遗留应用程序迁移信封。 / Explicit smoldot state transport only; this is not a legacy-app migration envelope. */
 class CitizenChainState(
     val formatVersion: Long,
     val finalized: CitizenBlockRef,
@@ -374,7 +375,7 @@ class CitizenExecution(
     val errorIndex: Long?,
 )
 
-/** Safe projection of an SDK-owned opaque transaction preparation. */
+/** SDK拥有的不透明交易准备的安全投影。 / Safe projection of an SDK-owned opaque transaction preparation. */
 class CitizenPreparedTransaction internal constructor(
     val preparationId: String,
     sourceAccountId: ByteArray,
@@ -428,7 +429,7 @@ sealed class CitizenTransactionExecution(
     }
 }
 
-/** Product-independent public projection of one SDK-submitted transaction. */
+/** 一个SDK提交的交易的独立于产品的公开投影。 / Product-independent public projection of one SDK-submitted transaction. */
 class CitizenTransactionHistoryRecord(
     executionId: ByteArray,
     sourceAccountId: ByteArray,
@@ -454,7 +455,7 @@ class CitizenTransactionHistoryRecord(
     fun replacementHash(): ByteArray? = replacementHashValue?.clone()
 }
 
-/** Newest-first deterministic page from the SDK's execution-only store. */
+/** 来自SDK的仅执行存储的最新优先确定性页面。 / Newest-first deterministic page from the SDK's execution-only store. */
 class CitizenTransactionHistoryPage(
     val revision: String,
     records: List<CitizenTransactionHistoryRecord>,
@@ -493,7 +494,7 @@ enum class CitizenAccountDerivation(val value: Int) { AUTOMATIC(0), SR25519(1), 
 // 定义Android公开错误码及SDK异常。 / Define Android public error code and SDK anomalies.
 
 
-/** Stable error vocabulary shared with `citizensdk_error_code_t`. */
+/** 与`citizensdk_error_code_t`共享的稳定错误词汇。 / Stable error vocabulary shared with `citizensdk_error_code_t`. */
 enum class CitizenSdkErrorCode(val value: Int) {
     OK(0),
     INVALID_ARGUMENT(1),
@@ -526,7 +527,7 @@ enum class CitizenSdkErrorCode(val value: Int) {
     }
 }
 
-/** Stable product-independent failure phase shared with `citizensdk_failure_stage_t`. */
+/** 与`citizensdk_failure_stage_t`共享稳定的独立于产品的故障阶段。 / Stable product-independent failure phase shared with `citizensdk_failure_stage_t`. */
 enum class CitizenSdkFailureStage(val value: Int) {
     ADMISSION(1),
     VALIDATION(2),
@@ -560,18 +561,18 @@ enum class CitizenSdkFailureStage(val value: Int) {
     }
 }
 
-/** Public failures never contain secrets or native/result identities. */
+/** 公开失败信息绝不包含秘密或原生实例、结果的身份标识。 / Public failures never contain secrets or native/result identities. */
 class CitizenSdkException(
     val code: CitizenSdkErrorCode,
     message: String,
     cause: Throwable? = null,
     val stage: CitizenSdkFailureStage,
-    /** One of the public Flutter/facade method names when the failure crossed that boundary. */
+    /** 当故障越过该边界时，公共Flutter/facade方法名称之一。 / One of the public Flutter/facade method names when the failure crossed that boundary. */
     val method: String? = null,
     val sessionId: String? = null,
     val requestSequence: Long? = null,
 ) : RuntimeException(message, cause) {
-    /** Keeps the exact constructor descriptor used by the JNI exception bridge. */
+    /** 保留JNI异常桥使用的确切构造函数描述符。 / Keeps the exact constructor descriptor used by the JNI exception bridge. */
     constructor(
         code: CitizenSdkErrorCode,
         message: String,
@@ -588,7 +589,7 @@ class CitizenSdkException(
 /** Android 桥接层在同一有序执行器发布无秘密的历史失效、最终区块、生命周期和能力快照事件。 / The Android bridge layer publishes non-secret historical failure, final block, lifecycle and capability snapshot events in the same ordered actuator. */
 object CitizenSdkEvents {
     sealed class Event(open val sequence: String) {
-        /** Invalidation only; query the existing history API for the current state. */
+        /** 仅无效；查询现有历史记录API以获取当前状态。 / Invalidation only; query the existing history API for the current state. */
         class HistoryChanged(override val sequence: String) : Event(sequence)
         /** 钱包失效通知；只按后续真实目录修订更新UI，不推断提交成功。 / Wallet invalidation notice; only revise and update the UI according to the subsequent real directory, and do not infer the successful submission. */
         class WalletChanged(override val sequence: String) : Event(sequence)
@@ -601,7 +602,7 @@ object CitizenSdkEvents {
             val lifecycle: CitizenSdkLifecycle,
         ) : Event(sequence)
 
-        /** Carries the complete snapshot; consumers never race a follow-up query. */
+        /** 提供完整的快照；消费者永远不会竞相后续查询。 / Carries the complete snapshot; consumers never race a follow-up query. */
         class CapabilitiesChanged(
             override val sequence: String,
             val capabilities: CitizenSdkCapabilities,
@@ -615,7 +616,7 @@ object CitizenSdkEvents {
 
 }
 
-/** 经Core核验的不可变单文件快照；公开信息不构成另一份国家配置。 */
+/** 经Core核验的不可变单文件快照；公开信息不构成另一份国家配置。 / Immutable single-file snapshot verified by Core; public information does not create a second country configuration. */
 class CitizenNetwork internal constructor(val countryCode: String, data: ByteArray, metadata: ByteArray) {
     private val encoded = data.copyOf()
     private val info = org.json.JSONObject(String(metadata, Charsets.UTF_8))

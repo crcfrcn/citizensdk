@@ -8,11 +8,12 @@ pub const CITIZENSDK_CAPABILITY_COUNT: usize = 10;
 pub type CitizenSdkHandle = u64;
 pub type CitizenSdkRequestId = u64;
 pub type CitizenSdkResultHandle = u64;
+/// SDK拥有的一次性钱包创建会话。 删除注册表项 下降[`crate::wallet::PreparedWalletCreation`]并将其归零 助记符/密码缓冲区；它故意不是ID的实例/结果。
 /// SDK-owned, single-use wallet-creation session. Dropping the registry entry
 /// drops [`crate::wallet::PreparedWalletCreation`] and zeroizes its
 /// mnemonic/password buffers; it is deliberately not an instance/result ID.
 pub type CitizenSdkPreparedWalletHandle = u64;
-/// Instance-owned opaque transaction preparation; it is never a serialized recovery token.
+/// 实例拥有的不透明交易准备；它从来不是序列化的恢复令牌。 / Instance-owned opaque transaction preparation; it is never a serialized recovery token.
 pub type CitizenSdkPreparedTransactionHandle = u64;
 
 #[repr(C)]
@@ -55,6 +56,7 @@ impl CitizenSdkErrorCode {
     }
 }
 
+/// SDK操作失败的产品独立阶段。 现有的错误代码值和结果结构布局保持不变。
 /// Product-independent phase in which an SDK operation failed.
 /// Existing error-code values and result-structure layouts remain unchanged.
 #[repr(u32)]
@@ -155,6 +157,7 @@ pub enum CitizenSdkResultKind {
     WalletAccounts = 13,
     Signature = 14,
     PreparedWallet = 15,
+    /// 数字16在移除特定产品后永久未使用 钱包转账结果。
     /// Numeric 16 is permanently unused after removal of the product-specific
     /// wallet-transfer result.
     TransactionHistoryPage = 17,
@@ -181,7 +184,7 @@ pub enum CitizenSdkTransactionExecutionStatus {
     PoolRejected = 4,
 }
 
-/// Product-independent byte transform selected by one signing intent.
+/// 由一个签名意图选择的独立于产品的字节变换。 / Product-independent byte transform selected by one signing intent.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CitizenSdkSigningTransform {
@@ -190,6 +193,7 @@ pub enum CitizenSdkSigningTransform {
     Blake2Domain = 3,
 }
 
+/// 可选的外部签名人运输。 无需定义应用程序即可添加额外的传输 动作语义；QR_V1的`action`仍然是一个不透明的呼叫者拥有的u16值。
 /// Optional external signer transport. Additional transports can be added without defining app
 /// action semantics; QR_V1's `action` remains an opaque caller-owned u16 value.
 #[repr(u32)]
@@ -269,6 +273,7 @@ pub struct CitizenSdkBytesView {
     pub len: u64,
 }
 
+/// 一个未签名的128位CitizenChain数量的便携式C表示。 它的数值是`high * 2^64 + low`；它不是主机端字节文本。
 /// Portable C representation of one unsigned 128-bit CitizenChain amount.
 /// Its numeric value is `high * 2^64 + low`; it is not host-endian byte text.
 #[repr(C)]
@@ -406,6 +411,7 @@ pub struct CitizenSdkRuntimeContextInfo {
     pub metadata_len: u64,
 }
 
+/// 一个相干的光节点状态快照。 `is_usable`由提供商拥有，不得 由平台绑定或产品应用程序重新计算。
 /// One coherent light-node status snapshot. `is_usable` is provider-owned and must not be
 /// recomputed by a platform binding or product application.
 #[repr(C)]
@@ -799,6 +805,7 @@ impl Default for CitizenSdkSigningOutcomeInfo {
     }
 }
 
+/// 默认账户变更结果。完成结果只暴露已提交的 revision，调用方刷新普通 WalletState 投影即可。待处理结果携带一个外部请求，绝不暴露原始 setter 或未经验证的授权令牌。
 /// Default-account mutation result. A completed result exposes only the committed revision;
 /// callers refresh the normal WalletState projection. A pending result carries one external
 /// request and never exposes a raw setter or an unverified authorization token.
@@ -886,7 +893,7 @@ pub struct CitizenSdkPreparedTransactionInfo {
     pub nonce: u64,
 }
 
-/// Safe projection of either an external QR_V1 request or one accurately verified terminal.
+/// 外部QR_V1请求或一个经过准确验证的终端的安全投影。 / Safe projection of either an external QR_V1 request or one accurately verified terminal.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkTransactionExecutionInfo {
@@ -962,7 +969,7 @@ impl Default for CitizenSdkPreparedTransactionInfo {
     }
 }
 
-/// Header for one deterministic page of SDK-submitted generic transactions.
+/// SDK提交的通用事务的一个确定性页面的标题。 / Header for one deterministic page of SDK-submitted generic transactions.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkTransactionHistoryPageInfo {
@@ -987,6 +994,7 @@ impl Default for CitizenSdkTransactionHistoryPageInfo {
     }
 }
 
+/// 一个持久的通用交易执行的安全白名单投影。 不透明的调用字节，有符号的外在字节，nonce和签名材料从不 穿越公共ABI。
 /// Safe whitelist projection of one durable generic transaction execution.
 /// Opaque call bytes, signed extrinsic bytes, nonce and signer material never
 /// cross the public ABI.
@@ -1055,6 +1063,7 @@ compile_error!("CitizenSDK host provider ABI v1 requires a 64-bit target");
 pub const CITIZENSDK_HOST_DEK_BYTES: u64 = 32;
 
 
+/// 可变的Rust拥有的输出内存。 这仅适用于库DEK拆包； 它从来不是一个通用输出缓冲区，调用时正好是32字节。
 /// Mutable Rust-owned output memory.  This exists only for vault DEK unwrap;
 /// it is never a general output buffer and is exactly 32 bytes at invocation.
 #[repr(C)]
@@ -1089,7 +1098,7 @@ pub struct CitizenSdkHostId128 {
 }
 
 
-/// Physical identity of one generation-scoped host KEK.
+/// 一个按代际限定的宿主 KEK 的物理身份。 / Physical identity of one generation-scoped host KEK.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkHostWalletKeyRefV1 {
@@ -1114,6 +1123,7 @@ impl Default for CitizenSdkHostWalletKeyRefV1 {
 }
 
 
+/// 类型负载和CAS操作的结果。 `record`是完全不透明的 主机编解码器包络，绝不仅仅是其有效负载。 在错误或`present == 0`上， 它一定是`{NULL, 0}`。 RuntimeCache操作的修订版为零。
 /// Result for typed loads and CAS operations.  `record` is a complete opaque
 /// host-codec envelope, never merely its payload.  On error or `present == 0`,
 /// it must be `{NULL, 0}`.  The revision is zero for RuntimeCache operations.
@@ -1191,6 +1201,7 @@ impl Default for CitizenSdkHostVaultAvailabilityResultV1 {
 }
 
 
+/// 仅用于已封装 DEK 的字节结果，不包含秘密明文。解封后的字节直接写入 SDK 拥有的 Rust 可变内存，绝不通过完成结果的字节视图传输。
 /// Byte result used only for a wrapped DEK, which is not secret plaintext.
 /// Unwrapped bytes are written directly to SDK-owned mutable Rust memory and
 /// therefore never travel through a completion byte view.
@@ -1253,6 +1264,7 @@ pub type CitizenSdkHostVaultAvailabilityV1 = Option<
     ) -> i32,
 >;
 
+/// 创建时必须原子拒绝已退役代际，并将持久 KEK 同时绑定到钱包索引和代际。provisioning 在退役后不能重新创建 KEK，即使进程重启也不允许。
 /// Creation must atomically reject a retired generation and bind the durable
 /// KEK to both wallet index and generation.  A provisioning operation cannot
 /// recreate a KEK after retirement, including after process restart.
@@ -1277,6 +1289,7 @@ pub type CitizenSdkHostVaultHasWalletKekV1 = Option<
     ) -> i32,
 >;
 
+/// 此输入只传递随机的 32 字节 DEK。其由 Rust 拥有、释放时清零的内存在首次完成或同步拒绝前保持可读；异步宿主应使用这个稳定原生指针，并在完成回调返回前停止读取。宿主用准确代际的 KEK 封装它，绝不会看到子秘密明文。
 /// Only a random 32-byte DEK crosses this input. Its Rust-owned, zeroizing
 /// allocation remains readable until the first completion or synchronous
 /// rejection; an asynchronous host should use that stable native pointer and
@@ -1294,6 +1307,7 @@ pub type CitizenSdkHostVaultWrapDekV1 = Option<
     ) -> i32,
 >;
 
+/// 宿主按平台要求完成用户认证后，将解封的 DEK 直接写入 SDK 拥有的 32 字节可变输出；单次状态完成回调返回前，必须停止访问该输出。
 /// The host writes the unwrapped DEK directly to the SDK-owned 32-byte mutable
 /// output, authenticating the user as required by the platform.  It must stop
 /// accessing that output before its single status completion returns.
@@ -1309,6 +1323,7 @@ pub type CitizenSdkHostVaultUnwrapDekV1 = Option<
     ) -> i32,
 >;
 
+/// 退役必须幂等且持久化；成功完成回调之前必须提交代际墓碑，防止迟到的 provisioning 在当前或后续进程中复活 KEK。
 /// Retirement is idempotent and durable.  The generation tombstone must be
 /// committed before success completion so late provisioning cannot resurrect
 /// the KEK on this or a future process.
@@ -1405,6 +1420,7 @@ impl std::fmt::Display for HostProviderError {
 impl std::error::Error for HostProviderError {}
 
 
+/// 独立于产品请求 ID 跟踪已受理回调。首次完成即使格式错误也会消耗该操作，恶意或有缺陷的宿主不能通过再次调用回调修复它；适配器将首次失败转换为产品请求唯一且必需的完成通知。
 /// Tracks accepted callbacks independently from product request IDs.  The
 /// first completion consumes the operation even when it has the wrong shape;
 /// a hostile/buggy host therefore cannot repair it by invoking a second
@@ -1599,6 +1615,7 @@ pub fn validate_bytes_result_v1(
 }
 
 
+/// 在将唯一可变的C视图交给主机之前，验证它。 足够的 适配器在完成后拥有并归零支持分配。
 /// Validates the sole mutable C view before it is handed to the host.  The
 /// adapter owns and zeroizes the backing allocation after completion.
 pub fn validate_mutable_dek_view(

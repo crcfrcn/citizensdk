@@ -210,6 +210,7 @@ impl Runtime {
         Ok(futures_executor::block_on(future))
     }
 
+    /// # 安全要求 非空且已复制的宿主回调必须存活到成功销毁之后。
     /// # Safety
     /// Non-null copied host callbacks must outlive successful destruction.
     /// 直接创建唯一业务引擎和请求所有者；不创建装配容器或会话仓储替身。 / Directly create a unique business engine and request owner; do not create assembly containers or session warehousing aliens.
@@ -423,6 +424,7 @@ impl Runtime {
         callback: CitizenSdkEventCallback,
         context: *mut std::ffi::c_void,
     ) -> FfiResult<()> {
+        // 当调度员等待机上时，不要按住request_state 回调：该回调允许重新输入请求API，这 观察此过渡，但未能保持忙碌，而不是僵局。
         // Do not hold request_state while the dispatcher waits for an in-flight
         // callback: that callback is allowed to re-enter request APIs, which
         // observe this transition and fail Busy instead of deadlocking.
@@ -465,6 +467,7 @@ impl Runtime {
         }
         callback_result?;
         if callback.is_some() {
+            // 注册是提交点。 初始通知是 尽最大努力，因为在更换旧的后返回错误 宿主上下文会错误地暗示没有发生副作用； 主机始终可以同步查询两个快照。
             // Registration is the commit point. Initial notifications are
             // best-effort because returning an error after replacing the old
             // host context would falsely imply that no side effect occurred;
@@ -482,6 +485,7 @@ impl Runtime {
         self.begin_request_with_policy(cancellable, false, false)
     }
 
+    /// 为宿主组合的启动、停止或导入操作预留执行权，该操作不能与任何异步 SDK 请求重叠，使 provider 副作用与对应 Engine 生命周期转换始终是不可分割的同一次操作。
     /// Reserves one host-composed start, stop or import operation that cannot
     /// overlap any asynchronous SDK request. It closes every interval in which
     /// provider side effects and the corresponding Engine lifecycle transition
@@ -556,6 +560,7 @@ impl Runtime {
             .checked_add(1)
             .filter(|next| *next != 0)
             .ok_or_else(|| FfiError::internal("request id space is exhausted"))?;
+        // 独特的强制性完成所需的两种资源都是 在可以观察到请求接受之前保留。 普通 事件和观看更新不能消耗任何预约。
         // Both resources needed for the unique mandatory completion are
         // reserved before request acceptance becomes observable. Ordinary
         // events and watch updates cannot consume either reservation.
@@ -717,6 +722,7 @@ impl Runtime {
         if result_handle.is_some() {
             self.owned_results.fetch_add(1, Ordering::SeqCst);
         }
+        // 所有操作副作用和结果提交完成后才释放生命周期独占权，但要在发布完成通知之前释放，使回调代码能够立即发起下一项合法请求。
         // Release lifecycle exclusivity only after every operation side effect
         // and result commit, but before publishing completion so callback code
         // can immediately issue the next valid request.
@@ -727,6 +733,7 @@ impl Runtime {
                 .send_reserved_completion(completion_event, request_id, result_handle)
                 .is_err()
             {
+                // 派发器断开连接即到达终态，但绝不能留下不可达且仍有所有权的结果阻塞 destroy。
                 // A disconnected dispatcher is terminal, but it must never
                 // leave an unreachable owned result that blocks destroy.
                 let _ = ownership::release(result_handle);
@@ -838,6 +845,7 @@ impl Runtime {
         Ok(futures_executor::block_on(future))
     }
 
+    /// 从提供商自己的已验证状态刷新准备情况。 ABI 从不从对等计数、高度、经过时间或引擎中推断可用性 单独生命周期。
     /// Refresh readiness from the provider's own verified status. The ABI
     /// never infers usability from peer count, height, elapsed time, or Engine
     /// lifecycle alone.
@@ -902,6 +910,7 @@ impl Runtime {
     }
 
     pub fn subscribe_capability_changes(self: &Arc<Self>) -> FfiResult<()> {
+        // 订阅通过有界派发器发布初始快照；在该派发器自身回调中调用可能等待自己的满队列，因此必须在启动监控器前拒绝。
         // Subscription publishes an initial snapshot through the bounded
         // dispatcher. From inside that dispatcher callback it could otherwise
         // wait on its own full queue, so reject before starting the monitor.
@@ -949,6 +958,7 @@ impl Runtime {
                 }
             }
         }
+        // 监控安装是提交点。 失败的初始事件 不得将实时订阅变成副作用的失败； 当前能力状态仍然可以同步查询。
         // Monitor installation is the commit point. A failed initial event
         // must not turn a live subscription into a failure-with-side-effect;
         // current capability state remains synchronously queryable.
@@ -962,6 +972,7 @@ impl Runtime {
     }
 
     pub fn stop_capability_subscription(&self) -> FfiResult<()> {
+        // 若监控器正通过有界队列向同一派发线程施加背压，在派发回调中等待线程结束可能死锁；必须在取走监控器或更改订阅状态之前拒绝该调用。
         // Joining from the dispatch callback can deadlock if the monitor is
         // applying bounded-queue backpressure to that same thread. Reject
         // before taking the monitor or changing subscription state.
@@ -970,9 +981,11 @@ impl Runtime {
         self.stop_capability_subscription_inner(true, None)
     }
 
+    /// 从接受的主机生命周期请求中停止功能监控 目前拥有专属入口。
     /// Stops capability monitoring from the accepted host lifecycle request
     /// that currently owns the exclusive admission gate.
     ///
+    /// 按住`request_state`时检查所有者ID，因此此旁路 不能用于普通请求或外部控制呼叫。
     /// The owner id is checked while holding `request_state`, so this bypass
     /// cannot be used by an ordinary request or an external control call.
     pub fn stop_capability_subscription_for_exclusive_request(
@@ -1102,6 +1115,7 @@ impl Runtime {
         Ok(())
     }
 
+    /// provider 启动产生副作用后的全部失败，统一收尾到单向启动失败状态。清理采用尽力执行，使调用方仍能原样返回最初原因；destroy 是唯一恢复入口。
     /// Converge every failure after provider startup side effects into the
     /// one-way failed-start state. Cleanup is best-effort so callers can return
     /// the original causal error unchanged; destroy remains the only recovery.
@@ -1152,12 +1166,14 @@ impl Runtime {
                     "release all results and await all requests before destroy",
                 ));
             }
+            // 在持有阻止新产品请求的同一准入门时冻结预留。宿主适配层将 close 与全局 pending 插入操作线性化，保证随后扫描不会漏掉与本次销毁竞争的能力监控器预留。
             // Freeze reservation while holding the same gate that excludes new
             // product requests. The host adapter linearizes close with its
             // global pending insertion, so the following scan cannot miss a
             // capability-monitor reservation racing this destroy call.
             self.close_host_operation_gate()?;
             if let Err(error) = self.require_no_pending_host_operations() {
+                // 拆解状态没有变化。 取消的引擎未来或 能力探针可能仍然拥有一个接受的主机回调； BUSY必须让实例和监视器完全可用。
                 // No teardown state changed. A cancelled Engine future or a
                 // capability probe may still own one accepted host callback;
                 // BUSY must leave the instance and monitor fully usable.
@@ -1167,6 +1183,7 @@ impl Runtime {
             state.accepting = false;
         }
 
+        // 此检查必须在每个提供商或引擎生命周期之前进行 效果。 实例停留时，从回调中销会返回忙 完好无损，而不是处理它，然后报告失败。
         // This check must precede every provider or Engine lifecycle side
         // effect. Destroy-from-callback returns Busy while the instance stays
         // intact instead of disposing it and then reporting failure.
@@ -1183,6 +1200,7 @@ impl Runtime {
             return Err(error);
         }
 
+        // 宿主准入门已关闭且 pending 数量已确认归零后，处于两次探测之间的监控器无法再启动回调；下一次 reserve 会立即失败，因此 join 不会等待新的宿主完成。从此处起，合同规定错误仅属于拆卸阶段。
         // With the host gate closed and pending count proven zero, a monitor
         // already between probes can no longer start another callback. Its
         // next reserve fails immediately, so join cannot wait on a new host

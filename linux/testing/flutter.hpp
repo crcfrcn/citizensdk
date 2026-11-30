@@ -27,6 +27,7 @@
 
 namespace citizen_sdk::flutter::test {
 
+// 练习真实生产价值转换器/编解码器。 这是故意的 不是第二个元组实现或虚假的成功核心操作。
 // Exercises the real production value converter/codec. This is deliberately
 // not a second tuple implementation or a fake successful Core operation.
 inline Value list(std::initializer_list<Value> values) {
@@ -60,6 +61,7 @@ template <typename T> struct GObjectDeleter {
 template <typename T>
 using GObjectPtr = std::unique_ptr<T, GObjectDeleter<T>>;
 
+// 独立的颤动适配器夹具根。 它不接受没有/tmp回退和 控制台拥有的模式-0700工作根一个不跟随组件在 时间。 清理仅通过经过验证的目录描述符进行操作。
 // Independent Flutter-adapter fixture root. It accepts no /tmp fallback and
 // walks the console-owned mode-0700 work root one no-follow component at a
 // time. Cleanup operates only through verified directory descriptors.

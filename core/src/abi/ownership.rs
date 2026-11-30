@@ -213,7 +213,7 @@ pub struct OwnedResult {
     pub owner: u64,
     pub code: CitizenSdkErrorCode,
     pub message: String,
-    /// Present only for failed results; successful result metadata stays layout-compatible.
+    /// 仅存在失败的结果；成功的结果元数据保持布局兼容。 / Present only for failed results; successful result metadata stays layout-compatible.
     pub failure_stage: Option<CitizenSdkFailureStage>,
     pub payload: ResultPayload,
 }
@@ -273,6 +273,7 @@ enum ResultEntry {
     Ready(Box<OwnedResult>),
 }
 
+/// 请求受理之前预留的唯一结果句柄与注册表槽位。提交前丢弃此对象会移除不可达占位；单调句柄本身刻意永不复用。
 /// A unique result handle and registry slot reserved before a request becomes
 /// accepted. Dropping it before commit removes the unreachable placeholder;
 /// the monotonic handle itself is deliberately never reused.

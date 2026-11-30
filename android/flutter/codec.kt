@@ -38,7 +38,7 @@ internal object Codec {
     fun response(sessionId: String, requestSequence: Long, value: List<Any?>): List<Any?> =
         listOf(PROTOCOL_VERSION, sessionId, requestSequence, value)
 
-    /** [3, sessionId, eventSequence, type, type-specific payload tuple]. */
+    /** [3, sessionId, eventSequence, type, 该类型对应的载荷元组]。 / [3, sessionId, eventSequence, type, type-specific payload tuple]. */
     fun event(sessionId: String, eventSequence: Long, type: String, payload: List<Any?>): List<Any?> {
         require(type in setOf(
             "qrCaptureResult", "qrCaptureError", "qrCapturePreview", "qrCaptureClosed", "privateKeyClosed",

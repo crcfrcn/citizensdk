@@ -715,6 +715,7 @@ void SQLiteStore::Statement::bind(int index, const std::string &value) {
 }
 
 void SQLiteStore::Statement::bind(int index, const Bytes &value) {
+  // 非空零长度视图表示空的BLOB，而不是SQL NULL。 生计 对于严格的C++构建，两个条件操作数都是相同的指针类型。
   // A non-null zero-length view denotes an empty BLOB, not SQL NULL. Keep
   // both conditional operands the same pointer type for strict C++ builds.
   static constexpr uint8_t empty_blob = 0;

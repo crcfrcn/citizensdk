@@ -265,6 +265,7 @@ internal class SensitiveBytes private constructor(
 
     companion object {
         fun utf8(text: CharSequence): SensitiveBytes {
+            // 仅使用一个固定大小的暂存缓冲区；粘贴的超长秘密输入必须在按输入长度分配 UTF-8 内存或复制到 JNI 之前被拒绝。
             // Use one fixed-size staging buffer. A pasted oversized secret is
             // rejected before any proportional UTF-8 allocation or JNI copy.
             val encoded = ByteBuffer.allocate(InputLimits.MAX_WALLET_SECRET_BYTES)
@@ -311,7 +312,7 @@ internal class SensitiveBytes private constructor(
 
 
 
-/** Exact request-ID admission bridge; no callback is associated by ordering. */
+/** 按准确请求 ID 进行受理关联；禁止根据回调先后顺序建立请求关联。 / Exact request-ID admission bridge; no callback is associated by ordering. */
 internal class RequestRouter(
     private val cancelNative: (Long) -> Boolean,
 ) : AutoCloseable {
@@ -350,6 +351,7 @@ internal class RequestRouter(
         var drainEntry: Pending<*>? = null
         synchronized(gate) {
             check(!closed.get()) { "CitizenSdk request router is closed" }
+            // 隔着C电话保持入场门是故意的。 罗马字母的第一个字母 在返回块之前进行回调；同一线程 重新进入测试回调保留在确切的早期映射中。
             // Holding the admission gate across the C call is intentional. A
             // callback that races before return blocks here; a same-thread
             // reentrant test callback is retained in the exact early map.
@@ -357,6 +359,7 @@ internal class RequestRouter(
             coreRequestId = try {
                 begin()
             } catch (error: Throwable) {
+                // 同一时间只有一个受理操作拥有准入门；这些映射中的任何重入回调均属于受理失败的操作，因未向调用方返回操作，不能对外暴露。
                 // Only one admission owns the gate. Any reentrant callback in
                 // these maps belongs to the failed admission and cannot be
                 // exposed because no operation was returned to the caller.
@@ -453,10 +456,10 @@ internal class RequestRouter(
         } finally {decoded.getOrNull()?.close()}
     }
 
-    /** Queues under admission order and elects at most one lock-free drainer. */
+    /** 按受理顺序排队，至多选出一个不持锁执行的排空者。 / Queues under admission order and elects at most one lock-free drainer. */
     private fun enqueue(entry: Pending<*>, delivery: Delivery): Boolean =
         synchronized(entry.deliveryGate) {
-            // Every caller owns the router admission gate here.
+            // 每个呼叫者都拥有这里的路由器入口。 / Every caller owns the router admission gate here.
             queuedDeliveries += 1
             entry.deliveries.addLast(delivery)
             if (entry.draining) false else {
@@ -476,6 +479,7 @@ internal class RequestRouter(
             }
             when (delivery) {
                 is Delivery.Completion -> {
+                    // 运行 CompletableFuture 回调之前，Core 已到达终态，因此续体可以关闭此时已经空闲的 SDK。
                     // Core is terminal before CompletableFuture callbacks run;
                     // a continuation may therefore close the now-idle SDK.
                     synchronized(gate) { queuedDeliveries -= 1 }

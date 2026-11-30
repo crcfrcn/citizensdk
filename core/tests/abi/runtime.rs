@@ -132,7 +132,7 @@ static EXHAUSTED_RESULT_HANDLES: ResultHandleAllocator = ResultHandleAllocator::
 unsafe extern "C" fn ignore_event(_context: *mut c_void, _event: *const CitizenSdkEvent) {}
 
 unsafe extern "C" fn record_event(context: *mut c_void, event: *const CitizenSdkEvent) {
-    // SAFETY: tests keep the sender and event callback registration alive.
+    // SAFETY：测试保持发件人和事件回调注册的活跃。 / SAFETY: tests keep the sender and event callback registration alive.
     let sender = unsafe { &*(context.cast::<mpsc::Sender<CitizenSdkEvent>>()) };
     let event = unsafe { *event };
     let _ = sender.send(event);
@@ -147,10 +147,11 @@ unsafe extern "C" fn accept_request_from_completion(
     context: *mut c_void,
     event: *const CitizenSdkEvent,
 ) {
+    // 安全要求：测试保证此 context 和回调登记一直存活，直到回调清除且全部已交付结果释放。
     // SAFETY: the test keeps this context and callback registration alive
     // until the callback is cleared and every delivered result is released.
     let context = unsafe { &*(context.cast::<ReentrantRequestContext>()) };
-    // SAFETY: the dispatcher lends a valid event only for this callback.
+    // SAFETY：调度员仅为此回调借出有效事件。 / SAFETY: the dispatcher lends a valid event only for this callback.
     let event = unsafe { &*event };
     if event.event_type != CitizenSdkEventType::RequestCompleted as u32 {
         return;
@@ -456,6 +457,7 @@ fn exclusive_lifecycle_request_blocks_controls_and_destroy_across_a_barrier() {
             .unwrap_or_else(|_| panic!("shared holder panicked"));
     });
 
+    // 在另一个线程上保留专属生命周期预订。 每一个 稍后的数据请求、控制转换和销毁必须看到BUSY。
     // Hold the exclusive lifecycle reservation on another thread. Every
     // later data request, control transition and destroy must see BUSY.
     let exclusive_enter = Arc::new(Barrier::new(2));
@@ -883,6 +885,7 @@ fn result_handle_exhaustion_rolls_back_event_capacity_before_rejecting() {
         .unwrap_or_else(|| panic!("exhausted result handle must reject acceptance"));
     assert_eq!(error.code, CitizenSdkErrorCode::Internal);
     assert_eq!(runtime.pending_requests.load(Ordering::SeqCst), 0);
+    // 失败的结果预约取消了其完成预约，所以 最终的普通事件序列仍然可用。
     // The failed result reservation dropped its completion reservation, so
     // the final ordinary event sequence remains available.
     runtime

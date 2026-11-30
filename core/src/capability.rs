@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use crate::error::EngineError;
 
+/// 构建、设备、主机配置和运行时报告的原始事实 对于一个正式的能力。
 /// Raw facts reported by the build, device, host configuration, and runtime
 /// for one formal capability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,8 +22,9 @@ pub struct CapabilityProbe {
     pub not_ready_reason: Option<CapabilityReason>,
 }
 
-/// Process-local owner of the monotonically increasing capability revision.
+/// 单调不断增加的能力修订的进程本地所有者。 / Process-local owner of the monotonically increasing capability revision.
 ///
+/// 绑定不得独立发明修订。 跟踪器比较 完成十个能力语义，并且只有当 语义状态变化。 被拒绝的更新会留下最后一个有效的快照 未被触及的。
 /// Bindings must not invent revisions independently. The tracker compares the
 /// complete ten-capability semantics and advances exactly once only when that
 /// semantic state changes. A rejected update leaves the last valid snapshot
@@ -79,8 +81,9 @@ impl CapabilityProbe {
     }
 }
 
-/// Resolve an exact ten-capability snapshot and enforce dependency closure.
+/// 解决精确的十项能力快照，并强制执行依赖性闭合。 / Resolve an exact ten-capability snapshot and enforce dependency closure.
 ///
+/// 主机不能通过设置标志来准备依赖功能，而 先决条件不可用。 发现仍然是建议；敏感的引擎 操作仍然在呼叫时重新检查相应的功能。
 /// A host cannot make a dependent capability ready by setting a flag while a
 /// prerequisite is unavailable. Discovery remains advisory; sensitive Engine
 /// operations still recheck the corresponding capability at call time.
@@ -175,6 +178,7 @@ const fn dependencies(name: CapabilityName) -> &'static [CapabilityName] {
     match name {
         CapabilityName::ChainRead | HardwareVault | UserAuthentication | WalletProfile => &[],
         TransactionBuild | CapabilityName::TransactionVerify => &[ChainRead],
+        // 无需钱包/构建即可提交完整的签名外在文件 能力。 提供商的准备情况仍然是一个独立的探询。
         // A complete signed extrinsic can be submitted without wallet/build
         // capabilities. Provider readiness remains an independent probe.
         CapabilityName::TransactionSubmit => &[ChainRead],

@@ -152,13 +152,14 @@ android {
         }
         main {
             manifest.srcFile(new File(androidRoot, 'src/AndroidManifest.xml'))
+            // Flutter 插件与原生 AAR 接口编译完全相同的公开 Android 外观实现，不嵌套 AAR，也没有第二套适配器。
             // The Flutter plugin compiles the exact same public Android facade
             // as the native/AAR surface. There is no nested AAR or second adapter.
             // 内置Kotlin只识别Kotlin源集，不能再借Java源集加入共享门面。 / The built-in Kotlin only recognizes the Kotlin source set, and can no longer be added to the shared facade with the Java source set.
             if (!isNative) kotlin.srcDir(facade)
             // 交付包的官方插件入口也由同一src源集读取，不重复登记。 / The official plugin entry point in the delivered package also reads the same src source set, without duplicate registration.
             assets.srcDirs = [assetRoot.get().asFile]
-            // Android's jniLibs root is the parent of the fixed arm64-v8a leaf.
+            // Android 的 jniLibs 根目录是固定 arm64-v8a 末级目录的父目录。 / Android's jniLibs root is the parent of the fixed arm64-v8a leaf.
             jniLibs.srcDirs = stageRoot == null ? [] : [stageRoot.parentFile]
         }
         if (isNative) {

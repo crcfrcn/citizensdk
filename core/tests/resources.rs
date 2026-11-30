@@ -2,8 +2,9 @@
 
 #![cfg(feature = "chain")]
 
-//! Repeatable, assertion-based resource baseline for the public Engine surface.
+//! 公共引擎表面的可重复、基于断言的资源基线。 / Repeatable, assertion-based resource baseline for the public Engine surface.
 //!
+//! 耗时仅作证据；此测试固定数量和所有权上限，刻意不设依赖具体机器的延迟阈值。
 //! Timings are evidence only: this test freezes cardinality and ownership limits,
 //! but deliberately has no machine-specific latency threshold.
 

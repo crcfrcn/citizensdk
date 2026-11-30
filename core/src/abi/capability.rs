@@ -238,6 +238,7 @@ pub(crate) fn product_probes(
         .collect()
 }
 
+/// 过时状态样本无法在提供商之后保持链功能打开 停止。 除了生命周期门外，提供商自己的`is_usable`字段 逐字消费；ABI不会重新解释对等或块高度。
 /// A stale status sample cannot keep chain capabilities open after provider
 /// stop. Apart from the lifecycle gate, the provider's own `is_usable` field
 /// is consumed verbatim; the ABI does not reinterpret peers or block heights.

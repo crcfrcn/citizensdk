@@ -9,6 +9,7 @@ extension Chain on CitizenSdk {
     return _withMemory((m) => _readCapabilities(this, m));
   }
 
+  /// 仅在最终状态解决该帐户后，才返回接收地址。 仅计算候选地址绝不能证明它可以收到资金。
   /// Return a receive address only after finalized state resolves it to this account.
   /// Computing a candidate address alone never proves that it can receive funds.
   Future<String> getEvmReceiveAddress(String accountId) async {
@@ -642,7 +643,7 @@ Future<CitizenWalletBlockEvents> readCitizenWalletEvents(
   );
 }
 
-/// Derive the candidate Ethereum representation; readiness requires a chain check.
+/// 推导候选人以太坊表示；准备情况需要进行连锁检查。 / Derive the candidate Ethereum representation; readiness requires a chain check.
 String citizenEvmAddressFromAccountId(String accountId) {
   final bytes = _chainCodec({
     'op': 'account_evm_address',

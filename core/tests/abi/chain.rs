@@ -576,6 +576,7 @@ fn typed_storage_snapshot_must_identify_the_exact_requested_block() {
     assert!(storage_snapshot_matches_block(&matching, requested));
     assert_eq!(matching.values[0], matching.values[2]);
 
+    // 模拟A→B→A头部序列中危险的中间观察： 即使外头部样本都看到A，但证明B的值是 被拒绝，呼叫者必须回退到A的精确哈希查询。
     // Models the dangerous middle observation in an A→B→A head sequence:
     // even if outer head samples both see A, values proved against B are
     // rejected and the caller must fall back to an exact-hash query for A.

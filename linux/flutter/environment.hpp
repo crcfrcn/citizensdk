@@ -23,6 +23,7 @@ struct Inputs {
   std::string application_id;
 };
 
+// Host 安装自己的弱引用前，保持临时父对象强引用存活。Sessions 必须在捕获的 UI 线程构造 Host，之后才能释放这个短时、仅原生使用的快照。
 // Keep the temporary strong parent reference alive until Host has installed
 // its own weak reference. Sessions must construct Host on the captured UI
 // thread before releasing this short-lived native-only snapshot.
@@ -41,6 +42,7 @@ class Environment final {
   OpenEnvironment open(uint32_t modules = CITIZENSDK_MODULE_FULL) const;
   void detach() noexcept;
 
+  // Open（）使用的相同验证，只是分开，以便合同测试可以 在不改变全球环境状态的情况下提供原生工艺夹具。
   // The same validation used by open(), separated only so contract tests can
   // supply native process fixtures without altering global environment state.
   static Config resolve(const Inputs &inputs,

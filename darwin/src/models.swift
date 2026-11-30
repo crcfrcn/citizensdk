@@ -84,7 +84,7 @@ public enum CitizenCapabilityReason: UInt32, Sendable {
     case storageUnavailable = 10
 }
 
-/// Exact unsigned 128-bit integer represented canonically in decimal.
+/// 精确的无符号128位整数以十进制表示。 / Exact unsigned 128-bit integer represented canonically in decimal.
 public struct CitizenU128: Equatable, Hashable, Sendable, CustomStringConvertible {
     public let decimal: String
     internal let low: UInt64
@@ -182,7 +182,7 @@ public struct CitizenRuntimeContext: Equatable, Sendable {
     public let metadata: Data
 }
 
-/// Explicit smoldot state transport only; this is not a legacy-app migration envelope.
+/// 仅明确的smoldot状态传输；这不是遗留应用程序迁移信封。 / Explicit smoldot state transport only; this is not a legacy-app migration envelope.
 public struct CitizenChainState: Equatable, Sendable {
     public let formatVersion: UInt32
     public let finalized: CitizenBlockRef
@@ -256,7 +256,7 @@ public struct CitizenWalletProfile: Equatable, Sendable {
     public let accounts: [CitizenWalletAccount]
 }
 
-/// One secret-free entry in the globally ordered hot/cold wallet catalog.
+/// 全局排序的冷热钱包目录中一条不含秘密的条目。 / One secret-free entry in the globally ordered hot/cold wallet catalog.
 public struct CitizenWalletStateAccount: Equatable, Sendable {
     public let signMode: CitizenWalletSignMode
     public let walletIndex: UInt32
@@ -285,7 +285,7 @@ public struct CitizenWalletDiagnostic: Equatable, Sendable {
     public let cleanupTargets: CitizenWalletCleanupTargets?
 }
 
-/// Stable public wallet snapshot. The first account is the only default projection.
+/// 稳定的公开钱包快照；第一个账户是唯一的默认账户投影。 / Stable public wallet snapshot. The first account is the only default projection.
 public struct CitizenWalletState: Equatable, Sendable {
     public let revision: UInt64
     public let hotProfile: CitizenWalletProfile?
@@ -317,6 +317,7 @@ public struct CitizenSignature: Equatable, Sendable {
     }
 }
 
+/// 独立于产品的签名输入。 有效载荷、域和QR操作是不透明的 集成应用程序拥有的协议字节。
 /// Product-independent signing input. Payload, domain and QR action are opaque
 /// protocol bytes owned by the integrating application.
 public struct CitizenSigningIntent: Equatable, Sendable {
@@ -374,7 +375,7 @@ public struct CitizenExecution: Equatable, Sendable {
     public let errorIndex: UInt8?
 }
 
-/// Secret-free summary for one non-persistent Core-owned transaction preparation.
+/// Core 拥有的一项非持久交易准备资源的不含秘密摘要。 / Secret-free summary for one non-persistent Core-owned transaction preparation.
 public struct CitizenPreparedTransaction: Equatable, Sendable {
     public let preparationID: String
     public let sourceAccountID: Data
@@ -409,7 +410,7 @@ public struct CitizenTransactionExecutionCompleted: Equatable, Sendable {
     case completed(CitizenTransactionExecutionCompleted)
 }
 
-/// Product-independent public projection of one SDK-submitted transaction.
+/// 一个SDK提交的交易的独立于产品的公开投影。 / Product-independent public projection of one SDK-submitted transaction.
 public struct CitizenTransactionHistoryRecord: Equatable, Sendable {
     public let executionID: String
     public let sourceAccountID: Data
@@ -424,7 +425,7 @@ public struct CitizenTransactionHistoryRecord: Equatable, Sendable {
     public let poolRejectionReason: String?
 }
 
-/// Newest-first deterministic page from the SDK's execution-only store.
+/// 来自SDK的仅执行存储的最新优先确定性页面。 / Newest-first deterministic page from the SDK's execution-only store.
 public struct CitizenTransactionHistoryPage: Equatable, Sendable {
     public let revision: UInt64
     public let records: [CitizenTransactionHistoryRecord]
@@ -436,7 +437,7 @@ public enum CitizenAccountDerivation: UInt32, Sendable { case automatic = 0, sr2
 // 定义Apple公开错误类别、失败阶段和跨界结果检查。 / Define Apple's public error categories, failure stages, and cross-border result checks.
 
 
-/// Stable error vocabulary shared verbatim with `citizensdk_error_code_t`.
+/// 与`citizensdk_error_code_t`逐字共享的稳定错误词汇。 / Stable error vocabulary shared verbatim with `citizensdk_error_code_t`.
 public enum CitizenSDKErrorCode: Int32, CaseIterable, Sendable {
     case ok = 0
     case invalidArgument = 1
@@ -467,7 +468,7 @@ public enum CitizenSDKErrorCode: Int32, CaseIterable, Sendable {
     }
 }
 
-/// Product-independent failure phase shared verbatim with `citizensdk_failure_stage_t`.
+/// 与产品无关的故障阶段与`citizensdk_failure_stage_t`逐字共享。 / Product-independent failure phase shared verbatim with `citizensdk_failure_stage_t`.
 public enum CitizenSDKFailureStage: UInt32, CaseIterable, Sendable {
     case admission = 1
     case validation = 2
@@ -493,7 +494,7 @@ public enum CitizenSDKFailureStage: UInt32, CaseIterable, Sendable {
     }
 }
 
-/// Public failures contain neither secrets nor Core request/result identities.
+/// 公开失败信息既不包含秘密，也不包含 Core 请求或结果身份。 / Public failures contain neither secrets nor Core request/result identities.
 public struct CitizenSDKError: LocalizedError, Sendable, Equatable {
     public let code: CitizenSDKErrorCode
     public let stage: CitizenSDKFailureStage
@@ -533,7 +534,7 @@ internal enum Checks {
 
 /// Apple 平台公开的无秘密事件闭集；每项携带单调序列号供调用方保持一致观察顺序。 / Closed set without secret events published on the Apple platform; each item carries a monotonous serial number for the caller to maintain a consistent observation order.
 public enum CitizenSDKEvent: Equatable, Sendable {
-    /// Invalidation only; read the latest state with the existing history API.
+    /// 仅无效；使用现有历史记录API读取最新状态。 / Invalidation only; read the latest state with the existing history API.
     case historyChanged(sequence: UInt64)
     /// 只使宿主回读真实钱包目录，不携带秘密或成功假设。 / Only let the host read back the real wallet directory without carrying secrets or success assumptions.
     case walletChanged(sequence: UInt64)
@@ -615,7 +616,7 @@ internal enum InputLimits {
     }
 }
 
-// 只读C结果复制；不分配SDK实例或探测设备。
+// 只读C结果复制；不分配SDK实例或探测设备。 / Copy read-only C results without allocating an SDK instance or probing the device.
 internal func networkOutput(_ copy:(UnsafeMutablePointer<UInt8>?,UInt64,UnsafeMutablePointer<UInt64>?)->Int32) throws -> Data {
     var count:UInt64=0
     try Checks.requireOK(copy(nil,0,&count),"网络结果查询失败")
@@ -626,7 +627,7 @@ internal func networkOutput(_ copy:(UnsafeMutablePointer<UInt8>?,UInt64,UnsafeMu
     }
     return result
 }
-/// 已校验国家单文件的值快照，不暴露可变配置。
+/// 已校验国家单文件的值快照，不暴露可变配置。 / A validated value snapshot of the single country file, exposing no mutable configuration.
 public final class CitizenNetwork: @unchecked Sendable {
     public let countryCode:String
     internal let data:Data

@@ -26,6 +26,7 @@ pub(crate) struct DatabaseRefresh {
     saved: Option<FinalizedBlockRef>,
 }
 
+/// 仅适配器的确定性重新订阅时间表。 网络和同行 重新连接完全保持在现有的smoldot提供商内部。
 /// Deterministic adapter-only resubscription schedule. Networking and peer
 /// reconnection remain entirely inside the existing smoldot provider.
 pub(crate) struct FinalizedRetry {
@@ -210,7 +211,7 @@ use std::sync::Weak;
 use std::time::Duration;
 
 unsafe extern "C" fn collect(context: *mut c_void, event: *const CitizenSdkEvent) {
-    // SAFETY: test owns sender until dispatcher shutdown; ABI lends event during callback.
+    // SAFETY：测试拥有发件人，直到调度器关闭；ABI在回调期间借出事件。 / SAFETY: test owns sender until dispatcher shutdown; ABI lends event during callback.
     let sender = unsafe { &*context.cast::<mpsc::Sender<CitizenSdkEvent>>() };
     let _ = sender.send(unsafe { *event });
 }

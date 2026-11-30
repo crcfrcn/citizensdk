@@ -21,8 +21,9 @@ use crate::transaction::history::TransactionHistoryService;
 use crate::transaction::outcome::verify_transaction_outcome;
 use crate::transaction::outcome::TransactionEvidence;
 
-/// Cooperative cancellation for one generic execution after a cold signature is accepted.
+/// 接受冷签后，合作取消一次通用执行。 / Cooperative cancellation for one generic execution after a cold signature is accepted.
 ///
+/// 已输入的商店写入始终允许返回。 取消可以防止以后 广播，仅中断提供商读取/观看投票，并且从不删除持久事实。
 /// Store writes already entered are always allowed to return. Cancellation prevents a later
 /// broadcast, interrupts only provider reads/watch polling, and never deletes durable facts.
 #[derive(Clone, Debug, Default)]
@@ -97,6 +98,7 @@ pub(crate) async fn persist_submit_and_verify_exact(
             nonce,
         )
         .await?;
+    // 已经进入的存储调用必须在本检查前排空。在此处取消会保留准确授权的持久状态，同时保证本请求绝不进入 provider。
     // A store call already entered is drained before this check. Cancellation here leaves the
     // exact authorization durable but guarantees that this request never reaches the provider.
     ensure_active(cancellation)?;

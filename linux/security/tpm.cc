@@ -19,6 +19,7 @@
 int main() {
   using namespace citizen_sdk::linux;
 
+  // 行使生产检查（）使用的相同纯分类器，没有 TPM设备。 只有TPM/RESMGR_TPM可以解释格式一选择器；一个 形状相同的软件层有效负载必须保留其回退。
   // Exercise the same pure classifier used by production check(), without a
   // TPM device. Only TPM/RESMGR_TPM may interpret format-one selectors; an
   // identically shaped software-layer payload must preserve its fallback.

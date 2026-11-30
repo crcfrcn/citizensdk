@@ -13,6 +13,7 @@ internal enum VaultAvailability: UInt32 {
     case unavailable = 4
 }
 
+/// 持有一项已受理的异步金库借用，直到首次终态完成。C ABI 保证 Rust 输出内存在该回调前始终有效；将原始指针和非 Sendable 完成对象放在受锁保护的 unchecked 所有者内，防止 Dispatch 队列分别独立捕获它们。
 /// Owns one accepted asynchronous vault borrow until its first terminal
 /// completion. The C ABI guarantees the Rust output allocation remains valid
 /// until that callback. Keeping the raw pointer and non-Sendable completion
@@ -52,8 +53,9 @@ internal final class AcceptedVaultOperation: @unchecked Sendable {
     }
 }
 
-/// Secure Enclave generation-scoped KEK service.
+/// Secure Enclave 中按代际限定的 KEK 服务。 / Secure Enclave generation-scoped KEK service.
 ///
+/// 安全隔区绝不执行 sr25519 签名，也不接收助记词、mini-secret、私钥或账户子秘密。它只封装或解封一个随机 32 字节 DEK，而经过认证的秘密信封始终归 Rust 拥有。
 /// The enclave never signs sr25519 and never receives a mnemonic, mini-secret,
 /// private key, or account child secret. It only wraps/unwraps one random
 /// 32-byte DEK whose authenticated secret envelope remains owned by Rust.
@@ -201,7 +203,7 @@ internal final class Vault: @unchecked Sendable {
         }
     }
 
-    /// Encrypts directly from the exact Rust-owned borrowed DEK view.
+    /// 直接从Rust拥有的借用的DEK视图进行加密。 / Encrypts directly from the exact Rust-owned borrowed DEK view.
     func wrapDEK(walletIndex: UInt32, generation: Data, provisioningOperationID: Data,
                  plaintext: UnsafeRawBufferPointer) throws -> Data {
         try Checks.require(plaintext.count == Self.dekBytes && plaintext.baseAddress != nil,
@@ -278,6 +280,7 @@ internal final class Vault: @unchecked Sendable {
         }
     }
 
+    /// 认证一次后，将 DEK 直接复制到 Rust 拥有的输出。Security.framework 返回的临时 CFData 在同一 autorelease 作用域释放；秘密明文不会进入 Swift/Dart 公开 API。
     /// Authenticates once and copies the DEK straight into Rust-owned output.
     /// The temporary CFData returned by Security.framework is released in the
     /// same autorelease scope; no plaintext reaches Swift/Dart public APIs.
@@ -330,6 +333,7 @@ internal final class Vault: @unchecked Sendable {
                     guard let decrypted = SecKeyCreateDecryptedData(key, algorithm, wrapped as CFData, &failure) else {
                         throw self.mapSecurityError(failure?.takeRetainedValue(), fallback: "wallet DEK unwrapping failed")
                     }
+                    // 此不可变 CFData 由 Security.framework 持有，直到外层 autoreleasepool 排空，无法可靠地原地清零。避免桥接成 Swift Data 或触发 COW 副本，并立即将其 32 字节移入 Rust 输出。
                     // Security.framework owns this immutable CFData until the
                     // surrounding autoreleasepool drains; it cannot be
                     // reliably zeroed in place. Avoid a bridged Swift Data/COW
@@ -352,6 +356,7 @@ internal final class Vault: @unchecked Sendable {
     func retireWalletKEK(walletIndex: UInt32, generation: Data, cleanupOperationID: Data) throws {
         try Checks.require(generation.count == 16 && cleanupOperationID.count == 16,
                                      "wallet KEK retirement identity is malformed")
+        // 持久墓碑是不可逆提交点；崩溃或迟到的 ensure 都不能复活此代际。
         // The durable tombstone is the irreversible commit point. A crash or
         // late ensure can never resurrect this generation.
         try secureStore.withVaultLock {

@@ -40,7 +40,7 @@ import org.citizen.sdk.CitizenSdkErrorCode
 
 
 
-/** Generation-scoped hardware KEK service. Child secrets never reach it. */
+/** 按代际限定的硬件 KEK 服务；子秘密绝不会传入此服务。 / Generation-scoped hardware KEK service. Child secrets never reach it. */
 internal class Vault(
     private val context: Context,
     private val secureStore: Host,
@@ -99,6 +99,7 @@ internal class Vault(
             BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED -> VAULT_UNSUPPORTED
             else -> VAULT_UNAVAILABLE
         }
+        // 设备支持能力与当前宿主就绪状态是不同事实。现有可用性合同只有一个枚举，因此设备即使具备能力，若没有处于 RESUMED 状态的 FragmentActivity，也保守报告需要认证，绝不报告已就绪。
         // Device support and current host readiness are separate facts. The
         // existing availability contract has one enum, so an otherwise capable
         // device with no RESUMED FragmentActivity is conservatively exposed as
@@ -179,7 +180,7 @@ internal class Vault(
         }
     }
 
-    /** Reads the exact Rust-owned 32-byte direct view; it never creates a plaintext array. */
+    /** 读取确切的Rust拥有的32字节直接视图；它永远不会创建明文数组。 / Reads the exact Rust-owned 32-byte direct view; it never creates a plaintext array. */
     @Synchronized
     fun wrapDek(
         walletIndex: Int,
@@ -202,6 +203,7 @@ internal class Vault(
             requireHardwareKey(alias)
             val publicKey = keyStore().getCertificate(alias)?.publicKey
                 ?: throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK is unavailable")
+            // 重建不受 AndroidKeyStore 限制的公钥；只有私钥解封路径需要硬件及生物认证授权。
             // Rebuild the public key without AndroidKeyStore restrictions. Only the
             // private unwrap path requires hardware and biometric authorization.
             val unrestricted = KeyFactory.getInstance(publicKey.algorithm)
@@ -276,7 +278,7 @@ internal class Vault(
         }
     }
 
-    /**
+    /** 异步完成认证后直接写入 Rust 内存；cipher 停止访问该视图后才调用完成回调。
      * Authenticates asynchronously, then writes directly into Rust memory.
      * Completion is invoked after the cipher has stopped accessing the view.
      */
@@ -391,6 +393,7 @@ internal class Vault(
         generation: ByteArray,
         cleanupOperationId: ByteArray,
     ) {
+        // 永久墓碑是提交点，物理删除随后进行，因此崩溃或迟到的 ensure 也不能使此密钥复活。
         // The permanent tombstone is the commit point. Physical deletion comes
         // afterward, so a crash or late ensure cannot resurrect this key.
         secureStore.withVaultLock {
@@ -411,7 +414,7 @@ internal class Vault(
                 generateKey(alias, strongBox = true)
                 return
             } catch (_: StrongBoxUnavailableException) {
-                // A hardware TEE is the only allowed fallback.
+                // 唯一允许的回退目标是硬件 TEE。 / A hardware TEE is the only allowed fallback.
             }
         }
         generateKey(alias, strongBox = false)
@@ -536,7 +539,7 @@ internal class VaultOperation(
     }
 }
 
-/**
+/** 由代次拥有的 Activity 栈。安全钱包流程会暂时成为最新宿主，移除该代次后露出仍存活的父宿主；过期生命周期回调绝不能移除更新代次。只有某个已附着宿主恢复到 RESUMED 后才交付延后的流程结果，使紧接着的签名或转账能够安全启动 BIOMETRIC_STRONG。
  * Generation-owned Activity stack.
  *
  * A secure wallet flow temporarily becomes the newest host. Removing that

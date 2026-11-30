@@ -44,6 +44,7 @@ struct EnqueueState {
     queued: usize,
 }
 
+/// 在异步之前保留了一个强制性完成事件容量单元 请求对主机可见。 放弃未承诺的预订 仅返回容量；序列号在队列时分配，因此 并发完成仍然通过回调观察严格排序。
 /// One mandatory completion-event capacity unit reserved before an async
 /// request becomes visible to the host. Dropping an uncommitted reservation
 /// returns only the capacity; sequence numbers are assigned at enqueue time so
@@ -87,6 +88,7 @@ enum DispatchMessage {
     Shutdown,
 }
 
+/// 每实例事件线程在不持有任何 SDK 锁时调用回调，因此普通 SDK 调用可重入；从回调自身销毁会被拒绝，避免等待自身返回而死锁。
 /// Per-instance event thread. The callback is invoked without any SDK lock so
 /// ordinary SDK calls are reentrant. Destroying from the callback itself is
 /// rejected rather than deadlocking while waiting for its own return.
@@ -267,7 +269,7 @@ impl EventDispatcher {
         self.try_send(event_type, request_id, result, capability_revision)
     }
 
-    /// Non-critical stream updates never grow memory without bound. A full
+    /// 非关键流更新不会使内存无界增长；队列满时报告 QueueFull。 / Non-critical stream updates never grow memory without bound. A full
     /// queue reports QueueFull. 已接收请求的完成事件使用独立预留的真实槽位。 / Queue reports QueueFull. The completed event that has received the request uses an independently reserved real slot.
     pub fn try_send(
         &self,
@@ -312,6 +314,7 @@ impl EventDispatcher {
         Ok(())
     }
 
+    /// 在之前保留一次强制完成所需的容量 请求被接受。 其他活动生产者无法消费此单位。
     /// Reserve the capacity required for one mandatory completion before the
     /// request is accepted. Other event producers cannot consume this unit.
     pub fn reserve_completion(&self) -> FfiResult<CompletionEventReservation> {
@@ -355,6 +358,7 @@ impl EventDispatcher {
         })
     }
 
+    /// 消耗一个接受前完成预约并为其事件进行队列 与下一个回调观察的序号。
     /// Consume one pre-acceptance completion reservation and enqueue its event
     /// with the next callback-observed sequence number.
     pub fn send_reserved_completion(
@@ -425,6 +429,7 @@ impl EventDispatcher {
         Ok(())
     }
 
+    /// 拒绝一个控制呼叫，该呼叫可以等待此调度员，而它 执行呼叫者的回调。 预检必须在任何之前运行 订阅或生命周期副作用。
     /// Reject a control call which could wait on this dispatcher while it is
     /// executing the caller's callback. The preflight must run before any
     /// subscription or lifecycle side effect.
@@ -476,6 +481,7 @@ impl EventDispatcher {
         }
         drop(state);
 
+        // 在已经通过的生产者之后对终端标记进行序列化 活跃状态的大门。
         // Serialize the terminal marker after producers which already passed
         // the active-state gate.
         let enqueue = self

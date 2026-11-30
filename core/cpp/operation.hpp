@@ -29,7 +29,7 @@ private:
 
 class RequestRouter final {
 public:
-  /* Routing transfers ownership of every nonzero result handle to Handler
+  /* 路由在调用 Handler 前转移每个非零结果句柄的所有权。生产 handler 必须 noexcept，并在包括全部失败路径在内的所有路径上恰好释放该句柄一次。 / Routing transfers ownership of every nonzero result handle to Handler
    * before invocation. Production handlers are noexcept and must release that
    * handle exactly once, including every failure path. */
   using Handler = std::function<void(citizensdk_result_handle_t)>;
@@ -54,6 +54,7 @@ private:
   std::map<citizensdk_request_id_t, Callbacks> routes_;
 };
 
+// 串行化 Core 已受理请求、但尚未向提交者返回请求身份的短暂窗口。Core 专用派发线程在此等待，以保留回调线程归属，不借助有界事件缓冲区。测试可以通过此内部合同驱动任意数量的等待者；生产环境中，每个 SDK 实例只有一个 Core 派发等待者。
 // Serializes the short interval in which Core has accepted a request but has
 // not yet returned its identity to the submitter. Core's dedicated dispatch
 // thread waits here, preserving callback-thread affinity without a bounded

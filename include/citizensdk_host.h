@@ -141,7 +141,7 @@ CITIZENSDK_HOST_API citizensdk_error_code_t
 citizensdk_host_create(const citizensdk_host_config_v1_t *config,
                        uint32_t modules, citizensdk_host_handle_t *out_host);
 
-/* The Host owns the returned Core instance. Applications may invoke the root
+/* 返回的 Core 实例归 Host 所有。应用可借此句柄调用根 C ABI，但不得替换事件回调或直接调用 citizensdk_destroy；销毁通过 Host 提交。 / The Host owns the returned Core instance. Applications may invoke the root
  * C ABI with this borrowed handle but must not replace its event callback or
  * call citizensdk_destroy directly. Destruction is committed through Host. */
 CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_create_sdk(
@@ -157,13 +157,13 @@ CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_vault_availability(
     citizensdk_host_handle_t host,
     citizensdk_host_vault_availability_t *out_availability);
 
-/* Fails with BUSY while requests, results, callbacks, or resources remain.
+/* 仍有请求、结果、回调或资源时返回 BUSY。成功时先销毁 Core，再关闭存储、清零金库状态，并永久使宿主句柄失效。 / Fails with BUSY while requests, results, callbacks, or resources remain.
  * Success destroys Core first, closes stores, zeroizes vault state, and makes
  * the host handle permanently invalid. */
 CITIZENSDK_HOST_API citizensdk_error_code_t
 citizensdk_host_destroy(citizensdk_host_handle_t host);
 
-/* Transfers an otherwise unreachable Host to the process supervisor. The
+/* 将原本不可达的 Host 转交进程级监督器。监督器按需请求带检查点的停止，并通过有界退避重试单向拆卸；调用方不得再次使用此句柄。 / Transfers an otherwise unreachable Host to the process supervisor. The
  * supervisor requests a checkpointed stop when needed and retries monotonic
  * teardown with bounded backoff. The caller must never use the handle again. */
 CITIZENSDK_HOST_API citizensdk_error_code_t

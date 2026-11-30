@@ -4,7 +4,7 @@
 
 import Foundation
 
-/// Decodes retained Core result handles into secret-free Swift value types.
+/// 将保留的 Core 结果句柄解码为不含秘密的 Swift 值类型。 / Decodes retained Core result handles into secret-free Swift value types.
 internal enum Read {
     static func qr(_ result: UInt64, kind: UInt32) throws -> String {
         try inspect(result, kind: kind) {

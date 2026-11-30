@@ -40,7 +40,7 @@ fn assets_are_reverified_before_instance_creation() {
     let mut drifted = CHAIN_SPEC.to_vec();
     drifted.push(b' ');
     let mut handle: CitizenSdkHandle = 0;
-    // SAFETY: all views remain alive for the synchronous create call.
+    // SAFETY：对于同步创建调用，所有视图都保持活跃。 / SAFETY: all views remain alive for the synchronous create call.
     let drift_code = unsafe {
         citizensdk_create(
             &options(&drifted),
@@ -52,7 +52,7 @@ fn assets_are_reverified_before_instance_creation() {
     assert_eq!(drift_code, CitizenSdkErrorCode::Integrity.as_i32());
     assert_eq!(handle, 0);
 
-    // SAFETY: packaged static views and output pointer are valid.
+    // SAFETY：打包的静态视图和输出指针是有效的。 / SAFETY: packaged static views and output pointer are valid.
     let code = unsafe {
         citizensdk_create(
             &options(CHAIN_SPEC),
@@ -63,7 +63,7 @@ fn assets_are_reverified_before_instance_creation() {
     };
     assert_eq!(code, CitizenSdkErrorCode::Ok.as_i32());
     assert_ne!(handle, 0);
-    // SAFETY: handle was returned by create and has no requests/results.
+    // SAFETY：句柄已通过创建返回，没有请求/结果。 / SAFETY: handle was returned by create and has no requests/results.
     assert_eq!(
         unsafe { citizensdk_destroy(handle) },
         CitizenSdkErrorCode::Ok.as_i32()

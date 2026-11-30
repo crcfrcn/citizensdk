@@ -136,9 +136,10 @@ final class CitizenSigningPayload {
 String _payloadHex(Uint8List bytes) =>
     '0x${bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
 
-/// Product-independent transform applied by CitizenSDK before sr25519 signing.
+/// 在sr25519签名之前，CitizenSDK应用了独立于产品的变换。 / Product-independent transform applied by CitizenSDK before sr25519 signing.
 enum CitizenSigningTransformKind { raw, substrateSigningPayload, blake2Domain }
 
+/// 一个有界变换描述符。 域字节是不透明的协议数据，永远不会被解释为 CitizenSDK的应用程序动作。
 /// A bounded transform descriptor. Domain bytes are opaque protocol data and never interpreted as
 /// an application action by CitizenSDK.
 final class CitizenSigningTransform {
@@ -164,7 +165,7 @@ final class CitizenSigningTransform {
 
 enum CitizenExternalSignerTransport { qrV1 }
 
-/// Opaque signing request supplied by any consumer application.
+/// 任何消费者应用程序提供的不透明的签名请求。 / Opaque signing request supplied by any consumer application.
 final class CitizenSigningIntent {
   CitizenSigningIntent({
     required this.accountId,
@@ -180,7 +181,7 @@ final class CitizenSigningIntent {
   final CitizenSigningTransform transform;
   final CitizenExternalSignerTransport? externalSignerTransport;
 
-  /// QR_V1 transport metadata owned by the calling application. Core never allowlists or decodes it.
+  /// 调用应用程序拥有的QR_V1传输元数据。 核心永远不会允许列表或解码它。 / QR_V1 transport metadata owned by the calling application. Core never allowlists or decodes it.
   final int opaqueAction;
   final int ttlSeconds;
 }

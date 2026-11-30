@@ -72,8 +72,9 @@ impl EncryptedSecretBlobSnapshot {
         self.state.is_tombstone()
     }
 
-    /// Strict persistence reconstruction without inventing transition history.
+    /// 在不发明过渡历史的情况下进行严格的持久重建。 / Strict persistence reconstruction without inventing transition history.
     ///
+    /// 插槽只能在修订版0时空置，在修订版1时密封，以及一个 修订版1（空置清理）或修订版2（密封清理）的墓碑。 这故意比通用零件构造器更窄，并且是 仅在主机编解码器验证其完整输入后使用。
     /// A slot can only be vacant at revision 0, sealed at revision 1, and a
     /// tombstone at revision 1 (vacant cleanup) or revision 2 (sealed cleanup).
     /// This is intentionally narrower than a generic parts constructor and is

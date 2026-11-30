@@ -16,17 +16,17 @@ use citizensdk::abi::value::CitizenSdkErrorCode;
 #[test]
 fn stable_error_code_and_thread_local_diagnostic_are_available() {
     let mut snapshot = CitizenSdkCapabilitySnapshot::default();
-    // SAFETY: output structure is valid; handle 0 is intentionally invalid.
+    // SAFETY：输出结构有效；处理0故意无效。 / SAFETY: output structure is valid; handle 0 is intentionally invalid.
     let code = unsafe { citizensdk_get_capabilities(0, &mut snapshot) };
     assert_eq!(code, CitizenSdkErrorCode::InvalidHandle.as_i32());
 
     let mut required = 0_u64;
-    // SAFETY: query mode uses a null buffer and valid required-length pointer.
+    // SAFETY：查询模式使用空缓冲区和有效所需长度的指针。 / SAFETY: query mode uses a null buffer and valid required-length pointer.
     let query = unsafe { citizensdk_last_error_copy(std::ptr::null_mut(), 0, &mut required) };
     assert_eq!(query, CitizenSdkErrorCode::Ok.as_i32());
     assert!(required > 0);
     let mut buffer = vec![0_u8; required as usize];
-    // SAFETY: the allocated buffer matches the required byte count.
+    // SAFETY：分配的缓冲区与所需的字节数相匹配。 / SAFETY: the allocated buffer matches the required byte count.
     let copied = unsafe {
         citizensdk_last_error_copy(buffer.as_mut_ptr(), buffer.len() as u64, &mut required)
     };
@@ -74,7 +74,7 @@ unsafe extern "C" fn record_event(_context: *mut c_void, event: *const CitizenSd
     if event.is_null() {
         return;
     }
-    // SAFETY: ABI guarantees the event pointer for callback duration; copy is immediate.
+    // SAFETY：ABI保证回调持续时间的事件指针；立即复制。 / SAFETY: ABI guarantees the event pointer for callback duration; copy is immediate.
     let event = unsafe { *event };
     if let Ok(mut events) = EVENTS.get_or_init(|| Mutex::new(Vec::new())).lock() {
         events.push(event);
@@ -423,7 +423,7 @@ static DESTROY_CODE: AtomicI32 = AtomicI32::new(-1);
 unsafe extern "C" fn destroy_from_callback(_context: *mut c_void, _event: *const CitizenSdkEvent) {
     let handle = HANDLE.load(Ordering::SeqCst);
     if handle != 0 && DESTROY_CODE.load(Ordering::SeqCst) == -1 {
-        // SAFETY: this intentionally exercises the ABI's callback preflight.
+        // SAFETY：这是故意锻炼ABI的回调预飞。 / SAFETY: this intentionally exercises the ABI's callback preflight.
         let code = unsafe { citizensdk_destroy(handle) };
         DESTROY_CODE.store(code, Ordering::SeqCst);
     }

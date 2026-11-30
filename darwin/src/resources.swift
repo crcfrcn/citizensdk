@@ -113,6 +113,7 @@ public final class CitizenSDKPreparedWallet: @unchecked Sendable, CustomStringCo
         }
         do {
             let operation = try core.commitPrepared(handle)
+            // 一旦受理即消耗独立的 Core 准备句柄，即使随后持久钱包变更报告错误也不例外。
             // Acceptance consumes the independent Core prepared handle even if
             // its later durable wallet mutation reports an error.
             lock.withLock { state = .committed }
@@ -398,7 +399,7 @@ public final class CitizenSDKPrivateKey {
 // 分配并管理可清零的Apple敏感字节缓冲区。 / Allocate and manage zeroable Apple sensitive byte buffers.
 
 
-/// Fixed-lifetime mutable bytes that are zeroed before deallocation.
+/// 在解分配前归零的固定终身可变字节。 / Fixed-lifetime mutable bytes that are zeroed before deallocation.
 internal final class SensitiveBytes {
     private let pointer: UnsafeMutableRawPointer
     let count: Int
@@ -411,6 +412,7 @@ internal final class SensitiveBytes {
     }
 
     init(data: Data) {
+        // 数据支持的指针仅在withUnsafeBytes内有效。 返回 关闭的指针和之后的委托创建了一个 悬空的源窗口，因此在数据仍然拥有它时进行分配和复制。
         // A Data-backed pointer is valid only inside withUnsafeBytes. Returning
         // that pointer from the closure and delegating afterwards creates a
         // dangling source window, so allocate and copy while Data still owns it.
@@ -446,6 +448,7 @@ internal final class SensitiveBytes {
 
     func copyData() -> Data { withUnsafeBytes { Data($0) } }
 
+    /// 源内部测试仅使用此来证明终端回调的发生 在被控制的缓冲区被清除后。
     /// Source-internal tests use this only to prove terminal callbacks occur
     /// after controlled buffers have been cleared.
     internal var isClearedForTesting: Bool { cleared }

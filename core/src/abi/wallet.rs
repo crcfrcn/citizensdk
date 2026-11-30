@@ -167,11 +167,11 @@ fn encode_payload(kind: u32, fields: &[u8], payload: &[u8]) -> FfiResult<Vec<u8>
 }
 
 /// 无实例、无金库的纯编码；大载荷与小型字段分开传入，避免JSON十六进制放大。 / Pure encoding without an instance or vault; pass large payloads separately from small fields to avoid JSON hexadecimal expansion.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 输入必须在同步调用期间可读；输出按capacity提供，out_required必须可写。 / The input must be readable during the synchronous call; the output must be provided by capacity, and out_required must be wrable.
 #[no_mangle]
 /// 读取连续、已验证的 finalized 区块范围。 / Read the continuous and verified finalized block range.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_request_id 可写。 / out_request_id can be written.
 pub unsafe extern "C" fn citizensdk_get_finalized_block_range(
     handle: CitizenSdkHandle, start: u64, end: u64, out_request_id: *mut CitizenSdkRequestId,
@@ -194,7 +194,7 @@ pub unsafe extern "C" fn citizensdk_get_finalized_block_range(
 
 #[no_mangle]
 /// 只复制本次范围的数量及指定块；out_block 为 NULL 时只读数量。 / Only copy the number of this range and the specified block; when out_block is NULL, the read-only quantity.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_count 必须可写，非 NULL 的 out_block 必须是受支持的可写 ABI 值。 / out_count must be writable, and non-NULL out_block must be a supported writable ABI value.
 pub unsafe extern "C" fn citizensdk_result_get_block_range(
     result: CitizenSdkResultHandle, index: u32, out_count: *mut u32,
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn citizensdk_result_get_block_range(
 
 #[no_mangle]
 /// 同步处理公开链协议字节；调用方不传入节点或宿主回调。 / Synchronously process the public chain protocol bytes; the caller does not pass the node or host callback.
-/// # Safety
+/// # # 安全要求 / Safety
 /// 输入在本调用期间可读；out_required 及提供的输出缓冲区可写。 / The input is readable during this call; out_required and the output buffer provided can be written.
 pub unsafe extern "C" fn citizensdk_chain_codec(
     metadata: CitizenSdkBytesView,
@@ -451,7 +451,7 @@ fn enqueue_private_key_view(slot: &Arc<PrivateKeyViewSlot>) -> FfiResult<()> {
     })
 }
 
-/// # Safety
+/// # # 安全要求 / Safety
 /// 接收表和输出必须有效，context必须存续到唯一最终request；receive不得反调Core，settled可调用finish。 / The receiving table and output must be valid, and the context must survive to the only final request; receive must not reverse Core, and settled can call finish.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_private_key_open(
@@ -535,7 +535,7 @@ pub unsafe extern "C" fn citizensdk_private_key_open(
     })
 }
 
-/// # Safety
+/// # # 安全要求 / Safety
 /// 宿主明确确认后调用；成功只代表登记，不表示设备授权或秘密交付已完成。 / Call after explicit host confirmation; success indicates registration only, not completed device authorization or secret delivery.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_private_key_reveal(
@@ -560,7 +560,7 @@ pub unsafe extern "C" fn citizensdk_private_key_reveal(
     })
 }
 
-/// # Safety
+/// # # 安全要求 / Safety
 /// 撤销只能阻止显示，不能释放仍在授权中的宿主上下文或代替 finish。 / Undo can only prevent the display, but cannot release the host context that is still under authorization or replace finish.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_private_key_cancel(
@@ -577,7 +577,7 @@ pub unsafe extern "C" fn citizensdk_private_key_cancel(
     })
 }
 
-/// # Safety
+/// # # 安全要求 / Safety
 /// SDK接收副本已清零后调用；宿主负责清屏，context仍须保有至真实request终态。 / The SDK receives the call after it is cleared; the host is responsible for clearing the screen, and the context must still be kept to the real request end state.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_private_key_finish(
@@ -659,6 +659,7 @@ impl Drop for PreparedWalletClaim {
                 }),
             );
         }
+        // 若拆卸已移除标记，在此丢弃 `prepared` 会清零恢复词，而不是复活已失效句柄。
         // If teardown already removed the marker, dropping `prepared` here
         // zeroizes the recovery phrase instead of resurrecting a dead handle.
     }
@@ -751,6 +752,7 @@ fn claim_prepared_wallet(
     }
 }
 
+/// `Runtime`使用的拆解钩：所有未提交的恢复短语 这个实例被丢弃并归零。 宣告的条目只能共存 有一个未完成的请求，现有的销毁预飞拒绝了。
 /// Teardown hook used by `Runtime`: all uncommitted recovery phrases for
 /// this instance are dropped and zeroized. A claimed entry can only coexist
 /// with an outstanding request, which the existing destroy preflight rejects.
@@ -767,7 +769,7 @@ pub(crate) fn drop_prepared_for_owner(owner: CitizenSdkHandle) {
 #[no_mangle]
 /// 同步复制 SDK 发行包链身份的 genesis_hash，不要求启动或联网。 / Synchronously copy the genesis_hash of the SDK distribution package chain identity, and does not require startup or networking.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// `out_genesis_hash` 必须可写 32 字节；调用期间不得并发销毁实例。 / `out_genesis_hash` must be able to write 32 bytes; the destruction instance must not be sent at the same time during the call.
 pub unsafe extern "C" fn citizensdk_get_genesis_hash(
     handle: CitizenSdkHandle,
@@ -801,7 +803,7 @@ pub unsafe extern "C" fn citizensdk_get_genesis_hash(
 /// 空输入允许 NULL，仍执行 Engine 模块/生命周期门但不读取链或钱包存储。 / Empty input allows NULL, still executing the Engine module/lifecycle gate but not reading the chain or wallet storage.
 /// 与其他有限链读取共用请求排空合同；受理后不支持取消。 / Share the request-draining contract with other bounded chain reads; cancellation is unsupported after acceptance.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 非空 `account_ids` 必须可读 `account_count` 项，`out_request_id` 必须可写。 / Non-empty `account_ids` must be readable `account_count`, and `out_request_id` must be writable.
 pub unsafe extern "C" fn citizensdk_get_finalized_account_balances(
     handle: CitizenSdkHandle,
@@ -843,8 +845,9 @@ pub unsafe extern "C" fn citizensdk_get_finalized_account_balances(
 }
 
 #[no_mangle]
-/// Reads one finalized CitizenChain account balance.
+/// 读取一个最终的CitizenChain账户余额。 / Reads one finalized CitizenChain account balance.
 ///
+/// # 安全 `account_id`和`out_request_id`必须分别是可读/可写的。
 /// # Safety
 /// `account_id` and `out_request_id` must be readable/writable respectively.
 pub unsafe extern "C" fn citizensdk_get_finalized_account_balance(
@@ -878,8 +881,9 @@ pub unsafe extern "C" fn citizensdk_get_finalized_account_balance(
 }
 
 #[no_mangle]
-/// Reads the exact-best Runtime nonce; this is not a transaction-pool lease.
+/// 读取准确 best 块的 Runtime nonce；这不是交易池租约。 / Reads the exact-best Runtime nonce; this is not a transaction-pool lease.
 ///
+/// # 安全 `account_id`和`out_request_id`必须分别是可读/可写的。
 /// # Safety
 /// `account_id` and `out_request_id` must be readable/writable respectively.
 pub unsafe extern "C" fn citizensdk_get_account_nonce(
@@ -912,8 +916,9 @@ pub unsafe extern "C" fn citizensdk_get_account_nonce(
 }
 
 #[no_mangle]
-/// Reads one exact-best fee policy and existential deposit snapshot.
+/// 阅读一个精确的最佳费用政策和存在存款快照。 / Reads one exact-best fee policy and existential deposit snapshot.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_get_best_fee_snapshot(
@@ -947,7 +952,7 @@ pub unsafe extern "C" fn citizensdk_get_best_fee_snapshot(
 /// 无UI校验：原因/位置与核心派生复用同一解析器，不从文案反推错误类型。 / No UI check: the reason/position and core derivation reuse the same parser, do not reverse the error type from the copy.
 /// 超长输入不复制；其余输入同步复制进可清零缓冲，调用结束释放。 / Ultra-long input is not copied; the rest of the input can be copied synchronously to zero buffering, and the call is released at the end.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 非空input须在声明长度内可读；out_validation须带有效ABI前缀且可写。 / Non-empty input must be readable within the declared length; out_validation must have a valid ABI prefix and be wrable.
 pub unsafe extern "C" fn citizensdk_validate_wallet_input(
     input_kind: u32,
@@ -1013,7 +1018,7 @@ pub unsafe extern "C" fn citizensdk_validate_wallet_input(
 /// 同步查询本地官方词表，最多六词，以 LF 分隔且无尾随 LF/NUL。 / Synchronously query the local official word list, up to six words, separated by LF and without tailing LF/NUL.
 /// 容量不足时不部分写入；查询所需长度不要求提供输出缓冲区。 / When the capacity is insufficient, it is not partially written; the length required for the query does not require an output buffer.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// `prefix` 必须可读；`out_required` 必须可写；非空输出缓冲按容量可写。 / `prefix` must be readable; `out_required` must be wrable; non-empty output buffers can be written by capacity.
 pub unsafe extern "C" fn citizensdk_wallet_word_suggestions(
     prefix: CitizenSdkBytesView,
@@ -1065,8 +1070,9 @@ where
 }
 
 #[no_mangle]
-/// Loads the current public wallet profile without exporting any secret.
+/// 加载当前公开钱包资料，不导出任何秘密。 / Loads the current public wallet profile without exporting any secret.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_get_wallet_profile(
@@ -1102,8 +1108,9 @@ pub unsafe extern "C" fn citizensdk_get_wallet_profile(
 }
 
 #[no_mangle]
-/// Loads the stable, secret-free hot/cold account catalog in its global order.
+/// 按全局顺序加载稳定且不含秘密的冷热账户目录。 / Loads the stable, secret-free hot/cold account catalog in its global order.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_get_wallet_state(
@@ -1134,8 +1141,9 @@ pub unsafe extern "C" fn citizensdk_get_wallet_state(
 }
 
 #[no_mangle]
-/// Imports a public-only cold account from an exact AccountId32.
+/// 从精确的AccountId32导入一个仅限公开的冷帐户。 / Imports a public-only cold account from an exact AccountId32.
 ///
+/// # 安全 输入仅用于此调用，`out_request_id`是可写入的。
 /// # Safety
 /// Inputs are borrowed only for this call and `out_request_id` is writable.
 pub unsafe extern "C" fn citizensdk_import_cold_account_id(
@@ -1170,8 +1178,9 @@ pub unsafe extern "C" fn citizensdk_import_cold_account_id(
 }
 
 #[no_mangle]
-/// Imports a public-only cold account from one canonical CitizenChain CC58 address.
+/// 从一个规范的CitizenChain CC58地址导入一个仅限公开的冷账户。 / Imports a public-only cold account from one canonical CitizenChain CC58 address.
 ///
+/// # 安全 输入仅用于此调用，`out_request_id`是可写入的。
 /// # Safety
 /// Inputs are borrowed only for this call and `out_request_id` is writable.
 pub unsafe extern "C" fn citizensdk_import_cold_account_cc58(
@@ -1203,8 +1212,9 @@ pub unsafe extern "C" fn citizensdk_import_cold_account_cc58(
 }
 
 #[no_mangle]
-/// Reorders the complete account catalog without changing its first/default item.
+/// 重新排序完整的帐户目录，而不更改其第一个/默认项目。 / Reorders the complete account catalog without changing its first/default item.
 ///
+/// # 安全 `account_ids`包含`account_count`可读条目，输出是可写的。
 /// # Safety
 /// `account_ids` contains `account_count` readable entries and the output is writable.
 pub unsafe extern "C" fn citizensdk_reorder_wallet_accounts_without_default_change(
@@ -1249,7 +1259,7 @@ pub unsafe extern "C" fn citizensdk_reorder_wallet_accounts_without_default_chan
 #[no_mangle]
 /// 同修订切换付款钱包；不改默认账户、不签名、不重排。 / Switch the payment wallet with the revision; do not change the default account, do not sign, do not rearrange.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_request_id必须可写；返回接纳结果后由正常请求回调交付同次提交快照。 / out_request_id must be writable; after returning the admission result, deliver the snapshot of the same submission through the normal request callback.
 pub unsafe extern "C" fn citizensdk_set_active_wallet(
     handle: CitizenSdkHandle,
@@ -1300,7 +1310,7 @@ fn inspected_record(
 
 #[no_mangle]
 /// 从真实快照核本机控制权；没有独立签名或清理实现。 / Check the control of the machine from the real snapshot; there is no independent signature or cleanup implementation.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_request_id必须可写，inspection须是仍未释放的同实例结果。 / Out_request_id must be writable, and inspection must be the result of the same instance that has not been released.
 pub unsafe extern "C" fn citizensdk_repair_hot_wallet(
     handle: CitizenSdkHandle,
@@ -1330,7 +1340,7 @@ pub unsafe extern "C" fn citizensdk_repair_hot_wallet(
 
 #[no_mangle]
 /// 异常改名仅委托既有Core同修订操作，不信任宿主回传记录字段。 / Abnormal renaming only entrusts the existing Core and revision operations, and does not trust the host to return the record field.
-/// # Safety
+/// # # 安全要求 / Safety
 /// name同步可读，out_request_id可写；inspection须在接纳期间有效。 / Name can be read synchronously, and out_request_id can be written; inspection must be valid during the acceptance period.
 pub unsafe extern "C" fn citizensdk_rename_diagnostic_wallet(
     handle: CitizenSdkHandle,
@@ -1365,7 +1375,7 @@ pub unsafe extern "C" fn citizensdk_rename_diagnostic_wallet(
 
 #[no_mangle]
 /// 异常删除沿原精确cleanup；接纳后独立拥有原记录，释放快照不取消请求。 / Abnormal deletion follows the original precise cleanup; after acceptance, the original record is independently owned, and the snapshot is released without canceling the request.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_request_id可写，inspection在接纳期间有效。 / Out_request_id can be written, and inspection is valid during the acceptance period.
 pub unsafe extern "C" fn citizensdk_delete_diagnostic_wallet(
     handle: CitizenSdkHandle,
@@ -1396,7 +1406,7 @@ pub unsafe extern "C" fn citizensdk_delete_diagnostic_wallet(
 #[no_mangle]
 /// 独立钱包级改名，名称借用仅限接纳期间；Core负责唯一校验及原子提交。 / The name is changed at the independent wallet level, and the name borrowing is limited to the acceptance period; Core is responsible for unique verification and atomic submission.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// name指向可读UTF8字节，out_request_id必须可写。 / Name points to readable UTF8 bytes, and out_request_id must be writable.
 pub unsafe extern "C" fn citizensdk_rename_wallet(
     handle: CitizenSdkHandle,
@@ -1435,8 +1445,9 @@ pub unsafe extern "C" fn citizensdk_rename_wallet(
 }
 
 #[no_mangle]
-/// Renames either a hot or cold account through one public operation.
+/// 通过一次公共操作重命名热或冷帐户。 / Renames either a hot or cold account through one public operation.
 ///
+/// # 安全 输入仅用于此调用，`out_request_id`是可写入的。
 /// # Safety
 /// Inputs are borrowed only for this call and `out_request_id` is writable.
 pub unsafe extern "C" fn citizensdk_rename_account(
@@ -1467,8 +1478,9 @@ pub unsafe extern "C" fn citizensdk_rename_account(
 }
 
 #[no_mangle]
-/// Deletes either a hot or cold account while preserving each mode's safety rules.
+/// 删除热或冷帐户，同时保留每种模式的安全规则。 / Deletes either a hot or cold account while preserving each mode's safety rules.
 ///
+/// # 安全 `account_id`和`out_request_id`必须分别是可读/可写的。
 /// # Safety
 /// `account_id` and `out_request_id` must be readable/writable respectively.
 pub unsafe extern "C" fn citizensdk_delete_account(
@@ -1499,7 +1511,7 @@ pub unsafe extern "C" fn citizensdk_delete_account(
 #[no_mangle]
 /// 创建由SDK持有、尚未持久化的助记词会话。 / Create a mnemonic phrase session held by SDK that has not been persisted.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 密码只在调用期间借用，请求编号输出指针必须可写。 / The password is only borrowed during the call, and the request number output pointer must be writeable.
 pub unsafe extern "C" fn citizensdk_prepare_wallet_creation(
     handle: CitizenSdkHandle,
@@ -1538,8 +1550,9 @@ pub unsafe extern "C" fn citizensdk_prepare_wallet_creation(
 }
 
 #[no_mangle]
-/// Copies or size-queries the recovery phrase while its prepared handle lives.
+/// 准备句柄存活期间，复制恢复词或查询其所需容量。 / Copies or size-queries the recovery phrase while its prepared handle lives.
 ///
+/// # 安全 输出指针必须满足通常的CitizenSDK复制函数合同。
 /// # Safety
 /// Output pointers must satisfy the usual CitizenSDK copy-function contract.
 pub unsafe extern "C" fn citizensdk_prepared_wallet_copy_mnemonic(
@@ -1590,7 +1603,7 @@ pub unsafe extern "C" fn citizensdk_prepared_wallet_copy_mnemonic(
 }
 
 #[no_mangle]
-/// Releases an uncommitted prepared wallet exactly once and zeroizes secrets.
+/// 将未提交的钱包准备资源恰好释放一次，并清零秘密。 / Releases an uncommitted prepared wallet exactly once and zeroizes secrets.
 pub extern "C" fn citizensdk_prepared_wallet_release(
     handle: CitizenSdkHandle,
     prepared_wallet: CitizenSdkPreparedWalletHandle,
@@ -1650,8 +1663,9 @@ fn require_prepared_owner(actual: CitizenSdkHandle, requested: CitizenSdkHandle)
 }
 
 #[no_mangle]
-/// Consumes a prepared session after the user confirms recovery-phrase backup.
+/// 在用户确认恢复短语备份后，使用准备好的会话。 / Consumes a prepared session after the user confirms recovery-phrase backup.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_commit_wallet_creation(
@@ -1691,7 +1705,7 @@ pub unsafe extern "C" fn citizensdk_commit_wallet_creation(
 #[no_mangle]
 /// 用同一助记词与可选密码导入钱包，一次建立当前签名策略允许的 0、1、2 号账户。 / Import the wallet with the same mnemonic phrase and optional password, and establish accounts 0, 1 and 2 allowed by the current signature policy at a time.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 秘密只在调用期间借用，请求编号输出指针必须可写。 / Secrets are only borrowed during the call, and the request number output pointer must be writeable.
 pub unsafe extern "C" fn citizensdk_import_wallet(
     handle: CitizenSdkHandle,
@@ -1820,7 +1834,7 @@ pub unsafe extern "C" fn citizensdk_add_wallet_accounts_with_algorithm(
 #[no_mangle]
 /// 在同一钱包操作门内计算下一个编号并追加；返回本次提交的公开profile。 / Calculate the next number in the same wallet operation door and add it; return to the public profile submitted this time.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 秘密输入在调用期间可读；out_request_id必须可写。 / Secret input is readable during the call; out_request_id must be writable.
 pub unsafe extern "C" fn citizensdk_add_next_wallet_account(
     handle: CitizenSdkHandle,
@@ -1882,8 +1896,9 @@ pub unsafe extern "C" fn citizensdk_add_next_wallet_account_with_algorithm(
 }
 
 #[no_mangle]
-/// Selects the active public wallet account.
+/// 选择活跃的公共钱包帐户。 / Selects the active public wallet account.
 ///
+/// # 安全 `account_id`和`out_request_id`必须分别是可读/可写的。
 /// # Safety
 /// `account_id` and `out_request_id` must be readable/writable respectively.
 pub unsafe extern "C" fn citizensdk_set_active_wallet_account(
@@ -1910,8 +1925,9 @@ pub unsafe extern "C" fn citizensdk_set_active_wallet_account(
 }
 
 #[no_mangle]
-/// Renames one public wallet account; the name is UTF-8 without a trailing NUL.
+/// 重命名一个公开钱包账户；名称是无尾随 NUL 终止符的 UTF-8 字节。 / Renames one public wallet account; the name is UTF-8 without a trailing NUL.
 ///
+/// # 安全 输入仅用于此调用，`out_request_id`是可写入的。
 /// # Safety
 /// Inputs are borrowed only for this call and `out_request_id` is writable.
 pub unsafe extern "C" fn citizensdk_rename_wallet_account(
@@ -1947,8 +1963,9 @@ pub unsafe extern "C" fn citizensdk_rename_wallet_account(
 }
 
 #[no_mangle]
-/// Deletes one wallet account under the Engine's anchor-account rules.
+/// 根据引擎的锚帐户规则删除一个钱包帐户。 / Deletes one wallet account under the Engine's anchor-account rules.
 ///
+/// # 安全 `account_id`和`out_request_id`必须分别是可读/可写的。
 /// # Safety
 /// `account_id` and `out_request_id` must be readable/writable respectively.
 pub unsafe extern "C" fn citizensdk_delete_wallet_account(
@@ -1981,8 +1998,9 @@ pub unsafe extern "C" fn citizensdk_delete_wallet_account(
 }
 
 #[no_mangle]
-/// Retires the entire wallet generation and all of its secret slots.
+/// 退役整个钱包代际及其全部秘密槽位。 / Retires the entire wallet generation and all of its secret slots.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_delete_wallet(
@@ -2015,7 +2033,7 @@ pub unsafe extern "C" fn citizensdk_delete_wallet(
 #[no_mangle]
 /// 账户0真实签名并验签后删除同代际钱包；不替换紧急擦除的delete入口。 / Delete the wallet of the same generation after the account 0 real signature and signature verification; do not replace the delete entrance of emergency erasure.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_request_id须可写；请求和真实授权均按既有SDK所有权规则排空。 / out_request_id must be writable; drain the request and actual authorization according to existing SDK ownership rules.
 pub unsafe extern "C" fn citizensdk_sign_and_delete_wallet(
     handle: CitizenSdkHandle,
@@ -2040,8 +2058,9 @@ pub unsafe extern "C" fn citizensdk_sign_and_delete_wallet(
 }
 
 #[no_mangle]
-/// Completes durable cleanup plans left by an interrupted wallet operation.
+/// 完成因钱包操作中断而留下的持久清理计划。 / Completes durable cleanup plans left by an interrupted wallet operation.
 ///
+/// # 安全 对于一个请求标识符，`out_request_id`必须是可写的。
 /// # Safety
 /// `out_request_id` must be writable for one request identifier.
 pub unsafe extern "C" fn citizensdk_reconcile_wallet_cleanup(
@@ -2072,8 +2091,9 @@ pub unsafe extern "C" fn citizensdk_reconcile_wallet_cleanup(
 }
 
 #[no_mangle]
-/// Signs an application payload with the selected wallet account in Rust.
+/// 在Rust中用选定的钱包帐户签署应用程序有效负载。 / Signs an application payload with the selected wallet account in Rust.
 ///
+/// # 安全 输入仅用于此调用，`out_request_id`是可写入的。
 /// # Safety
 /// Inputs are borrowed only for this call and `out_request_id` is writable.
 pub unsafe extern "C" fn citizensdk_sign_wallet_payload(
@@ -2142,8 +2162,9 @@ fn external_transport(value: u32) -> FfiResult<CitizenSdkExternalSignerTransport
 }
 
 #[no_mangle]
-/// Starts one product-independent signing intent and routes it from stored WalletState.
+/// 启动一个独立于产品的签名意图，并将其从存储的WalletState路由。 / Starts one product-independent signing intent and routes it from stored WalletState.
 ///
+/// # 安全 所有输入视图仅用于此调用；`out_request_id`必须是可写的。
 /// # Safety
 /// All input views are borrowed only for this call; `out_request_id` must be writable.
 #[allow(clippy::too_many_arguments)]
@@ -2243,8 +2264,9 @@ pub unsafe extern "C" fn citizensdk_begin_signing(
 }
 
 #[no_mangle]
-/// Accepts and verifies one response for the exact instance-local external signing session.
+/// 接受并验证确切的例项本地外部签名会话的一个响应。 / Accepts and verifies one response for the exact instance-local external signing session.
 ///
+/// # 安全 文本视图仅用于此呼叫；`out_request_id`必须是可写的。
 /// # Safety
 /// Text views are borrowed only for this call; `out_request_id` must be writable.
 pub unsafe extern "C" fn citizensdk_consume_external_signature(
@@ -2289,8 +2311,9 @@ pub unsafe extern "C" fn citizensdk_consume_external_signature(
 }
 
 #[no_mangle]
-/// Cancels an unconsumed unified signing or default-account external session.
+/// 取消未消耗的统一签名或默认帐户外部会话。 / Cancels an unconsumed unified signing or default-account external session.
 ///
+/// # 安全 `session_id`是借用的，`out_cancelled`必须是可写一个字节的。
 /// # Safety
 /// `session_id` is borrowed and `out_cancelled` must be writable for one byte.
 pub unsafe extern "C" fn citizensdk_cancel_signing_session(
@@ -2324,9 +2347,11 @@ pub unsafe extern "C" fn citizensdk_cancel_signing_session(
 }
 
 #[no_mangle]
+/// 启动 SDK 拥有的默认账户变更。原默认账户通过同一个热签或外部签名核心授权完整顺序；调用方不能选择签名者或动作。
 /// Starts the SDK-owned default-account mutation. The original default account authorizes the
 /// full order through the same hot/external signing core; callers cannot choose its signer/action.
 ///
+/// # 安全 帐户数组仅用于此调用，请求输出必须是可写的。
 /// # Safety
 /// The account array is borrowed only for this call and the request output must be writable.
 pub unsafe extern "C" fn citizensdk_begin_default_account_change(
@@ -2418,8 +2443,9 @@ pub unsafe extern "C" fn citizensdk_begin_default_account_change(
 }
 
 #[no_mangle]
-/// Verifies a cold default-account response and performs the exact revision/account-set CAS.
+/// 验证冷默认帐户响应，并执行确切的修订/帐户设置 CAS。 / Verifies a cold default-account response and performs the exact revision/account-set CAS.
 ///
+/// # 安全 文本视图仅用于此呼叫；`out_request_id`必须是可写的。
 /// # Safety
 /// Text views are borrowed only for this call; `out_request_id` must be writable.
 pub unsafe extern "C" fn citizensdk_consume_default_account_change(
@@ -2476,8 +2502,9 @@ pub unsafe extern "C" fn citizensdk_consume_default_account_change(
 }
 
 #[no_mangle]
-/// Copies one typed finalized-balance result.
+/// 复制一个键入的最终平衡结果。 / Copies one typed finalized-balance result.
 ///
+/// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain a supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_account_balance(
@@ -2498,7 +2525,7 @@ pub unsafe extern "C" fn citizensdk_result_get_account_balance(
 #[no_mangle]
 /// 读取完整批量余额结果的项数，空批量合法返回零。 / Read the number of items of the complete batch balance results, and the empty batch legally returns zero.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// `out_count` 必须可写；结果句柄必须存活到调用返回。 / `out_count` must be writable; the result handle must survive until the call returns.
 pub unsafe extern "C" fn citizensdk_result_get_account_balance_count(
     result: CitizenSdkResultHandle,
@@ -2515,7 +2542,7 @@ pub unsafe extern "C" fn citizensdk_result_get_account_balance_count(
 #[no_mangle]
 /// 按输入索引复制批量余额中的一项；失败不修改输出结构。 / Copy one of the batch balances according to the input index; failure does not modify the output structure.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// `out_info` 必须包含受支持的 ABI 前缀且可写；结果句柄必须保持存活。 / `out_info` must contain supported ABI prefixes and be writable; the result handle must remain alive.
 pub unsafe extern "C" fn citizensdk_result_get_account_balance_at(
     result: CitizenSdkResultHandle,
@@ -2531,8 +2558,9 @@ pub unsafe extern "C" fn citizensdk_result_get_account_balance_at(
 }
 
 #[no_mangle]
-/// Copies one exact-best Runtime nonce result.
+/// 复制一个精确的最佳运行时nonce结果。 / Copies one exact-best Runtime nonce result.
 ///
+/// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain a supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_account_nonce(
@@ -2559,8 +2587,9 @@ pub unsafe extern "C" fn citizensdk_result_get_account_nonce(
 }
 
 #[no_mangle]
-/// Copies one exact-best fee-policy result.
+/// 复制一个精确的最佳费用政策结果。 / Copies one exact-best fee-policy result.
 ///
+/// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain a supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_fee_snapshot(
@@ -2592,8 +2621,9 @@ pub unsafe extern "C" fn citizensdk_result_get_fee_snapshot(
 }
 
 #[no_mangle]
-/// Applies the Core's exact Perbill rounding to a retained fee snapshot.
+/// 将 Core 的精确 Perbill 四舍五入应用到保留费用快照中。 / Applies the Core's exact Perbill rounding to a retained fee snapshot.
 ///
+/// # 安全 两个输出指针都必须为一个`citizensdk_u128_t`写。
 /// # Safety
 /// Both output pointers must be writable for one `citizensdk_u128_t`.
 pub unsafe extern "C" fn citizensdk_result_estimate_fee(
@@ -2636,8 +2666,9 @@ pub unsafe extern "C" fn citizensdk_result_estimate_fee(
 }
 
 #[no_mangle]
-/// Copies the secret-free wallet profile descriptor; `present=0` is valid.
+/// 复制不含秘密的钱包资料描述符；`present=0` 是合法值。 / Copies the secret-free wallet profile descriptor; `present=0` is valid.
 ///
+/// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain a supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_wallet_profile(
@@ -2658,8 +2689,9 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_profile(
 }
 
 #[no_mangle]
-/// Copies the fixed portion of one unified wallet-state result.
+/// 复制一个统一钱包状态结果的固定部分。 / Copies the fixed portion of one unified wallet-state result.
 ///
+/// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain a supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_wallet_state(
@@ -2698,7 +2730,7 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state(
 
 #[no_mangle]
 /// 读取本次删除提交移除的账户，不回读目录。 / Read the accounts removed by this deletion commit without rereading the directory.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_account 必须可写；索引无效不修改输出。 / out_account must be writable; the index is invalid and the output will not be modified.
 pub unsafe extern "C" fn citizensdk_wallet_state_get_removed_account(
     result: CitizenSdkResultHandle,
@@ -2727,7 +2759,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_removed_account(
 
 #[no_mangle]
 /// 保留同实例成功钱包快照，仍沿原result_release及销毁计数归还。 / Keep the snapshot of the successful wallet of the same instance, and still return it according to the original result_release and destruction count.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_retained_result可写；错误不修改输出，输入结果在同步调用期间有效。 / Out_retained_result can be written; the error does not modify the output, and the input result is valid during the synchronous call.
 pub unsafe extern "C" fn citizensdk_wallet_state_retain(
     handle: CitizenSdkHandle,
@@ -2756,7 +2788,7 @@ fn diagnostic_state(result: CitizenSdkResultHandle) -> FfiResult<Box<crate::wall
 
 #[no_mangle]
 /// 读取同次诊断数量，不查询数据库或把诊断计为可签名账户。 / Read the number of the same diagnosis, do not query the database or count the diagnosis as a signable account.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_count可写，错误不修改输出。 / Out_count can be written, and the output will not be modified for errors.
 pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_count(
     result: CitizenSdkResultHandle,
@@ -2773,7 +2805,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_count(
 
 #[no_mangle]
 /// 只提供原异常行需要的非秘密事实，缺地址与空地址分开表示。 / Only provide the non-secret facts required by the original abnormal line, and the missing address is displayed separately from the empty address.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_info须预置完整size/version并可写；错误不部分写入。 / Out_info must be preset to complete size/version and can be written; errors are not partially written.
 pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_at(
     result: CitizenSdkResultHandle,
@@ -2817,7 +2849,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_at(
 
 #[no_mangle]
 /// 关联目标共用实际cleanup的精确引用校验，不把异常地址别名或猜测加入集合。 / The associated target shares the exact reference check of the actual cleanup, and does not add the abnormal address alias or guess to the collection.
-/// # Safety
+/// # # 安全要求 / Safety
 /// out_account_id可写；没有可信目标、越界、错类型和已释放结果均不改输出。 / Out_account_id can be written; no trusted target, cross-boundary, wrong type and released result will not change the output.
 pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_cleanup_account(
     result: CitizenSdkResultHandle,
@@ -2843,7 +2875,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_diagnostic_cleanup_account(
 
 #[no_mangle]
 /// 文本仅来自同一原记录；先校验所有输出，短缓冲不写长度或部分内容。 / The text only comes from the same original record; check all the output first, and the short buffer does not write the length or part of the content.
-/// # Safety
+/// # # 安全要求 / Safety
 /// buffer/capacity遵守长度查询合同，out_required必须可写。 / Buffer/capacity complies with the length query contract, and out_required must be writable.
 pub unsafe extern "C" fn citizensdk_wallet_state_copy_diagnostic_text(
     result: CitizenSdkResultHandle,
@@ -2873,7 +2905,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_copy_diagnostic_text(
 #[no_mangle]
 /// 读取同一快照的付款选择；没有选择时输出present=0/index=0，不伪造账户标识。 / Read the payment selection of the same snapshot; output present=0/index=0 when there is no selection, and do not forge the account identification.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 两个输出均可写，错误时不修改任何一个输出。 / Both outputs can be written, and no output is modified in case of error.
 pub unsafe extern "C" fn citizensdk_wallet_state_get_active_wallet(
     result: CitizenSdkResultHandle,
@@ -2897,7 +2929,7 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_active_wallet(
 #[no_mangle]
 /// 从profile/state结果读取独立热钱包名；无热profile返回零长，不改ABI固定结构。 / Read the independent hot wallet name from the profile/state result; no hot profile returns zero length, and the ABI fixed structure is not changed.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// buffer/capacity遵守长度查询合同，out_required可写；输出不足时不写任何输出。 / Buffer/capacity complies with the length query contract, out_required can be written; no output is written when the output is insufficient.
 pub unsafe extern "C" fn citizensdk_wallet_profile_copy_name(
     result: CitizenSdkResultHandle,
@@ -2922,7 +2954,7 @@ pub unsafe extern "C" fn citizensdk_wallet_profile_copy_name(
 #[no_mangle]
 /// 从同一钱包快照取得初始化和清理事实，不另读数据库、不依赖热金库。 / Obtain initialization and cleanup facts from the same wallet snapshot, without another database read or dependence on the hot vault.
 ///
-/// # Safety
+/// # # 安全要求 / Safety
 /// 两个输出指针均须可写；任一参数/结果类型错误不写任何输出。 / Both output pointers must be writable; any parameter/result type error does not write any output.
 pub unsafe extern "C" fn citizensdk_wallet_state_get_initialization(
     result: CitizenSdkResultHandle,
@@ -2946,8 +2978,9 @@ pub unsafe extern "C" fn citizensdk_wallet_state_get_initialization(
 }
 
 #[no_mangle]
-/// Copies one generic signing outcome with all variable outputs preflighted before any write.
+/// 在任何写入之前，复制一个通用签名结果，所有变量输出都预先检查过。 / Copies one generic signing outcome with all variable outputs preflighted before any write.
 ///
+/// # 安全 `out_info`是版本化/可写入的，所有缓冲/所需对都遵循公共副本合同。
 /// # Safety
 /// `out_info` is versioned/writable and all buffer/required pairs follow the public copy contract.
 #[allow(clippy::too_many_arguments)]
@@ -3021,9 +3054,11 @@ pub unsafe extern "C" fn citizensdk_result_get_signing_outcome(
 }
 
 #[no_mangle]
+/// 复制 SDK 默认账户变更结果。完成结果暴露已提交的 revision；待处理结果只暴露绑定的外部会话与请求。
 /// Copies an SDK default-account mutation result. Completed results expose the committed revision;
 /// pending results expose only the bound external session and request.
 ///
+/// # 安全 `out_info`是版本化/可写的，两个可变缓冲区对都遵循复制合同。
 /// # Safety
 /// `out_info` is versioned/writable and both variable buffer pairs follow the copy contract.
 #[allow(clippy::too_many_arguments)]
@@ -3091,8 +3126,9 @@ pub unsafe extern "C" fn citizensdk_result_get_default_account_change(
 }
 
 #[no_mangle]
-/// Copies one globally ordered hot/cold account and size-queries/copies its labels.
+/// 复制全球订购的热/冷帐户，并对其标签进行大小查询/拷贝。 / Copies one globally ordered hot/cold account and size-queries/copies its labels.
 ///
+/// # 安全 每个输出指针都遵循记录在案的CitizenSDK复制合同。
 /// # Safety
 /// Every output pointer follows the documented CitizenSDK copy contract.
 #[allow(clippy::too_many_arguments)]
@@ -3181,8 +3217,9 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_state_account(
 }
 
 #[no_mangle]
-/// Returns hot-account count from a profile or the same unified wallet state.
+/// 从个人资料或相同的统一钱包状态返回热账户计数。 / Returns hot-account count from a profile or the same unified wallet state.
 ///
+/// # 安全 `out_count`必须是一个`u32`的可写的。
 /// # Safety
 /// `out_count` must be writable for one `u32`.
 pub unsafe extern "C" fn citizensdk_result_get_wallet_account_count(
@@ -3201,8 +3238,9 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_account_count(
 }
 
 #[no_mangle]
-/// Copies one wallet account and size-queries/copies its two UTF-8 labels.
+/// 复制一个钱包帐户，并大小-查询/复制其两个UTF-8标签。 / Copies one wallet account and size-queries/copies its two UTF-8 labels.
 ///
+/// # 安全 每个输出指针都遵循记录在案的CitizenSDK复制合同。
 /// # Safety
 /// Every output pointer follows the documented CitizenSDK copy contract.
 #[allow(clippy::too_many_arguments)]
@@ -3251,8 +3289,9 @@ pub unsafe extern "C" fn citizensdk_result_get_wallet_account(
 }
 
 #[no_mangle]
-/// Copies a 64-byte sr25519 signature; no signing secret is returned.
+/// 复制 64 字节 sr25519 签名，不返回任何签名秘密。 / Copies a 64-byte sr25519 signature; no signing secret is returned.
 ///
+/// # 安全 `out_signature_64`必须精确写64字节。
 /// # Safety
 /// `out_signature_64` must be writable for exactly 64 bytes.
 pub unsafe extern "C" fn citizensdk_result_get_signature(
@@ -3272,8 +3311,9 @@ pub unsafe extern "C" fn citizensdk_result_get_signature(
 }
 
 #[no_mangle]
-/// Copies the independently-owned prepared handle from its completion result.
+/// 从其完成结果中复制独立拥有的准备好的句柄。 / Copies the independently-owned prepared handle from its completion result.
 ///
+/// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain a supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_prepared_wallet(
@@ -3510,6 +3550,7 @@ unsafe fn ensure_copy_destination(
     Ok(())
 }
 
+// 这反映了一个公共双缓冲副本ABI。 保持所有指针/容量/ 所需长度字段可见，使写入前飞行规则 可以在边界上进行审查，就像下面的三个缓冲助手一样。
 // This mirrors one public two-buffer copy ABI. Keeping all pointer/capacity/
 // required-length fields visible makes the preflight-before-write rule
 // reviewable at the boundary, just as the three-buffer helper below does.

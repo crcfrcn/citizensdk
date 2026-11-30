@@ -1013,7 +1013,7 @@ pub struct WalletState {
 }
 
 impl WalletState {
-    /// 目录可以展示损坏槽；结构合法的外网地址不能进入当前实例。
+    /// 目录可以展示损坏槽；结构合法的外网地址不能进入当前实例。 / The catalog may display corrupted slots; even a structurally valid foreign-network address must not enter the current instance.
     pub(crate) fn require_network(&self,prefix:u16)->ContractResult<()> {
         let check=|address:&str| {
             if cc58_network(address).is_ok_and(|(_,p)|p!=prefix) {

@@ -8,13 +8,13 @@
 
 /* 本头文件是CitizenSDK跨语言公共C ABI类型、常量、结构布局与所有权合同的唯一真源。 / This header file is the only true source of CitizensDK cross-language public C ABI types, constants, structural layouts and ownership contracts. */
 
-/* Public numeric constants use direct typed literals so C, C++ and Swift all
+/* 公开数值常量直接使用带类型的字面量，使 C、C++ 和 Swift 都消费同一组导出 ABI 名称，无需各平台另建投影。 / Public numeric constants use direct typed literals so C, C++ and Swift all
  * consume the same exported ABI names without platform-specific projections. */
 
 #define CITIZENSDK_ABI_VERSION 4U
 #define CITIZENSDK_CAPABILITY_COUNT 10U
 
-/* Immutable instance module selection. Transactions and history require chain.
+/* 不可变的实例模块选择。 交易和历史需要链条。 钱包可以在内部重复使用加密货币，而不启用公共签名API。 / Immutable instance module selection. Transactions and history require chain.
  * Wallet may reuse crypto internally without enabling the public signing API. */
 #define CITIZENSDK_MODULE_WALLET 1U
 #define CITIZENSDK_MODULE_SIGNING 2U
@@ -111,9 +111,9 @@ typedef uint32_t citizensdk_event_type_t;
 #define CITIZENSDK_EVENT_WATCH_UPDATE 2U
 #define CITIZENSDK_EVENT_CAPABILITIES_CHANGED 3U
 #define CITIZENSDK_EVENT_LIFECYCLE_CHANGED 4U
-/* Payloadless invalidation; request_id/result/capability_revision/reserved are zero. */
+/* 无有效载荷无效；request_id/结果/capability_revision/保留为零。 / Payloadless invalidation; request_id/result/capability_revision/reserved are zero. */
 #define CITIZENSDK_EVENT_HISTORY_CHANGED 5U
-/* Verified finalized block change; result is a BLOCK_REF owned by the receiver. */
+/* 经过验证的最终块更改；结果是接收器拥有的BLOCK_REF。 / Verified finalized block change; result is a BLOCK_REF owned by the receiver. */
 #define CITIZENSDK_EVENT_FINALIZED_BLOCK_CHANGED 6U
 /* 无payload钱包失效通知；sequence以外的请求/result/revision/reserved均为零。 / No payload wallet invalidation notification; requests other than sequence /result/revision/reserved are all zero. */
 #define CITIZENSDK_EVENT_WALLET_CHANGED 7U
@@ -136,7 +136,7 @@ typedef uint32_t citizensdk_result_kind_t;
 #define CITIZENSDK_RESULT_WALLET_ACCOUNTS 13U
 #define CITIZENSDK_RESULT_SIGNATURE 14U
 #define CITIZENSDK_RESULT_PREPARED_WALLET 15U
-/* Result kind 16 is permanently unused. */
+/* 结果类型16永久未使用。 / Result kind 16 is permanently unused. */
 #define CITIZENSDK_RESULT_TRANSACTION_HISTORY_PAGE 17U
 #define CITIZENSDK_RESULT_ACCOUNT_BALANCES 18U
 #define CITIZENSDK_RESULT_QR_REVIEW 19U
@@ -207,7 +207,7 @@ typedef uint32_t citizensdk_execution_status_t;
 #define CITIZENSDK_EXECUTION_FAILED 2U
 #define CITIZENSDK_EXECUTION_UNVERIFIED 3U
 
-/* Values in execution_info.reason_or_dispatch_variant for UNVERIFIED. */
+/* UNVERIFIED的execution_info.reason_or_dispatch_variant中的值。 / Values in execution_info.reason_or_dispatch_variant for UNVERIFIED. */
 typedef uint32_t citizensdk_unverified_reason_t;
 #define CITIZENSDK_UNVERIFIED_TARGET_BLOCK_UNAVAILABLE 1U
 #define CITIZENSDK_UNVERIFIED_RUNTIME_CONTEXT_UNAVAILABLE 2U
@@ -222,7 +222,7 @@ typedef uint32_t citizensdk_unverified_reason_t;
 #define CITIZENSDK_UNVERIFIED_OUTCOME_EVENT_AMBIGUOUS 11U
 #define CITIZENSDK_UNVERIFIED_PROVIDER_FAILURE 12U
 
-/* CitizenChain's current Substrate DispatchError discriminants, returned in
+/* CitizenChain的当前基板DispatchError判别物，返回 FAILED的reason_or_dispatch_variant。 / CitizenChain's current Substrate DispatchError discriminants, returned in
  * reason_or_dispatch_variant for FAILED. */
 typedef uint32_t citizensdk_dispatch_error_variant_t;
 #define CITIZENSDK_DISPATCH_ERROR_OTHER 0U
@@ -245,7 +245,7 @@ typedef struct citizensdk_bytes_view {
   uint64_t len;
 } citizensdk_bytes_view_t;
 
-/* Numeric value is high * 2^64 + low. This is not a byte-string encoding. */
+/* 数值高*2^64 +低。 这不是字节字符串编码。 / Numeric value is high * 2^64 + low. This is not a byte-string encoding. */
 typedef struct citizensdk_u128 {
   uint64_t low;
   uint64_t high;
@@ -257,7 +257,7 @@ typedef struct citizensdk_account_id {
 
 #define CITIZENSDK_HOST_DEK_BYTES 32ULL
 
-/* Rust-owned mutable memory used only by vault unwrap_dek. */
+/* Rust拥有的可变存储器仅由库unwrap_dek使用。 / Rust-owned mutable memory used only by vault unwrap_dek. */
 typedef struct citizensdk_mutable_bytes_view {
   uint8_t *data;
   uint64_t len;
@@ -309,7 +309,7 @@ typedef struct citizensdk_host_vault_availability_result_v1 {
   citizensdk_host_vault_availability_t availability;
 } citizensdk_host_vault_availability_result_v1_t;
 
-/* This byte completion is only for a non-plaintext wrapped DEK. */
+/* 此字节完成仅适用于非明文包装的DEK。 / This byte completion is only for a non-plaintext wrapped DEK. */
 typedef struct citizensdk_host_bytes_result_v1 {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -342,7 +342,7 @@ typedef citizensdk_error_code_t (*citizensdk_host_vault_has_wallet_kek_v1_t)(
     void *host_context, uint64_t host_operation_id,
     citizensdk_host_wallet_key_ref_v1_t wallet_key, void *sdk_context,
     citizensdk_host_bool_completion_v1_t completion);
-/* plaintext_dek is an exact Rust-owned 32-byte view. On acceptance it remains
+/* plaintext_dek是一个精确的Rust拥有的32字节视图。 在接受时，它仍然 有效，直到第一次完成；当被拒绝时，它在此回调时过期 返回。 主机绝不能将其保留在该边界之外。 / plaintext_dek is an exact Rust-owned 32-byte view. On acceptance it remains
  * valid until the first completion; on rejection it expires when this callback
  * returns. The host must never retain it beyond that boundary. */
 typedef citizensdk_error_code_t (*citizensdk_host_vault_wrap_dek_v1_t)(
@@ -351,7 +351,7 @@ typedef citizensdk_error_code_t (*citizensdk_host_vault_wrap_dek_v1_t)(
     citizensdk_host_id128_t provisioning_operation_id,
     citizensdk_bytes_view_t plaintext_dek, void *sdk_context,
     citizensdk_host_bytes_completion_v1_t completion);
-/* plaintext_dek_out is exact Rust-owned mutable memory, exclusively borrowed
+/* plaintext_dek_out是Rust拥有的可变存储器，独家借用 通过接受的操作，直到其第一次完成。 / plaintext_dek_out is exact Rust-owned mutable memory, exclusively borrowed
  * by the accepted operation until its first completion. */
 typedef citizensdk_error_code_t (*citizensdk_host_vault_unwrap_dek_v1_t)(
     void *host_context, uint64_t host_operation_id,
@@ -503,7 +503,7 @@ typedef struct citizensdk_runtime_context_info {
   uint64_t metadata_len;
 } citizensdk_runtime_context_info_t;
 
-/* One same-instant snapshot from the typed light client. Consumers must use
+/* 来自打字光客户端的同一即时快照。 消费者必须使用 直接is_usable，而不是从其他领域重建准备情况。 / One same-instant snapshot from the typed light client. Consumers must use
  * is_usable directly instead of reconstructing readiness from other fields. */
 typedef struct citizensdk_chain_sync_status_info {
   uint32_t struct_size;
@@ -516,7 +516,7 @@ typedef struct citizensdk_chain_sync_status_info {
   citizensdk_block_ref_t finalized;
 } citizensdk_chain_sync_status_info_t;
 
-/* digest is copied separately as complete SCALE Digest bytes. */
+/* 摘要被单独复制为完整的SCALE摘要字节。 / digest is copied separately as complete SCALE Digest bytes. */
 typedef struct citizensdk_block_header_info {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -527,7 +527,7 @@ typedef struct citizensdk_block_header_info {
   uint64_t digest_len;
 } citizensdk_block_header_info_t;
 
-/* Extrinsics remain ordered opaque SCALE bytes and are copied one item at a time. */
+/* 外在顺序仍然是不透明的SCALE字节，并且一次复制一个项目。 / Extrinsics remain ordered opaque SCALE bytes and are copied one item at a time. */
 typedef struct citizensdk_block_body_info {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -660,7 +660,7 @@ typedef struct citizensdk_private_key_receiver_v1 {
   int32_t (*authorizing)(void *context, uint64_t secret_id, uint64_t host_operation_id);
 } citizensdk_private_key_receiver_v1_t;
 
-/* Unified secret-free account catalog. Its first account is the default; this
+/* 统一且不含秘密的账户目录。首个账户是默认账户；此 ABI 刻意不提供未经授权的默认账户 setter。 / Unified secret-free account catalog. Its first account is the default; this
  * ABI intentionally has no unauthorised default-account setter. */
 typedef struct citizensdk_wallet_state_info {
   uint32_t struct_size;
@@ -735,7 +735,7 @@ typedef struct citizensdk_prepared_wallet_info {
   citizensdk_prepared_wallet_handle_t prepared_wallet;
 } citizensdk_prepared_wallet_info_t;
 
-/* Safe summary only. The signer message and extrinsic template remain inside Core. */
+/* 仅安全摘要。 签名人信息和外在模板保留在 Core 中。 / Safe summary only. The signer message and extrinsic template remain inside Core. */
 typedef struct citizensdk_prepared_transaction_info {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -749,7 +749,7 @@ typedef struct citizensdk_prepared_transaction_info {
   uint64_t nonce;
 } citizensdk_prepared_transaction_info_t;
 
-/* Either a bounded existing QR_V1 request or an accurately verified terminal. */
+/* 要么是有界的现有QR_V1请求，要么是经过准确验证的终端。 / Either a bounded existing QR_V1 request or an accurately verified terminal. */
 typedef struct citizensdk_transaction_execution_info {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -776,7 +776,7 @@ typedef struct citizensdk_transaction_execution_info {
   uint64_t pool_rejection_reason_len;
 } citizensdk_transaction_execution_info_t;
 
-/* Deterministic page over transactions submitted by CitizenSDK itself. */
+/* CitizenSDK本身提交的交易的确定性页面。 / Deterministic page over transactions submitted by CitizenSDK itself. */
 typedef struct citizensdk_transaction_history_page_info {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -786,7 +786,7 @@ typedef struct citizensdk_transaction_history_page_info {
   citizensdk_transaction_execution_id_t next_before_execution_id;
 } citizensdk_transaction_history_page_info_t;
 
-/* Product-independent public projection. callData, signed extrinsic, nonce and
+/* 独立于产品的公共投影。 callData，签名外在，非和 目的地/金额/备注等应用程序含义永远不会暴露。 / Product-independent public projection. callData, signed extrinsic, nonce and
  * application meanings such as destination/amount/remark are never exposed. */
 typedef struct citizensdk_transaction_history_record_info {
   uint32_t struct_size;

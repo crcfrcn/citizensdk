@@ -936,8 +936,9 @@ impl WalletService {
         .await
     }
 
-    /// Freeze an SDK-owned default-account mutation before either hot or external signing.
+    /// 在热签或外部签名开始前，冻结 SDK 拥有的默认账户变更。 / Freeze an SDK-owned default-account mutation before either hot or external signing.
     ///
+    /// 快照绑定了确切的修订版和完整的帐户集。 没有应用程序身份，CID， 业务操作或呼叫者提供的签名消息参与此钱包原语。
     /// The snapshot binds the exact revision and complete account set. No app identity, CID,
     /// business action, or caller-provided signing message participates in this wallet primitive.
     pub async fn prepare_default_account_change(
@@ -981,6 +982,7 @@ impl WalletService {
         )?)
     }
 
+    /// 验证原默认账户签名并原子提交冻结顺序。无效签名绝不写入；签名有效但授权过期漂移时，准确 CAS 检查仍应失败。
     /// Verify the original default account's signature and atomically commit the frozen order.
     /// Invalid signatures never write; a valid but stale authorization fails its exact CAS checks.
     pub async fn commit_default_account_change(

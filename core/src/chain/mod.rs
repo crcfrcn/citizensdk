@@ -18,7 +18,7 @@ use crate::transaction::SubmittedExtrinsic;
 
 /// 单次 finalized ancestry/history 请求允许的最大连续块数；Engine 与 provider 共用本常量。 / The maximum number of consecutive blocks allowed by a single finalized ancestry/history request; Engine and provider share this constant.
 pub const MAX_FINALIZED_BLOCKS_PER_BATCH: u64 = 120;
-/// Public exact-block reads are bounded before provider allocation or host projection.
+/// 在提供程序分配或主机投影之前，公共精确块读取是有限制的。 / Public exact-block reads are bounded before provider allocation or host projection.
 pub const MAX_STORAGE_KEY_BYTES: usize = 4 * 1024;
 pub const MAX_STORAGE_BATCH_KEYS: usize = 1024;
 pub const MAX_STORAGE_BATCH_KEY_BYTES: usize = 1024 * 1024;
@@ -236,8 +236,9 @@ impl From<FinalizedBlockRef> for VerifiedBlockRef {
     }
 }
 
-/// One typed snapshot from the same running light-client instance.
+/// 来自同一运行的轻型客户端实例的一个类型快照。 / One typed snapshot from the same running light-client instance.
 ///
+/// 同行和进步事实永远不会产生最终性：两个区块引用都已经 由提供商验证，调用方必须使用 `is_usable`，而不是从 同伴计数或身高运动。
 /// Peer and progress facts never manufacture finality: both block references were already
 /// verified by the provider, and callers must use `is_usable` rather than infer readiness from
 /// peer count or height movement.
@@ -300,8 +301,9 @@ impl ChainSyncStatus {
     }
 }
 
-/// Header fields decoded from one exact provider-verified block.
+/// 标题字段从一个精确的提供商验证块中解码。 / Header fields decoded from one exact provider-verified block.
 ///
+/// `digest`是标题摘要的完整SCALE编码（紧凑的日志计数，然后是 编码的DigestItems）。 它仍然是一个链级不透明值，永远不会被解释为 申请事件。
 /// `digest` is the complete SCALE encoding of the header Digest (compact log count followed by
 /// the encoded DigestItems). It remains a chain-level opaque value and is never interpreted as an
 /// application event.
@@ -358,7 +360,7 @@ impl VerifiedBlockHeader {
     }
 }
 
-/// Opaque ordered extrinsics from one exact provider-verified block.
+/// 不透明从一个精确的提供商验证块中订购外在。 / Opaque ordered extrinsics from one exact provider-verified block.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedBlockBody {
     block: VerifiedBlockRef,
@@ -588,7 +590,7 @@ pub trait VerifiedChainClient: Send + Sync {
 
     fn get_finalized_head(&self) -> ContractFuture<'_, FinalizedBlockRef>;
 
-    /// Return one internally consistent status snapshot from the running verified provider.
+    /// 从正在运行的经过验证的提供商处返回一个内部一致的状态快照。 / Return one internally consistent status snapshot from the running verified provider.
     fn get_sync_status(&self) -> ContractFuture<'_, ChainSyncStatus> {
         Box::pin(async {
             Err(ContractError::new(
@@ -769,6 +771,7 @@ pub trait VerifiedChainClient: Send + Sync {
     fn get_runtime_context_at(&self, block: VerifiedBlockRef)
         -> ContractFuture<'_, RuntimeContext>;
 
+    /// 返回确切请求块的标题字段。 提供商必须重新验证冻结 身份，不得从无关的移动头脑中回答。
     /// Return header fields for the exact requested block. Providers must revalidate the block
     /// identity and must not answer from an unrelated moving head.
     fn get_block_header_at(
@@ -1050,7 +1053,7 @@ impl OnchainFeePolicy {
     }
 }
 
-/// 值对象只接受发行目录中的启用身份；实例另核对其所属网络。
+/// 值对象只接受发行目录中的启用身份；实例另核对其所属网络。 / Value objects accept only enabled identities from the distribution catalog; instances separately verify their own network.
 pub(crate) fn require_registered_identity(identity:&ChainIdentity)->ContractResult<()> {
     assets::registered_identity(identity)
 }

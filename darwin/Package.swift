@@ -13,6 +13,7 @@ let package = Package(
         .library(name: "CitizenSDK", targets: ["CitizenSDK"]),
     ],
     targets: [
+        // 标准候选构建器注入此产物；仅以二进制 target 作为产品，可防止 SwiftPM 编译或链接第二份 Core。
         // The canonical candidate builder injects this artifact. Keeping the
         // binary target as the only product prevents SwiftPM from compiling or
         // linking a second copy of Core.

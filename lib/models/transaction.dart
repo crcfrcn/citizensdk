@@ -8,8 +8,9 @@ enum CitizenTransactionResolution {
   poolRejected,
 }
 
-/// One SDK-owned, non-persistent transaction preparation safe to show to an application.
+/// 一个SDK拥有的非持久交易准备安全显示给应用程序。 / One SDK-owned, non-persistent transaction preparation safe to show to an application.
 ///
+/// 不透明的本机句柄、签名消息和外在模板故意不跨越 颤动边界。 字节字段被复制，因此呼叫者无法更改与核心绑定的事实。
 /// The opaque native handle, signer message and extrinsic template deliberately do not cross the
 /// Flutter boundary. Byte fields are copied so callers cannot mutate the facts bound by Core.
 final class CitizenPreparedTransaction {
@@ -35,7 +36,7 @@ final class CitizenPreparedTransaction {
   final BigInt nonce;
 }
 
-/// Safe result of consuming one prepared opaque transaction.
+/// 消耗一个准备好的不透明交易的安全结果。 / Safe result of consuming one prepared opaque transaction.
 sealed class CitizenTransactionExecution {
   CitizenTransactionExecution({
     required this.executionId,
@@ -116,7 +117,7 @@ final class CitizenExecution {
   final int? errorIndex;
 }
 
-/// Durable status of a product-independent transaction submitted by CitizenSDK.
+/// CitizenSDK提交的独立于产品的交易的持久状态。 / Durable status of a product-independent transaction submitted by CitizenSDK.
 enum CitizenTransactionHistoryStatus {
   pending,
   inBlock,
@@ -125,8 +126,9 @@ enum CitizenTransactionHistoryStatus {
   finalizedFailed,
 }
 
-/// Public whitelist projection of one SDK-submitted opaque RuntimeCall.
+/// 一个SDK提交的不透明RuntimeCall的公共白名单投影。 / Public whitelist projection of one SDK-submitted opaque RuntimeCall.
 ///
+/// 应用含义，如目的地、金额、备注、方向和 托盘/事件名称仍归集成应用程序所有。
 /// Application meanings such as destination, amount, remark, direction and
 /// pallet/event names remain owned by the integrating application.
 final class CitizenTransactionHistoryRecord {
@@ -157,7 +159,7 @@ final class CitizenTransactionHistoryRecord {
   final String? poolRejectionReason;
 }
 
-/// Deterministic newest-first page from CitizenSDK's local execution store.
+/// 来自CitizenSDK本地执行存储的确定性最新第一页。 / Deterministic newest-first page from CitizenSDK's local execution store.
 final class CitizenTransactionHistoryPage {
   CitizenTransactionHistoryPage({
     required this.revision,

@@ -5,6 +5,7 @@
 import Foundation
 internal import CitizenSDKInternal
 
+/// 与 `citizensdk.h` 完全一致的单向拆卸合同。回调清除成功后，实例在第一次销毁调用前即进入 `destroyOnly`；此后每次重试只能调用 destroy，不得调用其他控制 API。
 /// Monotonic teardown contract matching `citizensdk.h` exactly. Once callback
 /// clear succeeds the instance enters `destroyOnly` before its first destroy
 /// call; every later retry therefore calls destroy and no other control API.
@@ -42,6 +43,7 @@ internal final class Teardown {
         while true {
             switch snapshot.phase {
             case .live:
+                // 错误不是没有副作用的。 阶段 只有在后来的等效成功证实了 监视器不在。
                 // An error is not guessed to be side-effect-free. The phase
                 // advances only after a later idempotent success confirms the
                 // monitor is absent.
@@ -49,6 +51,7 @@ internal final class Teardown {
                 advance(from: .live, to: .monitorStopped)
             case .monitorStopped:
                 try clearCallback()
+                // 第一次 destroy 调用前持久记录该状态；BUSY 与其他所有销毁失败此时共用同一个直接重试边界。
                 // Persist before the first destroy call. BUSY and every other
                 // destroy failure now have the same direct-retry boundary.
                 advance(from: .monitorStopped, to: .destroyOnly)
@@ -70,6 +73,7 @@ internal final class Teardown {
     }
 }
 
+/// 向 C ABI 显式交付 +1 所有权。此处刻意使用 `Unmanaged`：Core 对回调和宿主 vtable context 的借用超出普通 Swift 对象图，因此 ARC 所有权只在成功销毁后结束。
 /// Explicit +1 ownership handed to the C ABI. `Unmanaged` is intentional here:
 /// callback and host vtable contexts are borrowed by Core beyond Swift's normal
 /// object graph, so ARC ownership ends only after successful destroy.
@@ -93,6 +97,7 @@ internal final class RetainLease<Owner: AnyObject> {
     }
 }
 
+/// 绑定 Core 借用的两个 Swift 生命周期：Host 与 Core ABI 的 +1 引用。销毁成功先清除 Host 并关闭其 SQLite 存储，再释放自持有引用；因此即使关闭后的外观对象仍存活，也不能在 Core 生命周期结束后继续持有宿主资源。
 /// Couples Core's two borrowed Swift lifetimes: Host and Core's ABI
 /// +1. Successful destroy clears Host first (closing its SQLite stores),
 /// then releases the self-retain. A still-live closed facade therefore cannot
@@ -124,6 +129,7 @@ internal final class BorrowedResources<Host: AnyObject, Owner: AnyObject> {
 
     func releaseAfterSuccessfulDestroy() {
         lock.lock()
+        // Core 已保证不再有后续回调或宿主操作。先释放 Host 再释放所有者 +1 引用，使关闭后的外观对象仍存活时，存储也会关闭。
         // Core has promised no later callback/host operation. Drop the host
         // before the owner +1 so stores close even if a closed facade remains.
         host = nil
@@ -134,6 +140,7 @@ internal final class BorrowedResources<Host: AnyObject, Owner: AnyObject> {
     }
 }
 
+/// 生产收割机和确定性XCTest使用的共享重试循环 固定装置。 生产没有尝试限制；回退上限为五秒。
 /// Shared retry loop used by the production reaper and deterministic XCTest
 /// fixtures. Production has no attempt limit; backoff is capped at five seconds.
 internal enum SupervisedRetry {
@@ -160,6 +167,7 @@ internal enum SupervisedCloseAction: Equatable, Sendable {
     case close
 }
 
+/// 为需要同步查询 Core 的状态通知提供串行交付门。C 回调仅入队并返回；没有活动交付时，close 原子停止受理，已入队工作随后跳过且不再调用 C。存在活动交付则让 close 以 BUSY 重试。
 /// Serial delivery gate for state notifications that need a synchronous Core
 /// query. C callbacks only enqueue and return. Close atomically stops admission
 /// when no delivery is active; already-queued work is then skipped without a C
@@ -174,7 +182,7 @@ internal final class DeferredEventGate: @unchecked Sendable {
     private let lock = NSLock()
     private let queue: DispatchQueue
     private var accepting = true
-    /// Scheduled work, including the currently active item.
+    /// 计划工作，包括当前活跃的项目。 / Scheduled work, including the currently active item.
     private var pending = 0
     private var active = 0
 
@@ -200,6 +208,7 @@ internal final class DeferredEventGate: @unchecked Sendable {
         return true
     }
 
+    /// 用`enqueue`线性化。 返回真实保证没有工作在活动， 以后的工作不能被允许，所有之前排队的工作都将跳过。
     /// Linearizes with `enqueue`. Returning true guarantees no work is active,
     /// no later work can be admitted, and all previously queued work will skip.
     func beginTeardownIfNoActiveDelivery() -> Bool {
@@ -229,6 +238,7 @@ internal final class DeferredEventGate: @unchecked Sendable {
     }
 }
 
+/// 持有被遗弃的外观对象或 Core 实例，直到其 Core 句柄成功销毁。Actor 字典是可见的恢复所有者；Core ABI 租约填补 actor 接管前的短暂交接窗口。
 /// Owns abandoned facades or core instances until their Core handle reaches
 /// successful destruction. Actor dictionaries are the visible recovery owner;
 /// Core's ABI lease closes the short handoff interval before actor adoption.
@@ -270,7 +280,7 @@ internal actor Supervisor {
     }
 }
 
-/// Sole owner of one Core handle, callback, result ownership and host context.
+/// 一个 Core 句柄、回调、结果所有权及宿主 context 的唯一所有者。 / Sole owner of one Core handle, callback, result ownership and host context.
 internal final class Core: @unchecked Sendable {
     private(set) var network:CitizenNetwork?
     private(set) var storageScope:String=""
@@ -312,14 +322,17 @@ internal final class Core: @unchecked Sendable {
     fileprivate var handle: UInt64
     fileprivate let selectedModules: CitizenSDKModules
     fileprivate var closed = false
+    /// 在绑定回调之前安装，仅在成功销毁时持有 `callLock` 才清除；它拥有 Host 和 Core 的显式 ABI +1 引用。
     /// Installed before callback binding and cleared only under `callLock` at
     /// successful destroy. It owns Host plus Core's explicit ABI +1.
     fileprivate var abiResources: BorrowedResources<Host, Core>?
     fileprivate var pending: [UInt64: Pending] = [:]
+    /// 仅在一个串行 C 受理调用尚可能合法地先回调、后让 Swift 观察到 out_request_id 的期间为 true。
     /// True only while one serialized C admission call may legally callback
     /// before its out_request_id has been observed by Swift.
     fileprivate var admissionInProgress = false
     fileprivate var earlyCompletions: [UInt64: UInt64] = [:]
+    /// 包括已从映射移除、但尚未完成解码、释放及向外观观察者交付的完成批次。
     /// Includes completion batches removed from maps but not yet fully
     /// decoded, released and delivered to facade observers.
     fileprivate var queuedDeliveries = 0
@@ -370,6 +383,7 @@ internal final class Core: @unchecked Sendable {
         guard handle != 0 else { throw CitizenSDKError(.integrity, "Core returned an empty instance handle") }
         let core = Core(handle: handle, modules: modules)
         core.network=network;core.storageScope=host?.scope ?? ""
+        // 暴露此对象或登记 passUnretained 回调 context 前先激活保活机制；该租约也会保活全部 Host context。
         // Arm before exposing this object or installing a passUnretained
         // callback context. The lease also keeps every Host context live.
         if let host {
@@ -386,6 +400,7 @@ internal final class Core: @unchecked Sendable {
         return core
     }
 
+    /// 回调安装与能力订阅共用一条初始化失败收尾路径。保留原始初始化错误；关闭失败则将仍被保活的 ABI 所有者转交监督恢复。
     /// One setup-failure convergence path for callback installation and
     /// capability subscription. The original setup error is preserved; close
     /// failure transfers the still-retained ABI owner to supervised recovery.
@@ -734,6 +749,7 @@ internal final class Core: @unchecked Sendable {
 
 
 
+    /// 独立于产品的签名。 核心拥有帐户模式路由和精确 转换应用程序；此绑定仅借用有界的不透明字节。
     /// Product-independent signing. Core owns account-mode routing and exact
     /// transform application; this binding only borrows bounded opaque bytes.
 
@@ -937,7 +953,7 @@ internal final class Core: @unchecked Sendable {
                 accept: { citizensdk_execute_prepared_transaction(handle, prepared, $0) },
                 decode: Read.transactionExecution)
         } catch {
-            // Core retains the prepared handle when bounded admission fails synchronously.
+            // 当有界入场同步失败时，Core 会保留准备好的句柄。 / Core retains the prepared handle when bounded admission fails synchronously.
             routerLock.lock()
             preparedTransactionHandles[preparationID] = prepared
             routerLock.unlock()
@@ -1109,6 +1125,7 @@ internal final class Core: @unchecked Sendable {
         }
     }
 
+    /// 将权威生命周期检查及全部后续关闭工作与每个请求的受理操作串行化。测试注入同一个递归锁，证明并发 start 不能越过此检查点。
     /// Serializes the authoritative lifecycle check and all subsequent close
     /// work with every request admission. Tests inject the same recursive lock
     /// to prove a concurrent start cannot cross this checkpoint.
@@ -1124,6 +1141,7 @@ internal final class Core: @unchecked Sendable {
         }
     }
 
+    /// 对运行中的 provider，Rust shutdown 是破坏性关闭；第一次 ABI 拆卸调用之前必须先正常停止并完成检查点持久化。
     /// Rust shutdown is destructive for a running provider; graceful stop and
     /// checkpoint completion must precede the first ABI teardown call.
     internal static func requireCheckpointSafeForClose(_ lifecycle: CitizenSDKLifecycle) throws {
@@ -1139,6 +1157,7 @@ internal final class Core: @unchecked Sendable {
         }
     }
 
+    /// 恢复没有公共外墙。 实时运行实例首次尝试 正常的检查站停止；部分拆解跳过每个生命周期 查询/控制并直接恢复相位机。
     /// Recovery owns no public facade. A live running instance first attempts
     /// the normal checkpointing stop; partial teardown skips every lifecycle
     /// query/control and resumes the phase machine directly.
@@ -1148,6 +1167,7 @@ internal final class Core: @unchecked Sendable {
             lifecycle: self.lifecycle
         ) {
         case .stopThenClose:
+            // 停止或检查点失败可重试，绝不能静默降级为对仍运行实例的破坏性拆卸。
             // Stop/checkpoint failure is retryable and must not silently
             // degrade into destructive teardown of a still-running instance.
             try await stop().value()
@@ -1157,6 +1177,7 @@ internal final class Core: @unchecked Sendable {
         try close()
     }
 
+    /// 依据权威 C 生命周期选择恢复路径，绝不依赖外观层延后收到事件的缓存。查询失败在拆卸开始前传播；已经部分拆卸时，跳过后续全部控制调用。
     /// Chooses recovery from the authoritative C lifecycle, never the facade's
     /// eventually-delivered event cache. Query failure is propagated before
     /// teardown begins; partial teardown bypasses every further control call.
@@ -1181,6 +1202,7 @@ internal final class Core: @unchecked Sendable {
 
     var teardownStarted: Bool { teardown.snapshot.teardownStarted }
 
+    /// 只有全部准备资源所有者释放后才能销毁。释放失败立即停止拆卸，保留 Core 的准备资源集合，并允许稍后对同一存活 Core 重试 `close()`。
     /// Destruction is strictly after every prepared owner is released. A
     /// release failure stops teardown, leaves Core's prepared set intact and
     /// permits a later `close()` retry on the same live Core.
@@ -1280,6 +1302,7 @@ internal final class Core: @unchecked Sendable {
             var release: UInt64?
             routerLock.lock()
             if let pending = pending.removeValue(forKey: event.request_id) {
+                // 移除与交付所有权在同一次路由锁提交中完成。因此 close 必定看到 `pending` 或已排队交付，即使完成观察者同步恢复或重入，也不能与回调拆卸重叠。
                 // Removal and delivery ownership are one router-lock commit.
                 // Close therefore observes either `pending` or queued delivery,
                 // so even a synchronously resumed/reentrant completion observer
@@ -1300,6 +1323,7 @@ internal final class Core: @unchecked Sendable {
             }
             if let release { _ = citizensdk_result_release(release) }
         case 2:
+            // Flutter/Darwin 不再暴露已移除的便捷转账入口；原始 Core watch 结果仍保有所属所有权，并在此释放。
             // Flutter/Darwin no longer exposes the removed transfer convenience
             // route. Raw Core watch results remain owned and are released here.
             if event.result != 0 { _ = citizensdk_result_release(event.result) }
@@ -1353,6 +1377,7 @@ internal final class Core: @unchecked Sendable {
         }
     }
 
+    /// 仅在 C 回调返回后运行。交付门和 `callLock` 将其与 close 线性化：要么本次查询拥有活动交付，close 返回 BUSY；要么拆卸先获执行权，本工作被跳过。
     /// Runs only after the C callback has returned. The delivery gate and
     /// `callLock` linearize against close: either this query owns an active
     /// delivery and close returns BUSY, or teardown wins and the work is skipped.
@@ -1372,6 +1397,7 @@ internal final class Core: @unchecked Sendable {
                     publish(.lifecycleChanged(sequence: sequence, lifecycle: try lifecycle()))
                 }
             } catch {
+                // 生命周期状态可以同步查询。 失败或 拆解式通知是故意不发明的。
                 // Lifecycle state is synchronously queryable. A failed or
                 // teardown-raced notification is deliberately not invented.
             }
@@ -1388,6 +1414,7 @@ internal final class Core: @unchecked Sendable {
         try teardown.requireOperational()
     }
 
+    /// 呼叫者持有`callLock`（直接或递归），因此返回的值 不能竞速申请入场或第一个拆解阶段。
     /// Caller holds `callLock` (directly or recursively), so the returned value
     /// cannot race request admission or the first teardown phase.
     fileprivate func readLifecycle() throws -> CitizenSDKLifecycle {
@@ -1403,6 +1430,7 @@ internal final class Core: @unchecked Sendable {
         handle = 0
         closed = true
         routerLock.lock(); eventListener = nil; routerLock.unlock()
+        // 仅在持有 `callLock` 的 `close()` 内调用。即使公开外观对象随后仍有强引用，Host 及其 SQLite 存储也必须恰在 Core 成功销毁时结束。
         // Called only from `close()` while `callLock` is held. Host (and
         // its SQLite stores) ends exactly at successful Core destruction, even
         // when the public facade remains strongly reachable afterward.
@@ -1530,7 +1558,7 @@ public final class CitizenWalletInspection: @unchecked Sendable {
     deinit { try? release() }
 }
 
-/// Native Swift facade for one CitizenSDK Core instance.
+/// 一个CitizenSDK核心实例的原生Swift立面。 / Native Swift facade for one CitizenSDK Core instance.
 ///
 /// 不暴露Core裸句柄，不提供页面或窗口。显式钱包输入和受控备份资源可短时 / Do not expose Core bare handles, and do not provide pages or windows. Emplicit wallet input and controlled backup resources can be short-time
 /// 携带敏感内容；普通签名只引用SDK金库，界面与展示文案由宿主负责。 / Carry sensitive content; ordinary signatures only refer to the SDK vault, and the host is responsible for the interface and display copy.
@@ -1590,6 +1618,7 @@ return try core.ffiHandle()}
             return sdk
             },
             cleanup: {
+            // 新创建的实例仍在可销毁的CREATED中 状态。 在关闭 Core 和 所有主机资源尽最大努力。
             // A freshly created instance is still in the destroyable CREATED
             // state. Preserve the initialization error while closing Core and
             // all host resources best-effort.
@@ -1612,6 +1641,7 @@ return try core.ffiHandle()}
         CloseGate.shared.forget(self)
     }
 
+    /// 生产构造函数与源码级故障注入测试共用一条清理门。任一生命周期或监听器安装失败都必须恰好关闭新建 Core 一次，同时保留原始错误。
     /// One cleanup gate shared by the production constructor and source-level
     /// fault-injection tests. Any lifecycle or listener-install failure must
     /// close the freshly-created Core exactly once while preserving the
@@ -2336,7 +2366,7 @@ guard let first = try core.qrDecodeLuminanceAll(data, width: width, height: heig
         return Array(privateKeys.values)
     }
 
-    /// Binds one application-encoded opaque RuntimeCall to exact chain state without signing.
+    /// 将一个应用程序编码的不透明RuntimeCall绑定到精确的链状态，无需签名。 / Binds one application-encoded opaque RuntimeCall to exact chain state without signing.
     public func prepareTransaction(sourceAccountID: Data,
                                    callData: Data) async throws -> CitizenPreparedTransaction {
         let core=self.core
@@ -2420,7 +2450,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         try core.cancelPreparedTransactionExecution(executionID)
     }
 
-    /// Reads the local execution-only history. No account or business filtering is inferred.
+    /// 读取本地仅执行历史记录。 没有推断出帐户或业务过滤。 / Reads the local execution-only history. No account or business filtering is inferred.
     public func getTransactionHistory(beforeExecutionID:String?=nil,limit:UInt32=100) async throws->CitizenTransactionHistoryPage {
         let core=self.core
         guard (1...100).contains(limit) else {throw CitizenSDKError(.invalidArgument,"limit must be in 1...100")}
@@ -2436,7 +2466,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         return try await operation.value()
     }
 
-    /// Advances a bounded batch of non-terminal SDK-submitted transactions.
+    /// 推进一批有界的非终端SDK提交的交易。 / Advances a bounded batch of non-terminal SDK-submitted transactions.
     public func syncTransactionHistory() async throws -> CitizenTransactionHistoryPage {
         let core=self.core
 
@@ -2446,6 +2476,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         )).value()
     }
 
+    /// 只销毁已达到检查点安全状态的 Core。运行实例必须先完成 `stop`；已受理请求及自有资源尚存时返回 BUSY。
     /// Destroys only checkpoint-safe Core state. A running instance must first
     /// complete `stop`; accepted requests and owned resources fail BUSY.
     public func close() throws {
@@ -2490,6 +2521,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         commitClosedFacade(reservation: reservation)
     }
 
+    /// 仅由分离监督器使用。与仅恢复 Core 不同，此处保留外观对象并尊重活动资源所有权；Core 运行中时，先执行正常检查点持久化停止，再关闭。
     /// Used only by the detach supervisor. Unlike Core-only recovery this
     /// retains the facade, respects active resource ownership, and runs a
     /// normal checkpointing stop before close when the Core is running.
@@ -2497,6 +2529,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
     public func supervisedClose() async throws {
         let core=self.core
 
+        // 恢复不得读取 `lifecycleValue`：Core 可能已完成停止，而生命周期事件尚未到达此外观对象。Core 查询权威 C 生命周期，并继续尚未结束的 ABI 拆卸。
         // Recovery must not consult `lifecycleValue`: the Core can complete a
         // stop before its lifecycle event reaches this facade. Core queries
         // the authoritative C lifecycle and resumes any partial ABI teardown.
@@ -2511,6 +2544,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
             try releasePreparedResources()
             try await core.supervisedClose()
         } catch {
+            // 此方法已在生命周期主管下执行，因此甚至 拆分前的失败在演员重试之间保持关闭。
             // This method already runs under the lifecycle supervisor, so even
             // a pre-teardown failure stays closing between actor retries.
             _ = registry.failClose(
@@ -2521,18 +2555,20 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         commitClosedFacade(reservation: reservation)
     }
 
-    /// Official Flutter adapter SPI; not part of the application-facing API.
+    /// 官方Flutter适配器SPI；不是面向应用程序的API的一部分。 / Official Flutter adapter SPI; not part of the application-facing API.
     @_spi(CitizenSDKFlutter)
     public func enqueueForSupervisedClose() {
         Task { await Supervisor.shared.adopt(self) }
     }
 
+    /// 只有在成功销毁核心后才承诺公开处置。 足够的 帼立门也进行并发显式/收机完成提交 登记墓碑正好一次。
     /// Commits public disposal only after successful Core destruction. The
     /// idempotent gate also makes concurrent explicit/reaper completion commit
     /// the registry tombstone exactly once.
     private func commitClosedFacade(
         reservation: CloseGate.CloseReservation?
     ) {
+        // 不持有 `stateLock`，先发布已销毁墓碑，阻止外观对象释放提交期间任何钱包 UI 进入。
         // Publish the destroyed tombstone first, without holding `stateLock`,
         // so no wallet UI can enter while facade disposal is being committed.
         CloseGate.shared.commitClosed(self, reservation: reservation)

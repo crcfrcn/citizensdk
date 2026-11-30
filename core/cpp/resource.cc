@@ -559,6 +559,7 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
 #if defined(_WIN32) // 系统差异 / System differences
       test_create_diagnostic(stage, code);
 #endif
+      // 非零错误句柄代表只允许销毁的 Core 实例；应保留它，让 close()/abandon 能安全回收全部 Rust 及 provider 所有权。
       // A nonzero error handle is a destroy-only Core instance. Preserve it so
       // close()/abandon can reclaim all Rust and provider ownership safely.
       if (created != 0) {
@@ -661,6 +662,7 @@ Host::set_event_callback(citizensdk_event_callback_t callback, void *context) {
   if (callback == nullptr) {
     std::lock_guard<std::mutex> guard(callback_lock_);
     if (callback_thread_ == std::this_thread::get_id()) {
+      // 其他线程的 setter 可能正在等待当前回调返回。自退役不能等待该 setter，也不能拒绝唯一安全的 C++ 析构屏障。setter 拥有替换后的 context；被 abandon 的 Host 由 supervisor 在该租约结束后退役其替换上下文。
       // A foreign setter may be waiting for this exact callback to return.
       // Self-retirement must not wait for that setter or reject the only safe
       // C++ destructor barrier. The setter owns its replacement context; an
@@ -714,6 +716,7 @@ void Host::receive_core_event(void *context,
 
 void Host::dispatch_core_event(const citizensdk_event_t &event) noexcept {
   if (event.event_type == CITIZENSDK_EVENT_REQUEST_COMPLETED) {
+    // Core 保证每个实例只有一个独立派发线程。在此保留早到完成，可在调用方发布请求路由期间保持该线程身份；此处既不缓冲事件，也不限制事件数量。
     // Core guarantees one dedicated dispatch thread per instance. Holding an
     // early completion here preserves that thread identity while the caller
     // publishes the request route; it neither buffers nor caps events.
@@ -732,6 +735,7 @@ void Host::dispatch_routed_event(const citizensdk_event_t &event) noexcept {
     return;
   }
   if (private_handler) {
+    // 调用前即将所有权交给已登记的私有 handler。所有生产 handler 都必须 noexcept，且恰好释放一次。若未来 handler 违反合同，在此再次释放可能二次释放异常发生前刚被消耗的句柄。
     // Ownership transfers to the registered private handler before the call.
     // All production handlers are noexcept and release exactly once. If a
     // future handler violates that contract, re-releasing here could double
@@ -755,6 +759,7 @@ void Host::dispatch_routed_event(const citizensdk_event_t &event) noexcept {
   }
   if (callback != nullptr) {
     try {
+      // 原始 C 回调所有权在此转移；回调不得抛异常，并须将非零结果恰好释放一次。若回调违反合同，Host 无法安全推断它是否已经释放结果。
       // Raw C callback ownership transfers here. It must not throw and must
       // release a nonzero result exactly once; Host cannot safely infer
       // whether a callback that violates that contract already released it.
@@ -880,6 +885,7 @@ citizensdk_error_code_t Host::close() {
         return cancel_close(CITIZENSDK_ERROR_BUSY);
       }
     }
+    // 根接口调用可能同步或并发重入 Host 回调，跨越该外部调用边界时绝不持有 call_lock_。
     // Root calls can synchronously or concurrently re-enter Host callbacks.
     // Never hold call_lock_ across that foreign boundary.
     if (sdk != 0 && !teardown_started) {
@@ -896,6 +902,7 @@ citizensdk_error_code_t Host::close() {
       }
     }
 
+    // 轻量生命周期准入检查确认能够继续拆卸之前，不得清除应用观察者。因此 BUSY 关闭会使原本打开的 Host 仍保持完整可观察性并可重试。
     // Do not clear the application's observer until the cheap lifecycle gate
     // proves teardown can progress. A BUSY close therefore leaves an otherwise
     // open Host fully observable and retryable.
@@ -950,6 +957,7 @@ citizensdk_error_code_t Host::close() {
 
 #endif
     {
+      // Core 成功销毁保证宿主服务借用与回调均已结束。begin_close() 已拒绝活动服务租约，并关闭新服务准入；此时在调用锁内提交服务关闭状态。
       // A successful Core destroy guarantees its host-service borrows and
       // callbacks have ended. begin_close() has already rejected active service
       // leases and closed new service admission. The call lock now commits
@@ -1012,6 +1020,7 @@ citizensdk_error_code_t Host::submit_private(
     *out_request = request;
     return code == CITIZENSDK_OK ? CITIZENSDK_ERROR_INTEGRITY : code;
   }
+  // 在接受（）之前，处理程序被完全分配。 绑定整数ID是 非分配，因此每个被接受的结果——包括成功的准备 钱包隐藏在错误返回的验收中——有一个清理所有者。
   // The handler was fully allocated before accept(). Binding the integer ID is
   // non-allocating, so every accepted result—including a successful prepared
   // wallet hidden inside an error-returning acceptance—has a cleanup owner.

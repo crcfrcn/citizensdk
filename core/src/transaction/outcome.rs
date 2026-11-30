@@ -15,6 +15,7 @@ use crate::chain::codec::decode_metadata_strict;
 use crate::chain::codec::DecodedDispatchFailure;
 use crate::chain::codec::DecodedSystemOutcome;
 
+/// 决定一笔交易所需的所有经过验证的块状证据 运行时执行结果。
 /// All already-verified block evidence required to decide one transaction's
 /// runtime execution result.
 pub struct TransactionEvidence<'a> {
@@ -26,6 +27,7 @@ pub struct TransactionEvidence<'a> {
     pub system_events: Option<&'a [u8]>,
 }
 
+/// 验证完整的外在身份、精确的块索引和相同的索引 `System`结果。 每条不完整或矛盾的道路都是明确的 `Unverified`；仅块包含永远无法产生`Success`。
 /// Verify full extrinsic identity, exact block index, and the same-index
 /// `System` outcome. Every incomplete or contradictory path is explicit
 /// `Unverified`; block inclusion alone can never produce `Success`.
@@ -153,6 +155,7 @@ pub fn verify_transaction_outcome(evidence: TransactionEvidence<'_>) -> Executio
     }
 }
 
+/// 计算官方的CitizenChain/Substrate Blake2-256身份 使用精确块元数据上下文完成有符号的外在字节。
 /// Calculate the official CitizenChain/Substrate Blake2-256 identity of the
 /// complete signed extrinsic bytes using the exact-block metadata context.
 pub fn signed_extrinsic_hash(

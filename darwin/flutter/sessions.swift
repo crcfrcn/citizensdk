@@ -107,6 +107,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
     }
 
     func closeAll() async {
+        // 等待任何操作之前，先为每个会话准备收尾；否则某个慢会话可能阻止后续会话在引擎分离时收到取消信号。
         // Prepare every session before awaiting any operation. Otherwise one
         // slow session could prevent later sessions from even receiving their
         // cancellation signal during engine detach.
@@ -121,7 +122,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
             prepared,
             close: { try await self.finishSupervisedClose($0.session) },
             recover: { preparation in
-                // Plugin detach must not abandon a live callback/host context.
+                // 插件分离不得遗弃仍存活的回调或宿主 context。 / Plugin detach must not abandon a live callback/host context.
                 // SDK保有未终结资源，完成检查点停止及Core销毁后才归还所有权。 / SDK retains unfinished resources, and the ownership is returned after the checkpoint is stopped and the Core is destroyed.
                 let session = preparation.session
                 session.sdk.enqueueForSupervisedClose()
@@ -130,6 +131,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         )
     }
 
+    /// 永久拒绝此 Flutter 引擎捕获的回调。此方法刻意为 nonisolated，使引擎分离可在 messenger 开始释放之前同步使回调 epoch 失效。
     /// Permanently rejects callbacks captured by this Flutter engine. This is
     /// deliberately nonisolated so engine detach can invalidate callback epochs
     /// synchronously before its messenger starts deallocating.
@@ -138,6 +140,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         sessions.values.forEach {$0.sdk.detachFfi()}
     }
 
+    /// 在 main actor 上丢弃引擎拥有的 sink。epoch 已同步失效，因此即使 actor 切换尚未完成，已排队原生回调也无法到达该 sink。
     /// Drops the engine-owned sink on the main actor. The epoch has already
     /// been invalidated synchronously, so no queued native callback can reach
     /// the sink while this actor hop is pending.
@@ -415,9 +418,11 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
                 outcome = .success(try await operation())
             }
             catch { outcome = .failure(error) }
+            // 调用 FlutterResult 前先移除所有权；用户测试代码或 Dart messenger 可能同步重入 `close`。
             // Remove ownership before invoking FlutterResult: user test code or
             // the Dart messenger may synchronously reenter `close`.
             _ = takeOutstanding(id, from: &session.outstanding)
+            // 引擎分离会撤销回复通道，但任务仍须结束，让 Core 能够关闭；不得调用过期结果回调。
             // Engine detach revokes the reply channel. The task must still
             // finish so Core can close, but it must not invoke a stale result.
             guard !self.detached, !self.subscriptionEpoch.isInvalidated else { return }
@@ -528,6 +533,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
     }
 }
 
+/// 在跳到之前，在本地回调时间捕获的线程安全纪元 Flutter主演。 旧的排队事件永远无法针对替换水槽。
 /// Thread-safe epoch captured at native callback time, before hopping to the
 /// Flutter main actor. Old queued events can never target a replacement sink.
 internal final class SubscriptionEpoch: @unchecked Sendable {
@@ -554,6 +560,7 @@ internal final class SubscriptionEpoch: @unchecked Sendable {
     }
 }
 
+/// 恰好启动一次插件分离，并固定同步拆卸顺序。handler 撤销先于 epoch 失效发生，此时引擎 messenger 仍有效；会话关闭另行调度。
 /// Starts a plugin detach exactly once and fixes the synchronous teardown
 /// order. Handler revocation happens before epoch invalidation, while the
 /// engine messenger is still valid. Session closure is scheduled separately.
@@ -577,6 +584,7 @@ internal final class DetachCoordinator: @unchecked Sendable {
     }
 }
 
+/// 关闭快照中的全部 Flutter 会话；某个会话失败不能跳过后续会话，失败路径将所有权交由 Core 监督回收。
 /// Closes every snapshotted Flutter session. One failing session cannot skip
 /// later sessions; the failure path transfers ownership to Core supervision.
 @MainActor
@@ -591,6 +599,7 @@ internal func closeSessions<Value>(
     }
 }
 
+/// 等待任何一个操作之前，先向全部操作发出取消，避免第一个慢操作让后续会话或钱包 UI 尚未收到取消信号就一直存活。
 /// Cancels every operation before awaiting any one of them. This prevents the
 /// first slow operation from keeping later sessions or wallet UI alive without
 /// having received their cancellation signal.
@@ -604,6 +613,7 @@ internal func cancelAndDrain<Value>(
     for value in values { await wait(value) }
 }
 
+/// 生产流程在调用 FlutterResult 前执行此移除，所以重入 close 绝不会观察或等待正在向它交付的操作。
 /// Production uses this removal before invoking FlutterResult, so a reentrant
 /// close can never observe or await the operation that is delivering it.
 @MainActor
@@ -614,6 +624,7 @@ internal func takeOutstanding<Value>(
     values.removeValue(forKey: id)
 }
 
+/// 安装 Flutter 事件所有权；若失败，先关闭刚打开的 SDK，再传播原始安装错误。
 /// Installs Flutter event ownership or closes the freshly-opened SDK before
 /// propagating the original installation error.
 @MainActor

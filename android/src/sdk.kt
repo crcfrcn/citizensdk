@@ -82,7 +82,7 @@ class CitizenSdk private constructor(
 
     private val requests=RequestRouter { request -> call{Bindings.nativeCancel(it,request)} }
 
-    /** Only this handles are retained; the public preparation identity is never a Core handle. */
+    /** 仅保留此句柄；公共准备身份绝不是核心句柄。 / Only this handles are retained; the public preparation identity is never a Core handle. */
     private val preparedTransactions = ConcurrentHashMap<String, Long>()
     private val privateKeys = ConcurrentHashMap.newKeySet<CitizenSdkPrivateKey>()
     private val preparedWallets = ConcurrentHashMap.newKeySet<CitizenSdkPreparedWallet>()
@@ -98,6 +98,7 @@ class CitizenSdk private constructor(
     var lifecycle: CitizenSdkLifecycle = (call { lifecycleFromValue(Bindings.nativeLifecycle(it)) })
         private set
 
+    // 动态 Activity 就绪状态按代次管理，不是未跟踪的即发即忘请求。边沿变化合并处理；BUSY 要等持有 Core 独占准入门的已受理请求到达终态后再重试。
     // Dynamic Activity readiness is a generation, not an untracked fire-and-
     // forget request. Edges coalesce; BUSY retries after the accepted request
     // that owns the exclusive Core gate reaches terminal completion.
@@ -757,7 +758,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** Prepares application-owned opaque RuntimeCall bytes without touching wallet secrets. */
+    /** 准备应用拥有的不透明 RuntimeCall 字节，不接触任何钱包秘密。 / Prepares application-owned opaque RuntimeCall bytes without touching wallet secrets. */
     fun prepareTransaction(
         sourceAccountId: ByteArray,
         callData: ByteArray,
@@ -777,7 +778,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** Cancels exactly one preparation owned by this facade. */
+    /** 正好取消了这个立面拥有的一个准备。 / Cancels exactly one preparation owned by this facade. */
     fun cancelPreparedTransaction(preparationId: String) {
         require(PREPARATION_ID.matches(preparationId)) { "preparationId is invalid" }
         val token = preparedTransactions.remove(preparationId)
@@ -802,7 +803,7 @@ class CitizenSdk private constructor(
                 (it.value as CitizenTransactionExecution)
             }
         } catch (error: Throwable) {
-            // A synchronous admission failure does not consume the Core handle.
+            // 同步入场失败不会消耗核心句柄。 / A synchronous admission failure does not consume the Core handle.
             preparedTransactions.putIfAbsent(preparationId, token)
             throw error
         }
@@ -834,7 +835,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** Reads a deterministic page containing only SDK-submitted generic transactions. */
+    /** 读取仅包含SDK提交的通用事务的确定性页面。 / Reads a deterministic page containing only SDK-submitted generic transactions. */
     fun getTransactionHistory(
         beforeExecutionId: String? = null,
         limit: Int = 100,
@@ -846,7 +847,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** Reconciles at most one bounded generic execution batch. */
+    /** 最多对一个有界的通用执行批次进行核对。 / Reconciles at most one bounded generic execution batch. */
     fun syncTransactionHistory(): CompletableFuture<CitizenTransactionHistoryPage> =
         request({ (call { Bindings.nativeSyncTransactionHistory(it) }) }) {
             (it.value as CitizenTransactionHistoryPage)
@@ -946,7 +947,7 @@ class CitizenSdk private constructor(
             }
         }
 
-    /**
+    /** 仅销毁达到检查点安全状态的 Core。RUNNING 实例必须先完成 [stop]，以持久化准确宿主检查点；STARTING/IMPORTING 或存在已受理请求时直接拒绝。START_FAILED 刻意允许不经 stop 销毁，以遵循单向导入状态失败合同。
      * Destroys only a checkpoint-safe Core state.
      *
      * A RUNNING instance must first complete [stop], which persists the exact
@@ -996,7 +997,7 @@ class CitizenSdk private constructor(
             try {
                 hostServices.close()
             } finally {
-                // Native destruction is the irreversible commit point.
+                // 原生销毁是不可逆提交点。 / Native destruction is the irreversible commit point.
                 lifecycle = CitizenSdkLifecycle.DISPOSED
                 closed.set(true)
             }
@@ -1036,7 +1037,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** Starts at most one refresh and preserves the newest requested edge. */
+    /** 最多从一次刷新开始，并保留最新请求的边缘。 / Starts at most one refresh and preserves the newest requested edge. */
     private fun ensureReadinessRefreshLocked() {
         if (closed.get() || closing.get() || readinessInFlight ||
             readinessAppliedGeneration == readinessDesiredGeneration
@@ -1361,7 +1362,7 @@ class CitizenSdk private constructor(
 /** 本地签名始终使用 SDK 金库；静态验签只处理公开数据，不创建 SDK 或访问设备密钥。 / Local signing always uses the SDK vault; static signature verification handles only public data and neither creates an SDK instance nor accesses device keys. */
 
 
-/** Bounded input validation applied before every proportional clone/flatten/JNI copy. */
+/** 在每个比例克隆/扁平化/JNI副本之前应用有界输入验证。 / Bounded input validation applied before every proportional clone/flatten/JNI copy. */
 internal object InputLimits {
     const val MAX_BALANCE_ACCOUNTS = 1990
     const val MAX_SIGN_PAYLOAD_BYTES = 16 * 1024 * 1024
@@ -1450,9 +1451,9 @@ internal object InputLimits {
     }
 }
 
-/** Content identity for public 32-byte account ids; never owns secret material. */
+/** 公开 32 字节账户 ID 的内容身份；绝不持有秘密材料。 / Content identity for public 32-byte account ids; never owns secret material. */
 
-/** Pure, testable close-state contract shared by the facade and JVM tests. */
+/** 外观接口与 JVM 测试共用的纯关闭状态合同，可独立测试。 / Pure, testable close-state contract shared by the facade and JVM tests. */
 internal object ClosePolicy {
     enum class Decision { DESTROY, ALREADY_DISPOSED }
 

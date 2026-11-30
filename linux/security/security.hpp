@@ -16,6 +16,7 @@ namespace citizen_sdk::linux {
 
 enum class TpmAvailability { kAvailable, kUnsupported, kUnavailable };
 
+// 生产 check() 与合同测试共用的内部无副作用分类。TSS 软件层错误码保留调用方的回退分类，绝不能误解码为 TPM 认证或密钥生命周期响应。
 // Internal, side-effect-free classification shared by production check() and
 // contract tests. TSS software-layer codes retain the caller's fallback; they
 // must never be decoded as a TPM authentication or key-lifecycle response.

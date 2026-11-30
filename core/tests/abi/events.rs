@@ -26,7 +26,7 @@ struct BlockingContext {
 }
 
 unsafe extern "C" fn blocking_callback(context: *mut c_void, _event: *const CitizenSdkEvent) {
-    // SAFETY: tests keep the boxed context alive until dispatcher shutdown.
+    // SAFETY：测试使盒装上下文保持活跃，直到调度器关闭。 / SAFETY: tests keep the boxed context alive until dispatcher shutdown.
     let context = unsafe { &*(context.cast::<BlockingContext>()) };
     context.calls.fetch_add(1, Ordering::SeqCst);
     if context.first.swap(false, Ordering::SeqCst) {
@@ -38,13 +38,13 @@ unsafe extern "C" fn blocking_callback(context: *mut c_void, _event: *const Citi
 }
 
 unsafe extern "C" fn counting_callback(context: *mut c_void, _event: *const CitizenSdkEvent) {
-    // SAFETY: tests keep the atomic counter alive until dispatcher shutdown.
+    // SAFETY：测试使原子计数器保持活跃，直到调度器关闭。 / SAFETY: tests keep the atomic counter alive until dispatcher shutdown.
     let counter = unsafe { &*(context.cast::<AtomicUsize>()) };
     counter.fetch_add(1, Ordering::SeqCst);
 }
 
 unsafe extern "C" fn sequence_callback(context: *mut c_void, event: *const CitizenSdkEvent) {
-    // SAFETY: the test owns both pointers until dispatcher shutdown.
+    // SAFETY：测试拥有两个指针，直到调度器关闭。 / SAFETY: the test owns both pointers until dispatcher shutdown.
     let sender = unsafe { &*(context.cast::<mpsc::Sender<u64>>()) };
     let event = unsafe { &*event };
     let _ = sender.send(event.sequence);

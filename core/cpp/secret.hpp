@@ -99,6 +99,7 @@ inline SensitiveBytes::~SensitiveBytes() { clear(); }
 inline void SensitiveBytes::clear() noexcept {
   secure_zero(bytes_.data(), bytes_.size());
   bytes_.clear();
+  // shrink_to_fit 不保证 noexcept；交换操作可以释放已经清零的内存，避免在析构路径执行可能抛异常的操作。
   // shrink_to_fit is not a noexcept contract. Swapping releases the already
   // cleansed allocation without a throwing operation on the destruction path.
   std::vector<uint8_t> empty;

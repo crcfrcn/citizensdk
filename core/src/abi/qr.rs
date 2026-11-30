@@ -220,7 +220,7 @@ mod enabled {
         }
     }
 
-    /// Create the QR_V1 adapter projection for one already validated generic signing intent.
+    /// 为一个已验证的通用签名意图创建QR_V1适配器投影。 / Create the QR_V1 adapter projection for one already validated generic signing intent.
     pub(crate) fn create_external_qr_session(
         handle: CitizenSdkHandle,
         action: u16,
@@ -258,7 +258,7 @@ mod enabled {
         })
     }
 
-    /// Verify and consume only a unified generic signing session from this SDK instance.
+    /// 仅从此SDK实例中验证和使用统一的通用签名会话。 / Verify and consume only a unified generic signing session from this SDK instance.
     pub(crate) fn consume_external_qr_session(
         handle: CitizenSdkHandle,
         session_id: &str,
@@ -317,7 +317,7 @@ mod enabled {
         }
     }
 
-    /// Create the existing independent CitizenWallet action-12 adapter for an SDK wallet mutation.
+    /// 为 SDK 钱包变更创建既有的独立 CitizenWallet 动作 12 适配器。 / Create the existing independent CitizenWallet action-12 adapter for an SDK wallet mutation.
     pub(crate) fn create_default_account_qr_session(
         handle: CitizenSdkHandle,
         authorization: DefaultAccountChangeAuthorization,
@@ -356,6 +356,7 @@ mod enabled {
         })
     }
 
+    /// 验签一次后释放被冻结的钱包变更，交由 Engine CAS 提交。有效签名会使会话到达终态，即使随后 CAS 发现状态漂移；无效签名仍可重试。
     /// Verify once, then release the frozen wallet mutation for Engine CAS. A valid signature makes
     /// the session terminal even if the later CAS observes drift; invalid signatures remain retryable.
     pub(crate) fn consume_default_account_qr_session(
@@ -442,7 +443,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// 输入及输出缓冲区必须满足公开C头声明；分片恢复不产生认证或签名。 / Input and output buffers must meet the public C header declaration; fragmented recovery does not generate authentication or signature.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_parse(
@@ -482,7 +483,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// `signer_account_id` 必须指向可读账户；`review_payload` 必须在调用期间可读； / `signer_account_id` must point to a readable account; `review_payload` must be readable during the call;
     /// `out_required` 及按容量提供的 `output` 必须指向有效可写内存。 / `out_required` and `output` provided by capacity must point to valid writable memory.
     #[no_mangle]
@@ -527,7 +528,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// `text` 必须在同步复制期间可读，`out_request_id` 必须指向可写请求编号。 / `text` must be readable during synchronous replication, and `out_request_id` must point to the writable request number.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_review_qr_sign_request(
@@ -592,7 +593,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// `review_result` 必须是当前实例仍持有的结果句柄，`out_request_id` 必须可写。 / `review_result` must be the result handle still held by the current instance, and `out_request_id` must be writable.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_sign_qr_request(
@@ -682,7 +683,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// `out_required` 必须可写；`output` 非空时必须可写 `output_capacity` 字节。 / `out_required` must be wrable; `output_capacity` must be wrable when `output` is not empty.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_result_copy_qr(
@@ -706,7 +707,7 @@ mod enabled {
     }
 
     /// 同实例非消费预检；持有原会话锁至验签结束，不接收调用方替换的transform。 / Non-consumption pre-inspection of the same instance; hold the original session lock until the end of signature verification, and do not receive the transform replaced by the caller.
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// 两个输入视图仅在本次调用借用，必须指向各自长度内可读的UTF-8。 / The two input views are only borrowed in this call and must point to the readable UTF-8 within their respective lengths.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_validate_sign_response(
@@ -744,7 +745,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// `text` 必须在调用期间可读，`out_signature` 必须至少可写 64 字节。 / `text` must be readable during the call, and `out_signature` must be able to write at least 64 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_consume_sign_response(
@@ -802,7 +803,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// `request_id` 必须在调用期间可读，`out_cancelled` 必须至少可写 1 字节。 / `request_id` must be readable during the call, and `out_cancelled` must be able to write at least 1 byte.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_cancel_sign_request(
@@ -824,7 +825,7 @@ mod enabled {
         })
     }
 
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// `account_id` 必须指向可读账户；`out_required` 及按容量提供的 `output` / `account_id` must point to a readable account; `out_required` and `output` provided by capacity
     /// 必须指向有效可写内存。 / It must point to valid writeable memory.
     #[no_mangle]
@@ -850,7 +851,7 @@ mod enabled {
     }
 
     /// 只调用同一Rust QR编码器；显式expires_at不因绑定往返重新计算。 / Only call the same Rust QR encoder; explicit expires_at is not recalculated by binding round-trip.
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// 输入及按容量提供的输出必须在本同步调用内有效。 / Input and output provided by capacity must be valid in this synchronous call.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_encode_document(
@@ -871,7 +872,7 @@ mod enabled {
     }
 
     /// 模板准备只返回公开字节与原因，不做签名、链查询或资格授权。 / The template preparation only returns public bytes and reasons, and does not do signatures, chain queries or qualification authorizations.
-    /// # Safety
+    /// # # 安全要求 / Safety
     /// 输入及按容量提供的输出必须在本同步调用内有效。 / Input and output provided by capacity must be valid in this synchronous call.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_prepare_account_authorization(

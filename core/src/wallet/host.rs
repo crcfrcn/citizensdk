@@ -66,6 +66,7 @@ use crate::abi::value::CitizenSdkErrorCode;
 
 use crate::abi::value::{CITIZENSDK_HOST_DEK_BYTES, CitizenSdkMutableBytesView, CitizenSdkHostVaultAvailability, CitizenSdkHostBytesKind, CitizenSdkHostId128, CitizenSdkHostWalletKeyRefV1, CitizenSdkHostStatusResultV1, CitizenSdkHostBoolResultV1, CitizenSdkHostVaultAvailabilityResultV1, CitizenSdkHostBytesResultV1, CitizenSdkHostStatusCompletionV1, CitizenSdkHostBoolCompletionV1, CitizenSdkHostVaultAvailabilityCompletionV1, CitizenSdkHostBytesCompletionV1, CitizenSdkHostSecretVaultV1, HostProviderError, decode_host_error_code, validate_secret_vault_v1, validate_status_result_v1, validate_bool_result_v1, validate_vault_availability_result_v1, validate_bytes_result_v1, validate_mutable_dek_view};
 
+// ------------------------------------------------------------------------ 生产桥梁。 完成回调使用进程全局64位令牌 注册表，永不取消引用`sdk_context`，消除实例指向器 UAF当主机在SDK期货被取消后完成时。
 // -------------------------------------------------------------------------
 // Production bridge. Completion callbacks use a process-global 64-bit token
 // registry and never dereference `sdk_context`, eliminating instance-pointer
@@ -98,6 +99,7 @@ struct PendingHostOperation {
 #[derive(Default)]
 struct HostOperationRegistry {
     pending: HashMap<u64, PendingHostOperation>,
+    /// 完成操作已原子领取此操作，但回调尚未返回。destroy 必须将此阶段计入未完成工作，因为回调仍在执行 SDK 代码，也可能继续复制宿主内存。
     /// A completion has atomically claimed this operation but its callback has
     /// not returned yet. Destroy must count this phase as outstanding because
     /// the callback still executes SDK code and may still copy host memory.
@@ -203,6 +205,7 @@ fn settle_production_dispatch(operation_id: u64, status: i32) -> Result<(), Cont
             Err(host_error(code, "host rejected CitizenSDK operation"))
         }
         Err(error) => {
+            // 未知的同步整数仍然是接受前的拒绝： 在显示他们稳定的INTERNAL地图之前删除预订。
             // Unknown synchronous integers are still rejection-before-acceptance:
             // remove the reservation before surfacing their stable INTERNAL map.
             reject_host_operation(operation_id)?;
@@ -228,11 +231,13 @@ fn complete_host_operation(
     build: impl FnOnce(PendingKind, Option<Zeroizing<Vec<u8>>>) -> Result<HostCompletion, ContractError>,
 ) {
     let Some(mut claim) = claim_host_operation(operation_id) else {
+        // 重复的、拒绝的延迟和未知的完成会被忽略 不去引用任何实例拥有的指针。
         // Duplicate, late-after-rejection, and unknown completions are ignored
         // without dereferencing any instance-owned pointer.
         return;
     };
     let Some(entry) = claim.entry.take() else {
+        // `claim_host_operation` 使用一个条目构造此 guard。保持回调边界不发生 panic；若未来内部修改破坏该不变量，应直接拒绝。
         // `claim_host_operation` constructs this guard with an entry. Keep the
         // callback boundary panic-free and fail closed if that invariant is
         // ever broken by a future internal change.
@@ -247,6 +252,7 @@ fn complete_host_operation(
         ))
     };
     let _ = entry.sender.send(completion);
+    // `claim` 在校验、复制宿主内存与交付结果期间一直存活。其 Drop 是线性化点，经过此点 destroy 才能不再把当前回调计入未完成工作。
     // `claim` remains alive through validation, host-memory copying and result
     // delivery. Its Drop is the linearization point at which destroy may stop
     // counting this callback as outstanding.
@@ -267,6 +273,7 @@ impl Drop for ClaimedHostOperation {
     }
 }
 
+/// 以原子方式将一个操作从待定状态移动到正在进行的回调。 这 保留精确一次的索赔，同时关闭销毁/删除回调间隙。
 /// Atomically moves one operation from pending to callback-in-progress. This
 /// preserves exactly-once claim while closing the destroy/remove callback gap.
 fn claim_host_operation(operation_id: u64) -> Option<ClaimedHostOperation> {
@@ -274,6 +281,7 @@ fn claim_host_operation(operation_id: u64) -> Option<ClaimedHostOperation> {
     let entry = registry.pending.remove(&operation_id)?;
     let owner_id = entry.owner_id;
     if registry.completing.contains_key(&operation_id) {
+        // 单调递增 ID 使此情况不可达；若发现注册表损坏，恢复 pending 事实并直接拒绝。
         // Monotonic IDs make this unreachable; restore the pending fact and
         // fail closed if registry corruption is ever observed.
         registry.pending.insert(operation_id, entry);
@@ -305,6 +313,7 @@ fn completion_guard(operation: impl FnOnce() + std::panic::UnwindSafe) {
     let _ = std::panic::catch_unwind(operation);
 }
 
+/// 在可以声明不相关的之前，拒绝交叉的非空完成 操作。 主机在派发时收到这两个值，并且必须将它们返回为 一对不可分割的身份。 此检查故意不执行注册 访问；延迟或恶意回调不能使用真正的令牌 另一个结果ID取消、完成或以其他方式观察该操作。
 /// Rejects a crossed non-null completion before it can claim an unrelated
 /// operation. The host receives both values at dispatch and must return them as
 /// one inseparable identity pair. This check deliberately performs no registry
@@ -332,7 +341,7 @@ unsafe extern "C" fn production_status_completion(
             });
             return;
         }
-        // SAFETY: the host contract keeps the result readable for this call.
+        // SAFETY：主机合同保持此调用的结果可读性。 / SAFETY: the host contract keeps the result readable for this call.
         let result = unsafe { *result };
         if !completion_identity_matches(token, result.host_operation_id) {
             return;
@@ -391,7 +400,7 @@ unsafe extern "C" fn production_bool_completion(
             });
             return;
         }
-        // SAFETY: the host contract keeps the result readable for this call.
+        // SAFETY：主机合同保持此调用的结果可读性。 / SAFETY: the host contract keeps the result readable for this call.
         let result = unsafe { *result };
         if !completion_identity_matches(token, result.host_operation_id) {
             return;
@@ -422,7 +431,7 @@ unsafe extern "C" fn production_vault_availability_completion(
             });
             return;
         }
-        // SAFETY: the host contract keeps the result readable for this call.
+        // SAFETY：主机合同保持此调用的结果可读性。 / SAFETY: the host contract keeps the result readable for this call.
         let result = unsafe { *result };
         if !completion_identity_matches(token, result.host_operation_id) {
             return;
@@ -453,7 +462,7 @@ unsafe extern "C" fn production_wrapped_dek_completion(
             });
             return;
         }
-        // SAFETY: the host contract keeps the result readable for this call.
+        // SAFETY：主机合同保持此调用的结果可读性。 / SAFETY: the host contract keeps the result readable for this call.
         let result = unsafe { *result };
         if !completion_identity_matches(token, result.host_operation_id) {
             return;
@@ -488,6 +497,7 @@ fn copy_host_view(view: CitizenSdkBytesView) -> Result<Vec<u8>, ContractError> {
             "host returned a null non-empty byte view",
         ));
     }
+    // SAFETY：主机合同保持此视图可读以完成 呼叫；在此副本之前，所有公共验证者都绑定了`len`。
     // SAFETY: the host contract keeps this view readable for the completion
     // call; all public validators bounded `len` before this copy.
     Ok(unsafe { std::slice::from_raw_parts(view.data, len) }.to_vec())
@@ -548,6 +558,7 @@ struct HostOperationGate {
 }
 
 impl Host {
+    /// 将受理检查与全局 pending 注册表插入操作线性化；`close_operation_gate` 返回后，显式重开之前不得再插入属于该所有者的操作。
     /// Linearizes the accepting check and insertion into the global pending
     /// registry. Once `close_operation_gate` returns, no operation for this
     /// owner can be inserted until an explicit reopen.
@@ -574,6 +585,7 @@ impl Host {
                 "host operation gate is closed for teardown",
             ));
         }
+        // 保持准入门加锁直到 pending 条目可见，使并发 close 完整发生在本次预留之前或之后。
         // Keep the gate locked until the pending entry is visible. A concurrent
         // close therefore happens entirely before this reservation or after it.
         reserve_host_operation(self.owner_id, kind, secret_buffer)
@@ -678,6 +690,7 @@ impl Host {
                 "vault wrap input must be exactly 32 bytes",
             ));
         }
+        // 当其所有者搬入时，Vec分配保持稳定 待注册。 它在第一次完成时被归零/丢掉或 同步拒绝，即使等待的SDK期货被取消。
         // The Vec allocation remains stable when its owner moves into the
         // pending registry. It is zeroized/dropped by the first completion or
         // synchronous rejection, even if the awaiting SDK future is cancelled.
@@ -709,6 +722,7 @@ impl Host {
             CitizenSdkHostStatusCompletionV1,
         ) -> i32,
     ) -> Result<(CitizenSdkErrorCode, Zeroizing<Vec<u8>>), ContractError> {
+        // 将原始可变视图完全保持在同步调度端 这个未来。 待定注册表拥有支持缓冲区 等待，只有在完全完成一次后才把它交还。
         // Keep the raw mutable view entirely on the synchronous dispatch side
         // of this future.  The pending registry owns the backing buffer across
         // the await and hands it back only after the exactly-once completion.
@@ -807,6 +821,7 @@ impl HostSecretVault {
         self.bridge.pending_count()
     }
 
+    /// 无所能地冻结主机操作的创建以进行拆解。 足够的 接受检查和待定地图插入共享一个互斥，因此待定 在此返回后进行的扫描不能错过并发预约。
     /// Idempotently freezes creation of host operations for teardown. The
     /// accepting check and pending-map insertion share one mutex, so a pending
     /// scan performed after this returns cannot miss a concurrent reservation.
@@ -814,6 +829,7 @@ impl HostSecretVault {
         self.bridge.close_operation_gate()
     }
 
+    /// 在可恢复的销毁预检之后幂等恢复操作受理，例如因已受理宿主回调尚未结束而返回 BUSY。
     /// Idempotently restores operation acceptance after a recoverable destroy
     /// preflight (for example BUSY because an accepted host callback remains).
     pub fn reopen_host_operation_gate(&self) -> Result<(), ContractError> {
@@ -932,7 +948,7 @@ impl SecretVault for HostSecretVault {
             let host_context = vault.0.context as usize;
             let (code, availability) = bridge
                 .call_availability(|operation_id, sdk_context, complete| {
-                    // SAFETY: copied callback/context contract.
+                    // SAFETY：复制的回调/上下文合同。 / SAFETY: copied callback/context contract.
                     unsafe {
                         callback(
                             host_context as *mut c_void,
@@ -978,7 +994,7 @@ impl SecretVault for HostSecretVault {
             let host_context = vault.0.context as usize;
             let code = bridge
                 .call_status(|operation_id, sdk_context, complete| {
-                    // SAFETY: copied callback/context contract.
+                    // SAFETY：复制的回调/上下文合同。 / SAFETY: copied callback/context contract.
                     unsafe {
                         ensure(
                             host_context as *mut c_void,
@@ -1075,6 +1091,7 @@ impl SecretVault for HostSecretVault {
             let host_context = vault.0.context as usize;
             let (code, wrapped_dek) = bridge
                 .call_wrap_dek(dek, |operation_id, plaintext_dek, sdk_context, complete| {
+                    // SAFETY：复制的回调/上下文合同。 DEK视图 由待处理的注册表支持，直到完成。
                     // SAFETY: copied callback/context contract. The DEK view
                     // is backed by the pending registry through completion.
                     unsafe {
@@ -1149,6 +1166,7 @@ impl SecretVault for HostSecretVault {
                             return status;
                         }
                     }
+                    // SAFETY：复制的回调/上下文合同。 `output`是 由待定注册处拥有，直到完成。
                     // SAFETY: copied callback/context contract. `output` is
                     // owned by the pending registry until completion.
                     unsafe {
@@ -1218,7 +1236,7 @@ impl SecretVault for HostSecretVault {
             let host_context = vault.0.context as usize;
             let (code, value) = bridge
                 .call_bool(|operation_id, sdk_context, complete| {
-                    // SAFETY: copied callback/context contract.
+                    // SAFETY：复制的回调/上下文合同。 / SAFETY: copied callback/context contract.
                     unsafe {
                         callback(
                             host_context as *mut c_void,
@@ -1252,6 +1270,7 @@ impl SecretVault for HostSecretVault {
             let host_context = vault.0.context as usize;
             let code = bridge
                 .call_status(|operation_id, sdk_context, complete| {
+                    // 安全要求：遵循已复制的 callback/context 合同。宿主返回成功表示该代际退役已经持久化。
                     // SAFETY: copied callback/context contract. Host success
                     // means generation retirement is already durable.
                     unsafe {

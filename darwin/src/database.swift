@@ -302,6 +302,7 @@ internal class SQLite {
         return statement
     }
 
+    /// 区分合法的结果结束与 BUSY/IO/CORRUPT。若把所有非 ROW 都视为不存在，失败读取就可能变成破坏性的首次写入 CAS。
     /// Distinguishes a legitimate end-of-result from BUSY/IO/CORRUPT. Treating
     /// every non-ROW as absence would let a failed read become a destructive
     /// first-write CAS.
@@ -309,6 +310,7 @@ internal class SQLite {
         try classifyStepCode(sqlite3_step(statement), statement: statement)
     }
 
+    /// 保留为一个共享分类器，因此每家商店及其阴性测试都使用 完全相同的ROW/DONE/错误合同。 声明提供在 生产以保留SQLite的诊断；当测试可能会省略它 证明BUSY、ERROR和CORRUPT永远不会“不在”。
     /// Kept as one shared classifier so every store and its negative tests use
     /// exactly the same ROW/DONE/error contract. A statement is supplied in
     /// production to preserve SQLite's diagnostic; tests may omit it when

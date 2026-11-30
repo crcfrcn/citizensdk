@@ -81,6 +81,7 @@ struct ExternalExecutionEntry {
     state: ExternalExecutionState,
 }
 
+/// 一次 QR_V1 交易执行只能沿这些由 ABI 拥有的状态单向推进。`AdmissionPending` 消除校验与有界观察池受理之间的竞态；`Active` 通过稳定执行 ID 保持长期请求可取消。
 /// One QR_V1 transaction execution moves monotonically through these ABI-owned states.
 /// `AdmissionPending` closes the race between validation and bounded watch-pool admission;
 /// `Active` keeps the long-lived request cancellable by the stable execution id.
@@ -203,8 +204,9 @@ pub(crate) fn drop_prepared_for_owner(owner: CitizenSdkHandle) {
 }
 
 #[no_mangle]
-/// Accepts one bounded opaque SCALE RuntimeCall and prepares it against exact best-chain state.
+/// 接受一个有界不透明的SCALE RuntimeCall，并根据精确的最佳链状态进行准备。 / Accepts one bounded opaque SCALE RuntimeCall and prepares it against exact best-chain state.
 ///
+/// # 安全 `source_account_id`、非空`call_data`和`out_request_id`必须保持可读/可写 对于这个接听电话。 在异步执行开始之前复制输入字节。
 /// # Safety
 /// `source_account_id`, non-empty `call_data`, and `out_request_id` must remain readable/writable
 /// for this accepting call. Input bytes are copied before asynchronous execution begins.
@@ -231,6 +233,7 @@ pub unsafe extern "C" fn citizensdk_prepare_transaction(
             if source_account_id.is_null() {
                 return Err(FfiError::invalid("source_account_id is null"));
             }
+            // SAFETY：空值被上面拒绝，呼叫者合同保留此固定大小值 在接听电话期间可读。
             // SAFETY: null was rejected above and the caller contract keeps this fixed-size value
             // readable for the duration of the accepting call.
             let source_account_id = AccountId32::from_bytes(unsafe { (*source_account_id).bytes });
@@ -249,6 +252,7 @@ pub unsafe extern "C" fn citizensdk_prepare_transaction(
                 let prepared_handle = match insert_prepared_transaction(runtime.handle(), summary) {
                     Ok(prepared_handle) => prepared_handle,
                     Err(error) => {
+                        // ABI 句柄表无法接纳对应的所有者作用域句柄时，不得使 Engine 拥有的签名材料失去回收者。
                         // Do not strand Engine-owned signer material if the ABI handle table cannot
                         // accept the corresponding owner-scoped handle.
                         let _ = runtime
@@ -269,7 +273,7 @@ pub unsafe extern "C" fn citizensdk_prepare_transaction(
 }
 
 #[no_mangle]
-/// Releases one instance-owned transaction preparation exactly once.
+/// 将一个实例拥有的交易准备资源恰好释放一次。 / Releases one instance-owned transaction preparation exactly once.
 pub extern "C" fn citizensdk_prepared_transaction_release(
     handle: CitizenSdkHandle,
     prepared_transaction: CitizenSdkPreparedTransactionHandle,
@@ -316,7 +320,7 @@ pub extern "C" fn citizensdk_prepared_transaction_release(
                 Err(crate::error::EngineError::Contract(error))
                     if error.code() == ContractErrorCode::NotFound =>
                 {
-                    // stop/close already invalidated the Engine entry; the ABI handle still closes once.
+                    // stop/close 已使 Engine 条目失效；ABI 句柄仍恰好关闭一次。 / stop/close already invalidated the Engine entry; the ABI handle still closes once.
                     Ok(())
                 }
                 Err(error) => {
@@ -348,7 +352,7 @@ fn track_wallet_change(
 }
 
 #[no_mangle]
-/// Consumes one prepared handle and completes hot signing or creates one bound QR_V1 execution.
+/// 消耗一个准备好的句柄并完成热签名或创建一个绑定的QR_V1执行。 / Consumes one prepared handle and completes hot signing or creates one bound QR_V1 execution.
 pub unsafe extern "C" fn citizensdk_execute_prepared_transaction(
     handle: CitizenSdkHandle,
     prepared_transaction: CitizenSdkPreparedTransactionHandle,
@@ -388,6 +392,7 @@ pub unsafe extern "C" fn citizensdk_execute_prepared_transaction(
                     .ok_or_else(|| FfiError::new(CitizenSdkErrorCode::InvalidHandle, "prepared transaction 已消费或不存在"))?.preparation_id;
                 let before = runtime.engine().transaction_rebind_wallet(id.into_bytes())?;
                 track_wallet_change(runtime, before, || {
+                // 被拒绝的排队入场不得消耗准备工作。 消费发生 在被认可的工作内，因此在赛车呼叫者下正好保持一次。
                 // A rejected queue admission must not consume the preparation. Consumption occurs
                 // inside the admitted job and therefore remains exactly-once under racing callers.
                 let entry = {
@@ -497,7 +502,7 @@ pub unsafe extern "C" fn citizensdk_execute_prepared_transaction(
 }
 
 #[no_mangle]
-/// Consumes the exact QR_V1 response bound to one cold transaction execution.
+/// 消耗绑定到一个冷交易执行的确切QR_V1响应。 / Consumes the exact QR_V1 response bound to one cold transaction execution.
 pub unsafe extern "C" fn citizensdk_transaction_execution_consume_qr_response(
     handle: CitizenSdkHandle,
     execution_id: *const CitizenSdkTransactionExecutionId,
@@ -561,6 +566,7 @@ pub unsafe extern "C" fn citizensdk_transaction_execution_consume_qr_response(
             let worker_cancellation = execution_cancellation.clone();
             let worker_session_id = session_id.clone();
             let mut request_id = 0;
+            // 冷完成可以等到经过验证的接线端子。 它属于有界 观察池，而不是生命周期和有限读取所需的短操作工人。
             // Cold completion can wait until a proven terminal block. It belongs to the bounded
             // watch pool, not the short-operation workers needed by lifecycle and finite reads.
             let admission = accept_and_write_watch(
@@ -681,7 +687,7 @@ pub unsafe extern "C" fn citizensdk_transaction_execution_consume_qr_response(
 }
 
 #[no_mangle]
-/// Cancels one not-yet-broadcast cold execution and its QR_V1 session.
+/// 取消一项尚未广播的冷签执行及其 QR_V1 会话。 / Cancels one not-yet-broadcast cold execution and its QR_V1 session.
 pub unsafe extern "C" fn citizensdk_transaction_execution_cancel(
     handle: CitizenSdkHandle,
     execution_id: *const CitizenSdkTransactionExecutionId,
@@ -739,6 +745,7 @@ pub unsafe extern "C" fn citizensdk_transaction_execution_cancel(
                 } => {
                     cancellation.cancel();
                     if let Err(error) = runtime.request_cancel(request_id) {
+                        // 删除注册后，完成可能会赢得比赛。 引擎 令牌仍然被取消，无法启动进一步的提供商操作。
                         // Completion may have won the race after registry removal. The Engine
                         // token remains cancelled and no further provider operation can start.
                         if error.code != CitizenSdkErrorCode::NotFound {
@@ -753,6 +760,7 @@ pub unsafe extern "C" fn citizensdk_transaction_execution_cancel(
     }
 }
 
+/// 协作取消一项已受理的冷交易执行，随后排空同一个 Engine future。因此，已经进入的宿主 CAS 可在释放请求所有权前实际返回；Engine 令牌会阻止后续 provider 读取或广播。
 /// Cooperatively cancels one admitted cold transaction execution and then drains the same Engine
 /// future. An already-entered host CAS is therefore allowed to return before request ownership is
 /// released, while the Engine token prevents a later provider read or broadcast.
@@ -773,7 +781,7 @@ where
     futures_util::select_biased! {
         _ = cancellation => {
             execution_cancellation.cancel();
-            // Do not drop an Engine future that may own an in-flight store operation.
+            // 不要放弃可能拥有机上商店操作的引擎未来。 / Do not drop an Engine future that may own an in-flight store operation.
             let _ = execution.await;
             Err(FfiError::new(
                 CitizenSdkErrorCode::Cancelled,
@@ -785,9 +793,11 @@ where
 }
 
 #[no_mangle]
+/// 读取独立于产品的SDK交易事实的确定性页面。 空光标从最新的记录开始；非空光标是专属的。
 /// Reads one deterministic page of product-independent SDK transaction facts.
 /// A null cursor starts at the newest record; a non-null cursor is exclusive.
 ///
+/// # 安全 `before_execution_id`，非空时，必须对16字节和 `out_request_id`必须是可写的，以便接听电话。
 /// # Safety
 /// `before_execution_id`, when non-null, must be readable for 16 bytes and
 /// `out_request_id` must be writable for the accepting call.
@@ -835,9 +845,11 @@ pub unsafe extern "C" fn citizensdk_get_transaction_history(
 }
 
 #[no_mangle]
+/// 核对SDK提交的有界批次执行，并返回 最新的公共页面。 它从不扫描帐户或解码应用程序事件。
 /// Reconciles a bounded batch of SDK-submitted executions and returns the
 /// newest public page. It never scans accounts or decodes application events.
 ///
+/// # 安全 `out_request_id`必须是可写的，以便接听电话。
 /// # Safety
 /// `out_request_id` must be writable for the accepting call.
 pub unsafe extern "C" fn citizensdk_sync_transaction_history(
@@ -873,8 +885,9 @@ pub unsafe extern "C" fn citizensdk_sync_transaction_history(
 }
 
 #[no_mangle]
-/// Copies the safe summary and independently-owned prepared handle from a completion result.
+/// 从完成结果复制安全摘要及具有独立所有权的准备句柄。 / Copies the safe summary and independently-owned prepared handle from a completion result.
 ///
+/// # 安全 `out_info`必须包含支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain the supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_prepared_transaction(
@@ -925,8 +938,9 @@ pub unsafe extern "C" fn citizensdk_result_get_prepared_transaction(
 }
 
 #[no_mangle]
-/// Copies the fixed header of a generic transaction-history page.
+/// 复制通用交易历史页面的固定标题。 / Copies the fixed header of a generic transaction-history page.
 ///
+/// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
 /// # Safety
 /// `out_info` must contain a supported ABI prefix and be writable.
 pub unsafe extern "C" fn citizensdk_result_get_transaction_history_page(
@@ -958,9 +972,11 @@ pub unsafe extern "C" fn citizensdk_result_get_transaction_history_page(
 }
 
 #[no_mangle]
+/// 复制一个安全的通用历史记录及其可选的池拒绝文本。 仅恢复callData，故意缺少外在字节和nonce。
 /// Copies one safe generic history record plus its optional pool-rejection text.
 /// Recovery-only callData, extrinsic bytes and nonce are deliberately absent.
 ///
+/// # 安全 每个输出指针都遵循记录在案的CitizenSDK复制合同。
 /// # Safety
 /// Every output pointer follows the documented CitizenSDK copy contract.
 pub unsafe extern "C" fn citizensdk_result_get_transaction_history_record(
@@ -1022,7 +1038,7 @@ pub unsafe extern "C" fn citizensdk_result_get_transaction_history_record(
 }
 
 #[no_mangle]
-/// Atomically copies the safe transaction execution projection and its bounded text fields.
+/// 原子复制安全事务执行投影及其有界文本字段。 / Atomically copies the safe transaction execution projection and its bounded text fields.
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn citizensdk_result_get_transaction_execution(
     result: CitizenSdkResultHandle,
