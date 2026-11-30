@@ -600,7 +600,7 @@ mod tests {
     #[ignore = "需要连接 CitizenChain 公网 WSS bootnode"]
     fn citizenchain_self_signed_wss_transport_connects() {
         smol::block_on(async {
-            let spec: serde_json::Value = serde_json::from_str(include_str!("../../../../chain/chainspec.json")).expect("发行链规");
+            let spec: serde_json::Value = serde_json::from_str(include_str!("../../../../chains/citizenchain-cn.json")).expect("发行链规");
             let node = spec["bootNodes"].as_array().expect("bootnodes").iter().filter_map(serde_json::Value::as_str).find(|node| node.contains("/wss/p2p/")).expect("WSS bootnode");
             let parts: Vec<_> = node.split('/').collect();
             let host = parts[2];

@@ -387,7 +387,7 @@ jobs:
           git clone --depth=1 --branch main "https://github.com/$chain_repo.git" "$input/citizenchain"
           git -C "$input/citizenchain" rev-parse HEAD > "$input/chain-commit"
           mkdir "$input/source"
-          cp -R Cargo.toml Cargo.lock core smoldot "$input/source/"
+          cp -R Cargo.toml Cargo.lock core smoldot chains "$input/source/"
           export CC58_SOURCE_COMMIT="$(git -C "$input/cc58" rev-parse HEAD)"
           node --input-type=module <<'CC58_MANIFEST'
           import {readFileSync,writeFileSync} from 'node:fs';
@@ -618,7 +618,7 @@ jobs:
           test -x "$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
           test -x "$bin/llvm-readelf"
           mkdir -p "$project" "$output/core" "$work/core/arm64-v8a" "$work/private" "$work/gradle-project/native"
-          cp -R Cargo.toml Cargo.lock core smoldot "$project/"
+          cp -R Cargo.toml Cargo.lock core smoldot chains "$project/"
           chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
           git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
           chain_commit="$(cat "$GITHUB_WORKSPACE/target/dependencies/chain-commit")"

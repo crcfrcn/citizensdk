@@ -6,6 +6,7 @@
 #include "../../linux/camera/camera.hpp"
 #endif
 #include "host.hpp"
+#include "environment.hpp"
 
 #include <algorithm>
 #if defined(_WIN32) // 系统差异 / System differences
