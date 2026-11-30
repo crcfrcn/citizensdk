@@ -928,7 +928,7 @@ ABI_FUNCTION(citizensdk_result_get_block_body_info, citizensdk_error_code_t,
 ABI_FUNCTION(citizensdk_result_copy_block_body_extrinsic,
              citizensdk_error_code_t, citizensdk_result_handle_t, uint32_t,
              uint8_t *, uint64_t, uint64_t *);
-_Static_assert(CITIZENSDK_ABI_VERSION == 2, "Core ABI2");
+_Static_assert(CITIZENSDK_ABI_VERSION == 3, "Core ABI3");
 
 /* 按签名方式追加账户及有界长签名接口，固定真实C函数类型。 */
 ABI_FUNCTION(citizensdk_default_account_algorithm, uint32_t, void);

@@ -86,7 +86,7 @@ struct CaptureBindingFixture final {
   }
   void frame() {
     const std::vector<uint8_t> rgba(16, 7), luma(4, 7);
-    const citizensdk_qr_frame_v1_t value{sizeof(citizensdk_qr_frame_v1_t), CITIZENSDK_ABI_VERSION, 2, 2, 0, 0, 1,
+    const citizensdk_qr_frame_v1_t value{sizeof(citizensdk_qr_frame_v1_t), CITIZENSDK_HOST_ABI_VERSION, 2, 2, 0, 0, 1,
         {rgba.data(), rgba.size()}, {luma.data(), luma.size()}};
     callbacks.frame(callbacks.context, 9, &value);
   }
