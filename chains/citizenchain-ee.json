@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ee",
+  "properties": {
+    "countryCode": "EE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 57,
+    "tokenSymbol": "EEK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.eestipank.ee/"
+  },
+  "name": "CitizenChainEE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ee"
+}

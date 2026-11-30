@@ -1,10 +1,10 @@
-//! 归并同功能ABI合同，保留原模块、测试函数及断言资源边界。
+//! 归并同功能ABI合同，保留原模块、测试函数及断言资源边界。 / The ABI contract is merged with the same function, and the original module, test function and assertions resource boundaries are retained.
 
 use {citizensdk::abi, citizensdk::store};
 mod resources;
 
 mod error_contract {
-//! 通过公开C接口验证错误码和线程本地诊断。
+//! 通过公开C接口验证错误码和线程本地诊断。 / Verify the error code and thread local diagnosis through the public C interface.
 
 #![allow(unsafe_code)]
 
@@ -39,10 +39,10 @@ fn stable_error_code_and_thread_local_diagnostic_are_available() {
 }
 
 mod event_contract {
-//! 通过公开C接口验证每个已接纳请求在分发线程完成一次。
+//! 通过公开C接口验证每个已接纳请求在分发线程完成一次。 / Verify that each accepted request is completed once in the distribution thread through the public C interface.
 
 #![allow(unsafe_code)]
-// 本文件用链读取请求验证事件合同；无链事件/查看排空由内部组合运行测试覆盖。
+// 本文件用链读取请求验证事件合同；无链事件/查看排空由内部组合运行测试覆盖。 / This file verifies event contracts through chain-read requests; internal combined-runtime tests cover chainless events and reveal draining.
 #![cfg(feature = "chain")]
 
 use crate::resources;
@@ -67,9 +67,7 @@ use citizensdk::abi::value::CitizenSdkEventType;
 use citizensdk::abi::value::CitizenSdkResultInfo;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const MANIFEST: &[u8] = include_bytes!("../../../chain/manifest.json");
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chain/chainspec.json");
-const LIGHT_STATE: &[u8] = include_bytes!("../../../chain/light_sync_state.json");
+const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
 static EVENTS: OnceLock<Mutex<Vec<CitizenSdkEvent>>> = OnceLock::new();
 
 unsafe extern "C" fn record_event(_context: *mut c_void, event: *const CitizenSdkEvent) {
@@ -94,9 +92,8 @@ fn options() -> CitizenSdkCreateOptions {
     CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
-        asset_manifest: view(MANIFEST),
-        chain_spec: view(CHAIN_SPEC),
-        light_sync_state: view(LIGHT_STATE),
+        country_code: view(b"CN"),
+        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -188,10 +185,10 @@ fn every_accepted_request_has_one_completion_on_the_dispatch_thread() {
 }
 
 mod handle_contract {
-//! 通过公开C接口验证实例句柄非零、单调且不复用。
+//! 通过公开C接口验证实例句柄非零、单调且不复用。 / Verify that the instance handle is non-zero, monotonous and non-reusable through the public C interface.
 
 #![allow(unsafe_code)]
-// 本黑盒实例夹具只组合真实 chain；不隐式要求交易或本地金库。
+// 本黑盒实例夹具只组合真实 chain；不隐式要求交易或本地金库。 / This black box instance fixtures only combines real chain; it does not implicitly require transactions or local vaults.
 #![cfg(feature = "chain")]
 
 use crate::resources;
@@ -203,9 +200,7 @@ use citizensdk::abi::value::CitizenSdkErrorCode;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 use {citizensdk::abi, citizensdk::store};
 
-const MANIFEST: &[u8] = include_bytes!("../../../chain/manifest.json");
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chain/chainspec.json");
-const LIGHT_STATE: &[u8] = include_bytes!("../../../chain/light_sync_state.json");
+const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
 
 fn view(bytes: &[u8]) -> CitizenSdkBytesView {
     CitizenSdkBytesView {
@@ -218,9 +213,8 @@ fn options() -> CitizenSdkCreateOptions {
     CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
-        asset_manifest: view(MANIFEST),
-        chain_spec: view(CHAIN_SPEC),
-        light_sync_state: view(LIGHT_STATE),
+        country_code: view(b"CN"),
+        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -272,10 +266,10 @@ fn instance_handles_are_nonzero_monotonic_and_never_reused() {
 }
 
 mod ownership_contract {
-//! 通过公开C接口验证持有结果阻止销毁且只能释放一次。
+//! 通过公开C接口验证持有结果阻止销毁且只能释放一次。 / Through the public C interface verification, the holding result prevents destruction and can only be released once.
 
 #![allow(unsafe_code)]
-// 此所有权用例使用真实 chain 读取；无链查看结果在组合测试单独覆盖。
+// 此所有权用例使用真实 chain 读取；无链查看结果在组合测试单独覆盖。 / This ownership use case is read by real chain; the results of the chainless view are overwritten separately in the combination test.
 #![cfg(feature = "chain")]
 
 use crate::resources;
@@ -298,9 +292,7 @@ use citizensdk::abi::value::CitizenSdkEvent;
 use citizensdk::abi::value::CitizenSdkEventType;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const MANIFEST: &[u8] = include_bytes!("../../../chain/manifest.json");
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chain/chainspec.json");
-const LIGHT_STATE: &[u8] = include_bytes!("../../../chain/light_sync_state.json");
+const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
 static RESULT: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
 
 unsafe extern "C" fn capture_result(_context: *mut c_void, event: *const CitizenSdkEvent) {
@@ -326,9 +318,8 @@ fn options() -> CitizenSdkCreateOptions {
     CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
-        asset_manifest: view(MANIFEST),
-        chain_spec: view(CHAIN_SPEC),
-        light_sync_state: view(LIGHT_STATE),
+        country_code: view(b"CN"),
+        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -398,10 +389,10 @@ fn owned_result_blocks_destroy_and_releases_exactly_once() {
 }
 
 mod request_contract {
-//! 通过公开C接口验证通道序号及回调内销毁的忙碌拒绝。
+//! 通过公开C接口验证通道序号及回调内销毁的忙碌拒绝。 / Through the public C interface to verify the channel serial number and the busy rejection of destruction within the callback.
 
 #![allow(unsafe_code)]
-// 此黑盒控制夹具组合 chain；无链查看回调反调和关闭排空在组合测试覆盖。
+// 此黑盒控制夹具组合 chain；无链查看回调反调和关闭排空在组合测试覆盖。 / This black-box control fixture includes chain capability; combined tests cover reentrant chainless reveal callbacks and close-time draining.
 #![cfg(feature = "chain")]
 
 use crate::resources;
@@ -425,9 +416,7 @@ use citizensdk::abi::value::CitizenSdkEvent;
 use citizensdk::abi::value::CitizenSdkLifecycle;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const MANIFEST: &[u8] = include_bytes!("../../../chain/manifest.json");
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chain/chainspec.json");
-const LIGHT_STATE: &[u8] = include_bytes!("../../../chain/light_sync_state.json");
+const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
 static HANDLE: AtomicU64 = AtomicU64::new(0);
 static DESTROY_CODE: AtomicI32 = AtomicI32::new(-1);
 
@@ -451,9 +440,8 @@ fn options() -> CitizenSdkCreateOptions {
     CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
-        asset_manifest: view(MANIFEST),
-        chain_spec: view(CHAIN_SPEC),
-        light_sync_state: view(LIGHT_STATE),
+        country_code: view(b"CN"),
+        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -464,7 +452,7 @@ fn channel_sequence_crosses_public_abi_without_creating_native_requests() {
     let resources = resources::Resources::new(citizensdk::capability::Modules::CHAIN);
     let mut handles = [0_u64; 2];
     for handle in &mut handles {
-        // 只创建未启动的链实例；不使用用户状态、密钥或网络。
+        // 只创建未启动的链实例；不使用用户状态、密钥或网络。 / Only create unstarted chain instances; do not use user status, key or network.
         assert_eq!(
             unsafe {
                 citizensdk_create(

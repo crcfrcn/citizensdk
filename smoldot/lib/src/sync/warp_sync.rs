@@ -507,34 +507,34 @@ fn runtime_calls_default_value(
     list
 }
 
-/// Warp 状态机当前真实执行阶段。
+/// Warp 状态机当前真实执行阶段。 / The current real execution stage of Warp state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
-    /// 当前完整验证的 finalized 已追到所有已知 peer finalized。
+    /// 当前完整验证的 finalized 已追到所有已知 peer finalized。 / The finalized of the current complete verification has been traced to all known peer finalized.
     Idle,
-    /// 正在等待或下载 GRANDPA warp fragments。
+    /// 正在等待或下载 GRANDPA warp fragments。 / Waiting or downloading GRANDPA warp fragments.
     DownloadingFragments,
-    /// 已收到 fragments，正在本地验证 GRANDPA justification。
+    /// 已收到 fragments，正在本地验证 GRANDPA justification。 / Fragments have been received and GRANDPA justification is being verified locally.
     VerifyingFragments,
-    /// fragments 已验证，正在下载目标状态、runtime proof 或 call proof。
+    /// fragments 已验证，正在下载目标状态、runtime proof 或 call proof。 / Fragments have been verified and are downloading the target status, runtime proof or call proof.
     DownloadingTargetState,
-    /// 目标 runtime proof 已下载，正在本地构建 runtime。
+    /// 目标 runtime proof 已下载，正在本地构建 runtime。 / The target runtime proof has been downloaded and the runtime is being built locally.
     BuildingRuntime,
-    /// runtime 与必要 proof 已完成，正在构建完整 chain information。
+    /// runtime 与必要 proof 已完成，正在构建完整 chain information。 / Runtime and necessary proof have been completed, and the complete chain information is being built.
     BuildingChainInformation,
 }
 
 /// See [`WarpSync::status`].
 #[derive(Debug)]
 pub struct Status<'a, TSrc> {
-    /// 直接由 warp 状态机内部字段推导的真实阶段。
+    /// 直接由 warp 状态机内部字段推导的真实阶段。 / The real stage derived directly from the internal field of the warp state machine.
     pub phase: Phase,
-    /// fragments 当前使用的来源；其他阶段为 `None`。
+    /// fragments 当前使用的来源；其他阶段为 `None`。 / The source of fragments is currently used; the other stages are `None`.
     pub source: Option<(SourceId, &'a TSrc)>,
-    /// fragment proof 指向的目标 finalized hash。完整 chain information 构建完成前，
-    /// 该值不能当作 [`WarpSync::as_chain_information`] 已验证完成的 finalized。
+    /// fragment proof 指向的目标 finalized hash。完整 chain information 构建完成前， / The target of fragment proof is finalized hash. Before the complete chain information construction is completed,
+    /// 该值不能当作 [`WarpSync::as_chain_information`] 已验证完成的 finalized。 / This value cannot be considered as [`WarpSync::as_chain_information`] verified and finalized.
     pub target_finalized_block_hash: [u8; 32],
-    /// `target_finalized_block_hash` 对应的高度。
+    /// `target_finalized_block_hash` 对应的高度。 / The height corresponding to `target_finalized_block_hash`.
     pub target_finalized_block_number: u64,
 }
 
@@ -544,8 +544,8 @@ impl<TSrc, TRq> WarpSync<TSrc, TRq> {
         self.block_number_bytes
     }
 
-    /// 返回 warp 引擎的真实活动状态。该状态直接由 peer finalized、fragment 队列和
-    /// chain-information 构建状态得出，不依赖请求历史或服务层布尔值。
+    /// 返回 warp 引擎的真实活动状态。该状态直接由 peer finalized、fragment 队列和 / Return to the real activity state of the warp engine. The status is directly by peer finalized, fragment queue and
+    /// chain-information 构建状态得出，不依赖请求历史或服务层布尔值。 / The chain-information construction state is derived and does not depend on the request history or the boolean value of the service layer.
     fn phase(&self) -> Phase {
         let has_source_ahead = self
             .sources_by_finalized_height
@@ -579,8 +579,8 @@ impl<TSrc, TRq> WarpSync<TSrc, TRq> {
         classify_warp_phase(has_source_ahead, fragment_activity, target_activity)
     }
 
-    /// 只要 peer finalized 高于当前可信 anchor，或 warp 已经进入任一中间阶段，
-    /// 就必须暂停普通 finalized gap 下载，直到目标 chain information 构建完成。
+    /// 只要 peer finalized 高于当前可信 anchor，或 warp 已经进入任一中间阶段， / As long as peer finalized is higher than the current trusted anchor, or warp has entered any intermediate stage,
+    /// 就必须暂停普通 finalized gap 下载，直到目标 chain information 构建完成。 / The general finalized gap download must be suspended until the target chain information construction is completed.
     pub fn is_active(&self) -> bool {
         !matches!(self.phase(), Phase::Idle)
     }
@@ -1550,15 +1550,15 @@ mod citizenapp_warp_policy_tests {
         );
     }
 
-    /// 回归守卫：构建步骤排队后被 `set_chain_information` 重置（本 fork
-    /// `warp_sync_minimum_gap = 0`，每来一个新 finalized 块都会重置），必须返回可恢复的
-    /// `StateReset` 而不是 panic。曾用 `unreachable!()`，在真机上表现为交易确认那一秒
-    /// 整个 App SIGABRT 闪退（`internal error: entered unreachable code`）。
+    /// 回归守卫：构建步骤排队后被 `set_chain_information` 重置（本 fork / Regression testing guard: reset by `set_chain_information` after queuing the construction steps (this fork
+    /// `warp_sync_minimum_gap = 0`，每来一个新 finalized 块都会重置），必须返回可恢复的 / `warp_sync_minimum_gap = 0`, each new finalized block will be reset), must return to recoverable
+    /// `StateReset` 而不是 panic。曾用 `unreachable!()`，在真机上表现为交易确认那一秒 / `StateReset` instead of panic. Used to use `unreachable!() `, the second of transaction confirmation on the real machine
+    /// 整个 App SIGABRT 闪退（`internal error: entered unreachable code`）。 / The whole App SIGABRT flashback (`internal error: entered unreachable code`).
     #[test]
     fn build_steps_after_state_reset_return_recoverable_error_not_panic() {
         use super::{BuildChainInformationError, BuildRuntimeError, CallProof, RuntimeDownload};
 
-        // 重置后的状态：runtime_download 回到 NotStarted、call proof 回到未下载。
+        // 重置后的状态：runtime_download 回到 NotStarted、call proof 回到未下载。 / Reset status: runtime_download back to NotStarted, call proof back to undownloaded.
         let reset_runtime_download = RuntimeDownload::NotStarted {
             hint_doesnt_match: false,
         };
@@ -1575,7 +1575,7 @@ mod citizenapp_warp_policy_tests {
             "重置后 call proof 未下载：build_chain_information 必须走 StateReset 分支",
         );
 
-        // 两个错误类型都必须提供 StateReset 变体（供上层按良性重来处理、不记失败）。
+        // 两个错误类型都必须提供 StateReset 变体（供上层按良性重来处理、不记失败）。 / Both error types must provide StateReset variants (for the upper layer to handle benignly and not record failures).
         assert!(matches!(
             BuildRuntimeError::StateReset,
             BuildRuntimeError::StateReset
@@ -2029,10 +2029,10 @@ pub enum BuildRuntimeError {
     RuntimeBuild(executor::host::NewErr),
     /// Source that has sent a proof didn't behave properly.
     SourceMisbehavior(SourceMisbehavior),
-    /// warp 状态机在本步骤排队后、执行前被 [`WarpSync::set_chain_information`] 重置
-    /// （新的 finalized 块到达即重置，本 fork `warp_sync_minimum_gap = 0` 时每块都会发生）。
-    /// 本轮构建的输入已作废，放弃即可，warp 会以新 anchor 重新开始；**不是错误状态，更不
-    /// 允许 panic**（曾是 `unreachable!()`，在真机上表现为交易确认瞬间整个 App SIGABRT 闪退）。
+    /// warp 状态机在本步骤排队后、执行前被 [`WarpSync::set_chain_information`] 重置 / The warp status machine is reset by [`WarpSync::set_chain_information`] after queuing up and before executing this step.
+    /// （新的 finalized 块到达即重置，本 fork `warp_sync_minimum_gap = 0` 时每块都会发生）。 / (The new finalized block will be reset when it arrives, and each block will occur when this fork `warp_sync_minimum_gap = 0`).
+    /// 本轮构建的输入已作废，放弃即可，warp 会以新 anchor 重新开始；**不是错误状态，更不 / The input of this round has been invalidated. Just give it up. Warp will start again with a new anchor; ** It is not an error state, let alone
+    /// 允许 panic**（曾是 `unreachable!()`，在真机上表现为交易确认瞬间整个 App SIGABRT 闪退）。 / Allow panic** (used to be `unreachable!() `, on the real machine, the whole App SIGABRT flashback at the moment of transaction confirmation).
     #[display("Warp state machine was reset before this build step ran")]
     StateReset,
 }
@@ -2053,9 +2053,9 @@ impl<TSrc, TRq> BuildRuntime<TSrc, TRq> {
         exec_hint: ExecHint,
         allow_unresolved_imports: bool,
     ) -> (WarpSync<TSrc, TRq>, Result<(), BuildRuntimeError>) {
-        // 本步骤排队后可能被 set_chain_information 重置（新 finalized 块到达）。此时
-        // runtime_download 已回到 NotStarted，输入作废：放弃本轮、返回可恢复错误，
-        // 由上层按既有 warp 失败路径重来。绝不 panic —— 原 unreachable!() 会杀掉整个 App。
+        // 本步骤排队后可能被 set_chain_information 重置（新 finalized 块到达）。此时 / This step may be reset by set_chain_information after queuing (the new finalized block arrives). This moment
+        // runtime_download 已回到 NotStarted，输入作废：放弃本轮、返回可恢复错误， / runtime_download has returned to NotStarted, input invalid: abandon this round, return recoverable error,
+        // 由上层按既有 warp 失败路径重来。绝不 panic —— 原 unreachable!() 会杀掉整个 App。 / Restart from the upper layer according to the existing warp failure path. Never panic - original unreachable!() It will kill the whole App.
         let RuntimeDownload::NotVerified {
             downloaded_source,
             hint_doesnt_match,
@@ -2289,8 +2289,8 @@ pub enum BuildChainInformationError {
     ChainInformationBuild(chain_information::build::Error),
     /// Source that has sent a proof didn't behave properly.
     SourceMisbehavior(SourceMisbehavior),
-    /// 同 [`BuildRuntimeError::StateReset`]：本步骤排队后被 `set_chain_information` 重置，
-    /// 输入已作废，放弃本轮、等 warp 以新 anchor 重来；绝不 panic。
+    /// 同 [`BuildRuntimeError::StateReset`]：本步骤排队后被 `set_chain_information` 重置， / Same as [`BuildRuntimeError::StateReset`]: This step is reset by `set_chain_information` after queuing,
+    /// 输入已作废，放弃本轮、等 warp 以新 anchor 重来；绝不 panic。 / The input has been invalidated. Give up this round and wait for warp to come back with a new anchor; never panic.
     #[display("Warp state machine was reset before this build step ran")]
     StateReset,
 }
@@ -2330,13 +2330,13 @@ impl<TSrc, TRq> BuildChainInformation<TSrc, TRq> {
 
                 Some(body)
             }
-            // body_download 被 set_chain_information 重置回 NotStarted（本步骤排队后、
-            // 执行前有新 finalized 块到达）：输入作废，放弃本轮，warp 以新 anchor 重来。
+            // body_download 被 set_chain_information 重置回 NotStarted（本步骤排队后、 / body_download is reset back to NotStarted by set_chain_information (after queuing up in this step,
+            // 执行前有新 finalized 块到达）：输入作废，放弃本轮，warp 以新 anchor 重来。 / There is a new finalized block before execution): the input is invalid, this round is abandoned, and the warp is re-started with a new anchor.
             _ => return (self.inner, Err(BuildChainInformationError::StateReset)),
         };
 
-        // 同上：runtime_download 若已被重置，mem::replace 取出的就不是 Verified。
-        // 注意此处已用 NotStarted 换出旧值，状态保持一致，直接返回可恢复错误即可。
+        // 同上：runtime_download 若已被重置，mem::replace 取出的就不是 Verified。 / Same as above: If runtime_download has been reset, mem::replace is not Verified.
+        // 注意此处已用 NotStarted 换出旧值，状态保持一致，直接返回可恢复错误即可。 / Note that the old value has been replaced with NotStarted here, the status is consistent, and the recoverable error can be returned directly.
         let RuntimeDownload::Verified {
             mut chain_info_builder,
             downloaded_runtime,
@@ -2353,11 +2353,11 @@ impl<TSrc, TRq> BuildChainInformation<TSrc, TRq> {
 
         let runtime_calls = mem::take(&mut self.inner.runtime_calls);
 
-        // 消费前先校验：本步骤排队后若被 set_chain_information 重置，runtime_calls 会被
-        // 换成一批未下载的默认项。此时把取走的内容原样放回、返回可恢复错误，保持状态机
-        // 一致（绝不留下半截空 map），warp 会以新 anchor 重新下载。
-        // 原为 debug_assert! + 下方 unreachable!()：release 下静默、debug 下 panic，
-        // 真机表现为交易确认瞬间整个 App SIGABRT 闪退。
+        // 消费前先校验：本步骤排队后若被 set_chain_information 重置，runtime_calls 会被 / Check before consumption: If it is reset by set_chain_information after queuing in this step, runtime_calls will be
+        // 换成一批未下载的默认项。此时把取走的内容原样放回、返回可恢复错误，保持状态机 / Change to a batch of undownloaded default items. At this time, put the retrieved content back as it is, return to restore the error, and maintain the status machine.
+        // 一致（绝不留下半截空 map），warp 会以新 anchor 重新下载。 / Consistent (never leave a semi-empty map), warp will be re-downloaded with a new anchor.
+        // 原为 debug_assert! + 下方 unreachable!()：release 下静默、debug 下 panic， / Originally debug_assert! + below unreachable!(): silent under release, panic under debug,
+        // 真机表现为交易确认瞬间整个 App SIGABRT 闪退。 / The real machine shows that the entire App SIGABRT flashbacks at the moment of transaction confirmation.
         if !runtime_calls
             .values()
             .all(|c| matches!(c, CallProof::Downloaded { .. }))
@@ -2374,7 +2374,7 @@ impl<TSrc, TRq> BuildChainInformation<TSrc, TRq> {
             );
 
             for (call, proof) in runtime_calls {
-                // 上面已整体校验过全部为 Downloaded，这里不可能落到 else。
+                // 上面已整体校验过全部为 Downloaded，这里不可能落到 else。 / The above has been verified as a whole as Downloaded, and it is impossible to fall into else here.
                 let CallProof::Downloaded {
                     proof,
                     downloaded_source,

@@ -1,6 +1,6 @@
-//! QR_V1 的唯一公开解析、审阅和安全签名 ABI；平台只展示公开事实和取得用户确认。
+//! QR_V1 的唯一公开解析、审阅和安全签名 ABI；平台只展示公开事实和取得用户确认。 / The unique public analysis, review and security signature of QR_V1 ABI; the platform only displays public facts and obtains user confirmation.
 
-// 无账户、无密钥的公开文本编解码器；每个调用方持有自己的独立传输句柄。
+// 无账户、无密钥的公开文本编解码器；每个调用方持有自己的独立传输句柄。 / Public text codec without account and key; each caller holds its own independent transmission handle.
 qr_protocol::export_transport!(citizensdk_qr_transport_open, citizensdk_qr_transport_step, citizensdk_qr_transport_close);
 
 #[cfg(feature = "qr")]
@@ -49,16 +49,16 @@ mod enabled {
         decoder: Option<qr_protocol::transport::Decoder>,
         last_frame: Option<(String, String)>,
         frame_started: Option<std::time::Instant>,
-        // 通用签名、低层QR会话与钱包修改各自绑定所有权，
-        // 任何公开consume入口都不能跨流程解释其它会话。
+        // 通用签名、低层QR会话与钱包修改各自绑定所有权， / General signature, low-level QR session and wallet modify their respective binding ownership,
+        // 任何公开consume入口都不能跨流程解释其它会话。 / Any public consumption entrance cannot explain other sessions across processes.
         generic_signing: HashSet<String>,
         default_changes: HashMap<String, DefaultAccountChangeAuthorization>,
-        // 已接纳的签名 request_id 在期限内不再签第二次，即使调用方重新审阅同一个二维码。
+        // 已接纳的签名 request_id 在期限内不再签第二次，即使调用方重新审阅同一个二维码。 / The accepted signature request_id will not be signed twice within the time limit, even if the caller reviews the same QR code again.
         signing: HashMap<String, u64>,
     }
     static SESSIONS: OnceLock<Mutex<HashMap<CitizenSdkHandle, OwnerSessions>>> = OnceLock::new();
 
-    /// 只读审阅数据加一次性原子领取；结果释放不会丢弃已经被签名作业持有的原始请求。
+    /// 只读审阅数据加一次性原子领取；结果释放不会丢弃已经被签名作业持有的原始请求。 / Read-only review data plus one-time atomic collection; the release of results will not discard the original request that has been held by the signed operation.
     #[derive(Debug)]
     pub(crate) struct QrReviewResult {
         pub(crate) json: String,
@@ -193,7 +193,7 @@ mod enabled {
         text
     }
 
-    /// 取消只发出撤销信号，然后实际排空同一个 future；不会 drop 借用宿主缓冲的认证。
+    /// 取消只发出撤销信号，然后实际排空同一个 future；不会 drop 借用宿主缓冲的认证。 / Cancellation sends only a revocation signal and then actually drains the same future; do not drop authentication borrowing host buffers.
     async fn drain_cancel<F, T>(
         work: F,
         cancellation: requests::RequestCancellation,
@@ -299,7 +299,7 @@ mod enabled {
         ))
     }
 
-    /// 只核原实例未消费请求的真实期限；错误响应不能借自己的期限销毁有效会话。
+    /// 只核原实例未消费请求的真实期限；错误响应不能借自己的期限销毁有效会话。 / Only check the real period of the original instance that has not consumed the request; the error response cannot destroy the valid session with its own time limit.
     pub(crate) fn external_qr_session_pending(
         handle: CitizenSdkHandle,
         session_id: &str,
@@ -428,7 +428,7 @@ mod enabled {
         }
     }
 
-    /// 只清理图库及显式文本接收的残片，不取消出站请求，不消费签名授权。
+    /// 只清理图库及显式文本接收的残片，不取消出站请求，不消费签名授权。 / Only clean up the fragments received by the library and explicit text, do not cancel the outbound request, and do not consume the signature authorization.
     #[no_mangle]
     pub extern "C" fn citizensdk_qr_reset_scan(handle: CitizenSdkHandle) -> i32 {
         ffi_status(|| {
@@ -443,7 +443,7 @@ mod enabled {
     }
 
     /// # Safety
-    /// 输入及输出缓冲区必须满足公开C头声明；分片恢复不产生认证或签名。
+    /// 输入及输出缓冲区必须满足公开C头声明；分片恢复不产生认证或签名。 / Input and output buffers must meet the public C header declaration; fragmented recovery does not generate authentication or signature.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_parse(
         handle: CitizenSdkHandle,
@@ -483,8 +483,8 @@ mod enabled {
     }
 
     /// # Safety
-    /// `signer_account_id` 必须指向可读账户；`review_payload` 必须在调用期间可读；
-    /// `out_required` 及按容量提供的 `output` 必须指向有效可写内存。
+    /// `signer_account_id` 必须指向可读账户；`review_payload` 必须在调用期间可读； / `signer_account_id` must point to a readable account; `review_payload` must be readable during the call;
+    /// `out_required` 及按容量提供的 `output` 必须指向有效可写内存。 / `out_required` and `output` provided by capacity must point to valid writable memory.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_create_sign_request(
         handle: CitizenSdkHandle,
@@ -519,7 +519,7 @@ mod enabled {
             let encoded = request.encode().map_err(map_qr_error)?;
             let query_only = output.is_null() && output_capacity == 0;
             let copied = copy_to_host(encoded.as_bytes(), output, output_capacity, out_required);
-            // 长度查询/缓冲错误不留下消费者未收到的会话。
+            // 长度查询/缓冲错误不留下消费者未收到的会话。 / The length query/buffer error does not leave the session that the consumer has not received.
             if query_only || copied.is_err() {
                 store.cancel(&request.request_id);
             }
@@ -528,7 +528,7 @@ mod enabled {
     }
 
     /// # Safety
-    /// `text` 必须在同步复制期间可读，`out_request_id` 必须指向可写请求编号。
+    /// `text` 必须在同步复制期间可读，`out_request_id` 必须指向可写请求编号。 / `text` must be readable during synchronous replication, and `out_request_id` must point to the writable request number.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_review_qr_sign_request(
         handle: CitizenSdkHandle,
@@ -593,7 +593,7 @@ mod enabled {
     }
 
     /// # Safety
-    /// `review_result` 必须是当前实例仍持有的结果句柄，`out_request_id` 必须可写。
+    /// `review_result` 必须是当前实例仍持有的结果句柄，`out_request_id` 必须可写。 / `review_result` must be the result handle still held by the current instance, and `out_request_id` must be writable.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_sign_qr_request(
         handle: CitizenSdkHandle,
@@ -668,7 +668,7 @@ mod enabled {
                         Ok(())
                     }
                     Err(error) => {
-                        // 队列拒绝代表没有开始作业，可以准确撤销此一次领取；不回滚已开始的认证。
+                        // 队列拒绝代表没有开始作业，可以准确撤销此一次领取；不回滚已开始的认证。 / Queue rejection means work never started, so this one claim can be revoked precisely; do not roll back authentication that has already started.
                         if let Ok(mut registry) = lock_sessions() {
                             if let Some(owner) = registry.get_mut(&handle) {
                                 owner.signing.remove(&review.request.request_id);
@@ -683,7 +683,7 @@ mod enabled {
     }
 
     /// # Safety
-    /// `out_required` 必须可写；`output` 非空时必须可写 `output_capacity` 字节。
+    /// `out_required` 必须可写；`output` 非空时必须可写 `output_capacity` 字节。 / `out_required` must be wrable; `output_capacity` must be wrable when `output` is not empty.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_result_copy_qr(
         result: CitizenSdkResultHandle,
@@ -705,9 +705,9 @@ mod enabled {
         })
     }
 
-    /// 同实例非消费预检；持有原会话锁至验签结束，不接收调用方替换的transform。
+    /// 同实例非消费预检；持有原会话锁至验签结束，不接收调用方替换的transform。 / Non-consumption pre-inspection of the same instance; hold the original session lock until the end of signature verification, and do not receive the transform replaced by the caller.
     /// # Safety
-    /// 两个输入视图仅在本次调用借用，必须指向各自长度内可读的UTF-8。
+    /// 两个输入视图仅在本次调用借用，必须指向各自长度内可读的UTF-8。 / The two input views are only borrowed in this call and must point to the readable UTF-8 within their respective lengths.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_validate_sign_response(
         handle: CitizenSdkHandle,
@@ -745,7 +745,7 @@ mod enabled {
     }
 
     /// # Safety
-    /// `text` 必须在调用期间可读，`out_signature` 必须至少可写 64 字节。
+    /// `text` 必须在调用期间可读，`out_signature` 必须至少可写 64 字节。 / `text` must be readable during the call, and `out_signature` must be able to write at least 64 bytes.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_consume_sign_response(
         handle: CitizenSdkHandle,
@@ -774,7 +774,7 @@ mod enabled {
                 FfiError::new(CitizenSdkErrorCode::Conflict, "没有对应二维码请求会话")
             })?;
             if response.signature.algorithm() != 1 { return Err(FfiError::invalid("PQ response requires bounded signature getter")) }
-            // 软件验签无宿主 await，短锁确保先验证、后消费、最后输出的原子顺序。
+            // 软件验签无宿主 await，短锁确保先验证、后消费、最后输出的原子顺序。 / Software signature verification has no host await, and the short lock ensures the atomic order of verification first, consumption later, and final output.
             let (_, signature) = store
                 .verify_and_consume_response(&response)
                 .map_err(map_qr_error)?;
@@ -783,8 +783,8 @@ mod enabled {
         })
     }
 
-    /// # 安全要求
-    /// 输入与输出缓冲区须在各自声明的长度内有效。
+    /// # 安全要求 / # Safety requirements
+    /// 输入与输出缓冲区须在各自声明的长度内有效。 / Input and output buffers must be valid within the length of their respective declarations.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_consume_sign_response_bytes(handle: CitizenSdkHandle, text: CitizenSdkBytesView, buffer: *mut u8, capacity: u64, required: *mut u64) -> i32 {
         ffi_status(|| {
@@ -803,7 +803,7 @@ mod enabled {
     }
 
     /// # Safety
-    /// `request_id` 必须在调用期间可读，`out_cancelled` 必须至少可写 1 字节。
+    /// `request_id` 必须在调用期间可读，`out_cancelled` 必须至少可写 1 字节。 / `request_id` must be readable during the call, and `out_cancelled` must be able to write at least 1 byte.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_cancel_sign_request(
         handle: CitizenSdkHandle,
@@ -825,8 +825,8 @@ mod enabled {
     }
 
     /// # Safety
-    /// `account_id` 必须指向可读账户；`out_required` 及按容量提供的 `output`
-    /// 必须指向有效可写内存。
+    /// `account_id` 必须指向可读账户；`out_required` 及按容量提供的 `output` / `account_id` must point to a readable account; `out_required` and `output` provided by capacity
+    /// 必须指向有效可写内存。 / It must point to valid writeable memory.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_encode_account_id(
         handle: CitizenSdkHandle,
@@ -849,9 +849,9 @@ mod enabled {
         })
     }
 
-    /// 只调用同一Rust QR编码器；显式expires_at不因绑定往返重新计算。
+    /// 只调用同一Rust QR编码器；显式expires_at不因绑定往返重新计算。 / Only call the same Rust QR encoder; explicit expires_at is not recalculated by binding round-trip.
     /// # Safety
-    /// 输入及按容量提供的输出必须在本同步调用内有效。
+    /// 输入及按容量提供的输出必须在本同步调用内有效。 / Input and output provided by capacity must be valid in this synchronous call.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_encode_document(
         handle: CitizenSdkHandle,
@@ -870,9 +870,9 @@ mod enabled {
         })
     }
 
-    /// 模板准备只返回公开字节与原因，不做签名、链查询或资格授权。
+    /// 模板准备只返回公开字节与原因，不做签名、链查询或资格授权。 / The template preparation only returns public bytes and reasons, and does not do signatures, chain queries or qualification authorizations.
     /// # Safety
-    /// 输入及按容量提供的输出必须在本同步调用内有效。
+    /// 输入及按容量提供的输出必须在本同步调用内有效。 / Input and output provided by capacity must be valid in this synchronous call.
     #[no_mangle]
     pub unsafe extern "C" fn citizensdk_qr_prepare_account_authorization(
         handle: CitizenSdkHandle,
@@ -895,7 +895,7 @@ mod enabled {
     }
     #[cfg(test)]
     mod tests {
-        // 验证私有查看的取消、到期、单次领取和安全结果复制。
+        // 验证私有查看的取消、到期、单次领取和安全结果复制。 / Verify the cancellation, expiration, single collection and security result copy of private viewing.
 
 use super::*;
 
@@ -1002,7 +1002,7 @@ fn review_claim_is_once_only_even_after_reparsing_and_is_bounded_per_owner() {
             .code,
         CitizenSdkErrorCode::Busy
     );
-    // 同一文本在另一实例不是同一个消费者会话；结果句柄另有 owner 门。
+    // 同一文本在另一实例不是同一个消费者会话；结果句柄另有 owner 门。 / The same text is not the same consumer session in another instance; the result handle has another owner door.
     claim_signing_request(owner - 1, &request, &AtomicBool::new(false)).unwrap();
     drop_sessions_for_owner(owner);
     drop_sessions_for_owner(owner - 1);
@@ -1068,7 +1068,7 @@ pub(crate) use enabled::QrReviewResult;
 #[cfg(feature = "qr")]
 pub use enabled::*;
 
-// 裁剪构建保留精确同一 ABI；不解析指针、不加载 QR/链/钱包依赖，统一明确拒绝。
+// 裁剪构建保留精确同一 ABI；不解析指针、不加载 QR/链/钱包依赖，统一明确拒绝。 / Crop construction retains the exact same ABI; do not parse pointers, do not load QR/chain/wallet dependence, and reject it uniformly and clearly.
 #[cfg(not(feature = "qr"))]
 use crate::abi::value::CitizenSdkAccountId;
 #[cfg(not(feature = "qr"))]

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-zm",
+  "properties": {
+    "countryCode": "ZM",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 164,
+    "tokenSymbol": "ZMW",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.boz.zm/"
+  },
+  "name": "CitizenChainZM",
+  "chainType": "Live",
+  "protocolId": "citizenchain-zm"
+}

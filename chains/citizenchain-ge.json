@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ge",
+  "properties": {
+    "countryCode": "GE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 63,
+    "tokenSymbol": "GEL",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://nbg.gov.ge/"
+  },
+  "name": "CitizenChainGE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ge"
+}

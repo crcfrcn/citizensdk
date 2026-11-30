@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-tn",
+  "properties": {
+    "countryCode": "TN",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 150,
+    "tokenSymbol": "TND",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bct.gov.tn/"
+  },
+  "name": "CitizenChainTN",
+  "chainType": "Live",
+  "protocolId": "citizenchain-tn"
+}

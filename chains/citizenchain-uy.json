@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-uy",
+  "properties": {
+    "countryCode": "UY",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 157,
+    "tokenSymbol": "UYU",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcu.gub.uy/"
+  },
+  "name": "CitizenChainUY",
+  "chainType": "Live",
+  "protocolId": "citizenchain-uy"
+}

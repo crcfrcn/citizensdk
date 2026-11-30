@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-pl",
+  "properties": {
+    "countryCode": "PL",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 125,
+    "tokenSymbol": "PLN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nbp.pl/"
+  },
+  "name": "CitizenChainPL",
+  "chainType": "Live",
+  "protocolId": "citizenchain-pl"
+}

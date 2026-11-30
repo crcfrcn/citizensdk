@@ -1,9 +1,9 @@
-//! 以冻结向量核对BIP39密码、硬派生、公钥和CC58结果。
+//! 以冻结向量核对BIP39密码、硬派生、公钥和CC58结果。 / Check the results of BIP39 password, hard derivative, public key and CC58 with frozen vector.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use crate::error::EngineError;
-use crate::wallet::model::citizen_cc58_address;
+use crate::wallet::model::{citizen_cc58_address, cc58_address_with_prefix, parse_citizen_cc58_address};
 use crate::error::ContractErrorCode;
 use crate::wallet::vault::SecretBuffer;
 use crate::wallet::model::MAX_WALLET_ACCOUNT_INDEX;
@@ -33,10 +33,10 @@ impl WalletEntropySource for FixedEntropy {
 fn frozen_json_derivation_vectors_match_every_secret_public_key_and_cc58() {
     let golden: Value = serde_json::from_str(DERIVATION_GOLDEN).expect("派生金标必须是有效 JSON");
     assert_eq!(golden["format_version"], 1);
-    assert_eq!(golden["chain_id"], "citizenchain-cn");
+    assert_eq!(golden["chain_id"], "test-chain");
     assert_eq!(golden["algorithm"], "sr25519");
     assert_eq!(golden["signing_context"], "substrate");
-    assert_eq!(golden["cc58_prefix"], 2027);
+    assert_eq!(golden["cc58_prefix"], 42);
 
     let mnemonic = SecretBuffer::try_new(
         golden["mnemonic"]
@@ -73,10 +73,12 @@ fn frozen_json_derivation_vectors_match_every_secret_public_key_and_cc58() {
             assert_eq!(actual.public_key().as_bytes(), &expected_public);
             if let Some(cc58) = expected.get("cc58").and_then(Value::as_str) {
                 assert_eq!(
-                    citizen_cc58_address(crate::chain::AccountId32::from_bytes(expected_public,)),
+                    cc58_address_with_prefix(crate::chain::AccountId32::from_bytes(expected_public), golden["cc58_prefix"].as_u64().unwrap() as u16),
                     cc58
                 );
             }
+            let account = crate::chain::AccountId32::from_bytes(expected_public);
+            assert_eq!(parse_citizen_cc58_address(&citizen_cc58_address(account,crate::chain::assets::network("CN").unwrap().config.cc58_prefix()), crate::chain::assets::network("CN").unwrap().config.cc58_prefix()).unwrap(), account);
             let secret = actual.into_secret();
             secret.with_secret(|bytes| assert_eq!(bytes, expected_secret));
         }

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-cz",
+  "properties": {
+    "countryCode": "CZ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 51,
+    "tokenSymbol": "CZK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cnb.cz/"
+  },
+  "name": "CitizenChainCZ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-cz"
+}

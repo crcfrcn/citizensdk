@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-mn",
+  "properties": {
+    "countryCode": "MN",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 104,
+    "tokenSymbol": "MNT",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.mongolbank.mn/"
+  },
+  "name": "CitizenChainMN",
+  "chainType": "Live",
+  "protocolId": "citizenchain-mn"
+}

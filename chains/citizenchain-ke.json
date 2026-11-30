@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ke",
+  "properties": {
+    "countryCode": "KE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 83,
+    "tokenSymbol": "KES",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.centralbank.go.ke/"
+  },
+  "name": "CitizenChainKE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ke"
+}

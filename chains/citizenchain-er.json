@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-er",
+  "properties": {
+    "countryCode": "ER",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 58,
+    "tokenSymbol": "ERN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://shabait.com/"
+  },
+  "name": "CitizenChainER",
+  "chainType": "Live",
+  "protocolId": "citizenchain-er"
+}

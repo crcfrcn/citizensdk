@@ -1,4 +1,4 @@
-# 将Windows Flutter插件目标连接同包已安装原生双库。
+# 将Windows Flutter插件目标连接同包已安装原生双库。 / Connect the Windows Flutter plug-in target to the native dual library installed in the same package.
 
 if(NOT TARGET flutter OR NOT TARGET flutter_wrapper_plugin)
   message(FATAL_ERROR "CitizenSDK Windows requires official Flutter plugin targets")
@@ -8,8 +8,8 @@ if(NOT FLUTTER_TARGET_PLATFORM STREQUAL "windows-x64" OR
   message(FATAL_ERROR "CitizenSDK Windows Flutter requires the official windows-x64 target")
 endif()
 
-# 身份是稳定的数据命名空间，而不是 Shell 展示名或登录账户。只有显式声明，
-# 没有默认值、环境变量探测或大小写转换；白名单同时阻止构建定义注入。
+# 身份是稳定的数据命名空间，而不是 Shell 展示名或登录账户。只有显式声明， / Identity is a stable data namespace, not a Shell display name or login account. Only explicit declaration,
+# 没有默认值、环境变量探测或大小写转换；白名单同时阻止构建定义注入。 / There is no default value, environment variable detection or case conversion; the white list also prevents the construction definition injection.
 if(NOT DEFINED CITIZENSDK_APPLICATION_ID)
   message(FATAL_ERROR "Declare CITIZENSDK_APPLICATION_ID before generated_plugins.cmake")
 endif()
@@ -32,8 +32,8 @@ set(CitizenSDK_DIR "${_citizensdk_package_dir}")
 find_package(CitizenSDK ${PROJECT_VERSION} EXACT CONFIG REQUIRED
   PATHS "${_citizensdk_package_dir}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
-# 检查全部配置的 DLL 与 import library，防止父图中的同名目标或 Debug
-# 配置暗中指向其它安装；包版本检查不能代替实际链接目标检查。
+# 检查全部配置的 DLL 与 import library，防止父图中的同名目标或 Debug / Check the fully configured DLL and import library to prevent the same name target or Debug in the parent diagram.
+# 配置暗中指向其它安装；包版本检查不能代替实际链接目标检查。 / The configuration secretly points to other installations; the package version check cannot replace the actual link target check.
 foreach(_kind Core Host)
   if(NOT TARGET CitizenSDK::${_kind})
     message(FATAL_ERROR "CitizenSDK installation is missing CitizenSDK::${_kind}")
@@ -102,7 +102,7 @@ foreach(_kind Core Host)
   endforeach()
 endforeach()
 
-# 唯一插件声明投影到本轮构建目录，供插件、测试与Flutter生成注册器共同消费。
+# 唯一插件声明投影到本轮构建目录，供插件、测试与Flutter生成注册器共同消费。 / The unique plug-in declaration is projected to this round of construction directory for joint consumption by plug-ins, tests and Flutter generation registrars.
 set(_citizensdk_flutter_public "${CMAKE_CURRENT_BINARY_DIR}/public")
 file(MAKE_DIRECTORY "${_citizensdk_flutter_public}/citizen_sdk")
 configure_file("${_citizensdk_windows_root}/flutter/citizen_sdk_plugin.h"
@@ -113,8 +113,8 @@ set(CITIZENSDK_FLUTTER_ADAPTER_SOURCES
   "${_citizensdk_windows_root}/../core/cpp/value.cc"
   "${_citizensdk_windows_root}/../core/cpp/flutter.cc")
 
-# 自有目标统一异常模式，不调用会设置 _HAS_EXCEPTIONS=0 的宿主 helper，
-# 也不改 Flutter wrapper 或宿主全局编译选项。测试复用同一配置函数。
+# 自有目标统一异常模式，不调用会设置 _HAS_EXCEPTIONS=0 的宿主 helper， / It has its own target unified abnormal mode. If you don't call it, the host helper that will set _HAS_EXCEPTIONS=0 will be set.
+# 也不改 Flutter wrapper 或宿主全局编译选项。测试复用同一配置函数。 / Flutter wrapper or host global compilation options are also not changed. Test and reuse the same configuration function.
 function(citizensdk_configure_flutter_target target)
   target_compile_features(${target} PUBLIC cxx_std_17)
   target_compile_definitions(${target} PRIVATE
@@ -134,7 +134,7 @@ add_library(citizen_sdk_plugin SHARED ${CITIZENSDK_FLUTTER_ADAPTER_SOURCES})
 citizensdk_configure_flutter_target(citizen_sdk_plugin)
 target_link_options(citizen_sdk_plugin PRIVATE /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA)
 
-# Flutter 负责 plugin 自身；只追加该次安装的 Core 与 Host。
+# Flutter 负责 plugin 自身；只追加该次安装的 Core 与 Host。 / Flutter is responsible for the plugin itself; only add the Core and Host of this installation.
 set(citizen_sdk_bundled_libraries
   "${_citizensdk_windows_root}/bin/Windows/citizensdk.dll"
   "${_citizensdk_windows_root}/bin/Windows/citizensdk_host.dll"

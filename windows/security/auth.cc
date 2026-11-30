@@ -1,4 +1,4 @@
-// 平台无关部分直接验证生产UserAuth的回调状态所有权；不冒充WBF/TPM实机。
+// 平台无关部分直接验证生产UserAuth的回调状态所有权；不冒充WBF/TPM实机。 / The unrelated part of the platform directly verifies the ownership of the callback state of the production UserAuth; it does not pretend to be a WBF/TPM real machine.
 #include "security.hpp"
 #include <cassert>
 #include <future>
@@ -11,17 +11,17 @@ struct UserAuthTest {
     std::weak_ptr<UserAuth::Biometric> lifetime=state;
     state->session=1;state->verify_accepted=true;
     owner.biometric_.emplace(71,state);
-    state.reset(); // 模拟认证调用栈已经返回，仅实际UserAuth容器保有OS借用。
+    state.reset(); // 模拟认证调用栈已经返回，仅实际UserAuth容器保有OS借用。 / The simulated authentication call stack has been returned, and only the actual UserAuth container retains the OS for borrowing.
     owner.prune_biometrics_locked();assert(!lifetime.expired());
     auto callback=owner.biometric_.at(71)->shared_from_this();
     callback->verified=true;callback->matched=true;
-    callback->close_completed=true;callback->closed=false; // CLOSE失败不能变成idle。
+    callback->close_completed=true;callback->closed=false; // CLOSE失败不能变成idle。 / CLOSE failure can't become an idle.
     callback.reset();owner.prune_biometrics_locked();assert(!lifetime.expired());
     callback=owner.biometric_.at(71)->shared_from_this();
-    callback->closed=true; // CLOSE成功也不能覆盖尚未确认的Wait排空屏障。
+    callback->closed=true; // CLOSE成功也不能覆盖尚未确认的Wait排空屏障。 / A successful CLOSE cannot override a Wait draining barrier that has not yet been confirmed.
     callback.reset();owner.prune_biometrics_locked();assert(!lifetime.expired());
     callback=owner.biometric_.at(71)->shared_from_this();callback->callbacks_drained=true;
-    owner.prune_biometrics_locked();assert(!lifetime.expired()); // 回调本身仍在借用。
+    owner.prune_biometrics_locked();assert(!lifetime.expired()); // 回调本身仍在借用。 / The callback itself is still being borrowed.
     callback.reset();
     std::promise<void> release;auto permit=release.get_future().share();
     std::atomic_bool entered{false},exited{false};
@@ -30,11 +30,11 @@ struct UserAuthTest {
     });
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
     while(!entered.load()){assert(std::chrono::steady_clock::now()<deadline);std::this_thread::yield();}
-    owner.prune_biometrics_locked();assert(!lifetime.expired()); // 不能join仍在等待OS排空的线程。
+    owner.prune_biometrics_locked();assert(!lifetime.expired()); // 不能join仍在等待OS排空的线程。 / Do not join a thread still awaiting OS draining.
     release.set_value();
     while(lifetime.use_count()!=1){assert(std::chrono::steady_clock::now()<deadline);std::this_thread::yield();}
     owner.prune_biometrics_locked();assert(lifetime.expired()&&exited.load());
-    // 无会话接纳的失败可直接回收，不留下永久busy。
+    // 无会话接纳的失败可直接回收，不留下永久busy。 / Failures without session acceptance can be directly recovered, leaving no permanent busy.
     owner.biometric_.emplace(72,std::make_shared<UserAuth::Biometric>());
     owner.prune_biometrics_locked();assert(owner.biometric_.empty());
     return 0;
@@ -43,7 +43,7 @@ struct UserAuthTest {
 }
 
 #ifndef CITIZENSDK_WBF_STATE_ONLY
-// 非UI凭据与真实Win32隐藏消息派发合同；合成凭据不冒充真实TPM验收。
+// 非UI凭据与真实Win32隐藏消息派发合同；合成凭据不冒充真实TPM验收。 / Non-UI credentials and real Win32 hidden message distribution contract; synthetic credentials do not pretend to be real TPM acceptance.
 #include <windows.h>
 #include <array>
 #include <atomic>
@@ -87,7 +87,7 @@ int main() {
     std::thread worker([&] { assert(inert.retire() == CITIZENSDK_OK); });
     worker.join();
   }
-  // 前台派发前已经登记取消，拒绝后不打开WBF会话、不产生系统提示。
+  // 前台派发前已经登记取消，拒绝后不打开WBF会话、不产生系统提示。 / The front desk has registered for cancellation before distribution. After rejection, the WBF session will not be opened and the system prompt will not be generated.
   {
     csw::UserAuth foreground;
     std::promise<void> entered;auto started=entered.get_future();
@@ -120,7 +120,7 @@ int main() {
     assert(!reference.acquire().valid());
   });
   wrong_thread.join();
-  // SDK认证不再依赖父窗口；窗口仍只验证下面的线程派发/销毁归属。
+  // SDK认证不再依赖父窗口；窗口仍只验证下面的线程派发/销毁归属。 / SDK authentication no longer relies on the parent window; the window still only verifies the ownership of the following thread distribution/destruction.
   csw::UserAuth auth;
   struct Provider final {
     csw::UserAuth *auth;
@@ -176,14 +176,14 @@ int main() {
   assert(created.password.data()[0] == 'a');
   created.password.clear();
   provider.busy = true;
-  assert(!auth.idle()); // 原生等待已返回，提供者资源未排空时仍不能释放context。
+  assert(!auth.idle()); // 原生等待已返回，提供者资源未排空时仍不能释放context。 / Even after the native wait returns, retain context until provider resources have drained.
   assert(auth.configure(nullptr) == CITIZENSDK_ERROR_BUSY);
   provider.busy = false;
   assert(auth.configure(nullptr) == CITIZENSDK_OK && provider.references == 0);
   assert(DestroyWindow(parent));
   parent = nullptr;
   assert(!reference.acquire().valid());
-  // 只有显式 set(nullptr) 才允许重新开启 rootless，而不是把销毁的 owner 偷换为空。
+  // 只有显式 set(nullptr) 才允许重新开启 rootless，而不是把销毁的 owner 偷换为空。 / Only explicit set(nullptr) allows rootless to be turned on again, instead of emptying the destroyed owner.
   assert(reference.set(nullptr) == CITIZENSDK_OK);
   {
     auto rootless = reference.acquire();

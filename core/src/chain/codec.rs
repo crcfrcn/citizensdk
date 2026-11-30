@@ -1,8 +1,8 @@
-//! 使用同一metadata执行SCALE、RuntimeCall和System事件编解码。
+//! 使用同一metadata执行SCALE、RuntimeCall和System事件编解码。 / Use the same metadata to perform SCALE, RuntimeCall and System event coding and decoding.
 
 #![forbid(unsafe_code)]
 
-// 依据真实metadata严格遍历System事件并解码交易执行结果。
+// 依据真实metadata严格遍历System事件并解码交易执行结果。 / Strictly traverse System events and decode transaction execution results according to real metadata.
 
 use subxt_core::config::SubstrateConfig;
 use subxt_core::events::EventDetails;
@@ -100,7 +100,7 @@ pub fn decode_system_outcome(
     Ok(outcome)
 }
 
-/// 使用同一个严格遍历器投影同块事件。字段由原 metadata 解码，整数保留十进制精度。
+/// 使用同一个严格遍历器投影同块事件。字段由原 metadata 解码，整数保留十进制精度。 / Use the same strict traverser to project the same block event. The field is decoded by the original metadata, and the integer retains the decimal accuracy.
 pub fn decode_system_events(
     metadata_bytes: &[u8],
     events_bytes: &[u8],
@@ -302,7 +302,7 @@ fn first_byte(value: &Value<u32>) -> Option<u8> {
     }
 }
 
-// 公民链 metadata 驱动的存储、SCALE 与 RuntimeCall 编解码。
+// 公民链 metadata 驱动的存储、SCALE 与 RuntimeCall 编解码。 / CitizenChain metadata-driven storage, SCALE and RuntimeCall coding and decoding.
 
 use std::panic::catch_unwind;
 use std::panic::AssertUnwindSafe;
@@ -370,7 +370,7 @@ fn invalid_call(message: impl Into<String>) -> EngineError {
     EngineError::contract(ContractErrorCode::InvalidArgument, message)
 }
 
-/// Host 仅传公开协议坐标和类型化值，所有字节格式仍由同一 SDK 决定。
+/// Host 仅传公开协议坐标和类型化值，所有字节格式仍由同一 SDK 决定。 / Host only transmits public protocol coordinates and typed values, and all byte formats are still determined by the same SDK.
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum CodecRequest {
@@ -488,7 +488,7 @@ fn field_value(
         Ok(value)
     } else {
         let value = field.into_value()?;
-        // 动态调用编码器假定字段符合 metadata；在进入其 expect 前返回类型或范围错误。
+        // 动态调用编码器假定字段符合 metadata；在进入其 expect 前返回类型或范围错误。 / The dynamic call encoder assumes that the field conforms to the metadata; returns a type or range error before entering its expect.
         value
             .encode_as_type_to(type_id, metadata.types(), &mut Vec::new())
             .map_err(|error| invalid_call(error.to_string()))?;
@@ -744,7 +744,7 @@ pub(crate) fn chain_codec(metadata: &[u8], request: &[u8]) -> Result<Vec<u8>, En
 #[path = "../../tests/metadata.rs"]
 mod metadata_tests;
 
-/// 从真实metadata借用扩展坐标，不复制或改写注册表。
+/// 从真实metadata借用扩展坐标，不复制或改写注册表。 / Borrow extended coordinates from real metadata without copying or rewriting the registry.
 pub(crate) struct NativeExtension<'a> {
     identifier: &'a str,
     extra: u32,
@@ -762,7 +762,7 @@ impl<'a> NativeExtension<'a> {
     }
 }
 
-/// 唯一原生交易合同：V5、认证管线1、账户认证位于全部业务检查之前。
+/// 唯一原生交易合同：V5、认证管线1、账户认证位于全部业务检查之前。 / The only native transaction contract: V5, authentication pipeline 1. Account authentication is located before all business inspection.
 pub(crate) fn native_extensions(
     metadata: &Metadata,
 ) -> Result<Vec<NativeExtension<'_>>, EngineError> {
@@ -791,7 +791,7 @@ pub(crate) fn native_extensions(
     Ok(all.into_iter().skip(1).collect())
 }
 
-/// 按真实 metadata 核对各检查项的规范字节，不改写 metadata 或构造其他格式模板。
+/// 按真实 metadata 核对各检查项的规范字节，不改写 metadata 或构造其他格式模板。 / Check the standard bytes of each check item according to the real metadata, and do not rewrite metadata or construct other format templates.
 pub(crate) fn native_extension_bytes(
     metadata: &Metadata,
     genesis: [u8; 32],

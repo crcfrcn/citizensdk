@@ -1,4 +1,4 @@
-// 以共用SQLite适配连接Rust存储，封装平台金库记录访问。
+// 以共用SQLite适配连接Rust存储，封装平台金库记录访问。 / Connect to Rust storage through the shared SQLite adapter and encapsulate access to platform-vault records.
 
 #ifndef SQLITE_HPP
 #define SQLITE_HPP
@@ -20,7 +20,7 @@
 #include <vector>
 
 namespace citizen_sdk {
-// 两桌面端共用的SQLite C适配；Owner仅保留平台文件权限/VFS和连接锁。
+// 两桌面端共用的SQLite C适配；Owner仅保留平台文件权限/VFS和连接锁。 / SQLite C adaptation shared by the two desktops; Owner only retains platform file permissions/VFS and connection locks.
 template <class Owner, class Error> class Database final {
 public:
   explicit Database(std::filesystem::path directory, bool secure = false)
@@ -249,7 +249,7 @@ private:
         ~Restore() { sqlite3_busy_timeout(database, timeout); }
       } restore{db.active_, budget};
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget);
-      // 每次退出尝试都先释放statement；仅WAL切换的BUSY使用剩余等待预算。
+      // 每次退出尝试都先释放statement；仅WAL切换的BUSY使用剩余等待预算。 / Each exit attempt releases the statement first; only the BUSY switched by WAL uses the remaining waiting budget.
       for (;;) {
         const auto remaining = std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now()).count());
@@ -283,7 +283,7 @@ private:
   bool secure_{};
 };
 
-// 平台硬件金库的薄客户端：只组装POD/缓冲，所有状态规则由同一Rust Store执行。
+// 平台硬件金库的薄客户端：只组装POD/缓冲，所有状态规则由同一Rust Store执行。 / Thin client for the platform hardware vault: assemble only POD values and buffers; the same Rust Store enforces all state rules.
 class VaultStore {
 public:
   explicit VaultStore(citizensdk_store_v1_t resource) : resource_(resource) {}

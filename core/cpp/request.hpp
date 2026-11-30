@@ -1,4 +1,4 @@
-// 管理Core宿主请求和凭据回调的所有权、清零及排空。
+// 管理Core宿主请求和凭据回调的所有权、清零及排空。 / Manage ownership, zeroing, and draining of Core host requests and credential callbacks.
 
 #ifndef REQUEST_HPP
 #define REQUEST_HPP
@@ -92,7 +92,7 @@ inline void install_credential_provider(citizensdk_host_handle_t host,
                 bytes.value = state->provide(challenge).get();
               } catch (...) {
                 bytes.value.reset();
-              } // 不传播可能带秘密的宿主异常文案。
+              } // 不传播可能带秘密的宿主异常文案。 / Do not disseminate host abnormal copy that may have secrets.
             }
             bool deliver = false;
             {
@@ -100,7 +100,7 @@ inline void install_credential_provider(citizensdk_host_handle_t host,
               deliver = !pending->revoked;
             }
             if (deliver) {
-              // 不持有适配器锁反调Host，避免关闭->idle和回包之间的锁顺序倒置。
+              // 不持有适配器锁反调Host，避免关闭->idle和回包之间的锁顺序倒置。 / Do not hold the adapter lock to reverse the Host, so as to avoid the inversion of the lock order between the shutdown ->idle and the return package.
               const uint8_t nonnull_empty = 0;
               const citizensdk_bytes_view_t view =
                   bytes.value
@@ -113,7 +113,7 @@ inline void install_credential_provider(citizensdk_host_handle_t host,
               (void)citizensdk_host_respond_credential(
                   state->host, challenge.host_operation_id, view);
             }
-            // 先清零结果再报告排空；取消通知绝不伪造提供者Future完成。
+            // 先清零结果再报告排空；取消通知绝不伪造提供者Future完成。 / Zero results before reporting draining; cancellation notification must not fabricate completion of a provider Future.
             if (bytes.value) {
               volatile uint8_t *data = bytes.value->data();
               for (std::size_t i = 0; i < bytes.value->size(); ++i)
@@ -152,7 +152,7 @@ inline void install_credential_provider(citizensdk_host_handle_t host,
       }};
   const auto code = citizensdk_host_set_credential_provider(host, &provider);
   release_credential_provider(
-      box); // 成功时Host已经retain；失败时释放唯一所有权。
+      box); // 成功时Host已经retain；失败时释放唯一所有权。 / When successful, the Host has been retained; when it fails, the sole ownership is released.
   throw_if_error(code, "CitizenSDK credential provider registration failed");
 }
 
@@ -197,7 +197,7 @@ inline citizensdk_error_code_t submit_request(
       +[](void *raw, citizensdk_handle_t core,
           citizensdk_request_id_t *request) -> citizensdk_error_code_t {
         auto *state = static_cast<RequestBox *>(raw);
-        // Core已同步复制输入后立即释放接纳闭包，避免秘密输入随整个异步请求驻留。
+        // Core已同步复制输入后立即释放接纳闭包，避免秘密输入随整个异步请求驻留。 / Release the admission closure immediately after Core synchronously copies the input, so secret input does not remain for the entire asynchronous request.
         auto function = std::move(state->accept);
         try {
           return function(core, request);

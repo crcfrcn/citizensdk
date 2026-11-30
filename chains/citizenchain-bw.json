@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-bw",
+  "properties": {
+    "countryCode": "BW",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 41,
+    "tokenSymbol": "BWP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bankofbotswana.bw/"
+  },
+  "name": "CitizenChainBW",
+  "chainType": "Live",
+  "protocolId": "citizenchain-bw"
+}

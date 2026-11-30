@@ -1,14 +1,15 @@
-// 编解码Flutter调用外壳及资源参数，严格校验类型和接口形状。
+// 编解码Flutter调用外壳及资源参数，严格校验类型和接口形状。 / Code and decode Flutter calls shell and resource parameters, and strictly checks the type and interface shape.
 
 package org.citizen.sdk
 
-/** 平台仅解资源与UI输入；业务参数和结果直接使用同一Rust C ABI。 */
+/** 平台仅解资源与UI输入；业务参数和结果直接使用同一Rust C ABI。 / The platform only solves resources and UI input; business parameters and results directly use the same Rust C ABI. */
 internal object Codec {
- const val METHOD_CHANNEL="citizen/sdk/core/v2";const val EVENT_CHANNEL="citizen/sdk/events/v2";const val PROTOCOL_VERSION=2
- val methods=setOf("open","diagnose","close","readDiagnostics","openPrivateKey","revealPrivateKey","closePrivateKey","respondCredential","cancelCredential","openQrCapture","closeQrCapture","pauseQrCapture","resumeQrCapture","setQrCaptureTorch","qrDecodeImage")
+ const val METHOD_CHANNEL="citizen/sdk/core/v3";const val EVENT_CHANNEL="citizen/sdk/events/v3";const val PROTOCOL_VERSION=3
+ val methods=setOf("validateNetwork","open","diagnose","close","readDiagnostics","openPrivateKey","revealPrivateKey","closePrivateKey","respondCredential","cancelCredential","openQrCapture","closeQrCapture","pauseQrCapture","resumeQrCapture","setQrCaptureTorch","qrDecodeImage")
  sealed interface Request {
   val sessionId:String?;val requestSequence:Long
-  data class Open(val modules:Int):Request{override val sessionId:String?=null;override val requestSequence=0L}
+  data class Open(val modules:Int,val countryCode:String="",val networkConfig:ByteArray=byteArrayOf(),val storageRoot:String?=null):Request{override val sessionId:String?=null;override val requestSequence=0L}
+  data class CheckNetwork(val countryCode:String,val modules:Int):Request{override val sessionId:String?=null;override val requestSequence=0L}
   sealed interface SessionRequest:Request{override val sessionId:String}
   data class Diagnostic(override val sessionId:String,val row:List<Any?>):SessionRequest{override val requestSequence=0L}
   data class Empty(val method:String,override val sessionId:String,override val requestSequence:Long):SessionRequest
@@ -20,10 +21,11 @@ internal object Codec {
  private fun invalid():Nothing=throw ContractFailure(1,"invalidArgument","Invalid platform resource request")
  private fun integer(v:Any?):Long=when(v){is Int->v.toLong();is Long->v;else->invalid()}
  private fun id(v:Any?):String{val value=v as? String?:invalid();if(!Regex("[A-Za-z0-9_-]{1,128}").matches(value))invalid();return value}
- fun requestMethod(r:Request):String=when(r){is Request.Open->"open";is Request.Diagnostic->"diagnose";is Request.Empty->r.method;is Request.Account->r.method;is Request.Resource->r.method;is Request.Qr->r.method}
- fun envelope(method:String,rawArguments:Any?):Request.Empty?{val t=rawArguments as? List<*>?:invalid();if(t.isEmpty()||integer(t[0])!=2L)invalid();if(method=="open"||method=="diagnose")return null;if(t.size<3)invalid();val s=id(t[1]);val n=integer(t[2]);if(n<=0)invalid();return Request.Empty(method,s,n)}
+ fun requestMethod(r:Request):String=when(r){is Request.Open->"open";is Request.CheckNetwork->"validateNetwork";is Request.Diagnostic->"diagnose";is Request.Empty->r.method;is Request.Account->r.method;is Request.Resource->r.method;is Request.Qr->r.method}
+ fun envelope(method:String,rawArguments:Any?):Request.Empty?{val t=rawArguments as? List<*>?:invalid();if(t.isEmpty()||integer(t[0])!=3L)invalid();if(method=="open"||method=="validateNetwork"||method=="diagnose")return null;if(t.size<3)invalid();val s=id(t[1]);val n=integer(t[2]);if(n<=0)invalid();return Request.Empty(method,s,n)}
  fun decode(method:String,rawArguments:Any?):Request{val outer=envelope(method,rawArguments);val t=rawArguments as List<*>;if(method !in methods)throw ContractFailure(4,"unsupported","Unsupported platform operation");
- if(method=="open"){if(t.size!=3||t[2] !is Boolean)invalid();val mask=integer(t[1]);if(mask !in 1L..0xffffffffL)invalid();return Request.Open(mask.toInt())}
+ if(method=="validateNetwork"){if(t.size!=3)invalid();val code=t[1] as? String?:invalid();val mask=integer(t[2]);if(mask !in 1L..0xffffffffL)invalid();return Request.CheckNetwork(code,mask.toInt())}
+ if(method=="open"){if(t.size!=6||t[2] !is Boolean)invalid();val mask=integer(t[1]);if(mask !in 1L..0xffffffffL)invalid();val country=t[3] as? String?:invalid();val bytes=t[4] as? ByteArray?:invalid();if(bytes.size>16777216)invalid();val root=if(t[5]==null)null else t[5] as? String?:invalid();return Request.Open(mask.toInt(),country,bytes,root)}
  if(method=="diagnose"){if(t.size!=3)invalid();val row=t[2] as? List<*>?:invalid();if(row.size!=6)invalid();return Request.Diagnostic(id(t[1]),row.toList())}
  val s=outer!!.sessionId;val n=outer.requestSequence
  if(method=="close"||method=="readDiagnostics"){if(t.size!=3)invalid();return Request.Empty(method,s,n)}
@@ -36,7 +38,7 @@ internal object Codec {
     fun response(sessionId: String, requestSequence: Long, value: List<Any?>): List<Any?> =
         listOf(PROTOCOL_VERSION, sessionId, requestSequence, value)
 
-    /** [2, sessionId, eventSequence, type, type-specific payload tuple]. */
+    /** [3, sessionId, eventSequence, type, type-specific payload tuple]. */
     fun event(sessionId: String, eventSequence: Long, type: String, payload: List<Any?>): List<Any?> {
         require(type in setOf(
             "qrCaptureResult", "qrCaptureError", "qrCapturePreview", "qrCaptureClosed", "privateKeyClosed",
@@ -45,7 +47,7 @@ internal object Codec {
         return listOf(PROTOCOL_VERSION, sessionId, eventSequence, type, payload)
     }
 
-    /** [2, sessionId?, requestSequence?, errorCode, failureStage, method, errorMessage?]. */
+    /** [3, sessionId?, requestSequence?, errorCode, failureStage, method, errorMessage?]. */
     fun errorDetails(
         code: CitizenSdkErrorCode,
         message: String?,

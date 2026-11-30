@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-lt",
+  "properties": {
+    "countryCode": "LT",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 95,
+    "tokenSymbol": "LTL",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.lb.lt/"
+  },
+  "name": "CitizenChainLT",
+  "chainType": "Live",
+  "protocolId": "citizenchain-lt"
+}

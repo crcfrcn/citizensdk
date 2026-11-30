@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ie",
+  "properties": {
+    "countryCode": "IE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 76,
+    "tokenSymbol": "IEP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.centralbank.ie/"
+  },
+  "name": "CitizenChainIE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ie"
+}

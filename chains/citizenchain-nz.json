@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-nz",
+  "properties": {
+    "countryCode": "NZ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 6,
+    "tokenSymbol": "NZD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.rbnz.govt.nz/"
+  },
+  "name": "CitizenChainNZ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-nz"
+}

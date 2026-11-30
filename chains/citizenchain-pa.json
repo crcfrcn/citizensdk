@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-pa",
+  "properties": {
+    "countryCode": "PA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 120,
+    "tokenSymbol": "PAB",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.superbancos.gob.pa/"
+  },
+  "name": "CitizenChainPA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-pa"
+}

@@ -1,4 +1,4 @@
-// 提供Linux跨进程屏障、临时目录及金库测试夹具。
+// 提供Linux跨进程屏障、临时目录及金库测试夹具。 / Provide Linux cross-process barriers, temporary directories and vault test fixtures.
 
 #ifndef LINUX_SUPPORT_HPP
 #define LINUX_SUPPORT_HPP
@@ -30,8 +30,8 @@
 
 namespace citizen_sdk::linux::test {
 
-// 跨进程测试使用管道屏障而非 sleep 猜测交错；读等待有上限，避免回归
-// 死锁拖住整个 CI。所有子进程都在单线程、未打开测试数据库时 fork。
+// 跨进程测试使用管道屏障而非 sleep 猜测交错；读等待有上限，避免回归 / Cross-process testing uses the pipeline barrier instead of sleep guessing and staggering; reading and waiting have an upper limit to avoid regression testing.
+// 死锁拖住整个 CI。所有子进程都在单线程、未打开测试数据库时 fork。 / The deadlock drags the whole CI. All sub-processes are single-threaded and fork when the test database is not open.
 class ProcessPipe final {
  public:
   ProcessPipe() { assert(::pipe2(descriptors_, O_CLOEXEC) == 0); }
@@ -110,12 +110,12 @@ inline void assert_shared_dms(const std::filesystem::path &path) {
   struct flock lock {};
   lock.l_type = F_WRLCK;
   lock.l_whence = SEEK_SET;
-  lock.l_start = (22 + 8) * 4 + 8;  // SQLite 官方 UNIX_SHM_DMS = 128。
+  lock.l_start = (22 + 8) * 4 + 8;  // SQLite 官方 UNIX_SHM_DMS = 128。 / SQLite official UNIX_SHM_DMS = 128.
   lock.l_len = 1;
   assert(::fcntl(descriptor, F_OFD_GETLK, &lock) == 0 &&
          lock.l_type == F_RDLCK && lock.l_pid == -1);
   lock.l_type = F_WRLCK;
-  // OFD_GETLK 将冲突方的 l_pid 写成 -1；再次提交 OFD_SETLK 前必须归零。
+  // OFD_GETLK 将冲突方的 l_pid 写成 -1；再次提交 OFD_SETLK 前必须归零。 / OFD_GETLK writes the l_pid of the conflicting party as -1; it must be reset to zero before submitting OFD_SETLK again.
   lock.l_pid = 0;
   assert(::fcntl(descriptor, F_OFD_SETLK, &lock) == -1 &&
          (errno == EAGAIN || errno == EACCES));
@@ -145,7 +145,7 @@ void verify_wal_processes(const std::filesystem::path &directory,
       const uint64_t length = snapshot.size();
       snapshot_pipe.send(&length, sizeof(length));
       snapshot_pipe.send(snapshot.data(), snapshot.size());
-      // 实际 SIGKILL，不调用 SQLite close/checkpoint；WAL 必须保留已提交数据。
+      // 实际 SIGKILL，不调用 SQLite close/checkpoint；WAL 必须保留已提交数据。 / In fact, SIGKILL does not call SQLite close/checkpoint; WAL must keep the submitted data.
       ::kill(::getpid(), SIGKILL);
       ::_exit(99);
     } catch (const std::exception &error) {
@@ -160,7 +160,7 @@ void verify_wal_processes(const std::filesystem::path &directory,
   std::vector<uint8_t> snapshot(static_cast<std::size_t>(length));
   snapshot_pipe.receive(snapshot.data(), snapshot.size());
   wait_for_child(crashed, SIGKILL);
-  // 模拟掉电时较早但校验自洽的 SHM 落盘；只修改本测试专属合成数据。
+  // 模拟掉电时较早但校验自洽的 SHM 落盘；只修改本测试专属合成数据。 / Simulate the SHM disk that is earlier when the power is lost but self-checked; only modify the exclusive synthetic data of this test.
   const int descriptor = ::open(shm.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
   assert(descriptor >= 0);
   std::size_t offset = 0;
@@ -173,7 +173,7 @@ void verify_wal_processes(const std::filesystem::path &directory,
   }
   assert(::ftruncate(descriptor, static_cast<off_t>(snapshot.size())) == 0);
   assert(::close(descriptor) == 0);
-  // 一个首连接正在初始化时，其独占 DMS 必须让并发打开失败且不改索引。
+  // 一个首连接正在初始化时，其独占 DMS 必须让并发打开失败且不改索引。 / When a first connection is being initialized, its exclusive DMS must fail to open concurrently without changing the index.
   const int initializing = ::open(shm.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
   assert(initializing >= 0);
   struct flock exclusive {};
@@ -186,7 +186,7 @@ void verify_wal_processes(const std::filesystem::path &directory,
   assert(contender >= 0);
   if (contender == 0) {
     ::alarm(60);
-    // fork 继承的同一 OFD 必须先关闭，否则会伪造初始化者仍然存活。
+    // fork 继承的同一 OFD 必须先关闭，否则会伪造初始化者仍然存活。 / The same OFD inherited by fork must be closed first, otherwise it will forge that the initializer is still alive.
     assert(::close(initializing) == 0);
     bool rejected = false;
     try { Store opening(directory); }
@@ -230,7 +230,7 @@ void verify_wal_processes(const std::filesystem::path &directory,
     assert(before.size() == after.size());
     assert(std::equal(before.begin(), before.begin() + 96, after.begin()));
     assert_shared_dms(shm);
-    // 同进程另一个连接关闭后仍须保留 reader 与远端连接的 OFD DMS。
+    // 同进程另一个连接关闭后仍须保留 reader 与远端连接的 OFD DMS。 / After the other connection of the same process is closed, the OFD DMS of the reader and the remote connection must still be retained.
     { Store another(directory); assert((another.*load)().revision == 3); }
     assert_shared_dms(shm);
     proceed.send();
@@ -245,9 +245,9 @@ void verify_wal_processes(const std::filesystem::path &directory,
   assert((persisted.*load)().revision == 4);
 }
 
-// 调用方必须把 CITIZENSDK_TEST_WORK_DIR 指向 调用方 为本次任务
-// 独占创建的 0700 目录。本 helper 逐级 no-follow 打开该目录，随后只
-// 通过该目录 fd + CSPRNG 名称创建子目录；没有路径重解析或 fallback。
+// 调用方必须把 CITIZENSDK_TEST_WORK_DIR 指向 调用方 为本次任务 / The caller must point CITIZENSDK_TEST_WORK_DIR to the caller for this task.
+// 独占创建的 0700 目录。本 helper 逐级 no-follow 打开该目录，随后只 / Exclusively created 0700 directory. This helper no-follow opens the directory step by step, and then only
+// 通过该目录 fd + CSPRNG 名称创建子目录；没有路径重解析或 fallback。 / Create a subdirectory through the directory fd + CSPRNG name; there is no path re-parsing or fallback.
 class TempDirectory final {
  public:
   explicit TempDirectory(const std::string &label) {
@@ -488,7 +488,7 @@ class TempDirectory final {
 
 }  // namespace citizen_sdk::linux::test
 
-// 测试只组装实际SQLite资源与Rust客户端，不重建私有仓储规则。
+// 测试只组装实际SQLite资源与Rust客户端，不重建私有仓储规则。 / The test only assembles the actual SQLite resources and Rust client, and does not rebuild the private warehousing rules.
 namespace citizen_sdk::linux::test {
 class VaultFixture final : public citizen_sdk::VaultStore {
   using Resource = citizen_sdk::Database<SQLiteStore,HostError>;

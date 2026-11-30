@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-cl",
+  "properties": {
+    "countryCode": "CL",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 12,
+    "tokenSymbol": "CLP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcentral.cl/en/"
+  },
+  "name": "CitizenChainCL",
+  "chainType": "Live",
+  "protocolId": "citizenchain-cl"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-is",
+  "properties": {
+    "countryCode": "IS",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 79,
+    "tokenSymbol": "ISK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cb.is/"
+  },
+  "name": "CitizenChainIS",
+  "chainType": "Live",
+  "protocolId": "citizenchain-is"
+}

@@ -1,4 +1,4 @@
-//! 已验证 finalized Runtime 上的完整 QR SCALE 审阅；没有测试快照或调用方 metadata 入口。
+//! 已验证 finalized Runtime 上的完整 QR SCALE 审阅；没有测试快照或调用方 metadata 入口。 / The complete QR SCALE review on the finalized Runtime has been verified; there is no test snapshot or caller metadata entrance.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -30,7 +30,7 @@ use crate::chain::account::verified_identity;
 use crate::error::EngineError;
 use crate::chain::codec::decode_metadata_strict;
 
-/// 审阅事实只由本模块构造；业务不能把自行拼接的摘要当成已经核验的交易。
+/// 审阅事实只由本模块构造；业务不能把自行拼接的摘要当成已经核验的交易。 / The review facts are only constructed by this module; the business cannot regard the self-assembled summary as a verified transaction.
 #[derive(Clone, Debug)]
 pub struct QrReview {
     request: SignRequest,
@@ -83,7 +83,7 @@ impl QrReview {
         self.block_hash
     }
 
-    /// 新 finalized 头可以推进，但 Runtime 和用户确认的交易事实不得改变。
+    /// 新 finalized 头可以推进，但 Runtime 和用户确认的交易事实不得改变。 / The new finalized header can be promoted, but the transaction facts confirmed by Runtime and users cannot be changed.
     pub(crate) fn matches(&self, other: &Self) -> bool {
         self.request == other.request
             && self.metadata_digest == other.metadata_digest
@@ -209,7 +209,7 @@ pub(crate) fn decode_review(
                 tip = Some(exact::<Compact<u128>>(extra)?.0);
             }
             "CheckMetadataHash" => {
-                // SDK 现有交易构造使用 Disabled；不能伪造未知的 metadata-hash additional_signed。
+                // SDK 现有交易构造使用 Disabled；不能伪造未知的 metadata-hash additional_signed。 / The existing transaction structure of SDK uses Disabled; unknown metadata-hash additional_signed cannot be forged.
                 if extra != [0] || additional != [0] {
                     return Err(unsupported("二维码 metadata-hash 模式不受支持"));
                 }
@@ -291,8 +291,8 @@ fn unsupported(message: &str) -> EngineError {
     EngineError::contract(ContractErrorCode::Unsupported, message)
 }
 
-/// 官方 SCALE Display 保留部分 Unicode 格式字符；统一显式呈现，防止 UI 双向重排
-/// 或不可见字符伪装用户确认的交易。只改变展示文本，绝不改 payload 或待签字节。
+/// 官方 SCALE Display 保留部分 Unicode 格式字符；统一显式呈现，防止 UI 双向重排 / The official SCALE Display retains some Unicode format characters; unified explicit presentation to prevent UI two-way rearranging
+/// 或不可见字符伪装用户确认的交易。只改变展示文本，绝不改 payload 或待签字节。 / Or invisible characters disguise the transaction confirmed by the user. Only change the display text, never change the payload or pending signature section.
 pub(crate) fn visible_review_text(text: &str) -> String {
     use std::fmt::Write;
     let mut visible = String::with_capacity(text.len());
@@ -314,8 +314,8 @@ pub(crate) fn visible_review_text(text: &str) -> String {
     visible
 }
 
-/// 先用官方 visitor 无分配遍历，限制深度/总节点/序列长度，再交同一 scale-value 解码。
-/// 单码字节上限不能阻止 Vec<()> 的巨量声明，因此不能只在解码后检查长度。
+/// 先用官方 visitor 无分配遍历，限制深度/总节点/序列长度，再交同一 scale-value 解码。 / First, use the official visitor to traverse without allocation, limit the depth/total node/sequence length, and then decode with the same scale-value.
+/// 单码字节上限不能阻止 Vec<()> 的巨量声明，因此不能只在解码后检查长度。 / The single-code byte limit cannot prevent the huge declaration of Vec<()>, so the length cannot only be checked after decoding.
 struct Limits<'a, R> {
     budget: &'a Cell<usize>,
     depth: usize,
@@ -345,7 +345,7 @@ macro_rules! bounded_items {
             if count > 4096 {
                 return Err(DecodeError::CodecError("二维码 SCALE 序列上限".into()));
             }
-            // Tuple::remaining 在现有官方版本返回总字段数，不能以它作为循环终止状态。
+            // Tuple::remaining 在现有官方版本返回总字段数，不能以它作为循环终止状态。 / Tuple::remaining returns the total number of fields in the existing official version, and it cannot be used as a loop termination state.
             for _ in 0..count {
                 value
                     .decode_item(self.child()?)

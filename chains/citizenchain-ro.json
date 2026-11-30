@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ro",
+  "properties": {
+    "countryCode": "RO",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 129,
+    "tokenSymbol": "RON",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bnro.ro/"
+  },
+  "name": "CitizenChainRO",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ro"
+}

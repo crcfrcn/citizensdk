@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-vn",
+  "properties": {
+    "countryCode": "VN",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 160,
+    "tokenSymbol": "VND",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.sbv.gov.vn/"
+  },
+  "name": "CitizenChainVN",
+  "chainType": "Live",
+  "protocolId": "citizenchain-vn"
+}

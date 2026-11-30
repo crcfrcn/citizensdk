@@ -1,6 +1,6 @@
-// 验证SDK请求取消、精确金额及EVM付款编码和证据核验。
+// 验证SDK请求取消、精确金额及EVM付款编码和证据核验。 / Verify SDK request cancellation, accurate amount and EVM payment code and evidence verification.
 
-// 主包测试使用声明的dev_dependencies。
+// 主包测试使用声明的dev_dependencies。 / The master package test uses the declared dev_dependencies.
 // ignore_for_file: depend_on_referenced_packages
 
 import 'dart:async';
@@ -208,7 +208,7 @@ void _erc20Tests() {
   }
 }
 
-// 合成 RPC 返回真实字段形状，金额字和输入字均独立于被测编码器。
+// 合成 RPC 返回真实字段形状，金额字和输入字均独立于被测编码器。 / Synthetic RPC returns the real field shape, and the amount word and input word are independent of the test encoder.
 Object? _erc20Result(String method, List<Object?> params, String kind, int call) {
   final different = '0x${'66' * 32}';
   switch (method) {

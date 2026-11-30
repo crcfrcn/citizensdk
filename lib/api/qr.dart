@@ -1,8 +1,8 @@
-// 提供二维码文档、图像、扫描和审阅接口，并管理Core受控签名资源。
+// 提供二维码文档、图像、扫描和审阅接口，并管理Core受控签名资源。 / Provide QR code documents, images, scanning and review interfaces, and manage Core controlled signature resources.
 
 part of '../citizen_sdk.dart';
 
-/// QR_V1已有动作数字常量；不携带UI标签，不决定业务资格或允许签名。
+/// QR_V1已有动作数字常量；不携带UI标签，不决定业务资格或允许签名。 / QR_V1 already has an action digital constant; does not carry UI labels, does not determine business qualifications or allows signatures.
 abstract final class CitizenQrActions {
   static const int login = 1;
   static const int contactsDelete = 20;
@@ -10,7 +10,7 @@ abstract final class CitizenQrActions {
   static const int citizenOccupy = 10;
   static const int citizenRebind = 11;
 
-  /// 原绑定账户的自助换绑授权；区别于注册局动作11及签名域0x11。
+  /// 原绑定账户的自助换绑授权；区别于注册局动作11及签名域0x11。 / The self-service binding authorization of the original binding account; it is different from the registry action 11 and the signature domain 0x11.
   static const int cidRebind = 19;
   static const int switchDefaultAccount = 12;
   static const int mlsDeviceBind = 13;
@@ -61,7 +61,7 @@ abstract final class CitizenQrActions {
       action == citizenOccupy || action == citizenRebind;
 }
 
-/// 用途允许集由SDK判定；冷导入只允许账户码，不改变其它入口既有用途。
+/// 用途允许集由SDK判定；冷导入只允许账户码，不改变其它入口既有用途。 / The purpose allows the set to be determined by SDK; cold import only allows the account code and does not change the existing use of other entrances.
 enum CitizenQrScanPurpose {
   coldAccountImport(1),
   transferRecipient(2),
@@ -81,11 +81,11 @@ final class CitizenQrScanResult {
   final CitizenQrDocument document;
   String get canonicalText => document.canonicalText;
   String? get accountId => document.accountId;
-  String? get cc58Address =>
-      accountId == null ? null : citizenCc58FromAccountId(accountId!);
+  String? cc58Address(CitizenNetwork network) =>
+      accountId == null ? null : citizenCc58FromAccountId(network, accountId!);
 }
 
-/// 相机尺寸与朝向是采集事实；裁剪、遮罩、提示和按钮仍由各App绘制。
+/// 相机尺寸与朝向是采集事实；裁剪、遮罩、提示和按钮仍由各App绘制。 / The size and orientation of the camera are to collect facts; cropping, masking, tips and buttons are still drawn by each App.
 final class CitizenQrPreview {
   const CitizenQrPreview({
     required this.width,
@@ -97,9 +97,9 @@ final class CitizenQrPreview {
   final int rotationDegrees;
 }
 
-/// SDK创建的不可变审阅事实。只有SDK实现能把对应同实例资源提交给签名入口。
+/// SDK创建的不可变审阅事实。只有SDK实现能把对应同实例资源提交给签名入口。 / The unchangeable review facts created by SDK. Only the SDK implementation can submit the corresponding instance resources to the signature entrance.
 
-/// QR_V1码型仅1..5；宿主扫码用途与wire码型是两个独立闭集。
+/// QR_V1码型仅1..5；宿主扫码用途与wire码型是两个独立闭集。 / QR_V1 code kinds range only from 1 through 5; host scanning purposes and wire code kinds are two independent closed sets.
 enum CitizenQrKind {
   signRequest(1),
   signResponse(2),
@@ -111,11 +111,11 @@ enum CitizenQrKind {
   final int value;
 }
 
-/// Rust 已严格解析的统一公开二维码结构，不是可提交的授权凭证。
+/// Rust 已严格解析的统一公开二维码结构，不是可提交的授权凭证。 / The unified public QR code structure that has been strictly parsed by Rust is not an authorization certificate that can be submitted.
 ///
-/// 不同 kind 只含所属字段：签名请求含 action/reviewPayload，响应含 signature，
-/// 账户码只含 accountId。
-/// 业务只读取这些公开字段，不自行解析 QR_V1 短键或构造待签字节。
+/// 不同 kind 只含所属字段：签名请求含 action/reviewPayload，响应含 signature， / Different kind only contains the field: the signature request contains action/reviewPayload, and the response contains signature,
+/// 账户码只含 accountId。 / The account code only includes accountId.
+/// 业务只读取这些公开字段，不自行解析 QR_V1 短键或构造待签字节。 / The business only reads these public fields and does not parse the QR_V1 short key or construct the pending signature section by itself.
 final class CitizenQrDocument {
   CitizenQrDocument({
     required this.kind,
@@ -145,7 +145,7 @@ final class CitizenQrDocument {
        currentAccountSignature = currentAccountSignature == null
            ? null
            : Uint8List.fromList(currentAccountSignature).asUnmodifiableView();
-  // 当前账户附加证明只作协议事实，不因解析成功就认为其已授权。
+  // 当前账户附加证明只作协议事实，不因解析成功就认为其已授权。 / The additional certificate of the current account is only the fact of the agreement, and it is not considered that it has been authorized because of the successful analysis.
 
   final CitizenQrKind kind;
   final String canonicalText;
@@ -157,7 +157,7 @@ final class CitizenQrDocument {
   final Uint8List? signature;
   final String? accountId;
 
-  /// Core返回的只读用途事实；App不得自行拼表或更改导入允许集。
+  /// Core返回的只读用途事实；App不得自行拼表或更改导入允许集。 / The read-only use fact returned by Core; the App is not allowed to assemble the table or change the import permission set by itself.
   final int scanPurposeMask;
   final String? cidNumber;
   final String? amount;
@@ -167,11 +167,11 @@ final class CitizenQrDocument {
   final String? currentAccountId;
   final Uint8List? currentAccountSignature;
 
-  /// 安全签名结果中的原请求规范文本；普通 parse 文档不含此字段。
+  /// 安全签名结果中的原请求规范文本；普通 parse 文档不含此字段。 / The original request specification text in the security signature result; ordinary parse documents do not contain this field.
   final String? signRequest;
 }
 
-/// 展示配置仅从公共Rust核心读取；原始分片、播放间隔及主题色不在平台重复定义。
+/// 展示配置仅从公共Rust核心读取；原始分片、播放间隔及主题色不在平台重复定义。 / The display configuration is only read from the public Rust kernel; the original fragmentation, playback interval and theme color are not duplicated on the platform.
 final class CitizenQrProfile {
   CitizenQrProfile._(Map<String, Object?> value)
     : fragmentBytes = value['fragment_bytes'] as int,
@@ -192,7 +192,7 @@ final class CitizenQrProfile {
       maxVersion;
 }
 
-/// 同一数据包承载帧、接收进度或完整消息；只有complete为真才允许业务验签。
+/// 同一数据包承载帧、接收进度或完整消息；只有complete为真才允许业务验签。 / The same packet carries the frame, receives the progress or the complete message; only when complete is true can the business signature verification be allowed.
 final class CitizenQrFrame {
   const CitizenQrFrame(this.text, this.progress, this.animated, this.complete);
   final String text;
@@ -200,7 +200,7 @@ final class CitizenQrFrame {
   final bool animated, complete;
 }
 
-/// 原生与WASM共用的有界UR核心；每个窗口独立持有句柄，禁止缓存固定分帧数组。
+/// 原生与WASM共用的有界UR核心；每个窗口独立持有句柄，禁止缓存固定分帧数组。 / The bounded UR core shared by native and WASM; each window holds a handle independently, and it is forbidden to cache fixed frame arrays.
 final class CitizenQrTransport {
   CitizenQrTransport._(this._api, this._handle, this.profile);
   final c.Bindings _api;
@@ -292,7 +292,7 @@ final class CitizenQrTransport {
   }
 }
 
-/// ZXing-C++ 生成的 8 位灰度 QR Code Model 2 图像。
+/// ZXing-C++ 生成的 8 位灰度 QR Code Model 2 图像。 / 8-bit grayscale QR Code Model 2 image generated by ZXing-C++.
 final class CitizenQrImage {
   CitizenQrImage({
     required this.width,
@@ -304,7 +304,7 @@ final class CitizenQrImage {
   final int height;
   final Uint8List luminance;
 
-  /// 仅调用图像C接口，不打开Core、钱包、链连接或扫码协议会话。
+  /// 仅调用图像C接口，不打开Core、钱包、链连接或扫码协议会话。 / Only call the image C interface, do not open Core, wallet, chain connection or scanning protocol session.
   static List<String> decodeLuminance({
     required Uint8List data,
     required int width,
@@ -349,7 +349,7 @@ final class CitizenQrImage {
     return List.unmodifiable(values);
   });
 
-  /// RGB相机帧只做亮度投影；二维码定位和解码全部归同一ZXing-C++。
+  /// RGB相机帧只做亮度投影；二维码定位和解码全部归同一ZXing-C++。 / RGB camera frames only do brightness projection; QR code positioning and decoding are all in the same ZXing-C++.
   static List<String> decodeRgb(
     Uint8List data, {
     required int width,
@@ -380,13 +380,13 @@ final class CitizenQrImage {
     );
   }
 
-  /// 交付与测试读取真实链接版本，不根据包名推断C++版本。
+  /// 交付与测试读取真实链接版本，不根据包名推断C++版本。 / Delivery and test read the real link version, and do not infer the C++ version from the package name.
   static String get zxingVersion =>
       _api.citizensdk_qr_image_zxing_version().cast<Utf8>().toDartString();
 }
 
-/// 宿主确认同一SDK审阅资源并完成实际设备认证后的扫码签名结果。
-/// 只交付规范响应；显示方通过qrEncoder创建独立播放会话，不把首帧误当完整响应。
+/// 宿主确认同一SDK审阅资源并完成实际设备认证后的扫码签名结果。 / The host confirms the same SDK review resources and completes the scanning signature results after completing the actual device authentication.
+/// 只交付规范响应；显示方通过qrEncoder创建独立播放会话，不把首帧误当完整响应。 / Only deliver the specification response; the display party creates an independent playback session through qrEncoder, and does not mistake the first frame for a complete response.
 final class CitizenQrSigned {
   CitizenQrSigned({
     required this.canonicalText,
@@ -404,7 +404,7 @@ final class CitizenQrSigned {
   final String signRequest;
 }
 
-/// 规范字段输入，不是wire JSON；唯一wire编码与校验仍在Rust。
+/// 规范字段输入，不是wire JSON；唯一wire编码与校验仍在Rust。 / Standard field input, not wire JSON; the only wire coding and verification is still in Rust.
 final class CitizenQrContent {
   CitizenQrContent._(Map<String, Object?> fields)
     : inputJson = jsonEncode(fields);
@@ -472,7 +472,7 @@ final class CitizenQrContent {
   });
 }
 
-/// 十六进制只是C ABI规范字段的字节投影，不构造QR短键或计算签名。
+/// 十六进制只是C ABI规范字段的字节投影，不构造QR短键或计算签名。 / Hexadecimal is only a byte projection of C ABI standard fields, and does not construct QR short keys or calculate signatures.
 String _contentHex(Uint8List bytes) =>
     '0x${bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
 
@@ -505,12 +505,12 @@ final class CitizenQrAuthorization {
   bool get isValid => reason == CitizenQrAuthorizationReason.valid;
 }
 
-/// 唯一 QR_V1 协议、扫码会话及 ZXing-C++ 图像模块。
+/// 唯一 QR_V1 协议、扫码会话及 ZXing-C++ 图像模块。 / Unique QR_V1 protocol, scanning session and ZXing-C++ image module.
 ///
-/// QR-only 不创建钱包、金库或轻节点；所有过期判断由 Core 系统时钟完成。
-/// 安全扫码签名使用signing的审阅资源；SDK核验事实和授权，用户确认UI归App。
+/// QR-only 不创建钱包、金库或轻节点；所有过期判断由 Core 系统时钟完成。 / QR-only does not create wallets, vaults or light nodes; all expiration judgments are completed by the Core system clock.
+/// 安全扫码签名使用signing的审阅资源；SDK核验事实和授权，用户确认UI归App。 / Securely scan the code to sign and use the review resources of signing; SDK verifications the facts and authorization, and the user confirms that the UI belongs to the App.
 
-// QR文本由Core解释；图像只调用同一ZXing接口，系统采集只调用真实资源通道。
+// QR文本由Core解释；图像只调用同一ZXing接口，系统采集只调用真实资源通道。 / QR text is interpreted by Core; images only call the same ZXing interface, and system acquisition only calls real resource channels.
 extension Qr on CitizenSdk {
   Future<CitizenQrDocument> parseQr(String text) async {
     _requireOpen();
@@ -706,16 +706,16 @@ extension Qr on CitizenSdk {
     return _withMemory((m) => _encodeQr(m, text, scale));
   }
 
-  /// 公开消息的独立传输会话；播放或扫码窗口关闭时必须close，不涉及签名。
-  /// 普通静态码与签名播放器读取同一显示配置，不改变普通业务码的内容。
+  /// 公开消息的独立传输会话；播放或扫码窗口关闭时必须close，不涉及签名。 / Independent transmission session of public messages; it must be closed when the playback or scanning window is closed, which does not involve signatures.
+  /// 普通静态码与签名播放器读取同一显示配置，不改变普通业务码的内容。 / Ordinary static code and signature player read the same display configuration without changing the content of ordinary business code.
   CitizenQrProfile get qrProfile {
     _requireOpen();
     return CitizenQrTransport._readProfile(_api);
   }
 
-  /// 图库/文本输入的默认收帧上下文随扫码窗口清理，不影响待签请求和权限。
+  /// 图库/文本输入的默认收帧上下文随扫码窗口清理，不影响待签请求和权限。 / The default frame context of the library/text input is cleaned up with the scanning window, which does not affect the pending requests and permissions.
   Future<void> resetQrScan() async {
-    // SDK关闭流程会销毁整个实例上下文；清理不能反调已经归还的句柄。
+    // SDK关闭流程会销毁整个实例上下文；清理不能反调已经归还的句柄。 / The SDK closing process will destroy the entire instance context; clean up the handle that cannot be reversed.
     if (_closed || _closing || _detached) return;
     _requireOpen();
     _status(_api.citizensdk_qr_reset_scan(_handle));
@@ -1225,7 +1225,7 @@ final class CitizenQrCapture {
       _sdk._forget(close);
       _sdk._acknowledge(_id);
       await _events.cancel();
-      // 暂停的宿主Stream订阅不能阻塞已真实排空的相机/纹理释放。
+      // 暂停的宿主Stream订阅不能阻塞已真实排空的相机/纹理释放。 / Paused host Stream subscriptions must not block release of camera/texture resources that have actually drained.
       unawaited(_results.close());
       unawaited(_errors.close());
       unawaited(_previews.close());
@@ -1245,7 +1245,7 @@ final class CitizenSdkPrivateKey {
         _bytes?.fillRange(0, _bytes!.length, 0);
         unawaited(
           close().catchError((Object _) {
-            /* 调用方仍可重试close，秘密已经清零。 */
+            /* 调用方仍可重试close，秘密已经清零。 / The caller can still try to close again, and the secret has been cleared. */
           }),
         );
       }
@@ -1255,7 +1255,7 @@ final class CitizenSdkPrivateKey {
       _closeRequested = true;
       unawaited(
         close().catchError((Object _) {
-          /* 原生关闭早于资源接管。 */
+          /* 原生关闭早于资源接管。 / Native shutdown predes resource takeover. */
         }),
       );
     }
@@ -1318,7 +1318,7 @@ final class CitizenSdkPrivateKey {
       try {
         await _revealing;
       } on Object {
-        /* 已请求关闭，不再显示迟到结果。 */
+        /* 已请求关闭，不再显示迟到结果。 / It has been requested to be closed, and the late result will no longer be displayed. */
       }
       _bytes?.fillRange(0, _bytes!.length, 0);
       _sdk._forget(close);

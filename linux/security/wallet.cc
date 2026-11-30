@@ -1,4 +1,4 @@
-// 验证真实Core钱包输入、非界面敏感缓冲区及资源清零所有权。
+// 验证真实Core钱包输入、非界面敏感缓冲区及资源清零所有权。 / Verify the ownership of real Core wallet input, non-interface sensitive buffers and resource zeroing.
 
 #include <array>
 #include <cassert>
@@ -34,7 +34,7 @@ int main() {
   assert(validation(1, "short").reason == 7);
   assert(validation(1, "public test").reason == 5);
   assert(validation(1, std::string(1025, 'x')).reason == 1);
-  // 全零合成熵对应的公开BIP39向量，不读取真实钱包。
+  // 全零合成熵对应的公开BIP39向量，不读取真实钱包。 / The public BIP39 vector corresponding to all zero synthetic entropy does not read the real wallet.
   for (const auto &entry : std::vector<std::pair<uint32_t, std::string>>{{12, "about"}, {18, "agent"}, {24, "art"}}) {
     std::string sentence;
     for (uint32_t i = 1; i < entry.first; ++i) sentence += "abandon ";
@@ -81,7 +81,7 @@ int main() {
   synthetic.fill(9);
   citizen_sdk::secure_zero(synthetic.data(), synthetic.size());
   for (auto byte : synthetic) assert(byte == 0);
-  // 空宿主弱引用不需要窗口或显示服务器，非宿主线程不能变更其归属。
+  // 空宿主弱引用不需要窗口或显示服务器，非宿主线程不能变更其归属。 / Empty host weak references do not need windows or display servers, and non-host threads cannot change their attribution.
   citizen_sdk::linux::GtkParentRef parent(nullptr, std::this_thread::get_id());
   assert(!parent.acquire() && parent.set(nullptr) == CITIZENSDK_OK);
   citizensdk_error_code_t wrong_thread = CITIZENSDK_OK;

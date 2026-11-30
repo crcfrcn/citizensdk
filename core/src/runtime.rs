@@ -1,4 +1,4 @@
-//! 调度原生实例请求和能力监视，维护通道序号、取消及生命周期接纳状态。
+//! 调度原生实例请求和能力监视，维护通道序号、取消及生命周期接纳状态。 / Schedule native instance requests and capability monitoring, and maintain the channel serial number, cancellation and lifecycle acceptance status.
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -41,7 +41,7 @@ use crate::abi::value::CitizenSdkResultHandle;
 struct RequestState {
     accepting: bool,
     next_request: u64,
-    // 通道序号独立于原生request_id；各平台共用此实例唯一接纳状态。
+    // 通道序号独立于原生request_id；各平台共用此实例唯一接纳状态。 / The channel serial number is independent of the native request_id; each platform shares the unique acceptance state of this instance.
     next_request_sequence: u64,
     exclusive_request: Option<CitizenSdkRequestId>,
     callback_registered: bool,
@@ -112,6 +112,7 @@ impl CapabilityMonitor {
 }
 
 pub struct Runtime {
+    _storage_lease:Option<Arc<crate::store::sqlite::StorageLease>>,
     handle: CitizenSdkHandle,
     #[cfg(feature = "chain")]
     provider: Option<Arc<SmoldotVerifiedChainClient>>,
@@ -134,8 +135,8 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// 外壳先接纳一次，再解方法参数；单次参数失败不得封死后续合法请求。
-    /// 只保护传输关联，不分配原生请求，不触发业务、设备或网络操作。
+    /// 外壳先接纳一次，再解方法参数；单次参数失败不得封死后续合法请求。 / The shell accepts once first, and then solves the method parameters; if the single parameter fails, the subsequent legal request shall not be blocked.
+    /// 只保护传输关联，不分配原生请求，不触发业务、设备或网络操作。 / Only protect the transmission association, do not assign native requests, and do not trigger business, device or network operations.
     pub(crate) fn accept_request_sequence(&self, sequence: u64) -> FfiResult<()> {
         if sequence == 0 || sequence > i64::MAX as u64 {
             return Err(FfiError::new(
@@ -200,7 +201,7 @@ impl Runtime {
         })
     }
 
-    /// 同一工作线程驱动已组合的真实依赖；纯钱包/签名不创建轻节点运行时。
+    /// 同一工作线程驱动已组合的真实依赖；纯钱包/签名不创建轻节点运行时。 / The same working thread drives the combined real dependency; the pure wallet/signature does not create a light node runtime.
     pub fn drive<F: std::future::Future>(&self, future: F) -> FfiResult<F::Output> {
         #[cfg(feature = "chain")]
         if let Some(provider) = self.provider.as_ref() {
@@ -211,10 +212,10 @@ impl Runtime {
 
     /// # Safety
     /// Non-null copied host callbacks must outlive successful destruction.
-    /// 直接创建唯一业务引擎和请求所有者；不创建装配容器或会话仓储替身。
+    /// 直接创建唯一业务引擎和请求所有者；不创建装配容器或会话仓储替身。 / Directly create a unique business engine and request owner; do not create assembly containers or session warehousing aliens.
     pub unsafe fn new_with_modules(
         handle: CitizenSdkHandle,
-        combined_chain_spec: Option<String>,
+        network: Option<crate::chain::assets::VerifiedAssets>,
         system_name: String,
         system_version: String,
         modules: crate::capability::Modules,
@@ -240,12 +241,13 @@ impl Runtime {
         if !modules.contains(Modules::CHAIN) && store.public.is_some() {
             return Err(FfiError::invalid("unselected public resource supplied"));
         }
+        let config=network.as_ref().map(|n|Arc::clone(&n.config));
         let public = store
             .public
             .map(|db| Arc::new(crate::store::PublicStore::new(db)));
         let secure = store
             .secure
-            .map(|db| Arc::new(crate::store::secure::SecureStore::new(db)));
+            .map(|db| Arc::new(crate::store::secure::SecureStore::new(Arc::clone(config.as_ref().expect("verified secure network")),db)));
         let vault = store
             .vault
             .as_ref()
@@ -255,9 +257,10 @@ impl Runtime {
         }
         #[cfg(feature = "chain")]
         let provider = if modules.contains(Modules::CHAIN) {
+            let assets=network.as_ref().ok_or_else(||FfiError::invalid("国家资料缺失"))?;
             let config = crate::chain::client::SmoldotProviderConfig::try_new(
-                combined_chain_spec
-                    .ok_or_else(|| FfiError::invalid("chain assets are required"))?,
+                Arc::clone(&assets.config),
+                assets.chain_spec.clone(),
                 system_name,
                 system_version,
             )?
@@ -267,7 +270,7 @@ impl Runtime {
             None
         };
         #[cfg(not(feature = "chain"))]
-        let _ = (combined_chain_spec, system_name, system_version);
+        let _ = (&network, system_name, system_version);
         #[cfg(feature = "chain")]
         let chain = provider
             .as_ref()
@@ -276,6 +279,7 @@ impl Runtime {
         let chain = None;
 
         let mut engine = CitizenEngine::new(
+            config,
             chain,
             vault,
             public
@@ -298,7 +302,7 @@ impl Runtime {
                 .as_ref()
                 .map(|db| Arc::clone(db) as Arc<dyn EncryptedSecretBlobStore>),
         )
-        .with_modules(modules);
+        .with_modules(modules).with_scope(store.scope.clone());
         #[cfg(feature = "chain")]
         if let Some(provider) = provider.as_ref() {
             engine = engine.with_account_nonce_source(
@@ -320,6 +324,7 @@ impl Runtime {
         let result_handles = &ownership::RESULT_HANDLES;
 
         Ok(Arc::new(Self {
+            _storage_lease:store.lease,
             handle,
             #[cfg(feature = "chain")]
             provider,
@@ -402,12 +407,12 @@ impl Runtime {
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>()
         };
-        // 不持请求锁等待发送结束；平台原回调仍可重入并完成真实认证。
+        // 不持请求锁等待发送结束；平台原回调仍可重入并完成真实认证。 / Wait for the end of sending without holding the request lock; the original callback of the platform can still re-enter and complete the real authentication.
         self.dispatcher.detach_value()?;
         for id in ids {
             let _ = self.request_cancel(id);
         }
-        // 入队不等于接收：只回收已经交付Dart的结果，无需等待isolate回复。
+        // 入队不等于接收：只回收已经交付Dart的结果，无需等待isolate回复。 / Enqueueing is not receipt: reclaim only results already delivered to Dart, without awaiting an isolate reply.
         for _ in 0..ownership::reclaim_foreign(self.handle) {
             self.result_released();
         }
@@ -487,7 +492,7 @@ impl Runtime {
         self.begin_request_with_policy(false, true, false)
     }
 
-    /// 本地只读不等待链启停；关闭和回调更换仍具有完整排他性。
+    /// 本地只读不等待链启停；关闭和回调更换仍具有完整排他性。 / Local read-only does not wait for the chain to start and stop; shutdown and callback replacement are still completely exclusive.
     pub(crate) fn begin_catalog_request(
         &self,
     ) -> FfiResult<(CitizenSdkRequestId, Option<RequestCancellation>)> {
@@ -518,8 +523,8 @@ impl Runtime {
                 "a CitizenSDK callback, subscription, or lifecycle transition is in progress",
             ));
         }
-        // 完成过程会先移除登记、再提交结果并归还计数；两者之间仍须排空普通请求。
-        // 已移除的本地请求至多使启停短暂返回Busy，不能放行尚未完成的普通请求。
+        // 完成过程会先移除登记、再提交结果并归还计数；两者之间仍须排空普通请求。 / Completion first removes registration, then submits the result and returns the count; ordinary requests must still drain between those steps.
+        // 已移除的本地请求至多使启停短暂返回Busy，不能放行尚未完成的普通请求。 / Removed local requests can at most briefly return to Busy, and uncompleted general requests cannot be released.
         let catalog_pending = self
             .cancellations
             .lock()
@@ -612,7 +617,7 @@ impl Runtime {
         }
     }
 
-    /// 取消线程直接置位；即使宿主同步等待认证，Core也能在回调返回后立即拒绝迟到成功。
+    /// 取消线程直接置位；即使宿主同步等待认证，Core也能在回调返回后立即拒绝迟到成功。 / Cancel the thread directly; even if the host is synchronously waiting for authentication, Core can refuse to be late and successful immediately after the callback returns.
     pub fn request_cancellation_flag(
         &self,
         request_id: CitizenSdkRequestId,
@@ -679,7 +684,7 @@ impl Runtime {
         else {
             return;
         };
-        // 只撤销本次公开目录结果；真实load和宿主completion退出后才完成请求。
+        // 只撤销本次公开目录结果；真实load和宿主completion退出后才完成请求。 / Only cancel the result of this public directory; the request will only be completed after the real load and host completion exit.
         let outcome = if catalog && matches!(cancellation, CancellationState::Requested) {
             Err(FfiError::new(
                 CitizenSdkErrorCode::Cancelled,
@@ -694,7 +699,7 @@ impl Runtime {
                 &outcome,
                 Ok(ResultPayload::QrReview(_) | ResultPayload::QrSigned(_))
             ) {
-            // 与取消登记同一 registry 线性化；关闭最后一段计算到结果提交之间的竞态。
+            // 与取消登记同一 registry 线性化；关闭最后一段计算到结果提交之间的竞态。 / Linearize the same registry as the cancellation of registration; close the competition between the calculation of the last paragraph and the submission of the result.
             Err(FfiError::new(
                 CitizenSdkErrorCode::Cancelled,
                 "二维码操作已取消且真实作业已排空",
@@ -769,7 +774,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// 保留真实同实例钱包快照，复用结果分配器及销毁计数；关闭门内不再产生引用。
+    /// 保留真实同实例钱包快照，复用结果分配器及销毁计数；关闭门内不再产生引用。 / Keep the real and instance wallet snapshots, reuse the result allocator and destruction count; no more references will be generated in the closed door.
     pub fn retain_wallet_state(
         &self,
         result: CitizenSdkResultHandle,
@@ -812,7 +817,7 @@ impl Runtime {
             .send(CitizenSdkEventType::CapabilitiesChanged, 0, 0, revision)
     }
 
-    /// 本地钱包完整能力仍由真实仓储和金库决定，不探测provider或历史。
+    /// 本地钱包完整能力仍由真实仓储和金库决定，不探测provider或历史。 / Complete local-wallet capabilities still depend on actual storage and the vault; do not probe the provider or history.
     pub(crate) fn refresh_local_wallet_capabilities(&self) -> FfiResult<CapabilitySnapshot> {
         let before = self.capability_snapshot()?.revision();
         let snapshot = self
@@ -840,7 +845,7 @@ impl Runtime {
         self.refresh_capability_readiness(false)
     }
 
-    /// 只刷新链读取的真实 provider readiness，不能为公开余额查询探测钱包或金库。
+    /// 只刷新链读取的真实 provider readiness，不能为公开余额查询探测钱包或金库。 / Refresh only the actual provider readiness for chain reads; public balance queries must not probe the wallet or vault.
     pub fn refresh_chain_readiness(&self) -> FfiResult<CapabilitySnapshot> {
         self.refresh_capability_readiness(true)
     }
@@ -1043,7 +1048,7 @@ impl Runtime {
             .send(CitizenSdkEventType::HistoryChanged, 0, 0, 0)
     }
 
-    /// 和请求完成事件分别预留容量；接纳失败或作业未执行时由所有者析构归还。
+    /// 和请求完成事件分别预留容量；接纳失败或作业未执行时由所有者析构归还。 / The capacity is reserved separately from the request completion event; it is deconstructed and returned by the owner when the acceptance fails or the operation is not performed.
     pub(crate) fn reserve_wallet_changed(&self) -> FfiResult<CompletionEventReservation> {
         self.dispatcher.reserve_completion()
     }
@@ -1119,8 +1124,8 @@ impl Runtime {
             Ok(crate::chain::state::EngineLifecycle::Running)
         ) && matches!(provider.lifecycle(), Ok(ProviderLifecycle::Stopped))
         {
-            // 最后一个启动阶段（自有 worker 启动）失败时，不能留下 provider 已停、
-            // Engine 却仍 Running 的矛盾事实；实例保持单向停止，只能销毁。
+            // 最后一个启动阶段（自有 worker 启动）失败时，不能留下 provider 已停、 / When the last startup stage (own worker startup) fails, you can't leave the provider stopped,
+            // Engine 却仍 Running 的矛盾事实；实例保持单向停止，只能销毁。 / The contradictory fact that Engine is still running; the instance keeps a one-way stop and can only be destroyed.
             let _ = self.engine().mark_provider_stopped();
         }
         let _ = self.publish_capabilities();
@@ -1184,7 +1189,7 @@ impl Runtime {
         // completion. Errors from this point are teardown-only by contract.
         self.stop_capability_subscription_for_shutdown()?;
 
-        // 产品后台服务若存在，必须先停止并 drain；provider 是最后一个被关闭的依赖。
+        // 产品后台服务若存在，必须先停止并 drain；provider 是最后一个被关闭的依赖。 / If the product background service exists, it must be stopped and drained first; provider is the last dependency to be closed.
         self.stop_product_services()?;
         #[cfg(feature = "chain")]
         if let Some(provider) = self.provider.as_ref() {
@@ -1199,7 +1204,7 @@ impl Runtime {
         self.dispatcher.shutdown()
     }
 
-    /// 停止显式 `citizensdk_stop` 前的产品侧服务；顺序与 destroy 共用同一组合边界。
+    /// 停止显式 `citizensdk_stop` 前的产品侧服务；顺序与 destroy 共用同一组合边界。 / Stop the product-side service before explicit `citizensdk_stop`; the order shares the same combination boundary as destroy.
     pub fn stop_product_services(&self) -> FfiResult<()> {
         self.engine().stop_chain_monitor()?;
         #[cfg(feature = "chain")]

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-cy",
+  "properties": {
+    "countryCode": "CY",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 50,
+    "tokenSymbol": "CYP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.centralbank.cy/"
+  },
+  "name": "CitizenChainCY",
+  "chainType": "Live",
+  "protocolId": "citizenchain-cy"
+}

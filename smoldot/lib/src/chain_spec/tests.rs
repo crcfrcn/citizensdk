@@ -162,13 +162,13 @@ fn issue_598() {
 
 #[test]
 fn pow_state_root_hash_allows_genesis_checkpoint() {
-    // CitizenChain PoW 的 App chainspec 只保存 stateRootHash。首个大于 0 的
-    // finalized block 出现前,smoldot 必须接受创世头 checkpoint,不能要求
-    // App 携带完整创世存储。
+    // CitizenChain PoW 的 App chainspec 只保存 stateRootHash。首个大于 0 的 / The App chainspec of CitizenChain PoW only saves stateRootHash. The first one greater than 0
+    // finalized block 出现前,smoldot 必须接受创世头 checkpoint,不能要求 / Before the appearance of finalized block, smoldot must accept the checkpoint of the creation head, and cannot ask for
+    // App 携带完整创世存储。 / The app carries a complete creation storage.
     let chain_spec = ChainSpec::from_json_bytes(
         br#"{
-            "name": "CitizenChainCN",
-            "id": "citizenchain-cn",
+            "name": "TestChain",
+            "id": "test-chain",
             "bootNodes": [],
             "properties": null,
             "genesis": {

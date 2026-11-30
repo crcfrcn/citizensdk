@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-tv",
+  "properties": {
+    "countryCode": "TV",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 192,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://finance.gov.tv/"
+  },
+  "name": "CitizenChainTV",
+  "chainType": "Live",
+  "protocolId": "citizenchain-tv"
+}

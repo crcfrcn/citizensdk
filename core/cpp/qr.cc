@@ -1,4 +1,4 @@
-// 使用图像库编解码二维码，校验亮度跨度和输出容量并保留原始字节。
+// 使用图像库编解码二维码，校验亮度跨度和输出容量并保留原始字节。 / Use the image library to code and decode the QR code, check the brightness span and output capacity, and retain the original bytes.
 
 #include "citizensdk_qr.h"
 
@@ -98,7 +98,7 @@ decode_luminance(
     const uint8_t *data, size_t data_size, uint32_t width, uint32_t height,
     uint32_t row_stride, uint8_t *output, size_t output_capacity,
     size_t *output_size, bool multiple) {
-  // 每帧失败清空长度，防止调用方误用上一帧的识别结果。
+  // 每帧失败清空长度，防止调用方误用上一帧的识别结果。 / Each frame fails to empty the length to prevent the caller from misinsing the recognition results of the previous frame.
   if (output_size != nullptr) *output_size = 0;
   if (data == nullptr || output_size == nullptr ||
       (output == nullptr && output_capacity != 0) ||
@@ -110,8 +110,8 @@ decode_luminance(
     return CITIZENSDK_QR_IMAGE_INVALID_ARGUMENT;
   }
   try {
-    // 上方已按最后一个实际像素验证完整范围。相机最后一行可以没有 padding；
-    // 上游带 size 构造器额外要求 height*stride，不能用它拒绝此合法零拷贝视图。
+    // 上方已按最后一个实际像素验证完整范围。相机最后一行可以没有 padding； / The full range has been verified according to the last actual pixel above. The last line of the camera can be without padding;
+    // 上游带 size 构造器额外要求 height*stride，不能用它拒绝此合法零拷贝视图。 / The upstream size constructor requires additional height*stride, which cannot be used to reject this legal zero-copy view.
     ZxingPointer<ZXing_ImageView, ZXing_ImageView_delete> image(
         ZXing_ImageView_new(
             data, static_cast<int>(width),
@@ -154,7 +154,7 @@ decode_luminance(
     if (multiple) append_u32(static_cast<uint32_t>(count));
     for (int index = 0; index < count; ++index) {
       const ZXing_Barcode *barcode = ZXing_Barcodes_at(barcodes.get(), index);
-      // Reader过滤Model2，成功结果返回QRCode符号族；不把bytesECI当作原文。
+      // Reader过滤Model2，成功结果返回QRCode符号族；不把bytesECI当作原文。 / Reader filters Model2, and the successful result returns the QRCode symbol family; do not regard bytesECI as the original text.
       if (barcode == nullptr || !ZXing_Barcode_isValid(barcode) ||
           ZXing_Barcode_format(barcode) != ZXing_BarcodeFormat_QRCode)
         return CITIZENSDK_QR_IMAGE_NO_CODE;
@@ -183,7 +183,7 @@ extern "C" citizensdk_qr_image_status_t citizensdk_qr_image_decode_luminance(
                           output, output_capacity, output_size, false);
 }
 
-// 多码入口与单码入口共用同一读取/UTF-8验证实现；只改变结果容器，不另造识别器。
+// 多码入口与单码入口共用同一读取/UTF-8验证实现；只改变结果容器，不另造识别器。 / The multi-code entrance and the single-code entrance share the same reading/UTF-8 verification implementation; only change the result container and do not make a separate identifier.
 extern "C" citizensdk_qr_image_status_t citizensdk_qr_image_decode_luminance_all(
     const uint8_t *data, size_t data_size, uint32_t width, uint32_t height,
     uint32_t row_stride, uint8_t *output, size_t output_capacity, size_t *output_size) {

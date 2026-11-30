@@ -1,4 +1,4 @@
-// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。
+// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。 / Verify the SDK contract with the same function, and retain the original test class, method, assertions and clean-up boundaries.
 
 package org.citizen.sdk
 
@@ -13,7 +13,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 验证SDK生命周期无需自有钱包或二维码Activity。
+// 验证SDK生命周期无需自有钱包或二维码Activity。 / Verify SDK lifecycle without own wallet or QR code Activity.
 
 
 
@@ -32,7 +32,7 @@ class LifecycleTest {
     }
 }
 
-// 通过真实JNI和Core验证模块接纳、资源归属、事件及安全关闭。
+// 通过真实JNI和Core验证模块接纳、资源归属、事件及安全关闭。 / Verify module acceptance, resource ownership, event and security closure through real JNI and Core.
 
 
 
@@ -78,7 +78,7 @@ class AbiTest {
         var request: CompletableFuture<List<CitizenAccountBalance>>? = null
         try {
             assertEquals(CitizenSdkLifecycle.CREATED, sdk.lifecycle)
-            // 调用真实 JNI/Core 路径；空列表必须返回异步 NOT_READY，不能直接成功。
+            // 调用真实 JNI/Core 路径；空列表必须返回异步 NOT_READY，不能直接成功。 / Call the real JNI/Core path; the empty list must return asynchronous NOT_READY, which cannot be directly successful.
             val accepted = sdk.getAccountBalances(emptyList())
             request = accepted
             val failure = assertThrows(ExecutionException::class.java) {
@@ -87,14 +87,14 @@ class AbiTest {
             assertEquals(CitizenSdkErrorCode.NOT_READY, (failure.cause as? CitizenSdkException)?.code)
             assertEquals(CitizenSdkLifecycle.CREATED, sdk.lifecycle)
         } finally {
-            // 不取消或伪造终态；先排空已接受请求，JNI 已释放结果后才关闭宿主。
+            // 不取消或伪造终态；先排空已接受请求，JNI 已释放结果后才关闭宿主。 / Neither cancel nor fabricate a terminal state; drain accepted requests first and close the host only after JNI releases results.
             request?.handle { _, _ -> null }?.join()
             closeAfterCallbacks(sdk)
         }
         assertEquals(CitizenSdkLifecycle.DISPOSED, sdk.lifecycle)
     }
 
-    /** 真JNI/Core/ZXing的重复打开、同步桥接、关闭后拒绝与三尺寸采样。 */
+    /** 真JNI/Core/ZXing的重复打开、同步桥接、关闭后拒绝与三尺寸采样。 / Repeated opening of true JNI/Core/ZXing, synchronous bridging, rejection and three-dimensional sampling after closing. */
     @Test
     fun repeatedQrBridgeClosesEveryOwnedHandle() {
         val performance = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("performance") == "true"
@@ -175,7 +175,7 @@ class AbiTest {
     }
 }
 
-// 仅测试APK声明本Activity；不进入AAR，也不增加SDK业务页面。
+// 仅测试APK声明本Activity；不进入AAR，也不增加SDK业务页面。 / Only test APK declare this Activity; do not enter AAR, and do not add SDK business pages.
 class HardwareActivity : androidx.fragment.app.FragmentActivity() {
     lateinit var preview: android.view.TextureView
     override fun onCreate(state: android.os.Bundle?) {
@@ -185,7 +185,7 @@ class HardwareActivity : androidx.fragment.app.FragmentActivity() {
     }
 }
 
-/** 由运行器annotation参数显式选择，普通设备/JVM验收不计入硬件通过。 */
+/** 由运行器annotation参数显式选择，普通设备/JVM验收不计入硬件通过。 / It is explicitly selected by the annotation parameter of the actor, and the acceptance of ordinary equipment/JVM is not included in the hardware pass. */
 @Retention(AnnotationRetention.RUNTIME)
 @Target(AnnotationTarget.CLASS)
 annotation class Hardware
@@ -211,7 +211,7 @@ class HardwareTest {
         var store: org.citizen.sdk.internal.Host? = null
         var vault: org.citizen.sdk.internal.Vault? = null
         try {
-            store = org.citizen.sdk.internal.Host(activity, storageRoot = directory)
+            store = org.citizen.sdk.internal.Host(activity, storageRoot = directory, network = CitizenSdk.prepareNetwork(activity,"CN"))
             vault = org.citizen.sdk.internal.Vault(activity, store)
             val initial = vault
             instrumentation.runOnMainSync { initial.attachActivity(activity) }
@@ -221,7 +221,7 @@ class HardwareTest {
             val wrapped = initial.wrapDek(0, generation, operation, plain)
             instrumentation.runOnMainSync { initial.detachActivity(activity) }
             store.close()
-            store = org.citizen.sdk.internal.Host(activity, storageRoot = directory)
+            store = org.citizen.sdk.internal.Host(activity, storageRoot = directory, network = CitizenSdk.prepareNetwork(activity,"CN"))
             vault = org.citizen.sdk.internal.Vault(activity, store)
             val reopened = vault
             instrumentation.runOnMainSync { reopened.attachActivity(activity) }
@@ -240,7 +240,7 @@ class HardwareTest {
             assertTrue(!reopened.hasWalletKek(0, generation))
         } finally {
             try {
-                org.citizen.sdk.internal.Host(activity, storageRoot = directory).use { cleanupStore ->
+                org.citizen.sdk.internal.Host(activity, storageRoot = directory, network = CitizenSdk.prepareNetwork(activity,"CN")).use { cleanupStore ->
                     org.citizen.sdk.internal.Vault(activity, cleanupStore).retireWalletKek(0, generation, ByteArray(16) { 32 })
                 }
             } finally {

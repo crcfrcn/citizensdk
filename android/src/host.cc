@@ -1,4 +1,4 @@
-// 将Core宿主回调接入JVM数据库和金库，管理线程附着及请求资源。
+// 将Core宿主回调接入JVM数据库和金库，管理线程附着及请求资源。 / Connect Core host callbacks to the JVM database and vault, managing thread attachment and request resources.
 
 #include "host.hpp"
 
@@ -71,7 +71,7 @@ int32_t exception_code(JNIEnv *env) {
     env->DeleteLocalRef(sqlite_error);
   if (env->ExceptionCheck())
     env->ExceptionClear();
-  // 密文Core投影抛公开SDK异常，设备金库抛VaultFailure；共享错误提取，绝不把异常映射成OK。
+  // 密文Core投影抛公开SDK异常，设备金库抛VaultFailure；共享错误提取，绝不把异常映射成OK。 / The ciphertext Core wrapper throws public SDK exceptions, while the device vault throws VaultFailure; share error extraction and never map an exception to OK.
   const char *classes[] = {
       "org/citizen/sdk/internal/Vault$VaultFailure",
       "org/citizen/sdk/CitizenSdkException"};
@@ -365,7 +365,7 @@ int32_t vault_unwrap(void *context, uint64_t operation_id,
   return code;
 }
 
-// 独立认证没有秘密缓冲；仍由同一操作注册表保持SDK完成回调的生命周期。
+// 独立认证没有秘密缓冲；仍由同一操作注册表保持SDK完成回调的生命周期。 / Independent authentication has no secret buffer; the same operation registry still maintains the SDK to complete the callback lifecycle.
 int32_t vault_authorize_add_accounts(
     void *context, uint64_t operation_id,
     citizensdk_host_wallet_key_ref_v1_t wallet,
@@ -412,7 +412,7 @@ int32_t vault_retire(void *context, uint64_t operation_id,
                            sdk_context, completion);
 }
 
-// 外层run保持JVM附着和Kotlin连接锁，所有嵌套SQL在同一Rust请求线程完成。
+// 外层run保持JVM附着和Kotlin连接锁，所有嵌套SQL在同一Rust请求线程完成。 / The outer run maintains JVM attachment and Kotlin connection lock, and all nested SQL are completed in the same Rust request thread.
 struct DatabaseFrame {
   ScopedEnv scoped;
   bool valid;
@@ -586,7 +586,7 @@ int32_t database_query(void *context, citizensdk_bytes_view_t sql,
            string_type = env->FindClass("java/lang/String");
     if (!text || !args || !method || !cursor_type || !string_type)
       return exception_code(env);
-    // 取得游标前解析所有方法，包括close，任何退出都必须释放游标。
+    // 取得游标前解析所有方法，包括close，任何退出都必须释放游标。 / All methods are resolved before obtaining the cursor, including close, and any exit must release the cursor.
     auto columns_id = env->GetMethodID(cursor_type, "getColumnCount", "()I"),
          next_id = env->GetMethodID(cursor_type, "moveToNext", "()Z"),
          type_id = env->GetMethodID(cursor_type, "getType", "(I)I"),
@@ -874,21 +874,20 @@ Host::~Host() {
 }
 
 bool Host::create(JNIEnv *env,
-                                  const std::vector<uint8_t> &manifest,
-                                  const std::vector<uint8_t> &chain_spec,
-                                  const std::vector<uint8_t> &sync_state,
+                                  const std::vector<uint8_t> &country,
+                                  const std::vector<uint8_t> &network,
+                                  const std::vector<uint8_t> &scope,
                                   uint32_t modules) {
   citizensdk_create_options_t options{};
   options.struct_size = sizeof(options);
   options.abi_version = CITIZENSDK_ABI_VERSION;
-  options.asset_manifest = view(manifest);
-  options.chain_spec = view(chain_spec);
-  options.light_sync_state = view(sync_state);
+  options.country_code = view(country);
+  options.network_config = view(network);
   static constexpr uint8_t kName[] = "CitizenSDK";
   static constexpr uint8_t kVersion[] = "1.0.0";
   options.system_name = {kName, sizeof(kName) - 1};
   options.system_version = {kVersion, sizeof(kVersion) - 1};
-  // 只投影所选资源组；模块依赖和编译能力统一由 Rust 校验。
+  // 只投影所选资源组；模块依赖和编译能力统一由 Rust 校验。 / Only the selected resource group is projected; module dependency and compilation ability are verified by Rust.
   const bool secrets =
       (modules & (CITIZENSDK_MODULE_WALLET | CITIZENSDK_MODULE_SIGNING)) != 0;
   const bool public_database =
@@ -896,7 +895,7 @@ bool Host::create(JNIEnv *env,
   const citizensdk_stores_v1_t stores{
       sizeof(citizensdk_stores_v1_t), CITIZENSDK_ABI_VERSION,
       public_database ? &database_ : nullptr,
-      secrets ? &secure_database_ : nullptr, secrets ? &vault_ : nullptr};
+      secrets ? &secure_database_ : nullptr, secrets ? &vault_ : nullptr, view(scope)};
   int32_t code = citizensdk_create(&options, modules, &stores, &handle_);
   if (code != kOk) {
     throw_sdk(env, code, "CitizenSDK Core creation failed");
@@ -942,7 +941,7 @@ bool Host::destroy(JNIEnv *env) {
       throw_sdk(env, CITIZENSDK_ERROR_BUSY, "钱包检查请求尚未排空");
       return false;
     }
-    // SDK关闭也回收未被上层领取的检查结果，避免丢失页面引用后永久BUSY。
+    // SDK关闭也回收未被上层领取的检查结果，避免丢失页面引用后永久BUSY。 / SDK shutdown also recovers the inspection results that have not been received by the upper layer to avoid permanent BUSY after losing the page reference.
     for (auto it = wallet_inspections_.begin();
          it != wallet_inspections_.end();) {
       const auto code = citizensdk_result_release(*it);
@@ -1078,7 +1077,7 @@ void Host::complete_vault_status(uint64_t operation_id,
 }
 
 int32_t Host::inspect_wallets(citizensdk_request_id_t *out) {
-  // 与真实请求接纳共锁，完成回调不能早于标记登记；不分配第二请求编号。
+  // 与真实请求接纳共锁，完成回调不能早于标记登记；不分配第二请求编号。 / It is locked with the real request acceptance, and the completion of the callback cannot be registered earlier than the mark registration; the second request number is not assigned.
   std::lock_guard<std::mutex> lock(inspection_mutex_);
   if (inspection_requests_.size() + wallet_inspections_.size() >= 64)
     return CITIZENSDK_ERROR_QUEUE_FULL;

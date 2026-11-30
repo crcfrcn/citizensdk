@@ -1,4 +1,4 @@
-// 验证真实二维码识别、旋转、行跨度、多码和损坏输入。
+// 验证真实二维码识别、旋转、行跨度、多码和损坏输入。 / Verify the real QR code recognition, rotation, line span, multi-code and damaged input.
 
 #include "citizensdk_qr.h"
 
@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-// Release 同样执行检查，不能使用被 NDEBUG 删除的 assert 表达式。
+// Release 同样执行检查，不能使用被 NDEBUG 删除的 assert 表达式。 / Release also performs checks, and the assert expression deleted by NDEBUG cannot be used.
 #define CHECK(condition) do { if (!(condition)) { \
   std::fprintf(stderr, "QR image contract failed at line %d\n", __LINE__); \
   std::exit(EXIT_FAILURE); } } while (false)
@@ -38,7 +38,7 @@ void expect_text(const std::vector<uint8_t>& image, uint32_t width,
 }
 
 
-// 识别、旋转、跨度、多码和损坏输入保留原断言。
+// 识别、旋转、跨度、多码和损坏输入保留原断言。 / Identification, rotation, span, multi-code and damaged input retain the original assertions.
 void decode_contract(const std::vector<uint8_t>& image, uint32_t width,
                      uint32_t height, const std::string& text) {
   size_t decoded_size = 0;
@@ -67,7 +67,7 @@ void decode_contract(const std::vector<uint8_t>& image, uint32_t width,
   for (auto& value : inverted) value = static_cast<uint8_t>(255U - value);
   expect_text(inverted, width, height, width, text);
 
-  // 相机行填充以及最后一行不含 padding 的视图必须正确读取。
+  // 相机行填充以及最后一行不含 padding 的视图必须正确读取。 / The camera row filling and the view without padding in the last row must be read correctly.
   const uint32_t stride = width + 17;
   std::vector<uint8_t> padded(static_cast<size_t>(height - 1) * stride + width, 0x39);
   for (uint32_t y = 0; y < height; ++y)
@@ -103,7 +103,7 @@ void decode_contract(const std::vector<uint8_t>& image, uint32_t width,
   }
   CHECK(citizensdk_qr_image_decode_luminance(two.data(), two.size(), two_width,
       height, two_width, nullptr, 0, &decoded_size) == CITIZENSDK_QR_IMAGE_MULTIPLE_CODES);
-  // 同一个识别实现可以投影多码；精确单码入口仍拒绝歧义，不静默改变旧C调用语义。
+  // 同一个识别实现可以投影多码；精确单码入口仍拒绝歧义，不静默改变旧C调用语义。 / Multiple codes can be projected in the same recognition implementation; the precise single code entrance still rejects ambiguity and does not silently change the old C call semantics.
   CHECK(citizensdk_qr_image_decode_luminance_all(two.data(), two.size(), two_width,
       height, two_width, nullptr, 0, &decoded_size) == CITIZENSDK_QR_IMAGE_BUFFER_TOO_SMALL);
   CHECK(decoded_size == 4 + 2 * (4 + text.size()));

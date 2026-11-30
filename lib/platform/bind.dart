@@ -42,16 +42,221 @@ class Bindings {
   late final _citizensdk_create_options_size =
       _citizensdk_create_options_sizePtr.asFunction<int Function()>();
 
-  int citizensdk_cc58_prefix() {
-    return _citizensdk_cc58_prefix();
+  int citizensdk_storage_open(
+    citizensdk_bytes_view_t arg0,
+    citizensdk_bytes_view_t arg1,
+    citizensdk_bytes_view_t arg2,
+    int arg3,
+    int arg4,
+    ffi.Pointer<ffi.Uint64> arg5,
+  ) {
+    return _citizensdk_storage_open(arg0, arg1, arg2, arg3, arg4, arg5);
+  }
+
+  late final _citizensdk_storage_openPtr =
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(
+            citizensdk_bytes_view_t,
+            citizensdk_bytes_view_t,
+            citizensdk_bytes_view_t,
+            ffi.Uint8,
+            ffi.Uint32,
+            ffi.Pointer<ffi.Uint64>,
+          )
+        >
+      >('citizensdk_storage_open');
+  late final _citizensdk_storage_open = _citizensdk_storage_openPtr
+      .asFunction<
+        int Function(
+          citizensdk_bytes_view_t,
+          citizensdk_bytes_view_t,
+          citizensdk_bytes_view_t,
+          int,
+          int,
+          ffi.Pointer<ffi.Uint64>,
+        )
+      >();
+
+  int citizensdk_storage_field(
+    int arg0,
+    int arg1,
+    ffi.Pointer<ffi.Uint8> arg2,
+    int arg3,
+    ffi.Pointer<ffi.Uint64> arg4,
+  ) {
+    return _citizensdk_storage_field(arg0, arg1, arg2, arg3, arg4);
+  }
+
+  late final _citizensdk_storage_fieldPtr =
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(
+            ffi.Uint64,
+            ffi.Uint32,
+            ffi.Pointer<ffi.Uint8>,
+            ffi.Uint64,
+            ffi.Pointer<ffi.Uint64>,
+          )
+        >
+      >('citizensdk_storage_field');
+  late final _citizensdk_storage_field = _citizensdk_storage_fieldPtr
+      .asFunction<
+        int Function(
+          int,
+          int,
+          ffi.Pointer<ffi.Uint8>,
+          int,
+          ffi.Pointer<ffi.Uint64>,
+        )
+      >();
+
+  int citizensdk_storage_info(
+    int arg0,
+    ffi.Pointer<ffi.Uint8> arg1,
+    int arg2,
+    ffi.Pointer<ffi.Uint64> arg3,
+  ) {
+    return _citizensdk_storage_info(arg0, arg1, arg2, arg3);
+  }
+
+  late final _citizensdk_storage_infoPtr =
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(
+            ffi.Uint64,
+            ffi.Pointer<ffi.Uint8>,
+            ffi.Uint64,
+            ffi.Pointer<ffi.Uint64>,
+          )
+        >
+      >('citizensdk_storage_info');
+  late final _citizensdk_storage_info = _citizensdk_storage_infoPtr
+      .asFunction<
+        int Function(int, ffi.Pointer<ffi.Uint8>, int, ffi.Pointer<ffi.Uint64>)
+      >();
+
+  int citizensdk_storage_close(int arg0) {
+    return _citizensdk_storage_close(arg0);
+  }
+
+  late final _citizensdk_storage_closePtr =
+      _lookup<ffi.NativeFunction<citizensdk_error_code_t Function(ffi.Uint64)>>(
+        'citizensdk_storage_close',
+      );
+  late final _citizensdk_storage_close = _citizensdk_storage_closePtr
+      .asFunction<int Function(int)>();
+
+  int citizensdk_networks(
+    ffi.Pointer<ffi.Uint8> arg0,
+    int arg1,
+    ffi.Pointer<ffi.Uint64> arg2,
+  ) {
+    return _citizensdk_networks(arg0, arg1, arg2);
+  }
+
+  late final _citizensdk_networksPtr =
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(
+            ffi.Pointer<ffi.Uint8>,
+            ffi.Uint64,
+            ffi.Pointer<ffi.Uint64>,
+          )
+        >
+      >('citizensdk_networks');
+  late final _citizensdk_networks = _citizensdk_networksPtr
+      .asFunction<
+        int Function(ffi.Pointer<ffi.Uint8>, int, ffi.Pointer<ffi.Uint64>)
+      >();
+
+  int citizensdk_validate_network(
+    citizensdk_bytes_view_t arg0,
+    citizensdk_bytes_view_t arg1,
+    int arg2,
+    ffi.Pointer<ffi.Uint8> arg3,
+    int arg4,
+    ffi.Pointer<ffi.Uint64> arg5,
+  ) {
+    return _citizensdk_validate_network(arg0, arg1, arg2, arg3, arg4, arg5);
+  }
+
+  late final _citizensdk_validate_networkPtr =
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(
+            citizensdk_bytes_view_t,
+            citizensdk_bytes_view_t,
+            ffi.Uint32,
+            ffi.Pointer<ffi.Uint8>,
+            ffi.Uint64,
+            ffi.Pointer<ffi.Uint64>,
+          )
+        >
+      >('citizensdk_validate_network');
+  late final _citizensdk_validate_network = _citizensdk_validate_networkPtr
+      .asFunction<
+        int Function(
+          citizensdk_bytes_view_t,
+          citizensdk_bytes_view_t,
+          int,
+          ffi.Pointer<ffi.Uint8>,
+          int,
+          ffi.Pointer<ffi.Uint64>,
+        )
+      >();
+
+  int citizensdk_instance_scope(
+    int arg0,
+    ffi.Pointer<ffi.Uint8> arg1,
+    int arg2,
+    ffi.Pointer<ffi.Uint64> arg3,
+  ) {
+    return _citizensdk_instance_scope(arg0, arg1, arg2, arg3);
+  }
+
+  late final _citizensdk_instance_scopePtr =
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(
+            citizensdk_handle_t,
+            ffi.Pointer<ffi.Uint8>,
+            ffi.Uint64,
+            ffi.Pointer<ffi.Uint64>,
+          )
+        >
+      >('citizensdk_instance_scope');
+  late final _citizensdk_instance_scope = _citizensdk_instance_scopePtr
+      .asFunction<
+        int Function(int, ffi.Pointer<ffi.Uint8>, int, ffi.Pointer<ffi.Uint64>)
+      >();
+
+  int citizensdk_cc58_prefix(
+    citizensdk_bytes_view_t arg0,
+    citizensdk_bytes_view_t arg1,
+    ffi.Pointer<ffi.Uint16> arg2,
+  ) {
+    return _citizensdk_cc58_prefix(arg0, arg1, arg2);
   }
 
   late final _citizensdk_cc58_prefixPtr =
-      _lookup<ffi.NativeFunction<ffi.Uint16 Function()>>(
-        'citizensdk_cc58_prefix',
-      );
+      _lookup<
+        ffi.NativeFunction<
+          citizensdk_error_code_t Function(
+            citizensdk_bytes_view_t,
+            citizensdk_bytes_view_t,
+            ffi.Pointer<ffi.Uint16>,
+          )
+        >
+      >('citizensdk_cc58_prefix');
   late final _citizensdk_cc58_prefix = _citizensdk_cc58_prefixPtr
-      .asFunction<int Function()>();
+      .asFunction<
+        int Function(
+          citizensdk_bytes_view_t,
+          citizensdk_bytes_view_t,
+          ffi.Pointer<ffi.Uint16>,
+        )
+      >();
 
   int citizensdk_account_id_decode(
     citizensdk_bytes_view_t input,
@@ -113,16 +318,20 @@ class Bindings {
       >();
 
   int citizensdk_cc58_decode(
+    citizensdk_bytes_view_t country_code,
+    citizensdk_bytes_view_t network_config,
     citizensdk_bytes_view_t input,
     ffi.Pointer<citizensdk_account_id_t> output,
   ) {
-    return _citizensdk_cc58_decode(input, output);
+    return _citizensdk_cc58_decode(country_code, network_config, input, output);
   }
 
   late final _citizensdk_cc58_decodePtr =
       _lookup<
         ffi.NativeFunction<
           citizensdk_error_code_t Function(
+            citizensdk_bytes_view_t,
+            citizensdk_bytes_view_t,
             citizensdk_bytes_view_t,
             ffi.Pointer<citizensdk_account_id_t>,
           )
@@ -132,23 +341,36 @@ class Bindings {
       .asFunction<
         int Function(
           citizensdk_bytes_view_t,
+          citizensdk_bytes_view_t,
+          citizensdk_bytes_view_t,
           ffi.Pointer<citizensdk_account_id_t>,
         )
       >();
 
   int citizensdk_cc58_encode(
+    citizensdk_bytes_view_t country_code,
+    citizensdk_bytes_view_t network_config,
     ffi.Pointer<citizensdk_account_id_t> account,
     ffi.Pointer<ffi.Uint8> buffer,
     int capacity,
     ffi.Pointer<ffi.Uint64> out_required,
   ) {
-    return _citizensdk_cc58_encode(account, buffer, capacity, out_required);
+    return _citizensdk_cc58_encode(
+      country_code,
+      network_config,
+      account,
+      buffer,
+      capacity,
+      out_required,
+    );
   }
 
   late final _citizensdk_cc58_encodePtr =
       _lookup<
         ffi.NativeFunction<
           citizensdk_error_code_t Function(
+            citizensdk_bytes_view_t,
+            citizensdk_bytes_view_t,
             ffi.Pointer<citizensdk_account_id_t>,
             ffi.Pointer<ffi.Uint8>,
             ffi.Uint64,
@@ -159,6 +381,8 @@ class Bindings {
   late final _citizensdk_cc58_encode = _citizensdk_cc58_encodePtr
       .asFunction<
         int Function(
+          citizensdk_bytes_view_t,
+          citizensdk_bytes_view_t,
           ffi.Pointer<citizensdk_account_id_t>,
           ffi.Pointer<ffi.Uint8>,
           int,
@@ -4815,11 +5039,11 @@ class Bindings {
         int Function(ffi.Pointer<ffi.Uint8>, int, ffi.Pointer<ffi.Uint64>)
       >();
 
-  /// 从单平面 8 位亮度图像识别唯一 QR Code Model 2。
+  /// 从单平面 8 位亮度图像识别唯一 QR Code Model 2。 / Identify the unique QR Code Model 2 from the single-plane 8-bit brightness image.
   ///
-  /// `row_stride` 可以大于 `width`，但不得越过 `data_size`。输出不附加 NUL 终止字节；
-  /// 原文中的嵌入 NUL 由准确长度保留。失败时清零输出长度，不改写输出缓冲。
-  /// `output == NULL && output_capacity == 0` 可先查询 `output_size`。
+  /// `row_stride` 可以大于 `width`，但不得越过 `data_size`。输出不附加 NUL 终止字节； / `row_stride` can be greater than `width`, but must not cross `data_size`. The output does not attach NUL termination bytes;
+  /// 原文中的嵌入 NUL 由准确长度保留。失败时清零输出长度，不改写输出缓冲。 / Preserve embedded NUL bytes in the original text through exact lengths. On failure, set the output length to zero without modifying the output buffer.
+  /// `output == NULL && output_capacity == 0` 可先查询 `output_size`。 / `output == NULL && output_capacity == 0` can query `output_size` first.
   int citizensdk_qr_image_decode_luminance(
     ffi.Pointer<ffi.Uint8> data,
     int data_size,
@@ -4872,9 +5096,9 @@ class Bindings {
             )
           >();
 
-  /// SDK内部多码结果：小端u32数量，随后逐个小端u32字节长度和UTF-8原文。
-  /// 最多64个码，每码最多2331字节；不暴露图像库对象或添加QR_V1字段。
-  /// 参数/输出所有权与单码入口相同，未识别返回NO_CODE，失败不部分写输出。
+  /// SDK内部多码结果：小端u32数量，随后逐个小端u32字节长度和UTF-8原文。 / SDK internal multi-code results: the number of small-end u32, followed by the small-end u32 byte length and the original text of UTF-8.
+  /// 最多64个码，每码最多2331字节；不暴露图像库对象或添加QR_V1字段。 / Up to 64 codes, up to 2331 bytes per code; do not expose image library objects or add QR_V1 fields.
+  /// 参数/输出所有权与单码入口相同，未识别返回NO_CODE，失败不部分写输出。 / The ownership of the parameter/output is the same as that of the single code entrance. If it is not recognized, NO_CODE will be returned. If it fails, the output will not be partially written.
   int citizensdk_qr_image_decode_luminance_all(
     ffi.Pointer<ffi.Uint8> data,
     int data_size,
@@ -4927,9 +5151,9 @@ class Bindings {
             )
           >();
 
-  /// 把 UTF-8 文本编码为纠错等级 M、含 quiet zone 的 QR Code Model 2 亮度图。
+  /// 把 UTF-8 文本编码为纠错等级 M、含 quiet zone 的 QR Code Model 2 亮度图。 / Encode the UTF-8 text into a QR Code Model 2 brightness map with error correction level M and quiet zone.
   ///
-  /// `scale` 固定允许 1..16。成功时像素为 8 位灰度；查询调用仍返回最终宽、高和字节数。
+  /// `scale` 固定允许 1..16。成功时像素为 8 位灰度；查询调用仍返回最终宽、高和字节数。 / `scale` fixed permission 1..16. When successful, the pixel is 8-bit grayscale; the query call still returns the final width, height and number of bytes.
   int citizensdk_qr_image_encode_text(
     ffi.Pointer<ffi.Uint8> text,
     int text_size,
@@ -4982,7 +5206,7 @@ class Bindings {
             )
           >();
 
-  /// 返回实际链接的 ZXing-C++ 版本，只用于版本核验。
+  /// 返回实际链接的 ZXing-C++ 版本，只用于版本核验。 / Return the ZXing-C++ version of the actual link, which is only for version verification.
   ffi.Pointer<ffi.Char> citizensdk_qr_image_zxing_version() {
     return _citizensdk_qr_image_zxing_version();
   }
@@ -5649,6 +5873,8 @@ final class citizensdk_stores_v1 extends ffi.Struct {
   external ffi.Pointer<citizensdk_store_v1_t> secure_store;
 
   external ffi.Pointer<citizensdk_host_secret_vault_v1_t> secret_vault;
+
+  external citizensdk_bytes_view_t scope;
 }
 
 typedef citizensdk_stores_v1_t = citizensdk_stores_v1;
@@ -5660,11 +5886,9 @@ final class citizensdk_create_options extends ffi.Struct {
   @ffi.Uint32()
   external int abi_version;
 
-  external citizensdk_bytes_view_t asset_manifest;
+  external citizensdk_bytes_view_t country_code;
 
-  external citizensdk_bytes_view_t chain_spec;
-
-  external citizensdk_bytes_view_t light_sync_state;
+  external citizensdk_bytes_view_t network_config;
 
   external citizensdk_bytes_view_t system_name;
 
@@ -6555,11 +6779,11 @@ final class citizensdk_transaction_history_record_info extends ffi.Struct {
 typedef citizensdk_transaction_history_record_info_t =
     citizensdk_transaction_history_record_info;
 
-/// 固定32位C ABI状态；避免C enum底层类型由编译器决定。
+/// 固定32位C ABI状态；避免C enum底层类型由编译器决定。 / Fix the 32-bit C ABI state; avoid the underlying type of C enum being determined by the compiler.
 typedef citizensdk_qr_image_status_t = ffi.Int32;
 typedef Dartcitizensdk_qr_image_status_t = int;
 
-const int CITIZENSDK_ABI_VERSION = 3;
+const int CITIZENSDK_ABI_VERSION = 4;
 
 const int CITIZENSDK_CAPABILITY_COUNT = 10;
 

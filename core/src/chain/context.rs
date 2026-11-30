@@ -1,4 +1,4 @@
-//! 缓存准确块Runtime上下文，限制容量并维护可失效的best指针。
+//! 缓存准确块Runtime上下文，限制容量并维护可失效的best指针。 / Cache the accurate block Runtime context, limit the capacity and maintain the invalidable best pointer.
 
 use crate::chain::BlockFinality;
 use crate::error::ContractErrorCode;
@@ -12,7 +12,7 @@ use crate::error::EngineError;
 /// Eviction is deterministic FIFO while protecting the current best context.
 /// An evicted block is fetched and validated again if requested later.
 pub const MAX_RUNTIME_CONTEXTS: usize = 64;
-// 条数和metadata总字节同时受限，不改变合法读取结果的大小合同。
+// 条数和metadata总字节同时受限，不改变合法读取结果的大小合同。 / The number of bars and the total byte of metadata are limited at the same time, and the size contract of the legal reading results does not change.
 pub(crate) const MAX_RUNTIME_CONTEXT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Opaque request identity used to keep late in-flight completions from
@@ -120,7 +120,7 @@ impl RuntimeContextCache {
             let size = context.metadata().len();
             let advances_best = request.block.finality() == BlockFinality::Best
                 && self.latest_best_request == Some(request.sequence);
-            // 当前best仍保留；新best可以替换旧best。放不下的其他合法结果直接返回、不缓存。
+            // 当前best仍保留；新best可以替换旧best。放不下的其他合法结果直接返回、不缓存。 / The current best is still retained; the new best can replace the old best. Other legal results that cannot be put will be returned directly and not cached.
             while self.contexts.len() >= MAX_RUNTIME_CONTEXTS
                 || self
                     .contexts
@@ -158,7 +158,7 @@ impl RuntimeContextCache {
         self.get(block)
     }
 
-    /// 只失效可变 best 指针，保留准确块的不可变 metadata 缓存。
+    /// 只失效可变 best 指针，保留准确块的不可变 metadata 缓存。 / Only the variable best pointer is invalidated, and the immutable metadata cache of the accurate block is kept.
     pub fn invalidate_current_best(&mut self) {
         self.current_best = None;
         self.latest_best_request = None;

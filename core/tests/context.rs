@@ -1,4 +1,4 @@
-//! 验证Runtime上下文的迟到响应隔离、容量和当前best保留。
+//! 验证Runtime上下文的迟到响应隔离、容量和当前best保留。 / Verify the late response isolation, capacity and current best retention of the Runtime context.
 
 use crate::error::ContractErrorCode;
 use crate::chain::Hash32;
@@ -97,7 +97,7 @@ fn runtime_contexts_are_bounded_and_current_best_is_not_evicted() {
     assert!(cache.get(first_evicted).is_none());
 }
 
-// 总字节预算必须独立于条数，单次合法读取不能因缓存预算变为失败。
+// 总字节预算必须独立于条数，单次合法读取不能因缓存预算变为失败。 / The total byte budget must be independent of the number of bars, and a single legal reading cannot fail because of the cache budget.
 #[test]
 #[allow(clippy::expect_used)]
 fn runtime_cache_limits_bytes_and_preserves_best_when_another_context_does_not_fit() {
@@ -124,7 +124,7 @@ fn runtime_cache_limits_bytes_and_preserves_best_when_another_context_does_not_f
     assert_eq!(returned.metadata().len(), size);
     assert!(cache.get(best).is_some());
     assert!(cache.get(other).is_none());
-    // 真正的新best可替换旧best，随后小结果可进入剩余预算。
+    // 真正的新best可替换旧best，随后小结果可进入剩余预算。 / The real new best can replace the old best, and then the small results can be included in the remaining budget.
     let next = VerifiedBlockRef::best(Hash32::from_bytes([0x82; 32]), 3);
     let request = cache.begin(next).expect("next request");
     cache

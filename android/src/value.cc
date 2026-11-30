@@ -1,4 +1,4 @@
-// Core结果直接构造实际Kotlin模型；不产生第二份二进制业务协议。
+// Core结果直接构造实际Kotlin模型；不产生第二份二进制业务协议。 / Core results directly construct the actual Kotlin model; it does not generate a second binary business protocol.
 #include "host.hpp"
 #include "jni.hpp"
 #include <array>
@@ -62,7 +62,7 @@ jbyteArray bytes(JNIEnv *env, const uint8_t *data, uint64_t length) {
   return value;
 }
 jstring text(JNIEnv *env, const uint8_t *data, uint64_t length) {
-  // Java String(byte[], UTF_8)正确处理NUL和非BMP字符，不把UTF-8误当modified
+  // Java String(byte[], UTF_8)正确处理NUL和非BMP字符，不把UTF-8误当modified / Java String(byte[], UTF_8) correctly handles NUL and non-BMP characters, and does not mistake UTF-8 for modified.
   // UTF-8。
   auto encoded = bytes(env, data, length);
   auto charset = type(env, "java/nio/charset/StandardCharsets");

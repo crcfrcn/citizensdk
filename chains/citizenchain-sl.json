@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-sl",
+  "properties": {
+    "countryCode": "SL",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 139,
+    "tokenSymbol": "SLE",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://bsl.gov.sl/"
+  },
+  "name": "CitizenChainSL",
+  "chainType": "Live",
+  "protocolId": "citizenchain-sl"
+}

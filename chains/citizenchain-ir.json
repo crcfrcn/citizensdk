@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ir",
+  "properties": {
+    "countryCode": "IR",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 18,
+    "tokenSymbol": "IRR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbi.ir/default_en.aspx"
+  },
+  "name": "CitizenChainIR",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ir"
+}

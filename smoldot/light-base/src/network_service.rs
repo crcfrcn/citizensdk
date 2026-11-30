@@ -1789,7 +1789,7 @@ async fn background_task<TPlat: PlatformRef>(mut task: BackgroundTask<TPlat>) {
                     PeerId::from_public_key(&peer_id::PublicKey::Ed25519(pub_key))
                 };
 
-                // 随机选取一个 gossip peer 发送 FindNode，扩大发现覆盖范围。
+                // 随机选取一个 gossip peer 发送 FindNode，扩大发现覆盖范围。 / Randomly select a gossip peer to send FindNode to expand the discovery coverage.
                 let target = task
                     .network
                     .gossip_connected_peers(chain_id, service::GossipKind::ConsensusTransactions)
@@ -1908,8 +1908,8 @@ async fn background_task<TPlat: PlatformRef>(mut task: BackgroundTask<TPlat>) {
                 // another existing connection or connection attempt with that same peer. However,
                 // it is not possible to be sure that we will reach 0 connections or connection
                 // attempts, and thus we ban the peer every time.
-                // 握手未完成的连接（DNS 解析失败、TCP 超时等）ban 稍久，
-                // 避免不可达节点高频占用 slot。
+                // 握手未完成的连接（DNS 解析失败、TCP 超时等）ban 稍久， / Handshake unfinished connections (DNS resolution failure, TCP timeout, etc.) ban for a long time,
+                // 避免不可达节点高频占用 slot。 / Avoid the high-frequency occupation of slots by unreachable nodes.
                 let ban_duration = if handshake_finished {
                     Duration::from_secs(2)
                 } else {

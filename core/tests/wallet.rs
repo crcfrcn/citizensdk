@@ -1,4 +1,4 @@
-//! 验证钱包生命周期、跨实例CAS、机密清理所有权及异常补偿。
+//! 验证钱包生命周期、跨实例CAS、机密清理所有权及异常补偿。 / Verify wallet lifecycle, cross-instance CAS, confidential cleaning ownership and abnormal compensation.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -351,7 +351,7 @@ impl SecretVault for MemorySecretVault {
         })
     }
 
-    // 模拟真实平台：创建代际绑定唯一操作；seal只复用，不再隐式造钥。
+    // 模拟真实平台：创建代际绑定唯一操作；seal只复用，不再隐式造钥。 / Simulate the real platform: create a unique operation for intergenerational binding; seal is only reused, no longer implicitly creating keys.
     fn ensure_wallet_key(
         &self,
         operation: [u8; 16],
@@ -540,7 +540,7 @@ impl Harness {
         let secrets = Arc::new(MemoryEncryptedSecretStore::default());
         let entropy = Arc::new(CountingEntropy::default());
         let clock = Arc::new(IncrementingClock::default());
-        let service = WalletService::new(
+        let service = WalletService::new(crate::chain::assets::network("CN").unwrap().config,
             vault.clone(),
             profiles.clone(),
             secrets.clone(),
@@ -559,7 +559,7 @@ impl Harness {
     }
 
     fn signing_service(&self) -> SigningService {
-        SigningService::new(
+        SigningService::new(crate::chain::assets::network("CN").unwrap().config, &crate::chain::assets::network("CN").unwrap().config.scope(),
             self.vault.clone(),
             self.profiles.clone(),
             self.secrets.clone(),
@@ -567,7 +567,7 @@ impl Harness {
     }
 
     fn engine(&self, modules: crate::capability::Modules) -> crate::engine::CitizenEngine {
-        let engine = crate::engine::CitizenEngine::new(
+        let engine = crate::engine::CitizenEngine::new(Some(crate::chain::assets::network("CN").unwrap().config),
             None,
             Some(self.vault.clone()),
             None,
@@ -589,7 +589,7 @@ impl Harness {
     }
 
     fn second_service(&self) -> WalletService {
-        WalletService::new(
+        WalletService::new(crate::chain::assets::network("CN").unwrap().config,
             self.vault.clone(),
             self.profiles.clone(),
             self.secrets.clone(),
@@ -612,7 +612,7 @@ fn cold_accounts_share_one_order_and_never_call_the_secret_vault() {
             .import_cold_account(first_id, " 冷钱包1 ")
             .await
             .expect("AccountId 导入冷账户");
-        let second_address = crate::wallet::model::citizen_cc58_address(second_id);
+        let second_address = crate::wallet::model::citizen_cc58_address(second_id, crate::chain::assets::network("CN").unwrap().config.cc58_prefix());
         let second = harness
             .service
             .import_cold_cc58_account(&second_address, "冷钱包2")
@@ -673,7 +673,7 @@ fn cold_accounts_share_one_order_and_never_call_the_secret_vault() {
     });
 }
 
-/// 只替换合成MemoryStore中的原槽以模拟持久字段损坏；生产API不提供写入坏模式的入口。
+/// 只替换合成MemoryStore中的原槽以模拟持久字段损坏；生产API不提供写入坏模式的入口。 / Only replace the original slot in the synthetic MemoryStore to simulate persistent field damage; the production API does not provide an entrance to write to the bad mode.
 fn seed_diagnostic(harness: &Harness, record: WalletRecord) -> WalletState {
     let before = harness.profiles.snapshot();
     let profile = before
@@ -808,7 +808,7 @@ fn diagnostic_hot_proof_failure_and_stale_snapshot_never_relabel() {
         *harness.vault.availability.lock().unwrap() = VaultAvailability::Available;
         harness
             .secrets
-            .insert_envelope(profile.accounts()[0].secret_ref()); // 正式signer可识别与目标公钥不匹配的合成秘密。
+            .insert_envelope(profile.accounts()[0].secret_ref()); // 正式signer可识别与目标公钥不匹配的合成秘密。 / The official signer can identify synthetic secrets that do not match the target public key.
         assert!(harness
             .service
             .repair_hot_wallet(before.revision(), &raw)
@@ -868,7 +868,7 @@ fn cold_reimport_repairs_only_matching_invalid_mode_and_keeps_existing_wallet_fa
             .unwrap();
         let raw = broken_mode(WalletRecord::from_cold_account(&account));
         let before = seed_diagnostic(&harness, raw.clone());
-        *harness.vault.availability.lock().unwrap() = VaultAvailability::Unavailable; // 元数据查询不依赖强认证可用。
+        *harness.vault.availability.lock().unwrap() = VaultAvailability::Unavailable; // 元数据查询不依赖强认证可用。 / Metadata query is not available for strong authentication.
         let restored = harness
             .service
             .import_cold_account(account_id, "不能覆盖原名称")
@@ -983,7 +983,7 @@ fn diagnostic_rename_and_delete_preserve_other_records_and_use_existing_cleanup(
             .unwrap();
         assert!(removed.profile().is_none() && !removed.cleanup_pending());
         assert_eq!(removed.diagnostics(), &[cold_record.clone()]);
-        assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), opens); // 无签名删除不得额外取私钥。
+        assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), opens); // 无签名删除不得额外取私钥。 / Do not take additional private key for deletion without signature.
         assert!(!harness.vault.has_key(0, profile.generation()));
         let removed_cold = harness
             .service
@@ -1040,7 +1040,7 @@ fn hot_mode_proof_uses_original_domain_and_wrong_secret_never_commits() {
             let raw = broken_mode(WalletRecord::from_profile(&profile));
             let before = seed_diagnostic(&harness, raw.clone());
             let challenge = [0x55; 32];
-            let mut scale = crate::chain::CITIZENCHAIN_GENESIS_HASH.as_bytes().to_vec();
+            let mut scale = crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash().as_bytes().to_vec();
             scale.extend_from_slice(profile.master_account_id().as_bytes());
             scale.extend_from_slice(b"\x0chot");
             scale.extend_from_slice(&challenge);
@@ -1051,7 +1051,7 @@ fn hot_mode_proof_uses_original_domain_and_wrong_secret_never_commits() {
                 })
                 .unwrap();
             assert_eq!(
-                crate::wallet::hot_mode_payload(profile.master_account_id(), &challenge)
+                crate::wallet::hot_mode_payload(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash(),profile.master_account_id(), &challenge)
                     .unwrap(),
                 expected
             );
@@ -1527,7 +1527,7 @@ fn signing_guard_rejects_before_auth_without_wallet_management() {
     });
 }
 
-/// 钱包级标签不能被追加、账户改名或当前账户切换覆盖。
+/// 钱包级标签不能被追加、账户改名或当前账户切换覆盖。 / Wallet-level labels cannot be added, account renamed or current account switching override.
 #[test]
 fn wallet_name_is_independent_and_survives_account_mutations() {
     block_on(async {
@@ -1574,7 +1574,7 @@ fn wallet_name_is_independent_and_survives_account_mutations() {
     });
 }
 
-/// 两种当前选择和默认顺序分别不变，冷钱包元数据操作不访问不可用金库。
+/// 两种当前选择和默认顺序分别不变，冷钱包元数据操作不访问不可用金库。 / The current selection and default order of the two types remain unchanged, and the cold wallet metadata operation does not access the unavailable vault.
 #[test]
 fn payment_wallet_selection_is_revision_bound_and_independent_of_default() {
     block_on(async {
@@ -1881,7 +1881,7 @@ fn creating_or_importing_initial_accounts_opens_the_hardware_vault_once() {
             assert_eq!(harness.vault.ensure_calls.load(Ordering::SeqCst), 1);
             assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), 1);
             assert_eq!(harness.vault.authorize_calls.load(Ordering::SeqCst), 0);
-            // 先验证初始化的金库次数，再逐个使用已持久保存的账户签名。
+            // 先验证初始化的金库次数，再逐个使用已持久保存的账户签名。 / Verify the number of initialized vaults first, and then use the persistently saved account signatures one by one.
             for account in profile.accounts() {
                 assert!(harness.secrets.has_envelope(account.secret_ref()));
                 let account_id = account.account_id();
@@ -2455,8 +2455,8 @@ fn headless_initialization_is_empty_or_ready_without_touching_hot_secrets() {
 fn failed_create_recovers_orphan_ciphertext_and_owned_wallet_key() {
     block_on(async {
         let harness = Harness::new();
-        // 第一次 CAS 取得 provisioning 所有权；第二次 CAS 本应清除 provisioning。
-        // 在第二次写入前失败，验证已经写下的密文与本操作 generation 均被补偿清理。
+        // 第一次 CAS 取得 provisioning 所有权；第二次 CAS 本应清除 provisioning。 / The first CAS obtained the provisioning ownership; the second CAS should have cleared the provisioning.
+        // 在第二次写入前失败，验证已经写下的密文与本操作 generation 均被补偿清理。 / It failed before the second write, and the verification of the written cipertext and this operation generation were compensated and cleaned up.
         harness.profiles.fail_before_exact_call(2);
         let prepared = harness
             .service
@@ -2494,8 +2494,8 @@ fn concurrent_instances_loser_never_deletes_the_winner_wallet() {
             .prepare_create(WalletWordCount::Words12, Zeroizing::new(String::new()))
             .await
             .expect("准备创建");
-        // `join!` 的轮询次序不是钱包锁所有权证据。让 create 在设备安全检查中
-        // 显式通知已经持有进程级钱包操作锁，再放行 import 进入竞争。
+        // `join!` 的轮询次序不是钱包锁所有权证据。让 create 在设备安全检查中 / "join! The polling order of ` is not evidence of the ownership of the wallet lock. Let create in the device security check
+        // 显式通知已经持有进程级钱包操作锁，再放行 import 进入竞争。 / The explicit notification has held the process-level wallet operation lock, and then release the import to enter the competition.
         let (availability_entered, create_holds_gate) = futures::channel::oneshot::channel();
         let (release_create, availability_gate) = futures::channel::oneshot::channel();
         *harness.vault.availability_entered.lock().unwrap() = Some(availability_entered);
@@ -2580,7 +2580,7 @@ fn add_accounts_write_after_errors_preserve_active_and_every_added_account() {
 
         harness.profiles.fail_next_after_write();
         harness.secrets.fail_next_after_write();
-        // 追加返回完整profile；原账户与新增账户必须同时保留。
+        // 追加返回完整profile；原账户与新增账户必须同时保留。 / Add and return the full profile; the original account and the new account must be kept at the same time.
         let added = harness
             .service
             .add_accounts(&mnemonic, "", &[5, 4], mldsa::AccountAlgorithm::default())
@@ -2668,7 +2668,7 @@ fn child_anchor_and_whole_wallet_deletion_honor_exact_ownership() {
             .delete_account(child_two.account_id())
             .await
             .unwrap();
-        // 删除追加的子账户后，初始化账户仍完整保留。
+        // 删除追加的子账户后，初始化账户仍完整保留。 / After deleting the additional sub-account, the initial account will still be kept intact.
         let remaining = harness.service.profile().await.unwrap().unwrap();
         assert_eq!(remaining.accounts(), base.accounts());
         for account in remaining
@@ -2694,7 +2694,7 @@ fn child_anchor_and_whole_wallet_deletion_honor_exact_ownership() {
             .vault
             .has_key(base.wallet_index(), base.generation()));
 
-        // 同一设备可建立新生命周期，显式 delete_wallet 也必须清除全部物理目标。
+        // 同一设备可建立新生命周期，显式 delete_wallet 也必须清除全部物理目标。 / The same device can establish a new lifecycle, and the explicit delete_wallet must also clear all physical targets.
         let replacement = harness.service.import(&mnemonic, "").await.unwrap();
         harness.service.wipe_wallets(Ok(())).await.unwrap();
         assert!(harness.service.profile().await.unwrap().is_none());
@@ -2710,7 +2710,7 @@ fn sole_anchor_deletion_removes_the_whole_wallet() {
     block_on(async {
         let harness = Harness::new();
         let imported = harness.service.import(&known_mnemonic(), "").await.unwrap();
-        // 以真实导入身份和密文构成单账户持久化夹具，不改变正式派生规则。
+        // 以真实导入身份和密文构成单账户持久化夹具，不改变正式派生规则。 / The real import identity and secret text constitute single-account persistent fixtures without changing the formal derived rules.
         let anchor = imported
             .account_by_id(imported.master_account_id())
             .unwrap()
@@ -2872,7 +2872,7 @@ async fn create_confirmed(
         .prepare_create(word_count, Zeroizing::new(password.to_owned()))
         .await
         .expect("准备创建钱包");
-    // 测试副本模拟用户已完成的离线备份；生产绑定必须用受控一次性展示句柄。
+    // 测试副本模拟用户已完成的离线备份；生产绑定必须用受控一次性展示句柄。 / The test copy simulates the offline backup completed by the user; the production binding must be displayed with a controlled one-time handle.
     let backup = prepared.with_mnemonic(|words| SecretBuffer::try_new(words.to_vec()).unwrap());
     let profile = service
         .commit_create_after_backup(prepared)
@@ -3002,7 +3002,7 @@ fn private_key_view_cancel_and_finish_do_not_drop_pending_authentication_or_allo
         let view = engine
             .internal_private_key_view(profile.master_account_id(), None)
             .unwrap();
-        view.confirm().unwrap(); // open 准备尚未完成时原生确认可以先排队。
+        view.confirm().unwrap(); // open 准备尚未完成时原生确认可以先排队。 / When the open preparation is not completed, the native confirmation can be queued up first.
         assert!(view.reserve_work().unwrap());
         let (release, gate) = futures::channel::oneshot::channel();
         *harness.vault.open_gate.lock().unwrap() = Some(gate);
@@ -3120,12 +3120,12 @@ fn private_key_view_rechecks_generation_after_pending_authorization() {
         let (entered, entered_rx) = futures::channel::oneshot::channel();
         *harness.vault.open_entered.lock().unwrap() = Some(entered);
         let work = Box::pin(view.run_work(|_| panic!("换代账户不得显示")));
-        // Pending 也可能是钱包门竞争；必须等明确的 vault.open 进入信号后才能模拟换代。
+        // Pending 也可能是钱包门竞争；必须等明确的 vault.open 进入信号后才能模拟换代。 / Pending may also be a wallet door competition; you must wait for a clear vault.open to enter the signal before you can simulate the generation replacement.
         let work = match futures::future::select(work, entered_rx).await {
             futures::future::Either::Right((Ok(()), work)) => work,
             _ => panic!("必须先真实进入授权等待"),
         };
-        // 模拟外部持久层被置换，不绕过 SDK 变更门制造成功路径。
+        // 模拟外部持久层被置换，不绕过 SDK 变更门制造成功路径。 / Simulate the replacement of the external persistent layer without bypassing the success path of the SDK change door.
         *harness.profiles.state.lock().unwrap() = replacement.profiles.snapshot();
         release.send(()).unwrap();
         work.await.unwrap();
@@ -3189,7 +3189,7 @@ fn private_key_view_rejects_missing_ciphertext_invalidated_key_and_wrong_account
                     harness.vault.wallet_keys.lock().unwrap().clear();
                 }
                 ContractErrorCode::Integrity => {
-                    // 仅复用已有公开向量派生的另一个 child；不输出或断言秘密内容。
+                    // 仅复用已有公开向量派生的另一个 child；不输出或断言秘密内容。 / Only reuse another child derived from public vectors; do not output or assertions secret content.
                     let envelope = EncryptedSecretEnvelope::try_new(
                         1,
                         Hash32Bytes::from_bytes(secret_ref_digest(master_ref)),
@@ -3403,7 +3403,7 @@ fn append_cannot_recreate_a_missing_original_wallet_key() {
                 .add_next_account(&known_mnemonic(), "", mldsa::AccountAlgorithm::default())
                 .await
                 .unwrap_err(),
-            // 追加先检查原钥是否存在，缺钥在认证和封装前即被拒绝。
+            // 追加先检查原钥是否存在，缺钥在认证和封装前即被拒绝。 / Check whether the original key exists first, and the missing key will be rejected before authentication and encapsulation.
             ContractErrorCode::AuthenticationRequired,
         );
         assert_eq!(harness.profiles.snapshot(), before);
@@ -3414,7 +3414,7 @@ fn append_cannot_recreate_a_missing_original_wallet_key() {
     });
 }
 
-/// 明确验证每次请求次数；不能只断言初始化钥次数而漏掉交互解封。
+/// 明确验证每次请求次数；不能只断言初始化钥次数而漏掉交互解封。 / Clearly verify the number of times per request; you can't only assertions to initialize the number of keys and miss the interaction unblocking.
 #[test]
 fn append_authenticates_once_for_next_single_and_batch_without_opening_accounts() {
     block_on(async {
@@ -3445,7 +3445,7 @@ fn append_authenticates_once_for_next_single_and_batch_without_opening_accounts(
                 .unwrap(),
             original
         );
-        // 新账户实际可签名；验收读取不作为追加流程的一部分。
+        // 新账户实际可签名；验收读取不作为追加流程的一部分。 / The new account can actually be signed; acceptance reading is not part of the additional process.
         for index in [3, 7, 1989, 12, 4] {
             h.signing_service()
                 .sign(
@@ -3507,7 +3507,7 @@ fn append_rejects_late_authorization_after_cancellation_or_state_replacement() {
             let base = h.service.import(&mnemonic, "").await.unwrap();
             let before = h.profiles.snapshot();
             let cancelled = Arc::new(AtomicBool::new(false));
-            let service = WalletService::new(
+            let service = WalletService::new(crate::chain::assets::network("CN").unwrap().config,
                 h.vault.clone(),
                 h.profiles.clone(),
                 h.secrets.clone(),
@@ -3584,7 +3584,7 @@ fn append_checks_fresh_persistent_envelope_instead_of_trusting_cas_response() {
         let base = h.service.import(&mnemonic, "").await.unwrap();
         h.secrets.corrupt_next_write.store(true, Ordering::SeqCst);
         assert!(h.service.add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default()).await.is_err());
-        // 返回成功的CAS没有证明持久字节正确；损坏的新账户必须回滚。
+        // 返回成功的CAS没有证明持久字节正确；损坏的新账户必须回滚。 / A successful CAS does not prove persistent bytes are correct; corrupted new accounts must be rolled back.
         assert_eq!(h.service.profile().await.unwrap(), Some(base));
         assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
     });
@@ -3609,7 +3609,7 @@ fn sparse_high_indices_roundtrip_sign_and_stop_sequential_append_at_upper_bound(
         assert!(h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.is_err());
         assert!(h.service.add_accounts(&mnemonic, "", &[max], mldsa::AccountAlgorithm::default()).await.is_err());
         assert_eq!(h.profiles.snapshot(), before);
-        // 到顶只禁止max+1，仍可指定空缺；回读和签名只使用实际选择的账户。
+        // 到顶只禁止max+1，仍可指定空缺；回读和签名只使用实际选择的账户。 / Only max+1 is prohibited at the top, and vacancies can still be designated; only the actual selected account is used for rereading and signing.
         h.service.add_accounts(&mnemonic, "", &[8], mldsa::AccountAlgorithm::default()).await.unwrap();
         let reloaded = h.service.profile().await.unwrap().unwrap();
         assert_eq!(reloaded.accounts().len(), base.accounts().len() + 5);
@@ -3691,8 +3691,8 @@ fn shared_mnemonic_appends_next_index_for_each_signature_algorithm() {
     });
 }
 
-/// 使用真实Runtime metadata与官方SCALE编码构造已finalized的公开换绑证据。
-/// 此处不伪造钱包签名，也不把热/冷模式变成另一条目录写路径。
+/// 使用真实Runtime metadata与官方SCALE编码构造已finalized的公开换绑证据。 / Use real Runtime metadata and official SCALE code to construct the finalized public rebinding evidence.
+/// 此处不伪造钱包签名，也不把热/冷模式变成另一条目录写路径。 / The wallet signature is not forged here, and the hot/cold mode is not changed into another directory write path.
 #[cfg(feature = "chain")]
 #[test]
 fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
@@ -3711,7 +3711,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
     }
     impl VerifiedChainClient for Chain {
         fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
-            Box::pin(async { Ok(ChainIdentity::citizenchain()) })
+            Box::pin(async { Ok(crate::chain::assets::network("CN").unwrap().config.identity().clone()) })
         }
         fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
             unused()
@@ -3866,7 +3866,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
             let metadata_bytes = hex::decode(fixture["metadata"].as_str().unwrap()).unwrap();
             let historical = crate::chain::codec::decode_metadata_strict(&metadata_bytes).unwrap();
             let historical_identity = historical.pallet_by_index(10).unwrap().name().to_owned();
-            // 历史V16原件只在内存映射现行模块名称，保留事件类型、字段和索引。
+            // 历史V16原件只在内存映射现行模块名称，保留事件类型、字段和索引。 / The original of historical V16 only maps the current module name in memory, and retains the event type, field and index.
             use subxt_core::ext::codec::{Decode, Encode};
             let mut current =
                 frame_metadata::RuntimeMetadataPrefixed::decode(&mut metadata_bytes.as_slice())
@@ -4025,7 +4025,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
                 values,
                 wrong_runtime: case == "wrong_runtime",
             });
-            let engine = crate::engine::CitizenEngine::new(
+            let engine = crate::engine::CitizenEngine::new(Some(crate::chain::assets::network("CN").unwrap().config),
                 Some(chain),
                 Some(h.vault.clone()),
                 None,
@@ -4084,4 +4084,48 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
             );
         });
     }
+}
+
+#[test]
+fn independent_countries_keep_addresses_engines_and_signing_locks_in_their_scope() {
+    use futures::FutureExt;
+    block_on(async {
+        let networks=crate::chain::assets::test_networks();
+        let a=networks[0].config.clone();let b=networks[1].config.clone();
+        let first=Harness::new();let second=Harness::new();
+        let scope_a=format!("{}/{}",a.scope(),"a".repeat(32));
+        let scope_b=format!("{}/{}",b.scope(),"b".repeat(32));
+        let wallet_a=WalletService::new(a.clone(),first.vault.clone(),first.profiles.clone(),first.secrets.clone(),first.entropy.clone(),first.clock.clone()).with_scope(scope_a.clone());
+        let wallet_b=WalletService::new(b.clone(),second.vault.clone(),second.profiles.clone(),second.secrets.clone(),second.entropy.clone(),second.clock.clone()).with_scope(scope_b.clone());
+        let id=AccountId32::from_bytes([0xa4;32]);
+        wallet_a.import_cold_account(id,"甲国冷账户").await.unwrap();
+        let gate_a=crate::wallet::wallet_operation_gate(&scope_a);
+        let gate_b=crate::wallet::wallet_operation_gate(&scope_b);
+        assert!(!Arc::ptr_eq(&gate_a,&gate_b));
+        let held=gate_a.lock().await;
+        wallet_b.import_cold_account(id,"乙国冷账户").await.unwrap();
+        let signing_a=SigningService::new(a.clone(),&scope_a,first.vault.clone(),first.profiles.clone(),first.secrets.clone());
+        let signing_b=SigningService::new(b.clone(),&scope_b,second.vault.clone(),second.profiles.clone(),second.secrets.clone());
+        assert!(signing_a.sign(id,vec![7]).now_or_never().is_none());
+        assert!(signing_b.sign(id,vec![7]).now_or_never().unwrap().is_err());
+        drop(held);
+        let address_a=crate::wallet::model::citizen_cc58_address(id,a.cc58_prefix());
+        let address_b=crate::wallet::model::citizen_cc58_address(id,b.cc58_prefix());
+        assert_ne!(address_a,address_b);
+        assert!(wallet_b.import_cold_cc58_account(&address_a,"错误国家").await.is_err());
+        let foreign=WalletService::new(b.clone(),first.vault.clone(),first.profiles.clone(),first.secrets.clone(),first.entropy.clone(),first.clock.clone()).with_scope(scope_b.clone());
+        assert!(foreign.state().await.is_err());
+        assert_eq!(first.profiles.snapshot().ordered_account_ids(),&[id]);
+        let make_engine=|n:Arc<crate::chain::assets::ChainConfig>,scope:String| crate::engine::CitizenEngine::new(Some(n),None,None,None,None,None,None,None).with_scope(scope);
+        let engine_a=make_engine(a.clone(),scope_a);let engine_b=make_engine(b.clone(),scope_b);
+        assert_eq!(engine_a.network_identity().unwrap(),*a.identity());
+        assert_eq!(engine_b.network_identity().unwrap(),*b.identity());
+        assert_ne!(engine_a.storage_scope(),engine_b.storage_scope());
+        #[cfg(feature="chain")] {
+            assert_eq!(engine_a.genesis_hash().unwrap(),a.identity().genesis_hash());
+            assert_eq!(engine_b.genesis_hash().unwrap(),b.identity().genesis_hash());
+        }
+        assert_eq!(first.vault.open_calls.load(Ordering::SeqCst),0);
+        assert_eq!(second.vault.open_calls.load(Ordering::SeqCst),0);
+    });
 }

@@ -1,4 +1,4 @@
-# 声明公民SDK核心、可选功能、锁定依赖及合同测试目标。
+# 声明公民SDK核心、可选功能、锁定依赖及合同测试目标。 / Declare CitizenSDK core, optional functions, pinned dependencies and contract test targets.
 
 [package]
 name = "citizensdk"
@@ -25,7 +25,7 @@ signing = []
 transactions = ["chain"]
 history = ["chain"]
 qr = []
-chain = ["dep:blake2-rfc", "dep:bytes", "dep:http", "dep:http-body-util", "dep:hyper-rustls", "dep:hyper-util", "dep:parking_lot", "dep:rustls", "dep:smoldot-light", "dep:subxt-core", "dep:tokio", "dep:url"]
+chain = ["dep:blake2-rfc", "dep:bytes", "dep:http", "dep:http-body-util", "dep:hyper-rustls", "dep:hyper-util", "dep:parking_lot", "dep:rustls", "dep:smoldot-light", "dep:smoldot", "dep:subxt-core", "dep:tokio"]
 
 [dependencies]
 qr-protocol = { path = "../citizenchain/crates/protocol", default-features = false, features = ["transport"] }
@@ -59,13 +59,14 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.151" }
 sha2 = { version = "=0.10.9" }
 sha3 = "=0.10.9"
+smoldot = { path = "smoldot/lib", default-features = false, optional = true }
 smoldot-light = { path = "smoldot/light-base", default-features = false, features = ["std"], optional = true }
 frame-metadata = { version = "=23.0.1", features = ["current", "decode"] }
 subxt-core = { version = "=0.43.0", default-features = true, optional = true }
 tokio = { version = "=1.53.1", features = ["rt-multi-thread", "sync", "time", "net"], optional = true }
 unicode-normalization = { version = "=0.1.25" }
 unicode-segmentation = { version = "=1.13.3" }
-url = { version = "=2.5.8", optional = true }
+url = { version = "=2.5.8" }
 zeroize = { version = "=1.9.0" }
 
 [target."cfg(target_os = \"android\")".dependencies]
@@ -171,5 +172,5 @@ name = "abi_boundary"
 path = "core/tests/abi/boundary.rs"
 
 [patch.crates-io]
-# CC58 中国链地址注册表：固定组织维护的源码，保持 2027 与既有地址字节兼容。
+# CC58 地址注册表：固定依赖版本保证编码协议一致，发行链前缀由所选国家单文件确定。 / CC58 Address Registry: Fixed dependency version ensures that the coding protocol is consistent, and the prefix comes from the selected national file.
 cc58 = { git = "https://github.com/crcfrcn/cc58.git", rev = "20e1bc040416442663e528ce4294dd0f23e15356" }

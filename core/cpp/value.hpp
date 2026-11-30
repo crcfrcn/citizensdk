@@ -1,19 +1,19 @@
-// 声明共用值模型、调用外壳及凭据字节的编解码接口。
+// 声明共用值模型、调用外壳及凭据字节的编解码接口。 / Declare the common value model, call the codec interface of the shell and credentials bytes.
 
 #ifndef VALUE_HPP
 #define VALUE_HPP
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include <flutter/encodable_value.h>
 #include <flutter/method_call.h>
-#else // 系统差异
+#else // 系统差异 / System differences
 #include <flutter_linux/flutter_linux.h>
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include <cstddef>
-#else  // 系统差异
-#endif // 系统差异
+#else  // 系统差异 / System differences
+#endif // 系统差异 / System differences
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -56,13 +56,13 @@ flutter_default_failure_stage(citizensdk_error_code_t code) noexcept {
   }
 }
 
-inline constexpr const char *kMethodChannel = "citizen/sdk/core/v2";
-inline constexpr const char *kEventChannel = "citizen/sdk/events/v2";
-inline constexpr int64_t kProtocolVersion = 2;
+inline constexpr const char *kMethodChannel = "citizen/sdk/core/v3";
+inline constexpr const char *kEventChannel = "citizen/sdk/events/v3";
+inline constexpr int64_t kProtocolVersion = 3;
 
-// SDK私有open只借用Core句柄；owner仍在原生SDK，公开模型只携带不透明资源标识。
-// 凭据和显式取钥允许短时敏感副本；Value标记在析构/覆盖时擦除。
-// 本机值树可跨线程转交；官方Flutter值和messenger只在平台线程访问。
+// SDK私有open只借用Core句柄；owner仍在原生SDK，公开模型只携带不透明资源标识。 / SDK private open only borrows Core handle; owner is still in the native SDK, and the public model only carries opaque resource identification.
+// 凭据和显式取钥允许短时敏感副本；Value标记在析构/覆盖时擦除。 / Credentials and explicit key collection allow short-time sensitive copies; Value tags are erased during deconstruction/overlay.
+// 本机值树可跨线程转交；官方Flutter值和messenger只在平台线程访问。 / The native value tree can be transferred across threads; the official Flutter value and messenger can only be accessed in the platform thread.
 struct Value final {
   using Bytes = std::vector<uint8_t>;
   using List = std::vector<Value>;
@@ -91,7 +91,7 @@ struct Value final {
     return *this;
   }
   ~Value() { clear_sensitive(); }
-  // 此标记只属于本机内存所有权，不进入Flutter tuple或事件。
+  // 此标记只属于本机内存所有权，不进入Flutter tuple或事件。 / This mark only belongs to the ownership of the local memory, and does not enter the Flutter tuple or event.
   void mark_sensitive() const noexcept { sensitive = true; }
   void clear_sensitive() noexcept {
     if (!sensitive)
@@ -143,7 +143,8 @@ enum class Method {
   pause_qr_capture,
   resume_qr_capture,
   set_qr_capture_torch,
-  qr_decode_image
+  qr_decode_image,
+  validate_network
 };
 const char *method_name(Method);
 bool is_method_name(const std::string &) noexcept;
@@ -186,6 +187,9 @@ struct DecodedRequest final {
   std::string session;
   int64_t sequence{};
   uint32_t modules{CITIZENSDK_MODULE_FULL};
+  std::string country_code;
+  std::vector<uint8_t> network_config;
+  std::string storage_root;
   Value diagnostic;
   bool has_credential_provider{};
   uint64_t host_operation_id{};
@@ -211,13 +215,13 @@ public:
   citizensdk_failure_stage_t stage;
 };
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 std::unique_ptr<::flutter::MethodCall<::flutter::EncodableValue>>
 decode_method_call(const uint8_t *message, std::size_t size);
 ::flutter::EncodableValue to_encodable_value(const Value &value);
 Value from_encodable_value(const ::flutter::EncodableValue &value,
                            bool sensitive = false);
-#else  // 系统差异
+#else  // 系统差异 / System differences
 struct FlValueDeleter {
   void operator()(FlValue *value) const noexcept {
     if (value != nullptr)
@@ -229,24 +233,24 @@ using FlValuePtr = std::unique_ptr<FlValue, FlValueDeleter>;
 FlStandardMethodCodec *new_method_codec();
 FlValuePtr to_fl_value(const Value &value);
 Value from_fl_value(FlValue *value, bool sensitive = false);
-#endif // 系统差异
+#endif // 系统差异 / System differences
 struct RequestEnvelope {
   std::string session;
   int64_t sequence{};
 };
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 std::optional<RequestEnvelope>
 decode_request_envelope(const std::string &method,
                         const ::flutter::EncodableValue *arguments);
 DecodedRequest decode_request(const std::string &method,
                               const ::flutter::EncodableValue *arguments);
 bool decode_subscription(const ::flutter::EncodableValue *arguments);
-#else  // 系统差异
+#else  // 系统差异 / System differences
 std::optional<RequestEnvelope>
 decode_request_envelope(const std::string &method, FlValue *arguments);
 DecodedRequest decode_request(const std::string &method, FlValue *arguments);
 bool decode_subscription(FlValue *arguments);
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
 Value response(const std::string &session, int64_t sequence, Value value);
 Value event(const std::string &session, int64_t sequence,

@@ -1,4 +1,4 @@
-// 验证请求路由、Host operation 身份和同步早到 completion 的无损准入门。
+// 验证请求路由、Host operation 身份和同步早到 completion 的无损准入门。 / Verify the request routing, Host operation identity and synchronization early completion without loss.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -56,7 +56,7 @@ void run_completion_wave(citizen_sdk::CompletionAdmission &admission) {
   }
   gate_ready.notify_all();
 
-  // begin() 尚未发布时，所有参与者已经抵达等待边界且无一能够完成。
+  // begin() 尚未发布时，所有参与者已经抵达等待边界且无一能够完成。 / When begin() has not been released, all participants have reached the waiting boundary and none of them can complete it.
   assert(completed.load(std::memory_order_acquire) == 0);
   admission.publish_route();
   for (auto &worker : workers)
@@ -82,8 +82,8 @@ int routing() {
   operations.finish(7);
   assert(operations.empty());
 
-  // request 与 host operation 使用独立身份；错身份或另一认证的完成
-  // 不能消耗当前认证租约，取消后的晚完成只退休它自身的真实操作。
+  // request 与 host operation 使用独立身份；错身份或另一认证的完成 / Request and host operation use independent identity; the completion of wrong identity or another authentication
+  // 不能消耗当前认证租约，取消后的晚完成只退休它自身的真实操作。 / The current certified lease cannot be consumed, and only its own real operation will be completed late after cancellation.
   assert(operations.accept(71) && operations.accept(72));
   operations.finish(9);
   operations.finish(72);
@@ -126,7 +126,7 @@ int routing() {
   completion.result = 11;
   auto handler = router.take(completion);
   assert(static_cast<bool>(handler));
-  // 移交本身必须清空路由，不能等 callback 执行或局部 handler 析构才释放。
+  // 移交本身必须清空路由，不能等 callback 执行或局部 handler 析构才释放。 / The handover itself must empty the route and cannot wait for the callback execution or local handler deconstruction to be released.
   assert(router.empty());
   handler(completion.result);
   assert(!router.take(completion));
@@ -137,7 +137,7 @@ int routing() {
   router.cancel_primed();
   assert(router.empty());
 
-  // 回调重入可立即提交下一请求；旧 completion 不能消费新路由。
+  // 回调重入可立即提交下一请求；旧 completion 不能消费新路由。 / The callback re-entry can immediately submit the next request; the old completion cannot consume the new route.
   router.prime([&](citizensdk_result_handle_t result) {
     assert(router.empty());
     ++completions;
@@ -165,7 +165,7 @@ int routing() {
   assert(completions == 3 && delivered == 13);
   assert(!router.take(next) && router.empty());
 
-  // 无UI资源不能共用一个旧窗口槽：多请求乱序结束仍逐个移交，失败预约不清旧请求。
+  // 无UI资源不能共用一个旧窗口槽：多请求乱序结束仍逐个移交，失败预约不清旧请求。 / Without UI resources, an old window slot cannot be shared: multiple requests are still handed over one by one at the end of random order, and the old request is not clear if the reservation fails.
   int resource_completions = 0;
   for (uint64_t id = 100; id < 196; ++id) {
     router.prime([&, id](citizensdk_result_handle_t result) {
@@ -189,7 +189,7 @@ int routing() {
   }
   assert(resource_completions == 96 && router.empty());
 
-  // 关闭发取消但不能伪造完成；取消回调允许重入只读状态，证明不持有路由锁。
+  // 关闭发取消但不能伪造完成；取消回调允许重入只读状态，证明不持有路由锁。 / Turn off the cancellation but cannot forge the completion; cancel the callback to allow re-enter the read-only state, which proves that there is no routing lock.
   int cancellations = 0;
   router.prime([](citizensdk_result_handle_t) {},
                [&] {
@@ -207,8 +207,8 @@ int routing() {
   router.cancel_all();
   assert(cancellations == 1);
 
-  // 96 个并发等待者明确超过旧固定 64 槽边界。准入门不缓存 result，
-  // route 发布后每个 completion 都继续，且门可回到完整 idle 状态。
+  // 96 个并发等待者明确超过旧固定 64 槽边界。准入门不缓存 result， / 96 concurrent waiters clearly exceed the old fixed 64-slot boundary. The semi-entry does not cache the result,
+  // route 发布后每个 completion 都继续，且门可回到完整 idle 状态。 / After the route is released, each completion will continue, and the door can return to the full idle state.
   CompletionAdmission admission;
   assert(admission.idle());
   run_completion_wave(admission);
@@ -216,7 +216,7 @@ int routing() {
   return 0;
 }
 
-// 验证平台敏感缓冲区不可复制、移动后单一所有权并可显式清零。
+// 验证平台敏感缓冲区不可复制、移动后单一所有权并可显式清零。 / Verify platform-sensitive buffers cannot be copied, retain single ownership after moving, and can be explicitly zeroed.
 #include <type_traits>
 #include <utility>
 
@@ -260,7 +260,7 @@ int sensitive() {
 #include <random>
 #include <stdexcept>
 
-// 三处测试入口共用工作根读取；Windows副本由RAII释放，缺失或空值均失败。
+// 三处测试入口共用工作根读取；Windows副本由RAII释放，缺失或空值均失败。 / The three test entrances share working root reading; Windows copies are released by RAII, and both missing or empty values fail.
 std::string work() {
 #if defined(_WIN32)
   char *copy = nullptr;
@@ -277,7 +277,7 @@ std::string work() {
   return value;
 }
 
-// 实际SQLite验证共享资源适配，不模拟任何生产文件安全/VFS结论。
+// 实际SQLite验证共享资源适配，不模拟任何生产文件安全/VFS结论。 / The actual SQLite verification of shared resource adaptation does not simulate any production file security/VFS conclusion.
 class Connection final {
 public:
   Connection(const std::filesystem::path &directory, const char *name) {
@@ -301,7 +301,7 @@ public:
 private:
   sqlite3 *db_{};
 };
-// 用真实SQLite authorizer抑制PRAGMA结果，验证不能仅凭DONE声称已启用WAL。
+// 用真实SQLite authorizer抑制PRAGMA结果，验证不能仅凭DONE声称已启用WAL。 / Use the real SQLite authorizer to suppress PRAGMA results, and the verification cannot be based on DONE's claim to enable WAL.
 class IgnoredWal final {
   Connection connection_;
 public:
@@ -423,7 +423,7 @@ int metadata() {
   std::filesystem::remove_all(directory);
   return 0;
 }
-// 复用Windows所有者的同一平台无关状态合同，Apple/Linux不伪造WinBio API。
+// 复用Windows所有者的同一平台无关状态合同，Apple/Linux不伪造WinBio API。 / Reuse the same platform-independent status contract of the Windows owner, Apple/Linux does not forge WinBio API.
 #define CITIZENSDK_WBF_STATE_ONLY
 #include "../../windows/security/auth.cc"
 #undef CITIZENSDK_WBF_STATE_ONLY
@@ -432,7 +432,7 @@ int main() {
          sensitive() || resource() || metadata();
 }
 
-// Dart接入只替代本轮物理金库/等待点；SQL、钱包、签名、事件和取消全部执行正式Core。
+// Dart接入只替代本轮物理金库/等待点；SQL、钱包、签名、事件和取消全部执行正式Core。 / Dart access only replaces this round of physical vaults/waiting points; SQL, wallets, signatures, events and cancellations all execute formal Core.
 namespace {
 using FixtureKey = std::pair<uint32_t, std::array<uint8_t, 16>>;
 FixtureKey fixture_key(citizensdk_host_wallet_key_ref_v1_t value) {
@@ -476,7 +476,7 @@ struct FfiFixture {
 };
 std::mutex ffi_fixture_lock;
 std::map<uint64_t, std::unique_ptr<FfiFixture>> ffi_fixtures;
-// 只控制同步SQLite物理边界；SQL、事务和业务结果仍由真实Core与数据库执行。
+// 只控制同步SQLite物理边界；SQL、事务和业务结果仍由真实Core与数据库执行。 / Control only the synchronous physical SQLite boundary; actual Core and the database still execute SQL, transactions, and business results.
 int32_t fixture_store_run(void *raw, citizensdk_store_job_t job, void *context) {
   auto &f = *static_cast<FfiFixture *>(raw);
   {
@@ -719,6 +719,20 @@ extern "C" CITIZENSDK_TEST_EXPORT
     citizensdk_create_options_t options{};
     options.struct_size = sizeof(options);
     options.abi_version = CITIZENSDK_ABI_VERSION;
+    const std::string country = "CN";
+    std::string network, scope;
+    if ((modules & ~CITIZENSDK_MODULE_QR) != 0) {
+      const auto path = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "chains" / "citizenchain-cn.json";
+      std::ifstream input(path, std::ios::binary);
+      network.assign(std::istreambuf_iterator<char>(input), {});
+      if (!input || network.empty()) return 0;
+      options.country_code = {reinterpret_cast<const uint8_t *>(country.data()), country.size()};
+      options.network_config = {reinterpret_cast<const uint8_t *>(network.data()), network.size()};
+      std::array<char, 33> space{};
+      for (std::size_t i = 0; i < 32; ++i) space[i] = "0123456789abcdef"[std::random_device{}() % 16];
+      scope = "citizenchain-cn-18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd/" + std::string(space.data());
+      stores.scope = {reinterpret_cast<const uint8_t *>(scope.data()), scope.size()};
+    }
     if (citizensdk_create(&options, modules, &stores, &fixture->handle))
       return 0;
     if (citizensdk_set_event_callback(fixture->handle, fixture_event,
@@ -752,7 +766,7 @@ citizensdk_test_close(uint64_t handle) {
   return 0;
 }
 
-// 模式只控制有限物理夹具：0不可用、1可用、2确保密钥失败、3确保密钥等待真实终态。
+// 模式只控制有限物理夹具：0不可用、1可用、2确保密钥失败、3确保密钥等待真实终态。 / The mode only controls limited physical fixtures: 0 unavailable, 1 available, 2 ensure that the key fails, 3 ensure that the key waits for the real end state.
 extern "C" CITIZENSDK_TEST_EXPORT int32_t citizensdk_test_vault(uint64_t handle,
                                                                 int32_t mode) {
   std::lock_guard<std::mutex> guard(ffi_fixture_lock);
@@ -793,7 +807,7 @@ citizensdk_test_vault_complete(uint64_t handle, int32_t code) {
   return 0;
 }
 
-// 消费方只注入有限IO故障、等待点和物理调用计数，不替代SDK业务协议。
+// 消费方只注入有限IO故障、等待点和物理调用计数，不替代SDK业务协议。 / The consumer only injects limited IO failures, waiting points and physical call counts, and does not replace the SDK business protocol.
 extern "C" CITIZENSDK_TEST_EXPORT int32_t
 citizensdk_test_store(uint64_t handle, int32_t failures, int32_t hold) {
   if (failures < -1 || (hold != 0 && hold != 1)) return 1;
@@ -848,7 +862,7 @@ citizensdk_test_counter(uint64_t handle, uint32_t kind) {
   }
 }
 
-// 直接执行真实Core公开ABI，验证BUSY拒绝不会消费准备资源；不构造业务结果。
+// 直接执行真实Core公开ABI，验证BUSY拒绝不会消费准备资源；不构造业务结果。 / Directly execute the real Core public ABI to verify that BUSY refuses not to consume preparation resources; do not construct business results.
 extern "C" CITIZENSDK_TEST_EXPORT int32_t citizensdk_test_prepared_ownership() {
   struct Completion {
     std::mutex lock;
@@ -895,7 +909,7 @@ extern "C" CITIZENSDK_TEST_EXPORT int32_t citizensdk_test_prepared_ownership() {
   assert(citizensdk_result_get_info(result, &info) == 0);
   assert(info.error_code == 0);
   assert(citizensdk_result_release(result) == 0);
-  // 成功提交已消费准备资源；再次归还只允许幂等成功或明确的无效句柄。
+  // 成功提交已消费准备资源；再次归还只允许幂等成功或明确的无效句柄。 / Successful submission has consumed the preparation resource; returning it again may only succeed idempotently or report an explicit invalid handle.
   const auto released = citizensdk_prepared_wallet_release(handle, prepared.prepared_wallet);
   assert(released == 0 || released == CITIZENSDK_ERROR_INVALID_HANDLE);
   assert(citizensdk_test_close(handle) == 0);

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-jm",
+  "properties": {
+    "countryCode": "JM",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 81,
+    "tokenSymbol": "JMD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://boj.org.jm/"
+  },
+  "name": "CitizenChainJM",
+  "chainType": "Live",
+  "protocolId": "citizenchain-jm"
+}

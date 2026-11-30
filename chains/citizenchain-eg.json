@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-eg",
+  "properties": {
+    "countryCode": "EG",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 20,
+    "tokenSymbol": "EGP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbe.org.eg/en/"
+  },
+  "name": "CitizenChainEG",
+  "chainType": "Live",
+  "protocolId": "citizenchain-eg"
+}

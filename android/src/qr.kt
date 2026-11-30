@@ -1,4 +1,4 @@
-// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
 package org.citizen.sdk
 
@@ -32,12 +32,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.citizen.sdk.CitizenSdk
 import org.json.JSONObject
 
-// 表示二维码内容、审阅、授权和签名载荷的受控公开资源。
+// 表示二维码内容、审阅、授权和签名载荷的受控公开资源。 / Controlled public resources indicating QR code content, review, authorization and signature payload.
 
 
 
 
-/** 仅保存规范输入字段；短键、Base64、随机编号和协议校验只由Core处理。 */
+/** 仅保存规范输入字段；短键、Base64、随机编号和协议校验只由Core处理。 / Only save the specification input fields; short keys, Base64, random numbers and protocol verification are only processed by Core. */
 class CitizenQrContent internal constructor(internal val inputJson: String) {
     companion object {
         private fun content(vararg fields: Pair<String, Any?>) =
@@ -64,7 +64,7 @@ class CitizenQrContent internal constructor(internal val inputJson: String) {
 
 enum class CitizenQrAuthorizationReason { VALID, INVALID_TEMPLATE, INVALID_ACCOUNT_ID, SAME_ACCOUNT }
 
-/** Core返回的纯准备事实；不是设备授权或链上资格证明。 */
+/** Core返回的纯准备事实；不是设备授权或链上资格证明。 / The pure preparation fact returned by Core; not the device authorization or on-chain qualification certificate. */
 class CitizenQrAuthorization private constructor(
     val reason: CitizenQrAuthorizationReason, val genesisHash: String?, val cidNumber: String?,
     val currentAccountId: String?, val expectedBindingRevision: ULong?, val expiresAt: ULong?,
@@ -95,7 +95,7 @@ class CitizenQrAuthorization private constructor(
     }
 }
 
-/** 不在绑定层实现哈希或SCALE；只把六种原输入投影给Rust。 */
+/** 不在绑定层实现哈希或SCALE；只把六种原输入投影给Rust。 / Hash or SCALE is not implemented in the binding layer; only six original inputs are projected to Rust. */
 class CitizenSigningPayload internal constructor(internal val kind: Int, internal val fieldsJson: String, bytes: ByteArray) {
     private val bytes = bytes.clone()
     internal fun payloadBytes() = bytes.clone()
@@ -122,7 +122,7 @@ class CitizenQrScanResult private constructor(val purpose: CitizenQrScanPurpose,
     val canonicalText: String get() = document.canonicalText
     internal companion object {
         fun forPurpose(document: CitizenQrDocument, purpose: CitizenQrScanPurpose): CitizenQrScanResult {
-            // 允许集来自Core投影；绑定不维护自己的kind表，宿主也不能放宽冷导入。
+            // 允许集来自Core投影；绑定不维护自己的kind表，宿主也不能放宽冷导入。 / Allow the set to come from Core projection; the binding does not maintain its own kind table, and the host cannot relax the cold import.
             if (document.scanPurposeMask and (1 shl (purpose.value - 1)) == 0) {
                 throw CitizenSdkException(CitizenSdkErrorCode.INVALID_ARGUMENT, "QR code does not match scan purpose")
             }
@@ -131,7 +131,7 @@ class CitizenQrScanResult private constructor(val purpose: CitizenQrScanPurpose,
     }
 }
 
-/** Rust 唯一解析结果；公开结构不暴露可注入签名或内部审阅凭证。 */
+/** Rust 唯一解析结果；公开结构不暴露可注入签名或内部审阅凭证。 / Rust unique analysis results; the public structure does not reveal signatures that can be injected or internal review credentials. */
 class CitizenQrDocument internal constructor(
     val kind: Int,
     val canonicalText: String,
@@ -186,7 +186,7 @@ class CitizenQrDocument internal constructor(
             check(it is Number); it.toString().also { number -> check(number.toULongOrNull() != null) }
         }
         fun JSONObject.expiration(): Long = get("expires_at").let {
-            // Core 统一为正 i64，拒绝 Double 和字符串，禁止平台自行舍入时间。
+            // Core 统一为正 i64，拒绝 Double 和字符串，禁止平台自行舍入时间。 / Core is unified to positive i64, rejects Double and strings, and prohibits the platform from rounding the time by itself.
             check(it is Long || it is Int)
             (it as Number).toLong().also { expiration -> check(expiration > 0) }
         }
@@ -200,7 +200,7 @@ class CitizenQrDocument internal constructor(
     }
 }
 
-/** 不可变审阅事实及同实例凭证；不含标题、按钮或排版字符串。 */
+/** 不可变审阅事实及同实例凭证；不含标题、按钮或排版字符串。 / Immutable review facts and certificates of the same instance; without titles, buttons or typesetting strings. */
 class CitizenQrReview internal constructor(
     private val native: CitizenSdk,
     result: Long,
@@ -240,7 +240,7 @@ class CitizenQrReview internal constructor(
     }
 }
 
-/** 公开文本的独立UR会话；配置和喷泉码只来自同一Rust核心。 */
+/** 公开文本的独立UR会话；配置和喷泉码只来自同一Rust核心。 / Independent UR session of public text; configuration and fountain code only come from the same Rust core. */
 class CitizenQrTransport internal constructor(text: String? = null, private val released: (CitizenQrTransport) -> Unit = {}) : AutoCloseable {
     data class Profile(val fragmentBytes: Int, val intervalMs: Long, val foreground: String, val background: String, val quietZone: Int, val maxVersion: Int)
     data class Frame(val text: String, val progress: Int, val animated: Boolean, val complete: Boolean)
@@ -269,19 +269,19 @@ class CitizenQrTransport internal constructor(text: String? = null, private val 
     @Synchronized override fun close() {val current=handle;handle=0;if(current!=0L){Bindings.nativeQrTransportClose(current);released(this)}}
 }
 
-/** ZXing-C++ 生成的 8 位灰度 QR Code Model 2 图像。 */
+/** ZXing-C++ 生成的 8 位灰度 QR Code Model 2 图像。 / 8-bit grayscale QR Code Model 2 image generated by ZXing-C++. */
 data class CitizenQrSigned(val document: CitizenQrDocument)
 
-/** ZXing-C++ 生成的 8 位灰度 QR Code Model 2 图像。 */
+/** ZXing-C++ 生成的 8 位灰度 QR Code Model 2 图像。 / 8-bit grayscale QR Code Model 2 image generated by ZXing-C++. */
 data class CitizenQrImage(val width: Int, val height: Int, val luminance: ByteArray) {
     fun luminance(): ByteArray = luminance.clone()
 }
 
-// 通过CameraX采集二维码，转换亮度和预览方向并管理捕获资源。
+// 通过CameraX采集二维码，转换亮度和预览方向并管理捕获资源。 / Capture QR codes through CameraX, convert brightness and preview direction, and manage captured resources.
 
 
 
-/** 纹理已应用的相机变换只计算一次；尺寸表示宿主追加旋转之前的真实纵横比。 */
+/** 纹理已应用的相机变换只计算一次；尺寸表示宿主追加旋转之前的真实纵横比。 / The camera transformation applied by the texture is only calculated once; the size indicates the real astitudinal ratio before the host's additional rotation. */
 internal data class CitizenQrPreview(val width: Int, val height: Int, val rotationDegrees: Int) {
     companion object {
         fun fromSurfaceTexture(width: Int, height: Int, rotationDegrees: Int,
@@ -290,8 +290,8 @@ internal data class CitizenQrPreview(val width: Int, val height: Int, val rotati
                 targetRotation !in 0..3) {
                 throw CitizenSdkException(CitizenSdkErrorCode.INTEGRITY, "相机预览方向无效")
             }
-            // CameraX PreviewTransformation：Surface已携带camera transform时，仅逆转目标显示方向。
-            // Flutter引擎已应用SurfaceTexture矩阵，不能再让App旋转完整传感器角度。
+            // CameraX PreviewTransformation：Surface已携带camera transform时，仅逆转目标显示方向。 / CameraX PreviewTransformation: When Surface has a camera transform, it only reverses the direction of the target display.
+            // Flutter引擎已应用SurfaceTexture矩阵，不能再让App旋转完整传感器角度。 / The Flutter engine has applied the SurfaceTexture matrix, and the App can no longer rotate the full sensor angle.
             val remaining = if (hasCameraTransform) (360 - targetRotation * 90) % 360 else rotationDegrees
             val applied = (rotationDegrees - remaining + 360) % 360
             return if (applied % 180 == 90) CitizenQrPreview(height, width, remaining)
@@ -300,7 +300,7 @@ internal data class CitizenQrPreview(val width: Int, val height: Int, val rotati
     }
 }
 
-/** CameraX亮度平面只复制有界像素；长整型预检避免恶意行/像素跨度溢出。 */
+/** CameraX亮度平面只复制有界像素；长整型预检避免恶意行/像素跨度溢出。 / CameraX brightness plane only copies bounded pixels; long integer pre-check to avoid malicious line/pixel span overflow. */
 internal object QrLuminance {
     fun copy(source: java.nio.ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int): ByteArray {
         if (width !in 1..4096 || height !in 1..4096 || rowStride <= 0 || pixelStride <= 0 ||
@@ -318,7 +318,7 @@ internal object QrLuminance {
     }
 }
 
-/** 相机只提供采集和Surface租约，不创建Activity、View、文字或确认按钮。 */
+/** 相机只提供采集和Surface租约，不创建Activity、View、文字或确认按钮。 / The camera only provides capture and Surface leases, and does not create Activity, View, text or confirmation buttons. */
 class CitizenSdkQrCapture internal constructor(
     private val sdk: CitizenSdk,
     private val activity: FragmentActivity,
@@ -418,7 +418,7 @@ class CitizenSdkQrCapture internal constructor(
         return result
     }
 
-    /** 关闭等待本资源的帧和Surface归还，不关闭共享CameraProvider或其它消费者的用例。 */
+    /** 关闭等待本资源的帧和Surface归还，不关闭共享CameraProvider或其它消费者的用例。 / Turn off the frame and Surface waiting for the return of this resource, and do not turn off the use case of sharing CameraProvider or other consumers. */
     fun close(): CompletableFuture<Void> {
         if (revoked.compareAndSet(false, true)) {
             main.post {
@@ -434,7 +434,7 @@ class CitizenSdkQrCapture internal constructor(
                 camera = null; preview = null; analysis = null
                 executor.shutdown()
                 Thread({
-                    while (!executor.awaitTermination(1, TimeUnit.SECONDS)) { /* 等待有界ZXing帧调用真实归还。 */ }
+                    while (!executor.awaitTermination(1, TimeUnit.SECONDS)) { /* 等待有界ZXing帧调用真实归还。 / Waiting for the real return of the bounded ZXing frame call. */ }
                     main.post { framesReturned = true; settle() }
                 }, "citizensdk-qr-drain").start()
                 settle()
@@ -536,7 +536,7 @@ class CitizenSdkQrCapture internal constructor(
                 }
             } finally { luminance.fill(0) }
         } catch (error: CitizenSdkException) {
-            // 未识别到码不是错误；码型不符或无效内容报告后继续采集，不能提前结束资源。
+            // 未识别到码不是错误；码型不符或无效内容报告后继续采集，不能提前结束资源。 / It is not an error if the code is not identified; the collection will continue after the code type does not match or the invalid content is reported, and the resource cannot be terminated in advance.
             if (error.code != CitizenSdkErrorCode.NOT_FOUND && error.code != CitizenSdkErrorCode.BUSY) main.post { if (!revoked.get() && !paused.get() && generation.get() == capturedGeneration) listener.onError(error) }
         } catch (error: Throwable) {
             main.post { if (!revoked.get() && !paused.get() && generation.get() == capturedGeneration) listener.onError(cameraError(error)) }

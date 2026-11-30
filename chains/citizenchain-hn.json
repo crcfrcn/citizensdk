@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-hn",
+  "properties": {
+    "countryCode": "HN",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 72,
+    "tokenSymbol": "HNL",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bch.hn/"
+  },
+  "name": "CitizenChainHN",
+  "chainType": "Live",
+  "protocolId": "citizenchain-hn"
+}

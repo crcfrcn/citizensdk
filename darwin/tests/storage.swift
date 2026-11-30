@@ -1,6 +1,6 @@
-// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。
+// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。 / The SDK test is the same function, and the original XCTest class, assertions and lifecycle are retained.
 
-// 验证Apple数据库资源的事务、文件保护和持久化边界。
+// 验证Apple数据库资源的事务、文件保护和持久化边界。 / Verify transaction, file-protection, and persistence boundaries for Apple database resources.
 
 import Foundation
 import SQLite3
@@ -80,7 +80,7 @@ final class DatabaseTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(locker,"ROLLBACK",nil,nil,nil),SQLITE_OK)
         run {
             XCTAssertEqual(config.begin!(config.context),0)
-            XCTAssertEqual(config.wal!(config.context),14) // 非BUSY的事务内切换失败，不隐式回滚。
+            XCTAssertEqual(config.wal!(config.context),14) // 非BUSY的事务内切换失败，不隐式回滚。 / Switching within a transaction fails with a non-BUSY error, without implicit rollback.
             XCTAssertEqual(test.execute("INSERT INTO probe VALUES(7)"),0)
             XCTAssertEqual(config.end!(config.context,0),0)
             XCTAssertEqual(config.wal!(config.context),0)
@@ -141,19 +141,19 @@ final class DatabaseTests: XCTestCase {
 
 }
 
-// 验证Apple金库密钥存在、封装、退役和系统错误的失败边界。
+// 验证Apple金库密钥存在、封装、退役和系统错误的失败边界。 / Verify the failure boundary of Apple vault key existence, encapsulation, decommissioning and system errors.
 
 import Security
 
 final class VaultTests: XCTestCase {
 
-    /// 缺钥与退休只返回失败；封装不能偷偷创建Keychain钥或改写代际所有者。
+    /// 缺钥与退休只返回失败；封装不能偷偷创建Keychain钥或改写代际所有者。 / Missing keys and retirement only return failure; encapsulation cannot secretly create Keychain keys or rewrite intergenerational owners.
     func testWrapRequiresExistingActiveKeyWithoutInitializingGeneration() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = Database(directory: directory, secure: true)
         defer { store.close() }
-        let vault = try Vault(secureStore: store, applicationID: "org.example.vault")
+        let vault = try Vault(secureStore: store, applicationID: "org.example.vault",namespace:"")
         let generation = Data(repeating: 61, count: 16), original = Data(repeating: 62, count: 16)
         let append = Data(repeating: 63, count: 16), dek = Data(repeating: 64, count: 32)
         func rejected() {
@@ -167,8 +167,8 @@ final class VaultTests: XCTestCase {
         XCTAssertFalse(try store.isGenerationActive(walletIndex: 0, generation: generation))
         XCTAssertTrue(try store.ensureGeneration(walletIndex: 0, generation: generation, operationID: original))
         #if targetEnvironment(simulator)
-        // 逻辑XCTest代理可能没有Keychain entitlement；只有系统确认此条件才跳过，
-        // 不能把任意internalFailure或权限失败当成物理钥不存在。
+        // 逻辑XCTest代理可能没有Keychain entitlement；只有系统确认此条件才跳过， / The logical XCTest agent may not have Keychain entitlement; only when the system confirms this condition will it be skipped.
+        // 不能把任意internalFailure或权限失败当成物理钥不存在。 / Any internalFailure or permission failure cannot be regarded as the non-existence of the physical key.
         var reference: CFTypeRef?
         let status = SecItemCopyMatching([
             kSecClass: kSecClassKey,
@@ -180,7 +180,7 @@ final class VaultTests: XCTestCase {
             throw XCTSkip("逻辑XCTest代理缺少Keychain entitlement；活动代际的缺物理钥分支未运行")
         }
         #endif
-        rejected() // 只有活动记录，没有物理钥，仍不得补造。
+        rejected() // 只有活动记录，没有物理钥，仍不得补造。 / Only the activity record, without the physical key, still cannot be made up.
         XCTAssertTrue(try store.ensureGeneration(walletIndex: 0, generation: generation, operationID: original))
         XCTAssertFalse(try store.ensureGeneration(walletIndex: 0, generation: generation, operationID: append))
         try store.retireGeneration(walletIndex: 0, generation: generation, operationID: append)
@@ -188,13 +188,13 @@ final class VaultTests: XCTestCase {
         XCTAssertFalse(try store.isGenerationActive(walletIndex: 0, generation: generation))
     }
 
-    /// 追加认证在缺钥时直接失败，不弹认证、不造钥；空输出完成器也只结算一次。
+    /// 追加认证在缺钥时直接失败，不弹认证、不造钥；空输出完成器也只结算一次。 / Additional authentication fails directly when the key is missing, and the authentication is not bounced and the key is not created; the empty output completer is only settled once.
     func testAddAuthorizationRequiresExistingKeyAndCompletionIsSingle() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = Database(directory: directory, secure: true)
         defer { store.close() }
-        let vault = try Vault(secureStore: store, applicationID: "org.example.vault")
+        let vault = try Vault(secureStore: store, applicationID: "org.example.vault",namespace:"")
         XCTAssertThrowsError(try vault.authorizeAddAccounts(operationID: 1, walletIndex: 0,
             generation: Data(repeating: 41, count: 16), provisioningOperationID: Data(repeating: 42, count: 16)) {
                 _ in XCTFail("拒绝前不得受理完成回调")
@@ -210,18 +210,18 @@ final class VaultTests: XCTestCase {
     }
 
     func testPhysicalPresenceDoesNotGuessUnknownAliasesOrOtherWallets() throws {
-        // 调用生产归属判断；这里只提供系统属性的合成返回，不接触Keychain。
+        // 调用生产归属判断；这里只提供系统属性的合成返回，不接触Keychain。 / Call production attribution judgment; only the synthetic return of system attributes is provided here, and Keychain is not touched.
         let first = Data("citizensdk_wallet_first".utf8), second = Data("citizensdk_wallet_second".utf8)
         let known: [Data: UInt32] = [first: 0, second: UInt32.max]
-        XCTAssertFalse(try Vault.walletKeyPresent(walletIndex: 0, known: known, tags: []))
-        XCTAssertFalse(try Vault.walletKeyPresent(walletIndex: 0, known: known, tags: [second]))
-        XCTAssertTrue(try Vault.walletKeyPresent(walletIndex: UInt32.max, known: known, tags: [second]))
-        XCTAssertTrue(try Vault.walletKeyPresent(walletIndex: 0, known: known, tags: [first]))
-        XCTAssertThrowsError(try Vault.walletKeyPresent(walletIndex: 0, known: known,
+        XCTAssertFalse(try Vault.walletKeyPresent(namespace:"",walletIndex: 0, known: known, tags: []))
+        XCTAssertFalse(try Vault.walletKeyPresent(namespace:"",walletIndex: 0, known: known, tags: [second]))
+        XCTAssertTrue(try Vault.walletKeyPresent(namespace:"",walletIndex: UInt32.max, known: known, tags: [second]))
+        XCTAssertTrue(try Vault.walletKeyPresent(namespace:"",walletIndex: 0, known: known, tags: [first]))
+        XCTAssertThrowsError(try Vault.walletKeyPresent(namespace:"",walletIndex: 0, known: known,
             tags: [Data("citizensdk_wallet_unknown".utf8)]))
-        XCTAssertThrowsError(try Vault.walletKeyPresent(walletIndex: 0, known: known,
+        XCTAssertThrowsError(try Vault.walletKeyPresent(namespace:"",walletIndex: 0, known: known,
             tags: Array(repeating: first, count: 65537)))
-        XCTAssertFalse(try Vault.walletKeyPresent(walletIndex: 0, known: known, tags: [Data("another-product".utf8)]))
+        XCTAssertFalse(try Vault.walletKeyPresent(namespace:"",walletIndex: 0, known: known, tags: [Data("another-product".utf8)]))
     }
 
     func testAcceptedOwnerCopiesExactDekThenCompletes() throws {
@@ -254,12 +254,12 @@ final class VaultTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = Database(directory: directory, secure: true)
         defer { store.close() }
-        let value = try Vault(secureStore: store, applicationID: "org.example.vault").availability()
+        let value = try Vault(secureStore: store, applicationID: "org.example.vault",namespace:"").availability()
         XCTAssertTrue([.available, .noStrongUserAuthentication, .unsupported, .unavailable].contains(value))
     }
 
-    /// 模拟器只验证不可用事实；Secure Enclave创建、用户认证和设备绑定持久化
-    /// 必须由签名真机宿主另行验收，当前环境不能声称具备这项覆盖。
+    /// 模拟器只验证不可用事实；Secure Enclave创建、用户认证和设备绑定持久化 / The simulator only verifies the fact that it is not available; Secure Enclave creation, user authentication and device binding persistence
+    /// 必须由签名真机宿主另行验收，当前环境不能声称具备这项覆盖。 / It must be accepted separately by the signed real machine host, and the current environment cannot claim to have this coverage.
     func testSimulatorDoesNotClaimSecureEnclaveHardware() throws {
         #if targetEnvironment(simulator)
         let directory = FileManager.default.temporaryDirectory
@@ -267,19 +267,19 @@ final class VaultTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = Database(directory: directory, secure: true)
         defer { store.close() }
-        XCTAssertEqual(try Vault(secureStore: store, applicationID: "org.example.vault").availability(), .unsupported)
+        XCTAssertEqual(try Vault(secureStore: store, applicationID: "org.example.vault",namespace:"").availability(), .unsupported)
         #else
         throw XCTSkip("当前环境未运行签名真机Secure Enclave验收")
         #endif
     }
 }
 
-// 验证Apple宿主身份和钱包代际对应的记录键隔离。
+// 验证Apple宿主身份和钱包代际对应的记录键隔离。 / Verify the Apple host identity and the record key isolation corresponding to the wallet generation.
 
 
 final class KeyTests: XCTestCase {
     func testKeychainIdentityUsesCitizenSdkNamespaceOnly() throws {
-        let tag = try XCTUnwrap(String(data: RecordKey.keychainTag(
+        let tag = try XCTUnwrap(String(data: RecordKey.keychainTag(namespace:"",
             applicationID: "org.example.first", walletIndex: 0, generation: Data(repeating: 1, count: 16)
         ), encoding: .utf8))
         XCTAssertTrue(tag.hasPrefix("citizensdk_wallet_"))
@@ -288,18 +288,18 @@ final class KeyTests: XCTestCase {
     }
 
     func testGenerationChangesKeychainIdentity() throws {
-        let first = try RecordKey.keychainTag(applicationID: "org.example.first", walletIndex: 0,
+        let first = try RecordKey.keychainTag(namespace:"",applicationID: "org.example.first", walletIndex: 0,
                                                          generation: Data(repeating: 1, count: 16))
-        let second = try RecordKey.keychainTag(applicationID: "org.example.first", walletIndex: 0,
+        let second = try RecordKey.keychainTag(namespace:"",applicationID: "org.example.first", walletIndex: 0,
                                                           generation: Data(repeating: 2, count: 16))
         XCTAssertNotEqual(first, second)
-        XCTAssertEqual(first, try RecordKey.keychainTag(
+        XCTAssertEqual(first, try RecordKey.keychainTag(namespace:"",
             applicationID: "org.example.first", walletIndex: 0, generation: Data(repeating: 1, count: 16)
         ))
     }
 
     func testMalformedIdentitiesFailClosed() {
-        XCTAssertThrowsError(try RecordKey.keychainTag(
+        XCTAssertThrowsError(try RecordKey.keychainTag(namespace:"",
             applicationID: "org.example.first", walletIndex: 0, generation: Data(repeating: 1, count: 15)
         ))
 
@@ -314,8 +314,8 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(first, try Host.storageRoot(applicationSupport: support, applicationID: "org.example.first"))
         let generation = Data(repeating: 1, count: 16)
         XCTAssertNotEqual(
-            try RecordKey.keychainTag(applicationID: "org.example.first", walletIndex: 0, generation: generation),
-            try RecordKey.keychainTag(applicationID: "org.example.second", walletIndex: 0, generation: generation)
+            try RecordKey.keychainTag(namespace:"",applicationID: "org.example.first", walletIndex: 0, generation: generation),
+            try RecordKey.keychainTag(namespace:"",applicationID: "org.example.second", walletIndex: 0, generation: generation)
         )
         for invalid: String? in [nil, "", "..", "org..example", "org/example", "org.example\\other", " org.example", "org.example\n"] {
             XCTAssertThrowsError(try Host.storageRoot(applicationSupport: support, applicationID: invalid))
@@ -330,14 +330,14 @@ final class KeyTests: XCTestCase {
     }
 }
 
-// 完成闭包持有接收缓冲；等待超时也不能在后台认证仍借用时释放指针。
+// 完成闭包持有接收缓冲；等待超时也不能在后台认证仍借用时释放指针。 / Complete the closure to hold the receiving buffer; waiting for the timeout cannot release the pointer when the background authentication is still borrowed.
 private final class HardwareBuffer {
     let bytes=UnsafeMutableRawBufferPointer.allocate(byteCount:32,alignment:1)
     init() { bytes.initializeMemory(as:UInt8.self,repeating:0) }
     deinit { bytes.initializeMemory(as:UInt8.self,repeating:0); bytes.deallocate() }
 }
 
-// 显式硬件组：普通宿主回归不运行，选中后缺少真实能力必须失败。
+// 显式硬件组：普通宿主回归不运行，选中后缺少真实能力必须失败。 / Explicit hardware group: ordinary host regression testing does not run, and the lack of real ability after selection must fail.
 final class HardwareTests: XCTestCase {
     func testSecureEnclaveWrapReopenUnwrapAndCancel() throws {
         XCTAssertEqual(ProcessInfo.processInfo.environment["CITIZENSDK_HARDWARE"],"true")
@@ -349,12 +349,12 @@ final class HardwareTests: XCTestCase {
         let generation=Data(UUID().uuidString.utf8.prefix(16)), operation=Data(repeating:31,count:16)
         defer { try? FileManager.default.removeItem(at:directory) }
         let first=Database(directory:directory,secure:true)
-        let initial=try Vault(secureStore:first,applicationID:application)
+        let initial=try Vault(secureStore:first,applicationID:application,namespace:"")
         XCTAssertEqual(initial.availability(),.available)
         defer {
             let cleanup=Database(directory:directory,secure:true)
             defer { cleanup.close(); first.close() }
-            do { try Vault(secureStore:cleanup,applicationID:application).retireWalletKEK(walletIndex:0,generation:generation,cleanupOperationID:Data(repeating:32,count:16)) }
+            do { try Vault(secureStore:cleanup,applicationID:application,namespace:"").retireWalletKEK(walletIndex:0,generation:generation,cleanupOperationID:Data(repeating:32,count:16)) }
             catch { XCTFail("本轮硬件钥清理失败") }
         }
         try initial.ensureWalletKEK(walletIndex:0,generation:generation,provisioningOperationID:operation)
@@ -363,7 +363,7 @@ final class HardwareTests: XCTestCase {
         first.close()
         let reopened=Database(directory:directory,secure:true)
         defer { reopened.close() }
-        let vault=try Vault(secureStore:reopened,applicationID:application)
+        let vault=try Vault(secureStore:reopened,applicationID:application,namespace:"")
         defer { try? vault.retireWalletKEK(walletIndex:0,generation:generation,cleanupOperationID:Data(repeating:32,count:16)) }
         XCTAssertTrue(try vault.hasWalletKEK(walletIndex:0,generation:generation))
         let buffer=HardwareBuffer(), output=buffer.bytes

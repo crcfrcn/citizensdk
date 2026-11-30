@@ -145,15 +145,15 @@ pub struct RequestId(usize);
 pub enum Status<'a, TSrc> {
     /// Regular syncing mode.
     Sync,
-    /// Warp 同步正在执行。`phase`、目标 finalized 和可选来源全部直接来自 warp 内核。
+    /// Warp 同步正在执行。`phase`、目标 finalized 和可选来源全部直接来自 warp 内核。 / Warp synchronization is being performed. `phase`, target finalized and optional sources all come directly from the warp kernel.
     WarpSync {
-        /// 当前真实执行阶段。
+        /// 当前真实执行阶段。 / The current real execution stage.
         phase: warp_sync::Phase,
-        /// fragments 当前使用的来源；其他阶段为 `None`。
+        /// fragments 当前使用的来源；其他阶段为 `None`。 / The source of fragments is currently used; the other stages are `None`.
         source: Option<(SourceId, &'a TSrc)>,
-        /// fragment proof 当前指向的目标 finalized hash；完成前不能当作完整验证结果。
+        /// fragment proof 当前指向的目标 finalized hash；完成前不能当作完整验证结果。 / Fragment proof is the target currently pointed to finalized hash; it cannot be regarded as a complete verification result until it is completed.
         target_finalized_block_hash: [u8; 32],
-        /// `target_finalized_block_hash` 对应的高度。
+        /// `target_finalized_block_hash` 对应的高度。 / The height corresponding to `target_finalized_block_hash`.
         target_finalized_block_number: u64,
     },
 }
@@ -182,9 +182,9 @@ impl<TRq, TSrc, TBl> AllSync<TRq, TSrc, TBl> {
                     .download_all_chain_information_storage_proofs,
                 code_trie_node_hint: config.code_trie_node_hint,
                 num_download_ahead_fragments: 128, // TODO: make configurable?
-                // CitizenApp 统一使用“可信 finalized anchor → peer 最新 finalized”的
-                // GRANDPA warp。设为 0 后，只要 peer finalized 严格高于 anchor 就请求
-                // proof；相等时不发起无意义的 warp。
+                // CitizenApp 统一使用“可信 finalized anchor → peer 最新 finalized”的 / CitizenApp uniformly uses "trusted finalized anchor → peer latest finalized"
+                // GRANDPA warp。设为 0 后，只要 peer finalized 严格高于 anchor 就请求 / GRANDPA warp. After setting to 0, as long as peer finalized is strictly higher than anchor, request
+                // proof；相等时不发起无意义的 warp。 / Proof; do not launch meaningless warp when equal.
                 warp_sync_minimum_gap: 0,
                 download_block_body: config.download_bodies,
             })
@@ -229,8 +229,8 @@ impl<TRq, TSrc, TBl> AllSync<TRq, TSrc, TBl> {
         all_forks.as_chain_information()
     }
 
-    /// 返回已经构建出完整 chain information 的 finalized，而不是 warp fragment 暂时指向的
-    /// 目标。上层持久化和可用性判断必须使用该值。
+    /// 返回已经构建出完整 chain information 的 finalized，而不是 warp fragment 暂时指向的 / Return to the finalized that has built the complete chain information, not the warp fragment temporarily points to.
+    /// 目标。上层持久化和可用性判断必须使用该值。 / Target. This value must be used for upper-level persistence and usability judgment.
     pub fn verified_finalized_block(&self) -> (u64, [u8; 32]) {
         let chain_information = if let Some(warp_sync) = &self.warp_sync {
             warp_sync.as_chain_information()
@@ -690,8 +690,8 @@ impl<TRq, TSrc, TBl> AllSync<TRq, TSrc, TBl> {
                 either::Right(iter::empty())
             };
 
-        // finalized 落后时只允许 warp 相关请求；否则普通区块请求可能在 proof 验证前
-        // 抢先追高，重新形成两套同步路径。warp 完成并重建 all-forks 后才恢复尾部同步。
+        // finalized 落后时只允许 warp 相关请求；否则普通区块请求可能在 proof 验证前 / Only warp-related requests are allowed when finalized is behind; otherwise, ordinary block requests may be before proof verification.
+        // 抢先追高，重新形成两套同步路径。warp 完成并重建 all-forks 后才恢复尾部同步。 / Take the lead and re-form two sets of synchronous paths. After warp is completed and all-forks are rebuilt, the tail synchronization is restored.
         if warp_sync_active {
             either::Left(warp_sync_requests)
         } else {

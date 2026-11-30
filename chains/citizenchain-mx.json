@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-mx",
+  "properties": {
+    "countryCode": "MX",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 110,
+    "tokenSymbol": "MXN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.banxico.org.mx/"
+  },
+  "name": "CitizenChainMX",
+  "chainType": "Live",
+  "protocolId": "citizenchain-mx"
+}

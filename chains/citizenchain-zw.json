@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-zw",
+  "properties": {
+    "countryCode": "ZW",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 165,
+    "tokenSymbol": "ZWG",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.rbz.co.zw/"
+  },
+  "name": "CitizenChainZW",
+  "chainType": "Live",
+  "protocolId": "citizenchain-zw"
+}

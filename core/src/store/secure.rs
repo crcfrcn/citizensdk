@@ -1,4 +1,4 @@
-//! 钱包目录与密文的唯一持久化实现；不接收明文秘密。
+//! 钱包目录与密文的唯一持久化实现；不接收明文秘密。 / The only persistent implementation of the wallet directory and cipfertext; do not accept plaintext secrets.
 use crate::store::codec;
 use crate::store::codec_error;
 use crate::store::error;
@@ -65,21 +65,24 @@ impl Format {
     }
 }
 pub struct SecureStore<D: Database> {
+    network:Option<std::sync::Arc<crate::chain::assets::ChainConfig>>,
     database: D,
     initialized: Mutex<bool>,
     pub(crate) format: Format,
 }
 impl<D: Database> SecureStore<D> {
-    pub fn new(database: D) -> Self {
-        Self::with_format(database, Format::native())
+    pub fn new(network:std::sync::Arc<crate::chain::assets::ChainConfig>,database: D) -> Self {
+        Self::with_format(network,database, Format::native())
     }
-    pub fn with_format(database: D, format: Format) -> Self {
+    pub fn with_format(network:std::sync::Arc<crate::chain::assets::ChainConfig>,database: D, format: Format) -> Self {
         Self {
+            network:Some(network),
             database,
             initialized: Mutex::new(false),
             format,
         }
     }
+    pub(crate) fn vault_metadata(database:D)->Self {Self {database,network:None,initialized:Mutex::new(false),format:Format::native()}}
     pub(crate) fn run<T>(
         &self,
         operation: impl FnOnce(&mut dyn Connection) -> ContractResult<T>,
@@ -145,7 +148,10 @@ fn encrypted(
 }
 impl<D: Database> WalletProfileStore for SecureStore<D> {
     fn load(&self) -> ContractFuture<'_, WalletState> {
-        Box::pin(async move { self.run(wallet) })
+        Box::pin(async move {
+            let network=self.network.as_ref().ok_or_else(||invalid("钱包读取缺少网络上下文"))?;
+            let state=self.run(wallet)?;state.require_network(network.cc58_prefix)?;Ok(state)
+        })
     }
     fn compare_and_swap(
         &self,
@@ -159,6 +165,7 @@ impl<D: Database> WalletProfileStore for SecureStore<D> {
                     "wallet revision changed or exhausted",
                 ));
             }
+            next.require_network(self.network.as_ref().ok_or_else(||invalid("钱包写入缺少网络上下文"))?.cc58_prefix)?;
             let record = codec::encode_wallet_state(&next).map_err(codec_error)?;
             if record.len() > 1048576 {
                 return Err(invalid("wallet record too large"));
@@ -222,7 +229,7 @@ impl<D: Database> EncryptedSecretBlobStore for SecureStore<D> {
                     },
                     |conn, next| Ok(encrypted(conn, reference)? == *next),
                 )?;
-                // 密文写入必须准确回读；不能把接纳或COMMIT回执当作完整候选状态。
+                // 密文写入必须准确回读；不能把接纳或COMMIT回执当作完整候选状态。 / Read ciphertext back exactly after writing; neither admission nor a COMMIT receipt is the complete candidate state.
                 if encrypted(conn, reference)? != candidate {
                     return Err(integrity("encrypted secret readback differs"));
                 }
@@ -248,7 +255,7 @@ impl<D: Database> EncryptedSecretBlobStore for SecureStore<D> {
                                 "secret scan limit exceeded",
                             ));
                         }
-                        // SQL只保存原封套；同一codec解码出属主与单向状态，不保存修订副本。
+                        // SQL只保存原封套；同一codec解码出属主与单向状态，不保存修订副本。 / SQL only saves the original cover; the same codec decodes the master and one-way state, and does not save the revised copy.
                         let (reference, snapshot) =
                             codec::decode_encrypted_secret_blob(row.bytes(0, 65536)?)
                                 .map_err(codec_error)?;

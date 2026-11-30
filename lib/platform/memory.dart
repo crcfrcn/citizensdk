@@ -1,8 +1,8 @@
-// 管理Dart调用C接口时的真实分配，同步借用结束后清零并释放。
+// 管理Dart调用C接口时的真实分配，同步借用结束后清零并释放。 / Manage the real allocation when Dart calls the C interface, and clear and release after the synchronous borrowing.
 
 part of '../citizen_sdk.dart';
 
-// 只管理本次C调用的真实分配。同步借用结束后清零并释放，不保留传输模型。
+// 只管理本次C调用的真实分配。同步借用结束后清零并释放，不保留传输模型。 / Only manage the real allocation of this C call. After the synchronous borrowing, it is cleared and released, and the transmission model is not retained.
 final class _Memory {
   final List<(Pointer<Uint8>, int)> _owned = [];
   Pointer<T> alloc<T extends NativeType>(int size) {

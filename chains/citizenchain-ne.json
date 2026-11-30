@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ne",
+  "properties": {
+    "countryCode": "NE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 184,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bceao.int/"
+  },
+  "name": "CitizenChainNE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ne"
+}

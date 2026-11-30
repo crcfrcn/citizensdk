@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-va",
+  "properties": {
+    "countryCode": "VA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 193,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.vatican.va/"
+  },
+  "name": "CitizenChainVA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-va"
+}

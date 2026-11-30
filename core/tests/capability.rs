@@ -1,4 +1,4 @@
-//! 验证能力探测完整性、依赖关闭、显式原因及语义修订。
+//! 验证能力探测完整性、依赖关闭、显式原因及语义修订。 / Verification ability detection integrity, dependency shutdown, explicit cause and semantic revision.
 
 use citizensdk::capability::resolve_capabilities;
 use citizensdk::capability::CapabilityName;
@@ -162,7 +162,7 @@ fn disabling_wallet_management_does_not_disable_signing() {
 
 #[cfg(test)]
 mod contract {
-    //! 能力名称闭集、完整快照和状态不变量。
+    //! 能力名称闭集、完整快照和状态不变量。 / Capability name closed set, complete snapshot and status invariable.
 
     use citizensdk::capability::CapabilityName;
     use citizensdk::capability::CapabilityReason;

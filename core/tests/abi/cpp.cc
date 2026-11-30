@@ -1,4 +1,4 @@
-// 以C++17编译并核对SDK公开头文件及ABI声明。
+// 以C++17编译并核对SDK公开头文件及ABI声明。 / Compile and check the SDK public header file and ABI declaration with C++17.
 
 #include <cstddef>
 #include <type_traits>
@@ -22,8 +22,12 @@ static_assert(std::is_standard_layout<
 #define _Static_assert static_assert
 #include "c.c"
 
-static_assert(sizeof(citizensdk_host_config_v1_t) == 64, "Host ABI2 config");
-static_assert(offsetof(citizensdk_host_config_v1_t, parent) == 56, "Host parent");
+static_assert(sizeof(citizensdk_host_config_v1_t) == 88, "Host ABI3 config");
+static_assert(offsetof(citizensdk_host_config_v1_t, country_code) == 24, "Host country");
+static_assert(offsetof(citizensdk_host_config_v1_t, network_config) == 40, "Host network");
+static_assert(offsetof(citizensdk_host_config_v1_t, isolated_storage) == 56, "Host storage mode");
+static_assert(offsetof(citizensdk_host_config_v1_t, application_id_utf8) == 64, "Host application");
+static_assert(offsetof(citizensdk_host_config_v1_t, parent) == 80, "Host parent");
 ABI_FUNCTION(citizensdk_host_create, citizensdk_error_code_t,
              const citizensdk_host_config_v1_t *, uint32_t,
              citizensdk_host_handle_t *);

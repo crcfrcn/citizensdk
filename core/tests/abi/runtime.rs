@@ -1,4 +1,4 @@
-//! 验证实例请求序号、完成预算、生命周期排空及撤销接收者的资源回收。
+//! 验证实例请求序号、完成预算、生命周期排空及撤销接收者的资源回收。 / Verify instance request sequences, completion budgets, lifecycle draining, and resource reclamation for revoked receivers.
 
 use crate::{abi, chain, error, sign, store, transaction};
 #[path = "../store/db.rs"]
@@ -23,18 +23,14 @@ use crate::abi::value::CitizenSdkEvent;
 use crate::abi::value::CitizenSdkEventType;
 use crate::runtime::Runtime;
 
-/// 本地目录可跨链生命周期独占，普通请求仍拒绝，销毁仍等待所有请求。
+/// 本地目录可跨链生命周期独占，普通请求仍拒绝，销毁仍等待所有请求。 / The local directory can be monopolized across the chain lifecycle. Ordinary requests are still rejected, and destruction is still waiting for all requests.
 #[test]
 fn catalog_admission_is_independent_of_chain_exclusivity() {
     let runtime = Runtime::new(
         700_001,
-        crate::chain::assets::verify_assets(
-            include_bytes!("../../../chain/manifest.json"),
-            include_bytes!("../../../chain/chainspec.json"),
-            include_bytes!("../../../chain/light_sync_state.json"),
-        )
+        crate::chain::assets::network("CN")
         .unwrap()
-        .combined_chain_spec,
+        .chain_spec,
         "catalog-admission".into(),
         "1.0.0".into(),
     )
@@ -63,7 +59,7 @@ fn lifecycle_waits_for_ordinary_result_commit_after_registry_removal() {
         .set_event_callback(Some(ignore_event), std::ptr::null_mut())
         .unwrap();
     let (request, _) = runtime.begin_request(false).unwrap();
-    // 复现complete_request移除登记到finish_request_admission之间的真实窗口。
+    // 复现complete_request移除登记到finish_request_admission之间的真实窗口。 / Reproduction complete_request removes the real window between registration and finish_request_admission.
     let pending = runtime
         .cancellations
         .lock()
@@ -92,13 +88,9 @@ fn lifecycle_waits_for_ordinary_result_commit_after_registry_removal() {
 fn ordinary_requests_cannot_consume_catalog_completion_budget() {
     let runtime = Runtime::new(
         700_002,
-        crate::chain::assets::verify_assets(
-            include_bytes!("../../../chain/manifest.json"),
-            include_bytes!("../../../chain/chainspec.json"),
-            include_bytes!("../../../chain/light_sync_state.json"),
-        )
+        crate::chain::assets::network("CN")
         .unwrap()
-        .combined_chain_spec,
+        .chain_spec,
         "catalog-completion-budget".into(),
         "1.0.0".into(),
     )
@@ -172,15 +164,11 @@ unsafe extern "C" fn accept_request_from_completion(
 }
 
 fn runtime() -> std::sync::Arc<Runtime> {
-    let assets = crate::chain::assets::verify_assets(
-        include_bytes!("../../../chain/manifest.json"),
-        include_bytes!("../../../chain/chainspec.json"),
-        include_bytes!("../../../chain/light_sync_state.json"),
-    )
+    let assets = crate::chain::assets::network("CN")
     .unwrap_or_else(|error| panic!("asset verification failed: {error:?}"));
     Runtime::new(
         9001,
-        assets.combined_chain_spec,
+        assets.chain_spec,
         "CitizenSDK-test".to_owned(),
         "1.0.0".to_owned(),
     )
@@ -191,7 +179,7 @@ fn runtime() -> std::sync::Arc<Runtime> {
 fn request_sequence_admission_is_per_instance_and_survives_parameter_rejection() {
     let first = runtime();
     let second = runtime();
-    // 接纳只推进外壳序号；模拟之后的参数拒绝，不创建任何Core异步请求。
+    // 接纳只推进外壳序号；模拟之后的参数拒绝，不创建任何Core异步请求。 / Accept only advance the shell serial number; the parameters after simulation are rejected, and no Core asynchronous request is created.
     first.accept_request_sequence(1).unwrap();
     assert_eq!(first.request_state.lock().unwrap().next_request, 1);
     first.accept_request_sequence(2).unwrap();
@@ -258,15 +246,11 @@ fn request_sequence_admission_is_atomic_and_never_wraps() {
 }
 
 fn runtime_with_exhausted_result_handles() -> Arc<Runtime> {
-    let assets = crate::chain::assets::verify_assets(
-        include_bytes!("../../../chain/manifest.json"),
-        include_bytes!("../../../chain/chainspec.json"),
-        include_bytes!("../../../chain/light_sync_state.json"),
-    )
+    let assets = crate::chain::assets::network("CN")
     .unwrap_or_else(|error| panic!("asset verification failed: {error:?}"));
     Runtime::new_with_result_allocator(
         9002,
-        assets.combined_chain_spec,
+        assets.chain_spec,
         "CitizenSDK-exhaustion-test".to_owned(),
         "1.0.0".to_owned(),
         &EXHAUSTED_RESULT_HANDLES,
@@ -439,8 +423,8 @@ fn exclusive_lifecycle_request_blocks_controls_and_destroy_across_a_barrier() {
         .set_event_callback(Some(ignore_event), std::ptr::null_mut())
         .unwrap_or_else(|error| panic!("callback registration failed: {error:?}"));
 
-    // 另一线程持有共享请求时独占预留必须失败；
-    // 准确请求释放前，另一个共享预留仍按现行准入合同受理。
+    // 另一线程持有共享请求时独占预留必须失败； / When another thread holds a shared request, the exclusive reservation must fail;
+    // 准确请求释放前，另一个共享预留仍按现行准入合同受理。 / Before the accurate request for release, another shared reservation is still accepted according to the current access contract.
     let shared_enter = Arc::new(Barrier::new(2));
     let shared_release = Arc::new(Barrier::new(2));
     std::thread::scope(|scope| {
@@ -965,18 +949,18 @@ fn accepted_boundary_request_delivers_one_nonzero_result_and_can_destroy() {
         .unwrap_or_else(|error| panic!("runtime shutdown failed: {error:?}"));
 }
 
-// 合成原生实例和结果分配器只在此测试模块装配。
+// 合成原生实例和结果分配器只在此测试模块装配。 / Synthetic native instances and result assignors are only assembled in this test module.
 impl super::Runtime {
     #[cfg(all(test, feature = "chain", feature = "transactions"))]
     pub fn new(
         handle: CitizenSdkHandle,
-        combined_chain_spec: String,
+        chain_spec: String,
         system_name: String,
         system_version: String,
     ) -> FfiResult<Arc<Self>> {
         Self::new_with_result_allocator(
             handle,
-            combined_chain_spec,
+            chain_spec,
             system_name,
             system_version,
             &ownership::RESULT_HANDLES,
@@ -985,7 +969,7 @@ impl super::Runtime {
     #[cfg(all(test, feature = "chain", feature = "transactions"))]
     fn new_with_result_allocator(
         handle: CitizenSdkHandle,
-        combined_chain_spec: String,
+        chain_spec: String,
         system_name: String,
         system_version: String,
         result_handles: &'static ResultHandleAllocator,
@@ -998,12 +982,13 @@ impl super::Runtime {
             public: &config,
             secure: std::ptr::null(),
             vault: std::ptr::null(),
+            scope: crate::abi::value::CitizenSdkBytesView {data:b"citizenchain-cn-18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd/legacy".as_ptr(),len:87},
         };
         let stores = unsafe { crate::store::sqlite::Stores::new(&stores) }?;
         let mut runtime = unsafe {
             Self::new_with_modules(
                 handle,
-                Some(combined_chain_spec),
+                Some({let mut assets=crate::chain::assets::network("CN")?;assets.chain_spec=chain_spec;assets}),
                 system_name,
                 system_version,
                 crate::capability::Modules::try_new(

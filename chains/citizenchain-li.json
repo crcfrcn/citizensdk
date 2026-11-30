@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-li",
+  "properties": {
+    "countryCode": "LI",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 180,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.fma-li.li/"
+  },
+  "name": "CitizenChainLI",
+  "chainType": "Live",
+  "protocolId": "citizenchain-li"
+}

@@ -1,4 +1,4 @@
-// 声明JNI实现共用的宿主桥接及参数转换辅助接口。
+// 声明JNI实现共用的宿主桥接及参数转换辅助接口。 / It is declared that JNI implements the shared host bridging and parameter conversion auxiliary interface.
 
 #ifndef JNI_HPP
 #define JNI_HPP

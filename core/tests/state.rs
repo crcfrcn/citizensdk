@@ -1,4 +1,4 @@
-//! 验证链数据库导入的生命周期、身份、格式及防回退锚点。
+//! 验证链数据库导入的生命周期、身份、格式及防回退锚点。 / Verify the lifecycle, identity, format and anti-regress anchor points imported by the chain database.
 
 use citizensdk::chain::ChainIdentity;
 use citizensdk::chain::ExportedChainState;
@@ -15,8 +15,8 @@ use citizensdk::chain::state::MAX_CHAIN_DATABASE_BYTES;
 
 fn identity(genesis: u8) -> ChainIdentity {
     match ChainIdentity::try_new(
-        "citizenchain-cn",
-        "citizenchain-cn",
+        "test-chain",
+        "test-chain",
         Hash32::from_bytes([genesis; 32]),
     ) {
         Ok(identity) => identity,
@@ -38,10 +38,10 @@ fn state(
 
 #[test]
 fn import_accepts_exact_non_regressing_pre_start_state() {
-    let chain = ChainIdentity::citizenchain();
+    let chain = citizensdk::chain::assets::network("CN").unwrap().config.identity().clone();
     let current = FinalizedBlockRef::from_parts(Hash32::from_bytes([8; 32]), 10);
     let imported = FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 12);
-    let policy = StateImportPolicy::citizenchain(Some(current));
+    let policy = StateImportPolicy::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), Some(current));
     let candidate = state(chain, CHAIN_STATE_FORMAT_VERSION, imported, vec![1, 2, 3]);
     assert_eq!(
         validate_state_import(&policy, EngineLifecycle::Created, &candidate),
@@ -52,9 +52,9 @@ fn import_accepts_exact_non_regressing_pre_start_state() {
 
 #[test]
 fn import_rejects_lifecycle_identity_format_size_and_finality_drift() {
-    let chain = ChainIdentity::citizenchain();
+    let chain = citizensdk::chain::assets::network("CN").unwrap().config.identity().clone();
     let current = FinalizedBlockRef::from_parts(Hash32::from_bytes([8; 32]), 10);
-    let policy = StateImportPolicy::citizenchain(Some(current));
+    let policy = StateImportPolicy::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), Some(current));
     let valid = state(
         chain.clone(),
         1,
@@ -125,8 +125,8 @@ fn import_rejects_lifecycle_identity_format_size_and_finality_drift() {
 
 #[test]
 fn genesis_and_export_anchors_are_strict() {
-    let chain = ChainIdentity::citizenchain();
-    let policy = StateImportPolicy::citizenchain(None);
+    let chain = citizensdk::chain::assets::network("CN").unwrap().config.identity().clone();
+    let policy = StateImportPolicy::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), None);
     let wrong_genesis = state(
         chain.clone(),
         1,

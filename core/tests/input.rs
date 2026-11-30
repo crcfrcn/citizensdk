@@ -1,4 +1,4 @@
-//! 以公开合成输入验证助记词校验、词数和补全，确保错误不回显秘密。
+//! 以公开合成输入验证助记词校验、词数和补全，确保错误不回显秘密。 / Verify the mnemonic phrase verification, word count and complete with open synthetic input to ensure that the error does not reveal the secret.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -86,7 +86,7 @@ fn selected_word_count_and_checksum_share_the_derivation_contract() {
                 count == other
             );
         }
-        // 替换 checksum 对应末词，仍为词表合法词也必须失败。
+        // 替换 checksum 对应末词，仍为词表合法词也必须失败。 / Replace checksum corresponding to the last word, which is still a legal word in the word list and must also fail.
         let mut words: Vec<_> = sentence.split_whitespace().collect();
         *words.last_mut().unwrap() = "abandon";
         assert!(validate_wallet_mnemonic(&words.join(" "), count).is_err());

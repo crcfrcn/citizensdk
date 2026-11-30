@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ad",
+  "properties": {
+    "countryCode": "AD",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 23,
+    "tokenSymbol": "ADP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.afa.ad/"
+  },
+  "name": "CitizenChainAD",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ad"
+}

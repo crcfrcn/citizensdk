@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-cd",
+  "properties": {
+    "countryCode": "CD",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 44,
+    "tokenSymbol": "CDF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcc.cd/"
+  },
+  "name": "CitizenChainCD",
+  "chainType": "Live",
+  "protocolId": "citizenchain-cd"
+}

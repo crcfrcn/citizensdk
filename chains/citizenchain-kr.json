@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-kr",
+  "properties": {
+    "countryCode": "KR",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 9,
+    "tokenSymbol": "KRW",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bok.or.kr/eng/main/main.do"
+  },
+  "name": "CitizenChainKR",
+  "chainType": "Live",
+  "protocolId": "citizenchain-kr"
+}

@@ -1,4 +1,4 @@
-//! 接纳并执行异步Core请求，管理取消、资源专用队列及完成事件。
+//! 接纳并执行异步Core请求，管理取消、资源专用队列及完成事件。 / Accept and execute asynchronous Core requests, manage cancellations, resource-specific queues and completion events.
 
 use std::cell::Cell;
 use std::sync::mpsc;
@@ -39,7 +39,7 @@ struct StandardRequestJob {
 
 enum RequestJob {
     Standard(StandardRequestJob),
-    /// 私有查看阶段自行收敛；不把阶段返回误作整个 UI 生命周期完成。
+    /// 私有查看阶段自行收敛；不把阶段返回误作整个 UI 生命周期完成。 / The private viewing stage converges itself; do not mistakenly complete the stage return as the whole UI lifecycle.
     PrivateView(Box<dyn FnOnce() + Send + 'static>),
 }
 
@@ -105,7 +105,7 @@ where
     accept_on(runtime, true, false, false, operation, executor)
 }
 
-/// 钱包目录独占两个有界worker，不与网络请求或用户认证共用可占满的队列。
+/// 钱包目录独占两个有界worker，不与网络请求或用户认证共用可占满的队列。 / The wallet directory monopolizes two bounded workers and does not share full queues with network requests or user authentication.
 pub(crate) fn accept_catalog<F>(
     runtime: Arc<Runtime>,
     operation: F,
@@ -126,7 +126,7 @@ where
     accept_on(runtime, true, false, true, operation, executor)
 }
 
-/// 只记录固定步骤；panic载荷、账户、秘密与请求参数永不进入诊断。
+/// 只记录固定步骤；panic载荷、账户、秘密与请求参数永不进入诊断。 / Only record fixed steps; panic payload, account, secret and request parameters will never enter the diagnosis.
 #[derive(Clone, Copy)]
 pub(crate) enum RequestPoint {
     Admission,
@@ -201,7 +201,7 @@ fn short_executor() -> FfiResult<&'static RequestExecutor> {
         .map_err(|message| FfiError::internal(message.clone()))
 }
 
-/// 共用有界短队列，只执行准备或认证阶段，绝不在作业中等待用户点击或整个 UI 寿命。
+/// 共用有界短队列，只执行准备或认证阶段，绝不在作业中等待用户点击或整个 UI 寿命。 / Share a bounded short queue, only carry out the preparation or authentication stage, and never wait for the user to click or the entire UI life in the job.
 pub(crate) fn execute_private_view(operation: impl FnOnce() + Send + 'static) -> FfiResult<()> {
     short_executor()?
         .sender
@@ -248,7 +248,7 @@ fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<RequestJob>>>) {
         let job = match job {
             RequestJob::Standard(job) => job,
             RequestJob::PrivateView(operation) => {
-                // 作业持有会话并自行把 panic 转为受控错误；外层隔离防止单个视图杀死共享 worker。
+                // 作业持有会话并自行把 panic 转为受控错误；外层隔离防止单个视图杀死共享 worker。 / The job holds the session and turns panic into a controlled error by itself; the outer isolation prevents a single view from killing the shared worker.
                 let _ = crate::abi::error::catch_native_panic(operation);
                 continue;
             }
@@ -271,7 +271,7 @@ fn worker_loop(receiver: Arc<Mutex<mpsc::Receiver<RequestJob>>>) {
 
 #[cfg(all(test, feature = "chain", feature = "transactions"))]
 mod tests {
-//! 验证请求执行器的资源隔离、共享独占接纳及panic安全返回。
+//! 验证请求执行器的资源隔离、共享独占接纳及panic安全返回。 / Verify the resource isolation, shared exclusive acceptance and panic safe return of the request executor.
 
 use std::ffi::c_void;
 use std::sync::mpsc;
@@ -301,22 +301,18 @@ unsafe extern "C" fn completion_callback(context: *mut c_void, event: *const Cit
 }
 
 fn runtime() -> Arc<Runtime> {
-    let assets = crate::chain::assets::verify_assets(
-        include_bytes!("../../../chain/manifest.json"),
-        include_bytes!("../../../chain/chainspec.json"),
-        include_bytes!("../../../chain/light_sync_state.json"),
-    )
+    let assets = crate::chain::assets::network("CN")
     .unwrap_or_else(|error| panic!("asset verification failed: {error:?}"));
     Runtime::new(
         9011,
-        assets.combined_chain_spec,
+        assets.chain_spec,
         "CitizenSDK-executor-test".to_owned(),
         "1.0.0".to_owned(),
     )
     .unwrap_or_else(|error| panic!("runtime creation failed: {error:?}"))
 }
 
-/// 真实调度边界：网络worker被占满时，本地读取仍能返回安全panic并继续服务。
+/// 真实调度边界：网络worker被占满时，本地读取仍能返回安全panic并继续服务。 / Real scheduling boundary: When the network worker is occupied, the local reading can still return to the secure panic and continue the service.
 #[test]
 fn blocked_network_executor_cannot_starve_catalog_or_leak_panic_payload() {
     let runtime = runtime();
@@ -494,7 +490,7 @@ fn executor_enforces_shared_then_exclusive_admission_barriers() {
         .recv_timeout(Duration::from_secs(2))
         .unwrap_or_else(|error| panic!("shared worker did not enter: {error}"));
 
-    // 无宿主仓储实例的生命周期调用使用同一共享准入，不占用独占槽。
+    // 无宿主仓储实例的生命周期调用使用同一共享准入，不占用独占槽。 / Lifecycle calls without host storage instances use the same shared access and do not occupy the exclusive slot.
     accept(Arc::clone(&runtime), false, |_, _, _| {
         Ok(ResultPayload::Empty)
     })

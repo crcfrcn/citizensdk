@@ -1,4 +1,4 @@
-//! 真实 `同步签名算法` 的秘密边界、Substrate context 与错误分类合同。
+//! 真实 `同步签名算法` 的秘密边界、Substrate context 与错误分类合同。 / The secret boundary of the real 'synchronous signature algorithm', Substrate context and error classification contract.
 
 #![forbid(unsafe_code)]
 
@@ -57,7 +57,7 @@ fn signing_uses_only_fixed_substrate_context() {
         )
         .is_err());
 
-    // 验签失败只返回false，不把篡改后的公开消息当成编码错误。
+    // 验签失败只返回false，不把篡改后的公开消息当成编码错误。 / If the signature verification fails, only false will be returned, and the tampered public message will not be regarded as a coding error.
     assert!(!value_or_panic(citizensdk::sign::verify(
         public,
         b"tampered".to_vec(),
@@ -79,7 +79,7 @@ fn hard_derivation_returns_a_secret_buffer_and_is_deterministic() {
     let first = value_or_panic(citizensdk::sign::derive_hard(&parent, junction));
     let second = value_or_panic(citizensdk::sign::derive_hard(&parent, junction));
 
-    // 只比较受控借用，不在测试断言或失败日志中复制、展示派生秘密。
+    // 只比较受控借用，不在测试断言或失败日志中复制、展示派生秘密。 / It is only controlled and borrowed, and does not copy and display derived secrets in test assertions or failure logs.
     assert!(first.with_secret(|left| second.with_secret(|right| left == right)));
     assert!(first.with_secret(|child| parent.with_secret(|root| child != root)));
     assert_eq!(first.with_secret(<[u8]>::len), 32);

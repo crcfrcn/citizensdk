@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-so",
+  "properties": {
+    "countryCode": "SO",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 140,
+    "tokenSymbol": "SOS",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://centralbank.gov.so/"
+  },
+  "name": "CitizenChainSO",
+  "chainType": "Live",
+  "protocolId": "citizenchain-so"
+}

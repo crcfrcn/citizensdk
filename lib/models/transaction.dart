@@ -1,4 +1,4 @@
-// 定义交易准备、执行、历史和准确链上结果的公开模型。
+// 定义交易准备、执行、历史和准确链上结果的公开模型。 / Define the public model of transaction preparation, execution, history and accurate on-chain results.
 
 part of '../citizen_sdk.dart';
 
@@ -97,7 +97,7 @@ final class CitizenTransactionExecutionCompleted
 
 enum CitizenExecutionStatus { success, failed }
 
-/// finalized 块中与确切 extrinsic index 对应的 Runtime 执行结论。
+/// finalized 块中与确切 extrinsic index 对应的 Runtime 执行结论。 / The Runtime execution conclusion corresponding to the exact extrinsic index in the finalized block.
 final class CitizenExecution {
   const CitizenExecution({
     required this.status,
@@ -170,7 +170,7 @@ final class CitizenTransactionHistoryPage {
   final String? nextBeforeExecutionId;
 }
 
-/// 已验证本金转移。备注事件与前序本金事件一对一配对，保留本金事件索引。
+/// 已验证本金转移。备注事件与前序本金事件一对一配对，保留本金事件索引。 / The principal transfer has been verified. The note event is paired one-on-one with the previous principal event, and the principal event index is retained.
 typedef CitizenTransferFact = ({
   String fromAccountId,
   String toAccountId,
@@ -181,7 +181,7 @@ typedef CitizenTransferFact = ({
   String? transactionHash,
 });
 
-/// 一次已验证的实际扣费，按付款账户及事件索引保留每条 FeePaid。
+/// 一次已验证的实际扣费，按付款账户及事件索引保留每条 FeePaid。 / A verified actual deduction will keep each FeePaid according to the payment account and event index.
 typedef CitizenFeeFact = ({
   String accountId,
   BigInt feeFen,
@@ -191,7 +191,7 @@ typedef CitizenFeeFact = ({
   CitizenExecutionStatus? status,
 });
 
-/// finalized 区块结束阶段的铸块奖励，不属于普通交易提交。
+/// finalized 区块结束阶段的铸块奖励，不属于普通交易提交。 / The casting reward at the end stage of the finalized block does not belong to the ordinary transaction submission.
 typedef CitizenRewardFact = ({
   String accountId,
   String minerAccountId,
@@ -199,7 +199,7 @@ typedef CitizenRewardFact = ({
   int eventIndex,
 });
 
-/// SDK 对同一 finalized 块交付的转账、实际收费和铸块奖励。
+/// SDK 对同一 finalized 块交付的转账、实际收费和铸块奖励。 / SDK's transfer, actual charge and casting reward for the same finalized block delivery.
 final class CitizenWalletBlockEvents {
   CitizenWalletBlockEvents({
     required this.block,

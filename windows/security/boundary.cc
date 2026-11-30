@@ -1,4 +1,4 @@
-// 验证 Windows 新增的 Host/C++ 公共表面没有另造助记词、口令、DEK 或私钥旁路。
+// 验证 Windows 新增的 Host/C++ 公共表面没有另造助记词、口令、DEK 或私钥旁路。 / Verify that the new Host/C++ public surface of Windows does not have another mnemonic phrase, password, DEK or private key bypass.
 #include <cassert>
 #include <cstdio>
 #include <exception>
@@ -22,7 +22,7 @@ int main() {
   using citizen_sdk::HostError;
   using citizen_sdk::copy_view;
 
-  // 逐一扫描原三个Core公开头及图像头，直接使用正式构建传入的目录。
+  // 逐一扫描原三个Core公开头及图像头，直接使用正式构建传入的目录。 / Scan the original three Core open headers and image headers one by one, and directly use the official construction of the incoing directory.
   const std::filesystem::path public_headers =
       CITIZENSDK_WINDOWS_TEST_PUBLIC_HEADER_DIR;
   assert(std::filesystem::is_directory(public_headers));
@@ -71,7 +71,7 @@ int main() {
   }
   assert(oversized_rejected);
 
-  // 输入容量与公开头的真实秘密边界由上面的行为断言验证。
+  // 输入容量与公开头的真实秘密边界由上面的行为断言验证。 / The true secret boundary between the input capacity and the open header is verified by the above behavior assertions.
   return 0;
   } catch (const std::exception &error) {
     std::fprintf(stderr, "CitizenSDK Windows secret-boundary test exception: %s\n",

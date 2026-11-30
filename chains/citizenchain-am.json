@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-am",
+  "properties": {
+    "countryCode": "AM",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 26,
+    "tokenSymbol": "AMD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cba.am/"
+  },
+  "name": "CitizenChainAM",
+  "chainType": "Live",
+  "protocolId": "citizenchain-am"
+}

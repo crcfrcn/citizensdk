@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-la",
+  "properties": {
+    "countryCode": "LA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 90,
+    "tokenSymbol": "LAK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://bol.gov.la/en/"
+  },
+  "name": "CitizenChainLA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-la"
+}

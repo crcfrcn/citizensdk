@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-tl",
+  "properties": {
+    "countryCode": "TL",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 148,
+    "tokenSymbol": "TPE",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bancocentral.tl/"
+  },
+  "name": "CitizenChainTL",
+  "chainType": "Live",
+  "protocolId": "citizenchain-tl"
+}

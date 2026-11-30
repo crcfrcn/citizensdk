@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-kh",
+  "properties": {
+    "countryCode": "KH",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 85,
+    "tokenSymbol": "KHR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nbc.gov.kh/"
+  },
+  "name": "CitizenChainKH",
+  "chainType": "Live",
+  "protocolId": "citizenchain-kh"
+}

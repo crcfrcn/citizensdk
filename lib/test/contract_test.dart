@@ -1,4 +1,4 @@
-// 验证唯一Dart主库的公开接口及第一方源码布局。
+// 验证唯一Dart主库的公开接口及第一方源码布局。 / Verify the public interface and first-party source code layout of the unique Dart main library.
 
 // ignore_for_file: depend_on_referenced_packages
 
@@ -57,7 +57,7 @@ void main() {
   test('第一方源码目录不超过三级，lib仅保留一级功能目录', () {
     const excluded = {
       '.git',
-      '.github', // GitHub工具配置在下方按唯一sdk.yml单独检查。
+      '.github', // GitHub工具配置在下方按唯一sdk.yml单独检查。 / The GitHub tool configuration is checked separately by the unique sdk.yml below.
       'target',
       'build',
       '.dart_tool',
@@ -73,7 +73,7 @@ void main() {
       'PrivacyInfo.xcprivacy', 'Package.swift', 'citizen_sdk.podspec',
       'citizen_sdk.dart', 'citizen_sdk_plugin.h', 'citizensdk.h',
       'citizensdk_types.h', 'citizensdk_host.h', 'citizensdk_qr.h', 'citizensdk_dart.h',
-      'light_sync_state.json', 'README.md',
+      'README.md',
       'CitizenSDK.md', 'LICENSE', 'LICENSE-MIT', 'LICENSE-GPL-3.0',
       '.pubignore', '.gitignore', '.gitattributes',
     };
@@ -86,7 +86,7 @@ void main() {
       for (final entry in children) {
         final name = entry.uri.pathSegments.where((v) => v.isNotEmpty).last;
         if (excluded.contains(name)) continue;
-        if (entry is File && !fixedNames.contains(name)) {
+        if (entry is File && !fixedNames.contains(name) && !(at.path == './chains' && RegExp(r'^citizenchain-[a-z]{2}\.json$').hasMatch(name))) {
           final stem = name.split('.').first;
           expect(RegExp(r'^[a-z]+(?:_test)?$').hasMatch(stem), isTrue,
               reason: entry.path);

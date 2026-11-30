@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-th",
+  "properties": {
+    "countryCode": "TH",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 15,
+    "tokenSymbol": "THB",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bot.or.th/en/home.html"
+  },
+  "name": "CitizenChainTH",
+  "chainType": "Live",
+  "protocolId": "citizenchain-th"
+}

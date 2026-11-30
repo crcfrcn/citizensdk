@@ -1,6 +1,6 @@
-//! 组合SDK所选功能并持有实例生命周期和执行协调状态。
+//! 组合SDK所选功能并持有实例生命周期和执行协调状态。 / Combine the selected functions of SDK and hold the instance lifecycle and execution coordination state.
 
-// 组合实例所选链与钱包模块，协调能力、存储、生命周期和受控操作。
+// 组合实例所选链与钱包模块，协调能力、存储、生命周期和受控操作。 / Combine the selected chain and wallet module of the instance, coordinate ability, storage, lifecycle and controlled operation.
 
 use crate::sign::SigningTransform;
 use std::collections::HashMap;
@@ -110,11 +110,12 @@ use crate::transaction::prepare::PreparedTransactionRegistry;
 /// Engine async return type; the embedding layer chooses the executor.
 pub type EngineFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, EngineError>> + Send + 'a>>;
 
-/// 每个实例只组合实际启用的模块；链与钱包都可以缺席，绝不注入假 provider。
-/// 完整装配与单模块装配使用同一实现，模块选择和实际资源共同约束能力快照。
+/// 每个实例只组合实际启用的模块；链与钱包都可以缺席，绝不注入假 provider。 / Each instance only combines the actually enabled modules; chains and wallets can be absent, and never inject fake provider.
+/// 完整装配与单模块装配使用同一实现，模块选择和实际资源共同约束能力快照。 / Complete assembly and single-module assembly use the same implementation, module selection and actual resources jointly constrain the ability snapshot.
 impl CitizenEngine {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
+        network: Option<Arc<crate::chain::assets::ChainConfig>>,
         chain_client: Option<Arc<dyn VerifiedChainClient>>,
 
         secret_vault: Option<Arc<dyn SecretVault>>,
@@ -125,6 +126,8 @@ impl CitizenEngine {
         encrypted_secrets: Option<Arc<dyn EncryptedSecretBlobStore>>,
     ) -> Self {
         Self {
+            scope: network.as_ref().map(|n|n.scope()).unwrap_or_default(),
+            network,
             chain_client,
             modules: Modules::full(),
 
@@ -148,20 +151,27 @@ impl CitizenEngine {
         }
     }
 
-    /// 实例模块选择只在创建期间固定，运行时不得绕过资源边界动态启用。
+    /// 实例模块选择只在创建期间固定，运行时不得绕过资源边界动态启用。 / The instance module selection is only fixed during creation, and it must not be dynamically enabled by bypassing the resource boundary at runtime.
     pub fn with_modules(mut self, modules: Modules) -> Self {
         self.modules = modules;
         self
+    }
+
+    pub fn network_identity(&self)->Result<crate::chain::ChainIdentity,EngineError> {Ok(self.network()?.identity.clone())}
+    pub fn storage_scope(&self)->&str { &self.scope }
+    pub(crate) fn with_scope(mut self,scope:String)->Self { self.scope=scope;self }
+    fn network(&self)->Result<&Arc<crate::chain::assets::ChainConfig>,EngineError> {
+        self.network.as_ref().ok_or_else(||EngineError::contract(ContractErrorCode::Unsupported,"实例未选择国家网络"))
     }
 
     pub const fn modules(&self) -> Modules {
         self.modules
     }
 
-    /// 注入绑定准确 best Runtime 的 CitizenChain AccountNonceApi provider。
+    /// 注入绑定准确 best Runtime 的 CitizenChain AccountNonceApi provider。 / Inject the CitizenChain AccountNonceApi provider that binds the exact best Runtime.
     ///
-    /// 该 API 不是交易池感知 nonce；钱包广播安全由历史仓储中同账户 durable
-    /// single-flight pending CAS 门保证；没有该 provider 时不开放钱包交易构造。
+    /// 该 API 不是交易池感知 nonce；钱包广播安全由历史仓储中同账户 durable / This API is not a trading pool perception nonce; wallet broadcast security is guaranteed by the same account in the historical warehouse.
+    /// single-flight pending CAS 门保证；没有该 provider 时不开放钱包交易构造。 / Single-flight pending CAS door guarantee; the wallet transaction structure is not open when there is no provider.
     pub fn with_account_nonce_source(
         mut self,
         account_nonce_source: Arc<dyn AccountNonceSource>,
@@ -207,11 +217,11 @@ impl CitizenEngine {
         self.account_nonce_source.as_ref()
     }
 
-    /// 是否注入了任何 SDK 热钱包交易栈组件。
+    /// 是否注入了任何 SDK 热钱包交易栈组件。 / Whether any SDK hot wallet trading stack components have been injected.
     ///
-    /// 只要宿主开始组合钱包能力，原始 signed-extrinsic 提交入口就必须服从
-    /// pending-before-broadcast 合同，不能因组件只装配了一部分而退回无历史旁路。
-    /// nonce provider 只读取公开链状态，不属于秘密组件；纯链提交不能因此被误判为钱包。
+    /// 只要宿主开始组合钱包能力，原始 signed-extrinsic 提交入口就必须服从 / As long as the host starts to combine wallet capabilities, the original signed-extrinsic submission entrance must obey.
+    /// pending-before-broadcast 合同，不能因组件只装配了一部分而退回无历史旁路。 / The pending-before-broadcast contract cannot be returned without a historical bypass because only part of the component is assembled.
+    /// nonce provider 只读取公开链状态，不属于秘密组件；纯链提交不能因此被误判为钱包。 / Nonce provider only reads the public chain status and is not a secret component; pure chain submission cannot be misjudged as a wallet.
     fn has_any_wallet_transaction_component(&self) -> bool {
         self.secret_vault.is_some()
             || self.wallet_profiles.is_some()
@@ -268,12 +278,12 @@ impl CitizenEngine {
             };
             probe.supported &= compiled;
             if !selected {
-                // 实例选择与资源就绪分开：未选模块才关闭 enabled。
+                // 实例选择与资源就绪分开：未选模块才关闭 enabled。 / Instance selection is separated from resource readiness: the module is not selected until enabled is closed.
                 probe.enabled = false;
                 probe.runtime_ready = false;
                 probe.not_ready_reason = Some(CapabilityReason::HostDisabled);
             } else if !present {
-                // 例如纯链交易模块能提交外部签名交易，但无金库时不能构造本地钱包交易。
+                // 例如纯链交易模块能提交外部签名交易，但无金库时不能构造本地钱包交易。 / For example, a chain-only transaction module can submit externally signed transactions but cannot construct local-wallet transactions without a vault.
                 probe.runtime_ready = false;
                 probe.not_ready_reason = Some(CapabilityReason::DependencyNotReady);
             }
@@ -283,6 +293,8 @@ impl CitizenEngine {
 
 /// Product-independent CitizenSDK Core Engine.
 pub struct CitizenEngine {
+    network: Option<Arc<crate::chain::assets::ChainConfig>>,
+    scope: String,
     chain_client: Option<Arc<dyn VerifiedChainClient>>,
     modules: Modules,
 
@@ -293,7 +305,7 @@ pub struct CitizenEngine {
     transaction_history: Option<Arc<dyn TransactionHistoryStore>>,
     encrypted_secrets: Option<Arc<dyn EncryptedSecretBlobStore>>,
     account_nonce_source: Option<Arc<dyn AccountNonceSource>>,
-    // 本地目录的销毁事实独立于链状态锁，链错误不能污染只读准入。
+    // 本地目录的销毁事实独立于链状态锁，链错误不能污染只读准入。 / The fact of destruction of the local directory is independent of the chain state lock, and chain errors cannot pollute read-only access.
     catalog_closed: AtomicBool,
     runtime_contexts: Mutex<RuntimeContextCache>,
     capabilities: Mutex<EngineCapabilityState>,
@@ -330,7 +342,7 @@ pub enum TransactionExecutionStart {
 #[derive(Default)]
 struct EngineCapabilityState {
     tracker: CapabilityTracker,
-    /// 已完成宿主组件过滤、尚未叠加 Engine 生命周期的原始事实。
+    /// 已完成宿主组件过滤、尚未叠加 Engine 生命周期的原始事实。 / The original fact that the host component has been filtered and the Engine lifecycle has not been superimposed.
     base_probes: Option<Vec<CapabilityProbe>>,
 }
 
@@ -341,18 +353,18 @@ struct EngineState {
     provisional_import: Option<FinalizedBlockRef>,
     verified_finalized: Option<FinalizedBlockRef>,
     export_in_progress: bool,
-    /// 已取得生命周期租约、尚未完成全部 provider/store await 的历史操作数。
+    /// 已取得生命周期租约、尚未完成全部 provider/store await 的历史操作数。 / The lifecycle lease has been obtained and the historical operation of all provider/store await has not been completed.
     ///
-    /// finalized 历史的一次原子提交可能跨越多个 await。stop/dispose 只有在这里为
-    /// 0 时才能切换代际，从而保证最后一个 CAS 也不能穿越 Engine 停止边界。
+    /// finalized 历史的一次原子提交可能跨越多个 await。stop/dispose 只有在这里为 / An atomic submission of finalized history may span multiple awaits. Stop/dispose only here for
+    /// 0 时才能切换代际，从而保证最后一个 CAS 也不能穿越 Engine 停止边界。 / Only at 0 can the intergeneration be switched, so as to ensure that the last CAS cannot cross the Engine stop boundary.
     inflight_history_operations: u64,
-    /// 内部安全查看从登记到 UI/认证双排空的租约；普通请求完成不能替代它。
+    /// 内部安全查看从登记到 UI/认证双排空的租约；普通请求完成不能替代它。 / Internal secure-reveal lease from registration through draining both UI and authentication; ordinary request completion cannot substitute.
     private_key_views: u64,
-    /// QR 审阅/认证期间保持原 Engine 代际，停止必须等待真实 await 排空。
+    /// QR 审阅/认证期间保持原 Engine 代际，停止必须等待真实 await 排空。 / Retain the original Engine generation during QR review/authentication; stop must await actual draining.
     qr_operations: u64,
-    /// 历史读取准入；停止节点后也保持暂停，不能兼作本地钱包操作互斥。
+    /// 历史读取准入；停止节点后也保持暂停，不能兼作本地钱包操作互斥。 / Historical reading access; it is also paused after stopping the node, and cannot be mutually exclusive as a local wallet operation.
     history_paused: bool,
-    /// 仅标记正在排空/执行的钱包变更；与链是否运行无关。
+    /// 仅标记正在排空/执行的钱包变更；与链是否运行无关。 / Mark only wallet mutations executing or draining; this is independent of whether the chain is running.
     wallet_mutation_in_progress: bool,
     history_cancel: Arc<crate::engine::MonitorCancellation>,
     history_drain_waiters: Vec<std::task::Waker>,
@@ -378,7 +390,7 @@ impl Default for EngineState {
 }
 
 impl CitizenEngine {
-    /// SDK 内部 SPI：仅登记受控查看，不暴露普通账户秘密读取能力。
+    /// SDK 内部 SPI：仅登记受控查看，不暴露普通账户秘密读取能力。 / SDK internal SPI: only register for controlled viewing, do not expose the secret reading ability of ordinary accounts.
     #[doc(hidden)]
     pub fn internal_private_key_view(
         &self,
@@ -391,7 +403,7 @@ impl CitizenEngine {
                 "安全查看要求 wallet 模块",
             ));
         }
-        // FFI 只从本实例原 Host 构造专属观察器金库；不是业务可注入的秘密 API。
+        // FFI 只从本实例原 Host 构造专属观察器金库；不是业务可注入的秘密 API。 / FFI constructs the dedicated observer vault only from this instance's original Host; this is not a secret API injectable by business code.
         let service = self
             .wallet_service()?
             .with_private_key_view_vault(private_key_view_vault);
@@ -426,8 +438,8 @@ impl CitizenEngine {
         mut probes: Vec<CapabilityProbe>,
     ) -> Result<CapabilitySnapshot, EngineError> {
         self.enforce_component_presence(&mut probes);
-        // 所有同时观察 lifecycle/capabilities 的路径统一按 state -> capabilities
-        // 加锁，避免 stop/dispose 与宿主 probe 更新交错后发布过期的 Running 快照。
+        // 所有同时观察 lifecycle/capabilities 的路径统一按 state -> capabilities / All paths that observe lifecycle/capabilities at the same time are unified according to state -> capabilities
+        // 加锁，避免 stop/dispose 与宿主 probe 更新交错后发布过期的 Running 快照。 / Lock to avoid posting expired Running snapshots after stop/dispose and host probe update stagger.
         let state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
         let effective = probes_for_lifecycle(probes.clone(), state.lifecycle);
         let mut capabilities = self
@@ -439,8 +451,8 @@ impl CitizenEngine {
         Ok(snapshot)
     }
 
-    /// 仅替换钱包相关事实；保留同一能力真源中的链/历史状态及生命周期门。
-    /// 探测已在锁外完成，这里不调用仓储、金库或provider。
+    /// 仅替换钱包相关事实；保留同一能力真源中的链/历史状态及生命周期门。 / Only replace the wallet-related facts; keep the chain/historical status and lifecycle gate in the true source of the same ability.
+    /// 探测已在锁外完成，这里不调用仓储、金库或provider。 / Probing has already completed outside the lock; do not call storage, the vault, or the provider here.
     pub fn update_local_wallet_readiness(
         &self,
         updates: Vec<CapabilityProbe>,
@@ -478,8 +490,8 @@ impl CitizenEngine {
         Ok(snapshot)
     }
 
-    /// 公开链查询仅刷新真实 provider 就绪事实，不重新读取无关钱包/历史仓储。
-    /// 其余原始 probe 保留；模块、组件和 lifecycle 仍经过与全量刷新相同的门。
+    /// 公开链查询仅刷新真实 provider 就绪事实，不重新读取无关钱包/历史仓储。 / The public chain query only refreshes the fact that the real provider is ready, and does not re-read the irrelevant wallet/historical storage.
+    /// 其余原始 probe 保留；模块、组件和 lifecycle 仍经过与全量刷新相同的门。 / The rest of the original probe is retained; modules, components and lifecycle still go through the same gate as the full refresh.
     pub fn update_chain_readiness(
         &self,
         runtime_ready: bool,
@@ -531,10 +543,10 @@ impl CitizenEngine {
             .lifecycle)
     }
 
-    /// 返回 SDK 固定链身份中的 genesis_hash，不调用 provider、网络或钱包仓储。
+    /// 返回 SDK 发行包链资料中的 genesis_hash，不调用 provider、网络或钱包仓储。 / Return to genesis_hash in the SDK distribution packet chain data, and do not call provider, network or wallet warehousing.
     ///
-    /// 静态链身份不依赖 Running 或同步就绪，但仍要求已编译、已选择 chain 模块，
-    /// 且实例没有销毁；不能借此为未启用链功能的实例开放另一条链入口。
+    /// 静态链身份不依赖 Running 或同步就绪，但仍要求已编译、已选择 chain 模块， / The static chain identity does not depend on Running or synchronous readiness, but still requires compiled and selected chain modules.
+    /// 且实例没有销毁；不能借此为未启用链功能的实例开放另一条链入口。 / And the instance has not been destroyed; this cannot be used to open another chain entrance for instances that do not enable the chain function.
     pub fn genesis_hash(&self) -> Result<Hash32, EngineError> {
         if !cfg!(feature = "chain") || !self.modules.contains(Modules::CHAIN) {
             return Err(EngineError::contract(
@@ -546,7 +558,7 @@ impl CitizenEngine {
         if state.lifecycle == EngineLifecycle::Disposed {
             return Err(lifecycle_error("genesis_hash requires a live Engine"));
         }
-        Ok(crate::chain::ChainIdentity::citizenchain().genesis_hash())
+        Ok(self.network()?.identity.genesis_hash())
     }
 
     /// Read the provider's verified best head through the Engine capability
@@ -573,8 +585,8 @@ impl CitizenEngine {
         })
     }
 
-    /// 运行中的轻节点即使尚未同步，也必须能报告真实状态；不能用数据就绪门禁
-    /// 阻止读取is_usable本身。模块/宿主准入保留，余额与交易仍走原完整就绪检查。
+    /// 运行中的轻节点即使尚未同步，也必须能报告真实状态；不能用数据就绪门禁 / Even if the running light node has not been synchronized, it must be able to report the real state; data-ready access control cannot be used.
+    /// 阻止读取is_usable本身。模块/宿主准入保留，余额与交易仍走原完整就绪检查。 / Prevent reading is_usable itself. Module/host access is reserved, and the balance and transaction are still intact for inspection.
     pub fn chain_sync_status(&self) -> EngineFuture<'_, ChainSyncStatus> {
         Box::pin(async move {
             self.require_running_capability_admission(&[CapabilityName::ChainRead])?;
@@ -681,7 +693,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 读取一个准确 finalized 块上的有界 storage key 页面。
+    /// 读取一个准确 finalized 块上的有界 storage key 页面。 / Read the bounded storage key page on an accurate finalized block.
     pub fn storage_keys_paged(
         &self,
         block: FinalizedBlockRef,
@@ -698,7 +710,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 在一个准确 verified block 上执行 opaque Runtime API。
+    /// 在一个准确 verified block 上执行 opaque Runtime API。 / Execute opaque Runtime API on an accurate verified block.
     pub fn call_runtime_api(
         &self,
         block: VerifiedBlockRef,
@@ -730,7 +742,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 从准确 finalized `System.Account` 读取一个账户的公开余额。
+    /// 从准确 finalized `System.Account` 读取一个账户的公开余额。 / Read the public balance of an account from the accurate finalized `System.Account`.
     #[cfg(feature = "chain")]
     pub fn finalized_account_balance(
         &self,
@@ -739,6 +751,7 @@ impl CitizenEngine {
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::ChainRead])?;
             AccountStateService::new(
+                self.network()?.identity.clone(),
                 self.chain_client()?.as_ref(),
                 self.account_nonce_source().map(|source| source.as_ref()),
             )
@@ -747,7 +760,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 批量余额保持输入顺序和重复项，底层只请求去重后的 storage key。
+    /// 批量余额保持输入顺序和重复项，底层只请求去重后的 storage key。 / The batch balance maintains the input order and duplicate items, and the bottom layer only requests the storage key after deduplication.
     #[cfg(feature = "chain")]
     pub fn finalized_account_balances(
         &self,
@@ -756,6 +769,7 @@ impl CitizenEngine {
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::ChainRead])?;
             AccountStateService::new(
+                self.network()?.identity.clone(),
                 self.chain_client()?.as_ref(),
                 self.account_nonce_source().map(|source| source.as_ref()),
             )
@@ -764,13 +778,14 @@ impl CitizenEngine {
         })
     }
 
-    /// 读取绑定准确 best Runtime 的链 nonce；同账户并发由 durable pending 门串行化。
+    /// 读取绑定准确 best Runtime 的链 nonce；同账户并发由 durable pending 门串行化。 / Read the chain nonce that binds the exact best Runtime; the same account is serialized by the durable pending gate.
     #[cfg(feature = "chain")]
     pub fn account_next_index(&self, account_id: AccountId32) -> EngineFuture<'_, AccountNonce> {
         Box::pin(async move {
-            // 公开链 nonce 读取不接触私钥，不能要求交易构造或钱包模块。
+            // 公开链 nonce 读取不接触私钥，不能要求交易构造或钱包模块。 / The public chain nonce reading does not touch the private key, and cannot require the transaction structure or wallet module.
             self.require_capabilities(&[CapabilityName::ChainRead])?;
             AccountStateService::new(
+                self.network()?.identity.clone(),
                 self.chain_client()?.as_ref(),
                 self.account_nonce_source().map(|source| source.as_ref()),
             )
@@ -906,7 +921,7 @@ impl CitizenEngine {
             })
     }
 
-    /// ABI仅为实际自助换绑预留目录事件；普通交易不增加目录读取或事件槽。
+    /// ABI仅为实际自助换绑预留目录事件；普通交易不增加目录读取或事件槽。 / ABI only reserves directory events for actual self-service binding; general transactions do not add directory reading or event slots.
     #[cfg(feature = "chain")]
     pub(crate) fn transaction_rebind_wallet(
         &self,
@@ -969,8 +984,8 @@ impl CitizenEngine {
             let summary = prepared.summary();
             let source = summary.source_account_id();
             let result = async {
-                // 准备阶段已冻结同一准确块的 Runtime、nonce 和待签字节。
-                // 执行只消费这一份结果；账户并发门及验签继续生效，不再联网重建或换 nonce。
+                // 准备阶段已冻结同一准确块的 Runtime、nonce 和待签字节。 / In the preparation stage, the same exact block of Runtime, nonce and pending signature sections have been frozen.
+                // 执行只消费这一份结果；账户并发门及验签继续生效，不再联网重建或换 nonce。 / Only consume this result; account concurrency and signature verification continue to take effect, and no more network reconstruction or change nonce.
                 let execution_is_current = {
                     let state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
                     state.lifecycle == EngineLifecycle::Running
@@ -991,7 +1006,7 @@ impl CitizenEngine {
                         prepared.signed_extrinsic_len(),
                     )
                     .await?;
-                // 同一随机标识贯穿准备、执行与历史，观察者可精确关联本次签名。
+                // 同一随机标识贯穿准备、执行与历史，观察者可精确关联本次签名。 / The same random identification runs through preparation, execution and history, and the observer can accurately associate this signature.
                 let execution_id = TransactionExecutionId::try_new(preparation_id.into_bytes())?;
                 let intent = prepared.signing_intent()?;
                 match sign_mode {
@@ -1162,7 +1177,7 @@ impl CitizenEngine {
         let outcome = async {
             let completed = result?;
             if let (Some((cid, revision)), Some(wallet)) = (rebind, wallet) {
-                // 冷热共用此收尾；链上成功事实先持久保存，目录失败不能重写为交易失败。
+                // 冷热共用此收尾；链上成功事实先持久保存，目录失败不能重写为交易失败。 / Hot and cold share this closing; the success fact on the chain is saved permanently first, and the failure of the directory cannot be rewritten as a transaction failure.
                 if let crate::transaction::TransactionExecutionResolution::Finalized(
                     ExecutionConclusion::Success { .. },
                 ) = completed.resolution()
@@ -1189,7 +1204,7 @@ impl CitizenEngine {
             Ok(completed)
         }
         .await;
-        // 同账户门直到公开目录收尾完成才释放；错误与取消仍按原路径归还。
+        // 同账户门直到公开目录收尾完成才释放；错误与取消仍按原路径归还。 / The same account door will not be released until the completion of the public catalog; errors and cancellations are still returned according to the original path.
         self.prepared_transactions
             .lock()
             .map_err(|_| EngineError::StatePoisoned)?
@@ -1197,7 +1212,7 @@ impl CitizenEngine {
         outcome
     }
 
-    /// 同次自助换绑的链上证明是唯一授权；不把任意成功交易或宿主布尔值当作证明。
+    /// 同次自助换绑的链上证明是唯一授权；不把任意成功交易或宿主布尔值当作证明。 / The on-chain proof of the same self-service swapping is the only authorization; do not take any successful transaction or host Boolean value as proof.
     #[cfg(feature = "chain")]
     pub(crate) async fn finish_identity_rebind(
         &self,
@@ -1284,7 +1299,7 @@ impl CitizenEngine {
         {
             return Err(invalid());
         }
-        // 同一精确块末态再核对双向绑定，避免块内后续交易已将该CID再次换走。
+        // 同一精确块末态再核对双向绑定，避免块内后续交易已将该CID再次换走。 / Check the two-way binding at the end of the same precise block to avoid that the subsequent transaction in the block has changed the CID again.
         let metadata = crate::chain::codec::decode_metadata_strict(runtime.metadata())?;
         let key = |entry: &str, value: &[u8]| {
             let address = subxt_core::dynamic::storage(
@@ -1340,12 +1355,13 @@ impl CitizenEngine {
         Ok(())
     }
 
-    /// 从同一准确 best Runtime metadata 解码费率、最低费和存在性存款。
+    /// 从同一准确 best Runtime metadata 解码费率、最低费和存在性存款。 / Decode rates, minimum fees and existential deposits from the same accurate best Runtime metadata.
     #[cfg(feature = "chain")]
     pub fn best_fee_snapshot(&self) -> EngineFuture<'_, BestFeeSnapshot> {
         Box::pin(async move {
             self.require_capabilities(&[CapabilityName::ChainRead])?;
             AccountStateService::new(
+                self.network()?.identity.clone(),
                 self.chain_client()?.as_ref(),
                 self.account_nonce_source().map(|source| source.as_ref()),
             )
@@ -1354,20 +1370,20 @@ impl CitizenEngine {
         })
     }
 
-    /// 读取不含秘密的钱包公开资料；轻节点尚未启动时也可使用本机钱包能力。
+    /// 读取不含秘密的钱包公开资料；轻节点尚未启动时也可使用本机钱包能力。 / Read the public information of the wallet that does not contain secrets; the local wallet capability can also be used when the light node has not been started.
     pub fn wallet_profile(&self) -> EngineFuture<'_, Option<WalletProfile>> {
         let service = self.local_wallet_read_service();
         Box::pin(async move { service?.profile().await })
     }
 
-    /// 稳定冷热目录、初始化和待清理事实共享同一读取，不把读取失败合成为空钱包。
+    /// 稳定冷热目录、初始化和待清理事实共享同一读取，不把读取失败合成为空钱包。 / Stable hot and cold directories, initialization and facts to be cleaned share the same reading, and do not combine reading failures into empty wallets.
     pub fn wallet_state(&self) -> EngineFuture<'_, WalletStateSnapshot> {
         let service = self.local_wallet_read_service();
         Box::pin(async move { service?.state().await })
     }
 
-    /// 公开付款选择不需要签名/金库就绪；修订检查和写入由唯一钱包服务负责。
-    /// 诊断快照引用由绑定层验证实例归属；Engine再比对当前修订和完整原记录。
+    /// 公开付款选择不需要签名/金库就绪；修订检查和写入由唯一钱包服务负责。 / Selecting public payment options requires neither signing nor vault readiness; the sole wallet service owns revision checking and writes.
+    /// 诊断快照引用由绑定层验证实例归属；Engine再比对当前修订和完整原记录。 / The diagnostic snapshot reference is attributed to the binding layer to verify the instance; Engine then compares the current revision and the complete original record.
     pub fn repair_hot_wallet(
         &self,
         expected_revision: u64,
@@ -1433,7 +1449,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 钱包级改名不借用账户改名，不触碰账户身份、默认顺序或密钥。
+    /// 钱包级改名不借用账户改名，不触碰账户身份、默认顺序或密钥。 / Wallet-level name change does not borrow account name change, and does not touch account identity, default order or key.
     pub fn rename_wallet(
         &self,
         expected_revision: u64,
@@ -1471,7 +1487,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 面向公开绑定的唯一普通重排入口：revision 必须匹配，且第一项保持不变。
+    /// 面向公开绑定的唯一普通重排入口：revision 必须匹配，且第一项保持不变。 / The only ordinary re-setching entrance for public binding: the revision must be matched, and the first item remains unchanged.
     pub fn reorder_wallet_accounts_without_default_change(
         &self,
         expected_revision: u64,
@@ -1500,7 +1516,7 @@ impl CitizenEngine {
         Box::pin(async move { service?.delete_cold_account(account_id).await })
     }
 
-    /// 统一账户改名；账户类型只决定底层公开事实所在位置，不改变业务调用形状。
+    /// 统一账户改名；账户类型只决定底层公开事实所在位置，不改变业务调用形状。 / Unified account name change; the account type only determines the location of the underlying public facts, and does not change the shape of the business call.
     pub fn rename_wallet_account_any(
         &self,
         account_id: AccountId32,
@@ -1525,7 +1541,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 统一账户删除；冷账户路径不要求硬件金库，热账户仍执行原有精确清理。
+    /// 统一账户删除；冷账户路径不要求硬件金库，热账户仍执行原有精确清理。 / Unified account deletion: the cold-account path requires no hardware vault, while hot accounts still perform the existing precise cleanup.
     pub fn delete_wallet_account_any(
         &self,
         account_id: AccountId32,
@@ -1546,7 +1562,7 @@ impl CitizenEngine {
         Box::pin(async move { service?.account_sign_mode(account_id).await })
     }
 
-    /// 对硬件密钥、全部密文和 child 公钥做一次完整核验。
+    /// 对硬件密钥、全部密文和 child 公钥做一次完整核验。 / Do a complete verification of the hardware key, all citertext and child public key.
     pub fn usable_wallet_profile(&self) -> EngineFuture<'_, Option<WalletProfile>> {
         let service = self.local_wallet_service(&[
             CapabilityName::WalletProfile,
@@ -1556,7 +1572,7 @@ impl CitizenEngine {
         Box::pin(async move { service?.usable_profile().await })
     }
 
-    /// 生成一次性恢复词会话；准备阶段不会写入 profile、密文或硬件 KEK。
+    /// 生成一次性恢复词会话；准备阶段不会写入 profile、密文或硬件 KEK。 / Generate a one-time recovery word session; the preparation stage will not be written to profile, cymertext or hardware KEK.
     pub fn prepare_wallet_creation(
         &self,
         word_count: WalletWordCount,
@@ -1570,7 +1586,7 @@ impl CitizenEngine {
         Box::pin(async move { service?.prepare_create(word_count, password).await })
     }
 
-    /// 用户确认已经备份恢复词后消费会话并提交钱包。
+    /// 用户确认已经备份恢复词后消费会话并提交钱包。 / The user confirms that he has backed up the recovery words and then consumes the session and submits the wallet.
     pub fn commit_wallet_creation_after_backup(
         &self,
         prepared: PreparedWalletCreation,
@@ -1641,7 +1657,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 显式“下一个账户”，复用与指定追加相同的归属校验、金库和提交路径。
+    /// 显式“下一个账户”，复用与指定追加相同的归属校验、金库和提交路径。 / The explicit next-account operation reuses the same ownership validation, vault, and commit path as appending a specified account.
     pub fn add_next_wallet_account(
         &self,
         mnemonic: SecretBuffer,
@@ -1695,7 +1711,7 @@ impl CitizenEngine {
         Box::pin(async move { service?.rename_account(account_id, &name).await })
     }
 
-    /// 使用 SDK 安全账户密文签名；公开签名模块独立于钱包管理模块。
+    /// 使用 SDK 安全账户密文签名；公开签名模块独立于钱包管理模块。 / Use SDK to secure account password signature; the public signature module is independent of the wallet management module.
     pub fn sign_wallet_payload(
         &self,
         account_id: AccountId32,
@@ -1707,8 +1723,8 @@ impl CitizenEngine {
                 CapabilityName::HardwareVault,
                 CapabilityName::UserAuthentication,
             ])?;
-            // LocalSigning 可独立于钱包管理模块启用，但仍必须从同一 WalletState
-            // 真源核对热/冷账户；不能调用要求 WalletProfile capability 的公开管理入口。
+            // LocalSigning 可独立于钱包管理模块启用，但仍必须从同一 WalletState / LocalSigning can be enabled independently of the wallet management module, but it must still be from the same WalletState
+            // 真源核对热/冷账户；不能调用要求 WalletProfile capability 的公开管理入口。 / True source check hot/cold accounts; cannot call the public management entrance that requires WalletProfile capability.
             match self.wallet_service()?.account_sign_mode(account_id).await? {
                 Some(WalletSignMode::Hot) => {}
                 Some(WalletSignMode::Cold) => {
@@ -1725,6 +1741,8 @@ impl CitizenEngine {
                 }
             }
             let service = SigningService::new(
+                Arc::clone(self.network()?),
+                &self.scope,
                 self.secret_vault()
                     .cloned()
                     .ok_or_else(|| component_missing("secret_vault"))?,
@@ -1771,6 +1789,8 @@ impl CitizenEngine {
                 CapabilityName::UserAuthentication,
             ])?;
             let service = SigningService::new(
+                Arc::clone(self.network()?),
+                &self.scope,
                 self.secret_vault()
                     .cloned()
                     .ok_or_else(|| component_missing("secret_vault"))?,
@@ -1847,7 +1867,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 已验证链调用审阅独立于钱包管理；不启动 provider，也不调用宿主传入的 metadata。
+    /// 已验证链调用审阅独立于钱包管理；不启动 provider，也不调用宿主传入的 metadata。 / Verified chain call review is independent of wallet management; provider is not started, and metadata input from the host is not called.
     #[cfg(all(feature = "qr", feature = "chain"))]
     pub fn review_qr_sign_request(
         &self,
@@ -1862,7 +1882,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 用户确认后的唯一 QR 安全签名管线：复查相同 Runtime，复用 SigningService，最后再验真。
+    /// 用户确认后的唯一 QR 安全签名管线：复查相同 Runtime，复用 SigningService，最后再验真。 / The only QR security signature pipeline after user confirmation: review the same Runtime, reuse SigningService, and finally verify the authenticity.
     #[cfg(all(feature = "qr", feature = "chain"))]
     pub fn sign_qr_review<'a>(
         &'a self,
@@ -1891,6 +1911,8 @@ impl CitizenEngine {
                 ensure_current()
             };
             let service = SigningService::new(
+                Arc::clone(self.network()?),
+                &self.scope,
                 self.secret_vault()
                     .cloned()
                     .ok_or_else(|| component_missing("secret_vault"))?,
@@ -1994,7 +2016,7 @@ impl CitizenEngine {
         })
     }
 
-    /// 签名删除与无签名擦除分开接纳，共用WalletService的唯一清理路径。
+    /// 签名删除与无签名擦除分开接纳，共用WalletService的唯一清理路径。 / Signature deletion is accepted separately from non-signature erasure, and the only cleaning path of WalletService is shared.
     pub fn sign_and_delete_wallet(&self) -> EngineFuture<'_, WalletStateSnapshot> {
         let service = self.local_wallet_service(&[
             CapabilityName::WalletProfile,
@@ -2067,11 +2089,11 @@ impl CitizenEngine {
         })
     }
 
-    /// 提交宿主在 SDK 外部完成签名的完整 extrinsic。
+    /// 提交宿主在 SDK 外部完成签名的完整 extrinsic。 / Submit the complete extrinsic signed by the host outside the SDK.
     ///
-    /// 这是供已完成签名的纯链客户端使用的高级入口，不是 SDK 钱包交易入口。只要当前
-    /// Engine 注入任一钱包交易栈组件，该交易哈希就必须已经由内部钱包路径写入 pending，
-    /// 否则拒绝广播。交易池接受仍不等于链上执行成功。
+    /// 这是供已完成签名的纯链客户端使用的高级入口，不是 SDK 钱包交易入口。只要当前 / This is an advanced entrance for pure chain clients who have completed the signature, not the SDK wallet transaction entrance. As long as the current
+    /// Engine 注入任一钱包交易栈组件，该交易哈希就必须已经由内部钱包路径写入 pending， / Engine injects any wallet transaction stack component, and the transaction hash must have been written to pending by the internal wallet path.
+    /// 否则拒绝广播。交易池接受仍不等于链上执行成功。 / Otherwise, the broadcast will be refused. The acceptance of the trading pool still does not mean the successful execution on the chain.
     #[cfg(feature = "chain")]
     pub fn submit_signed_extrinsic(
         &self,
@@ -2104,11 +2126,11 @@ impl CitizenEngine {
         })
     }
 
-    /// 提交并监听宿主在 SDK 外部完成签名的完整 extrinsic。
+    /// 提交并监听宿主在 SDK 外部完成签名的完整 extrinsic。 / Submit and listen to the complete extrinsic of the host's signature outside the SDK.
     ///
-    /// 这是供已完成签名的纯链客户端使用的高级入口；底层 provider 的 watch 合同会广播
-    /// extrinsic，而不是只观察一个既有哈希。只要 Engine 注入任一钱包交易栈组件，就必须
-    /// 改用内部高层钱包交易路径，避免绕过 pending-before-broadcast 合同。
+    /// 这是供已完成签名的纯链客户端使用的高级入口；底层 provider 的 watch 合同会广播 / This is an advanced entrance for pure chain clients who have completed the signature; the watch contract of the underlying provider will be broadcast.
+    /// extrinsic，而不是只观察一个既有哈希。只要 Engine 注入任一钱包交易栈组件，就必须 / Extrinsic, instead of just observing an existing hash. As long as Engine injects any wallet trading stack component, it must
+    /// 改用内部高层钱包交易路径，避免绕过 pending-before-broadcast 合同。 / Use the internal high-level wallet transaction path to avoid bypassing the pending-before-broadcast contract.
     pub fn watch_signed_extrinsic(
         &self,
         extrinsic: SignedExtrinsic,
@@ -2165,7 +2187,7 @@ impl CitizenEngine {
                     return Err(EngineError::from(error));
                 }
             };
-            if identity != *StateImportPolicy::citizenchain(None).identity() {
+            if identity != *StateImportPolicy::new(self.network()?.identity.clone(), None).identity() {
                 self.fail_start_if_current(generation)?;
                 return Err(EngineError::contract(
                     ContractErrorCode::Integrity,
@@ -2286,8 +2308,8 @@ impl CitizenEngine {
                 .map_err(|_| EngineError::StatePoisoned)?
                 .begin(block)?;
 
-            // 内存 cache 能承载完整 Core 合同允许的 metadata，也是超过宿主持久记录容量时
-            // 的唯一缓存层。不能为了持久 cache 的性能上限降低链读取能力。
+            // 内存 cache 能承载完整 Core 合同允许的 metadata，也是超过宿主持久记录容量时 / Memory cache can carry the metadata allowed by the complete Core contract, and when it exceeds the persistent record capacity of the host
+            // 的唯一缓存层。不能为了持久 cache 的性能上限降低链读取能力。 / The unique cache layer. The chain reading ability cannot be reduced for the performance limit of persistent cache.
             let memory_cached = {
                 let contexts = self
                     .runtime_contexts
@@ -2305,8 +2327,8 @@ impl CitizenEngine {
 
             if let Some(store) = self.runtime_cache() {
                 let cached = store.load(block.hash()).await.map_err(EngineError::from)?;
-                // 持久 cache 是可重建的性能层。宿主若返回超出其合同容量的旧/异常记录，
-                // 不让它阻塞 provider 读取，也不在这里执行迁移或兼容逻辑。
+                // 持久 cache 是可重建的性能层。宿主若返回超出其合同容量的旧/异常记录， / Persistent cache is a rebuildable performance layer. If the host returns an old/abnormal record that exceeds its contract capacity,
+                // 不让它阻塞 provider 读取，也不在这里执行迁移或兼容逻辑。 / Don't let it block provider reading, and don't perform migration or compatibility logic here.
                 if let Some(cached) = cached.filter(|context| {
                     context.metadata().len() <= MAX_PERSISTED_RUNTIME_METADATA_BYTES
                 }) {
@@ -2405,10 +2427,10 @@ impl CitizenEngine {
                     UnverifiedReason::TargetBlockUnavailable,
                 ));
             }
-            // 持久 RuntimeCacheStore 是性能层，不是 provider-issued 证明。执行结论
-            // 会按 metadata 解释真实 System.Events，因此安全关键核验必须直接取得
-            // 轻节点对该 finalized 块返回的 context；不允许持久 cache 重映射
-            // Success/Failed 语义。
+            // 持久 RuntimeCacheStore 是性能层，不是 provider-issued 证明。执行结论 / The persistent RuntimeCacheStore is a performance layer, not a provider-issued proof. Executive conclusion
+            // 会按 metadata 解释真实 System.Events，因此安全关键核验必须直接取得 / The real System.Events will be interpreted according to metadata, so the security key verification must be obtained directly.
+            // 轻节点对该 finalized 块返回的 context；不允许持久 cache 重映射 / The context returned by the light node to the finalized block; persistent cache remapping is not allowed
+            // Success/Failed 语义。 / Success/Failed semantics.
             let runtime_context = match self
                 .chain_client()?
                 .get_finalized_runtime_context_at(provider_finalized)
@@ -2513,9 +2535,9 @@ impl CitizenEngine {
         store: Arc<dyn ChainDatabaseStore>,
         stored: ChainDatabaseSnapshot,
     ) -> Result<StateImportReceipt, EngineError> {
-        let stored_finalized = validate_persisted_chain_state(&stored)?;
+        let stored_finalized = validate_persisted_chain_state(&self.network()?.identity,&stored)?;
         let current_finalized = merge_finalized_anchors(provisional_finalized, stored_finalized)?;
-        let policy = StateImportPolicy::citizenchain(current_finalized);
+        let policy = StateImportPolicy::new(self.network()?.identity.clone(), current_finalized);
         validate_state_import(&policy, EngineLifecycle::Created, &imported)
             .map_err(state_rejection_error)?;
         let provider_identity = self
@@ -2563,8 +2585,8 @@ impl CitizenEngine {
         self.export_state_inner(true, true)
     }
 
-    /// 停止时允许已验证的 finalized 锚点进入同一持久化验真流程；同步未 usable
-    /// 不等于允许跳过身份、前后 finalized 一致性或存储 CAS。
+    /// 停止时允许已验证的 finalized 锚点进入同一持久化验真流程；同步未 usable / When stopping, the verified finalized anchor point is allowed to enter the same persistent authentication process; synchronization is not usable
+    /// 不等于允许跳过身份、前后 finalized 一致性或存储 CAS。 / It does not mean that it is allowed to skip identity, finalized consistency before and after, or storage CAS.
     pub fn persist_state_before_stop(&self) -> EngineFuture<'_, ExportedChainState> {
         self.export_state_inner(true, false)
     }
@@ -2598,7 +2620,7 @@ impl CitizenEngine {
                 let snapshot = store.load().await.map_err(EngineError::from)?;
                 // Reject corrupt persisted envelopes before asking the provider
                 // to serialize another database.
-                let _ = validate_persisted_chain_state(&snapshot)?;
+                let _ = validate_persisted_chain_state(&self.network()?.identity,&snapshot)?;
                 Some(snapshot)
             } else {
                 None
@@ -2613,7 +2635,7 @@ impl CitizenEngine {
                 .identity()
                 .await
                 .map_err(EngineError::from)?;
-            if provider_identity != *StateImportPolicy::citizenchain(None).identity() {
+            if provider_identity != *StateImportPolicy::new(self.network()?.identity.clone(), None).identity() {
                 return Err(EngineError::contract(
                     ContractErrorCode::Integrity,
                     "provider identity changed away from CitizenChain during export".to_owned(),
@@ -2638,7 +2660,7 @@ impl CitizenEngine {
                 .get_finalized_head()
                 .await
                 .map_err(EngineError::from)?;
-            let policy = StateImportPolicy::citizenchain(Some(before));
+            let policy = StateImportPolicy::new(self.network()?.identity.clone(), Some(before));
             validate_state_export(&policy, EngineLifecycle::Running, before, &exported, after)
                 .map_err(state_rejection_error)?;
             if let Some(stored) = stored {
@@ -2665,7 +2687,7 @@ impl CitizenEngine {
             ));
         }
         let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
-        let policy = StateImportPolicy::citizenchain(state.provisional_import);
+        let policy = StateImportPolicy::new(self.network()?.identity.clone(), state.provisional_import);
         validate_state_import(&policy, state.lifecycle, imported).map_err(state_rejection_error)?;
         require_no_inflight_history_operations(&state, "state import")?;
         state.generation = next_generation(state.generation)?;
@@ -2720,16 +2742,17 @@ impl CitizenEngine {
             .cloned()
             .ok_or_else(|| component_missing("encrypted_secret_blob_store"))?;
         Ok(WalletService::new(
+            Arc::clone(self.network()?),
             vault,
             profiles,
             encrypted_secrets,
             Arc::new(SystemWalletEntropy),
             Arc::new(SystemWalletClock),
-        ))
+        ).with_scope(self.scope.clone()))
     }
 
-    /// 目录读取只核对不可变模块及本实例销毁门；真实仓储错误由load原样返回。
-    /// 不刷新能力、不探测金库或历史、不读取provider及其运行状态。
+    /// 目录读取只核对不可变模块及本实例销毁门；真实仓储错误由load原样返回。 / The directory reading only checks the immutable module and the destruction door of this instance; the real warehousing error is returned by load as it is.
+    /// 不刷新能力、不探测金库或历史、不读取provider及其运行状态。 / Do not refresh capabilities, probe the vault or history, or read the provider or its runtime state.
     fn local_wallet_read_service(&self) -> Result<WalletService, EngineError> {
         if !cfg!(feature = "wallet") || !self.modules.contains(Modules::WALLET) {
             return Err(EngineError::contract(
@@ -2775,7 +2798,7 @@ impl CitizenEngine {
         required: &[CapabilityName],
     ) -> Result<(FinalizedHistoryRuntime, EngineHistoryOperationLease), EngineError> {
         self.require_capabilities(required)?;
-        // 先解析全部组件，避免租约计数增加后因缺少 store 提前返回而泄漏。
+        // 先解析全部组件，避免租约计数增加后因缺少 store 提前返回而泄漏。 / Parse all components first to avoid leakage due to the lack of store early return after the lease count increases.
         let runtime =
             FinalizedHistoryRuntime::new(Arc::clone(self.chain_client()?), self.history_service()?);
         let (generation, cancellation) = {
@@ -2801,8 +2824,8 @@ impl CitizenEngine {
         ))
     }
 
-    /// 只用于同步状态和后台监控接纳，不授予读取链业务数据或发交易的权限。
-    /// 未同步属于正常运行阶段；未启用、缺组件或宿主不可用仍然失败关闭。
+    /// 只用于同步状态和后台监控接纳，不授予读取链业务数据或发交易的权限。 / It is only used for synchronization status and background monitoring acceptance, and the permission to read chain business data or issue transactions is not granted.
+    /// 未同步属于正常运行阶段；未启用、缺组件或宿主不可用仍然失败关闭。 / Non-synchronization belongs to the normal operation stage; if it is not enabled, missing components or the host is not available, it still fails to shut down.
     fn require_running_capability_admission(
         &self,
         required: &[CapabilityName],
@@ -2823,8 +2846,8 @@ impl CitizenEngine {
             )
         })?;
         for name in required {
-            // 原始事实已经过唯一组件/模块过滤；只豁免正常同步等待，缺组件、存储或授权
-            // 未就绪不能借此放行。依赖链未就绪也不能反过来禁止启动观察它的监控。
+            // 原始事实已经过唯一组件/模块过滤；只豁免正常同步等待，缺组件、存储或授权 / The original fact has been filtered by the unique component/module; only exempt from normal synchronous waiting, missing components, storage or authorization
+            // 未就绪不能借此放行。依赖链未就绪也不能反过来禁止启动观察它的监控。 / If you are not ready, you can't take this opportunity to release it. If the dependency chain is not ready, it cannot be forbidden to start monitoring to observe it.
             if !probes
                 .iter()
                 .find(|probe| probe.name == *name)
@@ -2960,7 +2983,7 @@ struct InternalPrivateKeyViewState {
     outcome: Option<Result<(), EngineError>>,
 }
 
-/// SDK 内部跨 crate 控制对象。只能由受控平台桥接持有，不是普通钱包秘密 getter。
+/// SDK 内部跨 crate 控制对象。只能由受控平台桥接持有，不是普通钱包秘密 getter。 / SDK internal cross-crate control object. It can only be bridged and held by the controlled platform, not an ordinary wallet secret getter.
 #[doc(hidden)]
 pub struct InternalPrivateKeyView {
     service: WalletService,
@@ -2970,7 +2993,7 @@ pub struct InternalPrivateKeyView {
 }
 
 impl InternalPrivateKeyView {
-    /// 只预留短阶段作业；空闲 UI 不占用工作线程。
+    /// 只预留短阶段作业；空闲 UI 不占用工作线程。 / Only short-stage work is reserved; the idle UI does not occupy the work thread.
     pub fn reserve_work(&self) -> Result<bool, EngineError> {
         let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
         if state.completed
@@ -3035,7 +3058,7 @@ impl InternalPrivateKeyView {
         Ok(())
     }
 
-    /// prepare 成功保持静默；确认到达后才进入认证，认证 future 不参与 drop 式取消。
+    /// prepare 成功保持静默；确认到达后才进入认证，认证 future 不参与 drop 式取消。 / Prepare successfully remains silent; only enter the authentication after confirming the arrival, and the authentication future does not participate in the drop cancellation.
     pub async fn run_work(
         &self,
         display: impl FnOnce(&[u8]) -> Result<(), EngineError>,
@@ -3083,7 +3106,7 @@ impl InternalPrivateKeyView {
                     }
                 },
                 |bytes| {
-                    // 同一 Core 门串行化 display 与 cancel/finish；display 合同禁止反调 SDK 或等 UI。
+                    // 同一 Core 门串行化 display 与 cancel/finish；display 合同禁止反调 SDK 或等 UI。 / The same Core gate serializes display and cancel/finish; the display contract prohibits inverting SDK or UI.
                     let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
                     if state.revoked || state.completed {
                         return Err(private_key_view_cancelled());
@@ -3120,7 +3143,7 @@ impl InternalPrivateKeyView {
         Ok(())
     }
 
-    /// 唯一无秘密阶段通知；回调自身也计入排空，允许 settled 内安全调用 finish。
+    /// 唯一无秘密阶段通知；回调自身也计入排空，允许 settled 内安全调用 finish。 / The sole secret-free phase notification; the callback itself counts toward draining so finish can safely be called within settled.
     pub fn take_notification(&self) -> Result<Option<Result<(), EngineError>>, EngineError> {
         let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
         if state.notified {
@@ -3172,8 +3195,8 @@ fn private_key_view_cancelled() -> EngineError {
 }
 
 impl CitizenEngine {
-    /// 启动SDK自有钱包监控；没有钱包或尚未同步都是合法初始状态。
-    /// 后台具体读取仍复核完整就绪条件，不能因监控启动过早而停掉正在同步的节点。
+    /// 启动SDK自有钱包监控；没有钱包或尚未同步都是合法初始状态。 / Start SDK's own wallet monitoring; no wallet or not yet synchronized is the legal initial state.
+    /// 后台具体读取仍复核完整就绪条件，不能因监控启动过早而停掉正在同步的节点。 / The background specific reading still reviews the complete readiness conditions, and the nodes being synchronized cannot be stopped due to premature monitoring start.
     pub fn start_chain_monitor(&self) -> EngineFuture<'_, ()> {
         Box::pin(async move {
             self.require_running_capability_admission(&[
@@ -3199,12 +3222,12 @@ impl CitizenEngine {
         })
     }
 
-    /// 先使旧账户代际不可继续发起读取/CAS；真正的持久化排空由 drain 完成。
+    /// 先使旧账户代际不可继续发起读取/CAS；真正的持久化排空由 drain 完成。 / First prevent the old account generation from starting further reads/CAS; drain performs actual persistent-operation draining.
     pub fn stop_chain_monitor(&self) -> Result<(), EngineError> {
         let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
         state.history_paused = true;
         state.history_cancel.cancel();
-        // 独立 stop 不得被先前正在执行的钱包变更恢复；更换 token 防止迟到恢复。
+        // 独立 stop 不得被先前正在执行的钱包变更恢复；更换 token 防止迟到恢复。 / Independent stop must not be restored by the previously executed wallet change; replace the token to prevent late recovery.
         state.history_cancel = Arc::new(crate::engine::MonitorCancellation::default());
         state.history_cancel.cancel();
         let mut monitor = self
@@ -3250,7 +3273,7 @@ impl CitizenEngine {
         self.with_wallet_history_paused(mutation).await
     }
 
-    /// 单一历史协调入口：模块筛选与状态所有权分开，停止不再冒充钱包变更占用。
+    /// 单一历史协调入口：模块筛选与状态所有权分开，停止不再冒充钱包变更占用。 / Single historical coordination entrance: module screening is separated from state ownership, and stop pretending to be wallet change occupation.
     async fn with_wallet_history_paused<T>(
         &self,
         mutation: impl Future<Output = Result<T, EngineError>>,
@@ -3273,8 +3296,8 @@ impl CitizenEngine {
                 was_paused,
             )
         };
-        // 停止/启动失败只关闭链历史准入，不关闭本地钱包。两种状态都先排空旧读取；
-        // 已接纳的store/CAS仍等真实返回，不能用丢弃future或清暂停标志伪造取消。
+        // 停止/启动失败只关闭链历史准入，不关闭本地钱包。两种状态都先排空旧读取； / Stop/start failure closes only chain-history admission, not the local wallet. Both states first drain old reads;
+        // 已接纳的store/CAS仍等真实返回，不能用丢弃future或清暂停标志伪造取消。 / accepted store/CAS operations still await their actual return; discarding futures or clearing a pause flag must not fabricate cancellation.
         let result = match self.drain_chain_monitor().await {
             Ok(()) => mutation.await,
             Err(error) => Err(error),
@@ -3282,7 +3305,7 @@ impl CitizenEngine {
         {
             let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
             state.wallet_mutation_in_progress = false;
-            // 只归还自己取得的临时暂停；停止、失败或并发stop换过的取消代次不复活。
+            // 只归还自己取得的临时暂停；停止、失败或并发stop换过的取消代次不复活。 / Only return the temporary suspension obtained by oneself; the cancellation of the stop, failure or concurrent stop replacement will not be revived.
             if !was_paused
                 && state.generation == generation
                 && Arc::ptr_eq(&state.history_cancel, &cancellation)
@@ -3298,7 +3321,7 @@ impl CitizenEngine {
                     Arc::new(crate::engine::MonitorCancellation::default());
             }
         }
-        // 成功和失败都使旧集合失效；下次 tick 从真实 WalletProfileStore 重读，不猜测回滚结果。
+        // 成功和失败都使旧集合失效；下次 tick 从真实 WalletProfileStore 重读，不猜测回滚结果。 / Success and failure both invalidate the old set; the next tick rereads the actual WalletProfileStore without guessing rollback outcomes.
         let mut monitor = self
             .chain_monitor
             .lock()
@@ -3408,11 +3431,11 @@ impl CitizenEngine {
     }
 }
 
-/// finalized 协调器持有的不可复用 Engine 代际与完整操作租约。
+/// finalized 协调器持有的不可复用 Engine 代际与完整操作租约。 / Non-reusable Engine intergenerational and complete operation lease held by the finalized coordinator.
 ///
-/// guard 从 prepare 开始一直活到所有 provider/store await 与最后一次 CAS 结束。只要
-/// guard 存活，stop/dispose 就会失败关闭；这比单纯在 await 前后比较 generation 更强，
-/// 因为代际切换无法插入最后一次检查与异步 CAS 之间。
+/// guard 从 prepare 开始一直活到所有 provider/store await 与最后一次 CAS 结束。只要 / Guard lives from prepare to all provider/store await and the end of the last CAS. As long as
+/// guard 存活，stop/dispose 就会失败关闭；这比单纯在 await 前后比较 generation 更强， / Guard survives, and stop/dispose will fail to close; this is stronger than simply comparing generation before and after await.
+/// 因为代际切换无法插入最后一次检查与异步 CAS 之间。 / Because the intergenerational switching cannot be inserted between the last check and the asynchronous CAS.
 #[cfg(any(feature = "chain", test))]
 struct EngineHistoryOperationLease {
     state: Arc<Mutex<EngineState>>,
@@ -3443,7 +3466,7 @@ impl FinalizedHistoryRunGuard for EngineHistoryOperationLease {
 #[cfg(any(feature = "chain", test))]
 impl Drop for EngineHistoryOperationLease {
     fn drop(&mut self) {
-        // Drop 不能返回错误；锁若已 poisoned，Engine 后续所有状态入口本来也会失败。
+        // Drop 不能返回错误；锁若已 poisoned，Engine 后续所有状态入口本来也会失败。 / Drop cannot return the error; if the lock has been poisoned, all subsequent state entrances of Engine will also have failed.
         if let Ok(mut state) = self.state.lock() {
             if let Some(remaining) = state.inflight_history_operations.checked_sub(1) {
                 state.inflight_history_operations = remaining;
@@ -3623,13 +3646,14 @@ fn next_generation(current: u64) -> Result<u64, EngineError> {
 /// mutation. The typed host codec protects its binary shape; the Engine still
 /// owns CitizenChain identity, format, size and genesis semantics.
 fn validate_persisted_chain_state(
+    identity:&crate::chain::ChainIdentity,
     snapshot: &ChainDatabaseSnapshot,
 ) -> Result<Option<FinalizedBlockRef>, EngineError> {
     let Some(state) = snapshot.state() else {
         return Ok(None);
     };
     validate_state_import(
-        &StateImportPolicy::citizenchain(None),
+        &StateImportPolicy::new(identity.clone(), None),
         EngineLifecycle::Created,
         state,
     )
@@ -3759,7 +3783,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
-// 维护SDK通用交易历史监视的取消、代次及更新协调状态。
+// 维护SDK通用交易历史监视的取消、代次及更新协调状态。 / Maintain the cancellation, replacement and update coordination status of SDK general transaction history monitoring.
 #[derive(Default, Debug)]
 pub(crate) struct MonitorCancellation {
     cancelled: AtomicBool,
@@ -3800,7 +3824,7 @@ pub(crate) struct ChainMonitorState {
     pub(crate) running: bool,
     pub(crate) polling: bool,
     pub(crate) revision: Option<u64>,
-    // 只是通知代次，不是区块高度或第二份链状态；避免空闲钱包不断请求链。
+    // 只是通知代次，不是区块高度或第二份链状态；避免空闲钱包不断请求链。 / It's just a notification of the generation, not the block height or the second chain status; avoid the idle wallet from constantly requesting the chain.
     pub(crate) chain_revision: u64,
     pub(crate) synced_chain_revision: u64,
     pub(crate) needs_catchup: bool,
@@ -3810,7 +3834,7 @@ pub(crate) struct ChainMonitorState {
     pub(crate) rebroadcasted_executions: std::collections::BTreeSet<TransactionExecutionId>,
 }
 
-/// Core 与 SDK 调度器之间的更新，不是新的持久模型或宿主账户真源。
+/// Core 与 SDK 调度器之间的更新，不是新的持久模型或宿主账户真源。 / The update between Core and the SDK scheduler is not a new persistent model or the true source of the main account.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct ChainMonitorUpdate {
     pub(crate) finalized_block: Option<FinalizedBlockRef>,

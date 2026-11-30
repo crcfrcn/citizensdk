@@ -1,35 +1,36 @@
-// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。
+// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。 / Mergent the same functional platform services according to the original link goal, and maintain the original namespace, interface and resource semantics.
 
-// 以已验证目录句柄读取Windows链资产，拒绝链接、替换和不可信文件。
+// 以已验证目录句柄读取Windows链资产，拒绝链接、替换和不可信文件。 / Read Windows chain assets with the verified directory handle and reject links, replacements and untrustworthy files.
 
 #include "host.hpp"
+#include <algorithm>
 
 #include "../../core/cpp/input.hpp"
 
 namespace citizen_sdk::windows {
 
-Assets Assets::load(const std::filesystem::path &root) {
-  // 安装资产可归安装者所有，但只允许从逐级验证的目录句柄读取；
-  // 不通过路径回退，不跟随 reparse point，不把 checkpoint 当普通缓存。
+Assets Assets::load(const std::filesystem::path &root,const std::string &country) {
+  require(country.size()==2 && std::all_of(country.begin(),country.end(),[](char c){return c>='A'&&c<='Z';}),CITIZENSDK_ERROR_INVALID_ARGUMENT,"Invalid country code");
+  auto code=country;for(char &c:code)c=static_cast<char>(c+32);
+  // 安装资产可归安装者所有，但只允许从逐级验证的目录句柄读取； / The installation assets can be owned by the installer, but they are only allowed to be read from the level-by-level verified directory handle;
+  // 不通过路径回退，不跟随 reparse point，不把 checkpoint 当普通缓存。 / Don't go back through the path, don't follow the reparse point, and don't treat the checkpoint as an ordinary cache.
   try {
     auto directory = Directory::assets(root);
-    Assets result{directory.read("manifest.json", input_limits::kMaximumAssetBytes),
-                  directory.read("chainspec.json", input_limits::kMaximumAssetBytes),
-                  directory.read("light_sync_state.json", input_limits::kMaximumAssetBytes)};
-    require(!result.manifest.empty() && !result.chain_spec.empty() && !result.light_sync_state.empty(),
+    Assets result{directory.read("citizenchain-"+code+".json",input_limits::kMaximumAssetBytes)};
+    require(!result.network_config.empty(),
             CITIZENSDK_ERROR_INTEGRITY, "CitizenSDK packaged chain asset is empty");
     return result;
   } catch (const HostError &error) {
     if (error.code() == CITIZENSDK_ERROR_INVALID_ARGUMENT ||
         error.code() == CITIZENSDK_ERROR_UNSUPPORTED) throw;
-    // 资产缺失、被替换或不可信统一映射现有 INTEGRITY 合同，不泄露系统路径。
+    // 资产缺失、被替换或不可信统一映射现有 INTEGRITY 合同，不泄露系统路径。 / MISSING, REPLACED OR UNRELIABLE ASSETS UNIFORMLY MAP THE EXISTING INTEGRITY CONTRACT, AND THE SYSTEM PATH IS NOT DISCLOSED.
     throw HostError(CITIZENSDK_ERROR_INTEGRITY, "CitizenSDK packaged chain asset is unavailable or untrusted");
   }
 }
 
 }  // namespace citizen_sdk::windows
 
-// 以有效用户身份、ACL和相对句柄实现Windows私有目录及文件访问。
+// 以有效用户身份、ACL和相对句柄实现Windows私有目录及文件访问。 / Realize Windows private directory and file access with valid user identity, ACL and relative handle.
 
 
 #include <aclapi.h>
@@ -42,7 +43,7 @@ Assets Assets::load(const std::filesystem::path &root) {
 namespace citizen_sdk::windows {
 namespace {
 
-// NtCreateFile 的官方选项；仅在此系统适配内使用，不定义另一套文件协议。
+// NtCreateFile 的官方选项；仅在此系统适配内使用，不定义另一套文件协议。 / The official option of NtCreateFile; only used in this system adaptation, does not define another set of file protocols.
 constexpr ULONG kDirectory = 0x00000001;
 constexpr ULONG kWriteThrough = 0x00000002;
 constexpr ULONG kSynchronous = 0x00000020;
@@ -64,7 +65,7 @@ void valid_component(const std::wstring &name) {
               name.find(L'\0') == std::wstring::npos &&
               std::none_of(name.begin(), name.end(), [](wchar_t c) { return c < 32; }),
           CITIZENSDK_ERROR_INVALID_ARGUMENT, "CitizenSDK file component is invalid");
-  // Win32 接口接收 UTF-16；不能让未配对 surrogate 以另一种名字到达文件系统。
+  // Win32 接口接收 UTF-16；不能让未配对 surrogate 以另一种名字到达文件系统。 / Win32 interface receives UTF-16; unpaired surrogate cannot be allowed to reach the file system with another name.
   for (std::size_t index = 0; index < name.size(); ++index) {
     const auto unit = static_cast<uint16_t>(name[index]);
     if (unit >= 0xd800 && unit <= 0xdbff) {
@@ -93,7 +94,7 @@ void valid_component(const std::wstring &name) {
 
 Bytes current_user_sid() {
   HANDLE raw = nullptr;
-  // 以实际调用线程身份为准；没有 impersonation token 才使用进程 token。
+  // 以实际调用线程身份为准；没有 impersonation token 才使用进程 token。 / Subject to the actual calling thread identity; process token is used without impersonation token.
   if (!::OpenThreadToken(::GetCurrentThread(), TOKEN_QUERY, TRUE, &raw)) {
     require(::GetLastError() == ERROR_NO_TOKEN &&
                 ::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &raw),
@@ -205,7 +206,7 @@ void verify_volume(HANDLE file) {
 
 Directory::Directory(const std::filesystem::path &path, bool private_state)
     : user_sid_(current_user_sid()), private_state_(private_state) {
-  // 版本宏只控制编译；实际最低系统必须读 ntdll 返回的 OS 版本，不依赖应用 manifest。
+  // 版本宏只控制编译；实际最低系统必须读 ntdll 返回的 OS 版本，不依赖应用 manifest。 / The version macro only controls the compilation; the actual minimum system must read the OS version returned by ntdll, which does not depend on the application manifest.
   using GetVersion = NTSTATUS(NTAPI *)(OSVERSIONINFOW *);
   const auto address = ::GetProcAddress(::GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
   GetVersion get_version = nullptr;
@@ -237,7 +238,7 @@ Directory::Directory(const std::filesystem::path &path, bool private_state)
     const std::size_t end = slash == std::wstring::npos ? input.size() : slash;
     const auto component = input.substr(begin, end - begin);
     valid_component(component);
-    // 每一级都由父 HANDLE 打开，保留祖先句柄且不分享删除，避免验证后换路径。
+    // 每一级都由父 HANDLE 打开，保留祖先句柄且不分享删除，避免验证后换路径。 / EACH LEVEL IS OPENED BY THE PARENT HANDLE, RETAINING THE ANCESTOR HANDLE AND NOT SHARING AND DELETING, TO AVOID CHANGING THE PATH AFTER VERIFICATION.
     auto next = create_relative(handle(), component, FILE_LIST_DIRECTORY | FILE_TRAVERSE,
         private_state_ ? 3 : 1, kDirectory, private_state_ ? security.get() : nullptr,
         FILE_SHARE_READ | FILE_SHARE_WRITE, false);
@@ -338,7 +339,7 @@ void Directory::remove(const std::wstring &name) const {
   require(private_state_, CITIZENSDK_ERROR_PERMISSION_DENIED, "CitizenSDK assets cannot be deleted");
   auto file = find(name, DELETE | GENERIC_READ | GENERIC_WRITE);
   if (!file) return;
-  // 不关闭目标后再使用 DeleteFile(path)：删除对象必须仍是被核验的同一句柄。
+  // 不关闭目标后再使用 DeleteFile(path)：删除对象必须仍是被核验的同一句柄。 / Use DeleteFile(path) without closing the target: the deleted object must still be the same handle as the verified one.
   FILE_DISPOSITION_INFO disposition{TRUE};
   require(::SetFileInformationByHandle(file->get(), FileDispositionInfo, &disposition, sizeof(disposition)),
           CITIZENSDK_ERROR_STORAGE, "CitizenSDK handle-bound deletion failed");
@@ -379,7 +380,7 @@ Bytes Directory::read(const std::string &name, std::size_t maximum) const {
 
 }  // namespace citizen_sdk::windows
 
-// 管理SDK隐藏调度窗口、UI队列和销毁时待完成回调。
+// 管理SDK隐藏调度窗口、UI队列和销毁时待完成回调。 / Manage SDK to hide scheduling windows, UI queues and callbacks to be completed when destroyed.
 
 
 #include <windows.h>
@@ -404,7 +405,7 @@ struct WindowState final {
   DWORD thread_id{};
   HWND dispatcher{};
   HINSTANCE module{};
-  std::wstring class_name;  // 仅非秘密的 Win32 类标识。
+  std::wstring class_name;  // 仅非秘密的 Win32 类标识。 / Only non-secret Win32 class identification.
   bool registered{false};
   std::shared_ptr<WindowParent> parent;
   std::unordered_map<UINT_PTR, std::function<void()>> pending;
@@ -474,7 +475,7 @@ citizensdk_error_code_t retire_on_ui(WindowState &state) noexcept {
   if (!remove_parent(parent)) return retryable();
   if (dispatcher != nullptr) {
     MSG obsolete{};
-    // 门禁已拒绝新投递，且 pending 为空；只移除该 SDK 窗口自己的旧通知。
+    // 门禁已拒绝新投递，且 pending 为空；只移除该 SDK 窗口自己的旧通知。 / The access control has rejected the new delivery, and the pending is empty; only the old notification of the SDK window itself is removed.
     while (PeekMessageW(&obsolete, dispatcher, kInvoke, kRetire, PM_REMOVE)) {}
   }
   if (dispatcher != nullptr && !DestroyWindow(dispatcher)) {
@@ -524,7 +525,7 @@ LRESULT CALLBACK dispatch_proc(HWND hwnd, UINT message, WPARAM wp,
   }
   if (state != nullptr && message == WM_NCDESTROY) {
     std::lock_guard<std::mutex> guard(state->lock);
-    // 未经 retire 销毁调度窗口不能静默遗弃唯一的清理回调。
+    // 未经 retire 销毁调度窗口不能静默遗弃唯一的清理回调。 / Destroy the scheduling window without retire. You can't silently abandon the only cleanup callback.
     if (state->leases != 0 || state->dispatching != 0 || !state->pending.empty()) {
       std::terminate();
     }
@@ -538,7 +539,7 @@ bool post(const std::shared_ptr<WindowState> &state,
           std::function<void()> action) noexcept {
   if (!state || !action) return false;
   try {
-    // UI 调用也排队：不能在 WM_DESTROY 栈中执行完成回调并提前释放 WndProc owner。
+    // UI 调用也排队：不能在 WM_DESTROY 栈中执行完成回调并提前释放 WndProc owner。 / UI calls are also queued up: the completion of the callback cannot be executed in the WM_DESTROY stack and the WndProc owner cannot be released in advance.
     std::unique_lock<std::mutex> guard(state->lock);
     if (state->retired || state->retiring_ui || state->dispatcher == nullptr || state->next == 0) return false;
     const UINT_PTR identity = state->next;

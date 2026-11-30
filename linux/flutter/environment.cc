@@ -1,4 +1,4 @@
-// 验证Linux Flutter原生环境的身份、资源路径及模块装配预检。
+// 验证Linux Flutter原生环境的身份、资源路径及模块装配预检。 / Verify the identity, resource path and module assembly pre-inspection of the native environment of Linux Flutter.
 
 #include <cassert>
 #include <filesystem>
@@ -26,11 +26,11 @@ int main() {
   TempDirectory temporary("flutter-environment");
   const auto executable = temporary.path() / "bundle" / "citizen_fixture";
   const auto assets = executable.parent_path() / "data" / "flutter_assets" /
-                      "packages" / "citizen_sdk" / "chain";
+                      "packages" / "citizen_sdk" / "chains";
   std::filesystem::create_directories(assets);
-  write_asset(assets / "manifest.json");
-  write_asset(assets / "chainspec.json");
-  write_asset(assets / "light_sync_state.json");
+  const auto country_source = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "chains";
+  for (const auto &entry : std::filesystem::directory_iterator(country_source))
+    write_asset(assets / entry.path().filename());
 
   const Inputs inputs{
       executable, temporary.path() / "xdg-data", "org.example.fixture"};
@@ -50,15 +50,15 @@ int main() {
   expect_failure([&] { (void)Environment::resolve(invalid); },
                  CITIZENSDK_ERROR_INVALID_ARGUMENT);
 
-  std::filesystem::remove(assets / "manifest.json");
+  std::filesystem::remove(assets / "citizenchain-cn.json");
   assert(Environment::resolve(inputs, CITIZENSDK_MODULE_WALLET).modules == CITIZENSDK_MODULE_WALLET);
   assert(Environment::resolve(inputs, CITIZENSDK_MODULE_SIGNING).modules == CITIZENSDK_MODULE_SIGNING);
   expect_failure([&] { (void)Environment::resolve(inputs); },
                  CITIZENSDK_ERROR_INTEGRITY);
-  write_asset(assets / "manifest.json");
-  std::filesystem::remove(assets / "chainspec.json");
-  std::filesystem::create_symlink(assets / "manifest.json",
-                                  assets / "chainspec.json");
+  write_asset(assets / "citizenchain-cn.json");
+  std::filesystem::remove(assets / "citizenchain-ad.json");
+  std::filesystem::create_symlink(assets / "citizenchain-cn.json",
+                                  assets / "citizenchain-ad.json");
   expect_failure([&] { (void)Environment::resolve(inputs); },
                  CITIZENSDK_ERROR_INTEGRITY);
 

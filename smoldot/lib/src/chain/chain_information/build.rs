@@ -529,10 +529,10 @@ impl ChainInformationBuild {
                         virtual_machine: inner.virtual_machine.take().unwrap(),
                     };
                 }
-                // 中文注释：没有 AuraApi 也没有 BabeApi 时，检查区块头是否包含 PoW digest。
-                // citizenchain 使用 PoW 共识（engine id = "pow_"），不实现 AuraApi/BabeApi。
+                // 中文注释：没有 AuraApi 也没有 BabeApi 时，检查区块头是否包含 PoW digest。 / Chinese annotation: When there is no AuraApi or BabeApi, check whether the block header contains PoW digest.
+                // citizenchain 使用 PoW 共识（engine id = "pow_"），不实现 AuraApi/BabeApi。 / Citizenchain uses PoW consensus (engine id = "pow_") and does not implement AuraApi/BabeApi.
                 (false, None, _) => {
-                    // 尝试从 finalized block header 检测 PoW digest
+                    // 尝试从 finalized block header 检测 PoW digest / Try to detect PoW digest from finalized block header
                     let has_pow = match &inner.finalized_block_header {
                         ConfigFinalizedBlockHeader::Any {
                             scale_encoded_header,
@@ -541,8 +541,8 @@ impl ChainInformationBuild {
                             .map(|h| h.digest.has_any_pow())
                             .unwrap_or(false),
                         ConfigFinalizedBlockHeader::Genesis { .. } => {
-                            // 创世块没有 PoW digest，但链可能仍然是 PoW 链。
-                            // 如果 runtime 不支持 Aura/BABE，默认假定为 PoW。
+                            // 创世块没有 PoW digest，但链可能仍然是 PoW 链。 / There is no PoW digest in the Genesis block, but the chain may still be a PoW chain.
+                            // 如果 runtime 不支持 Aura/BABE，默认假定为 PoW。 / If runtime does not support Aura/BABE, it assumes PoW by default.
                             true
                         }
                     };

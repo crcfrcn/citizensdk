@@ -1,4 +1,4 @@
-// 验证真实二维码编码容量及中文、转义字符的逐字节回读。
+// 验证真实二维码编码容量及中文、转义字符的逐字节回读。 / Verify the real QR code encoding capacity and the byte-by-byte rereading of Chinese and escaped characters.
 
 #include "citizensdk_qr.h"
 
@@ -11,7 +11,7 @@
 #include <vector>
 #include <utility>
 
-// Release 同样执行检查，不能使用被 NDEBUG 删除的 assert 表达式。
+// Release 同样执行检查，不能使用被 NDEBUG 删除的 assert 表达式。 / Release also performs checks, and the assert expression deleted by NDEBUG cannot be used.
 #define CHECK(condition) do { if (!(condition)) { \
   std::fprintf(stderr, "QR image contract failed at line %d\n", __LINE__); \
   std::exit(EXIT_FAILURE); } } while (false)
@@ -20,7 +20,7 @@
 void expect_text(const std::vector<uint8_t>&, uint32_t, uint32_t, uint32_t, const std::string&);
 void decode_contract(const std::vector<uint8_t>&, uint32_t, uint32_t, const std::string&);
 
-// 编码成功、边界及逐字节回读与原解码套件共用真实图像库。
+// 编码成功、边界及逐字节回读与原解码套件共用真实图像库。 / Encoding success, boundary and byte-by-byte backreading share the real image library with the original decoding suite.
 int main() {
   const std::string text =
       R"({"p":"QR_V1","k":5,"b":{"n":"0x0000000000000000000000000000000000000000000000000000000000000000"}})";
@@ -51,7 +51,7 @@ int main() {
   CHECK(citizensdk_qr_image_encode_text(reinterpret_cast<const uint8_t*>(oversized.data()),
       oversized.size(), 4, nullptr, 0, &width, &height, &pixels) ==
       CITIZENSDK_QR_IMAGE_INVALID_ARGUMENT);
-  // 中文与反斜杠不允许被 ECI 前缀、转义或字符集猜测改变。
+  // 中文与反斜杠不允许被 ECI 前缀、转义或字符集猜测改变。 / Chinese and backslashes are not allowed to be changed by ECI prefix, escape or character set guess.
   for (const std::string &value : {std::string(u8"公民二维码\\路径"), std::string("ascii"),
                                  std::string("embedded\0nul", 12)}) {
     CHECK(citizensdk_qr_image_encode_text(reinterpret_cast<const uint8_t*>(value.data()),
@@ -64,7 +64,7 @@ int main() {
     expect_text(encoded, width, height, width, value);
   }
   if (std::getenv("CITIZENSDK_PERFORMANCE") != nullptr) {
-    // 同一真实ZXing调用；分尺寸采样，旋转/多码边界仍由原解码套件验收。
+    // 同一真实ZXing调用；分尺寸采样，旋转/多码边界仍由原解码套件验收。 / The same real ZXing call; size sampling, rotation/multi-code boundary is still accepted by the original decoding suite.
     for (uint32_t scale : {2U, 4U, 8U}) {
       std::vector<int64_t> encodes, decodes;
       for (unsigned round = 0; round < 20; ++round) {

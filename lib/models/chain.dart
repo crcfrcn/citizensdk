@@ -1,8 +1,8 @@
-// 表示SDK生命周期、验证区块、同步状态及System事件。
+// 表示SDK生命周期、验证区块、同步状态及System事件。 / Indicates SDK lifecycle, verification block, synchronization status and System event.
 
 part of '../citizen_sdk.dart';
 
-/// CitizenSDK 实例的稳定生命周期。
+/// CitizenSDK 实例的稳定生命周期。 / The stable lifecycle of CitizenSDK instance.
 enum CitizenSdkLifecycle {
   created,
   importingState,
@@ -15,7 +15,7 @@ enum CitizenSdkLifecycle {
 
 enum CitizenBlockFinality { best, finalized }
 
-/// 已由 Core 验证的块引用。
+/// 已由 Core 验证的块引用。 / Block references that have been verified by Core.
 final class CitizenBlockRef {
   const CitizenBlockRef({
     required this.hash,
@@ -28,7 +28,7 @@ final class CitizenBlockRef {
   final CitizenBlockFinality finality;
 }
 
-/// 同一个轻节点快照中的同步、可用性和链头事实。
+/// 同一个轻节点快照中的同步、可用性和链头事实。 / Synchronization, availability and chain head facts in the same light node snapshot.
 final class CitizenChainSyncStatus {
   const CitizenChainSyncStatus({
     required this.peerCount,
@@ -45,7 +45,7 @@ final class CitizenChainSyncStatus {
   final CitizenBlockRef finalized;
 }
 
-/// 一个准确块的已验证 Header；digest 是完整 SCALE Digest，不承载应用业务语义。
+/// 一个准确块的已验证 Header；digest 是完整 SCALE Digest，不承载应用业务语义。 / A verified Header of an accurate block; digest is a complete SCALE Digest and does not carry application business semantics.
 final class CitizenBlockHeader {
   CitizenBlockHeader({
     required this.block,
@@ -62,7 +62,7 @@ final class CitizenBlockHeader {
   final Uint8List digest;
 }
 
-/// 一个准确块中保持顺序的 opaque SCALE extrinsic 字节。
+/// 一个准确块中保持顺序的 opaque SCALE extrinsic 字节。 / An opaque SCALE extrinsic byte that maintains the order in an accurate block.
 final class CitizenBlockBody {
   CitizenBlockBody({required this.block, required List<Uint8List> extrinsics})
     : extrinsics = List<Uint8List>.unmodifiable(
@@ -74,7 +74,7 @@ final class CitizenBlockBody {
   final CitizenBlockRef block;
   final List<Uint8List> extrinsics;
 
-  /// 仅使用本块已验证正文中该索引的完整 SCALE extrinsic。
+  /// 仅使用本块已验证正文中该索引的完整 SCALE extrinsic。 / Only use the complete SCALE extrinsic of the index in the verified body of this block.
   String transactionHashAt(int index) {
     if (index < 0 || index >= extrinsics.length) {
       throw const FormatException('事件交易索引超出已验证区块正文');
@@ -90,7 +90,7 @@ final class CitizenBlockBody {
   }
 }
 
-/// 一个已解码的 System.Events 记录。空 extrinsicIndex 表示区块级阶段。
+/// 一个已解码的 System.Events 记录。空 extrinsicIndex 表示区块级阶段。 / A decoded System.Events record. Empty extrinsicIndex indicates the block-level stage.
 final class CitizenSystemEvent {
   const CitizenSystemEvent({
     required this.eventIndex,
@@ -105,7 +105,7 @@ final class CitizenSystemEvent {
   final String pallet;
   final String name;
 
-  /// 按 metadata 保留字段名和容器。SCALE 整数采用十进制字符串。
+  /// 按 metadata 保留字段名和容器。SCALE 整数采用十进制字符串。 / Keep the field name and container by metadata. SCALE integers use decimal strings.
   final Object? fields;
 
   Object? _field(String name) {
@@ -116,7 +116,7 @@ final class CitizenSystemEvent {
     return values[name];
   }
 
-  /// 按透明包装读取 metadata 字节序列，拒绝超出 u8 的字段。
+  /// 按透明包装读取 metadata 字节序列，拒绝超出 u8 的字段。 / Read the metadata byte sequence according to the transparent package, and reject the field beyond u8.
   Uint8List fieldBytes(String name) {
     var value = _field(name);
     while (value is List<Object?> &&
@@ -151,7 +151,7 @@ final class CitizenSystemEvent {
   }
 }
 
-/// 同一准确块上的 Runtime 版本与完整 SCALE metadata。
+/// 同一准确块上的 Runtime 版本与完整 SCALE metadata。 / Runtime version and complete SCALE metadata on the same accurate block.
 final class CitizenRuntimeContext {
   CitizenRuntimeContext({
     required this.block,
@@ -165,7 +165,7 @@ final class CitizenRuntimeContext {
   final int transactionVersion;
   final Uint8List metadata;
 
-  /// 从本块 metadata 读取无符号整数常量。缺失或类型不符时失败。
+  /// 从本块 metadata 读取无符号整数常量。缺失或类型不符时失败。 / Read unsigned integer constants from the metadata of this block. Failure when missing or the type does not match.
   BigInt unsignedConstant(String pallet, String name) => BigInt.parse(
     utf8.decode(
       _chainCodec({
@@ -185,7 +185,7 @@ final class CitizenRuntimeContext {
       'entry': entry, 'value': value}, metadata)),
   );
 
-  /// 纯解码使用此 context 的 metadata，链上来源由 getFinalizedEvents 核验。
+  /// 纯解码使用此 context 的 metadata，链上来源由 getFinalizedEvents 核验。 / Pure decoding uses the metadata of this context, and the on-chain source is verified by getFinalizedEvents.
   List<CitizenSystemEvent> decodeSystemEvents(Uint8List bytes) => _withMemory((
     m,
   ) {
@@ -222,10 +222,10 @@ final class CitizenRuntimeContext {
 }
 
 
-/// 已验证的 EVM 地址映射及其准确 finalized 块。
+/// 已验证的 EVM 地址映射及其准确 finalized 块。 / Verified EVM address mapping and its accurate finalized block.
 typedef CitizenEvmAccount = ({String accountId, String cc58Address, CitizenBlockRef block});
 
-/// 可显式导入/导出的 smoldot finalized database；不是旧 App 钱包迁移格式。
+/// 可显式导入/导出的 smoldot finalized database；不是旧 App 钱包迁移格式。 / Smoldot finalized database that can be explicitly imported/exported; not the old App wallet migration format.
 final class CitizenChainState {
   CitizenChainState({
     required this.formatVersion,
@@ -238,7 +238,7 @@ final class CitizenChainState {
   final Uint8List database;
 }
 
-/// finalized 块上的账户余额，单位均为整数分。
+/// finalized 块上的账户余额，单位均为整数分。 / The account balance on the finalized block is in integer points.
 final class CitizenAccountBalance {
   const CitizenAccountBalance({
     required this.accountId,
@@ -255,7 +255,7 @@ final class CitizenAccountBalance {
   final BigInt totalFen;
 }
 
-/// best 块 Runtime 的精确账户 nonce；它不是交易池 nonce 租约。
+/// best 块 Runtime 的精确账户 nonce；它不是交易池 nonce 租约。 / The exact account of the best block Runtime is none; it is not a trading pool nonce lease.
 final class CitizenAccountNonce {
   const CitizenAccountNonce({
     required this.accountId,
@@ -268,7 +268,7 @@ final class CitizenAccountNonce {
   final BigInt nonce;
 }
 
-/// 同一 best 块读取的链上费率、最低费用、共享 FLAT_FEE 和存续金额，单位为分。
+/// 同一 best 块读取的链上费率、最低费用、共享 FLAT_FEE 和存续金额，单位为分。 / The on-chain rate, minimum fee, shared FLAT_FEE and remaining amount read by the same best block, in points.
 final class CitizenFeeSnapshot {
   const CitizenFeeSnapshot({
     required this.bestBlock,
@@ -297,7 +297,7 @@ final _amountPattern = RegExp(
 );
 final _thousands = RegExp(r'\B(?=(\d{3})+(?!\d))');
 
-/// 解析公民链金额文本，精确返回分。无效格式、超精度和溢出返回空。
+/// 解析公民链金额文本，精确返回分。无效格式、超精度和溢出返回空。 / Parse the CitizenChain amount text and return the score accurately. Invalid format, super precision and overflow return empty.
 BigInt? parseFen(String text) {
   final match = _amountPattern.firstMatch(text.trim());
   if (match == null) return null;
@@ -309,7 +309,7 @@ BigInt? parseFen(String text) {
   return match.group(1)!.isEmpty ? fen : -fen;
 }
 
-/// 按整数分展示公民链金额。单位由调用方附加。
+/// 按整数分展示公民链金额。单位由调用方附加。 / Display the amount of CitizenChain in whole numbers. The unit is attached by the caller.
 String formatFen(BigInt fen, {bool group = true, bool trimZeros = false}) {
   final value = fen.abs();
   final whole = (value ~/ _fenScale).toString();
@@ -322,7 +322,7 @@ String formatFen(BigInt fen, {bool group = true, bool trimZeros = false}) {
   return suffix.isEmpty ? '$sign$digits' : '$sign$digits.$suffix';
 }
 
-/// 对金额输入的整数部分分组，保留编辑中的小数点和尾零。
+/// 对金额输入的整数部分分组，保留编辑中的小数点和尾零。 / Group the integer part of the amount entered, and keep the decimal point and the last zero in the editing.
 String? groupAmountInput(String text) {
   final match = _amountPattern.firstMatch(text.replaceAll(',', ''));
   if (match == null || match.group(1)!.isNotEmpty) return null;
@@ -334,7 +334,7 @@ String? groupAmountInput(String text) {
 String _groupAmount(String digits) =>
     digits.replaceAllMapped(_thousands, (_) => ',');
 
-/// 按清算协议使用收款方基点费率计算费用，乘积遵循 u128 检查。
+/// 按清算协议使用收款方基点费率计算费用，乘积遵循 u128 检查。 / The fee is calculated according to the liquidation agreement using the base point rate of the payee, and the product follows the u128 check.
 BigInt clearingFeeFen(BigInt amountFen, int rateBp, int minFeeFen) {
   if (amountFen <= BigInt.zero ||
       rateBp <= 0 ||
@@ -368,7 +368,7 @@ Map<String, Object> _scaleField(Object value) {
   return {'kind': kind, 'value': data};
 }
 
-/// 不含业务字段的 SCALE 原语，交易和存储共享同一实现。
+/// 不含业务字段的 SCALE 原语，交易和存储共享同一实现。 / The SCALE original language does not include business fields, and transactions and storage sharing are implemented in the same way.
 abstract final class CitizenScale {
   static Uint8List twox128(String value) => _chainCodec({'op': 'twox128', 'value': value});
   static Uint8List blake2b128(List<int> value) => _chainCodec({'op': 'blake2b128', 'value': value});
@@ -417,7 +417,7 @@ abstract final class CitizenScale {
 }
 
 
-/// 宿主按业务顺序交付字段；字节和固定宽度规则归 SDK。
+/// 宿主按业务顺序交付字段；字节和固定宽度规则归 SDK。 / The host delivers fields in business order; bytes and fixed width rules belong to SDK.
 final class CitizenScaleWriter {
   final _bytes = BytesBuilder(copy: false);
   void write(List<int> bytes) => _bytes.add(bytes);
@@ -430,3 +430,56 @@ final class CitizenScaleWriter {
 }
 
 typedef CitizenCallBuilder = Future<Uint8List> Function(String pallet, String method, Object fields);
+
+// 网络快照只由Core校验；实例始终持有自己的不可变国家文件。
+String _networkText(int Function(Pointer<Uint8>, int, Pointer<Uint64>) copy) =>
+    _withMemory((m) => utf8.decode(m.copy(copy)));
+
+final class CitizenCountry {
+  CitizenCountry._(Map<String, dynamic> info)
+    : countryCode = info['countryCode'] as String,
+      enabled = info['enabled'] as bool,
+      status = info['status'] as String;
+  final String countryCode;
+  final bool enabled;
+  final String status;
+}
+
+final class CitizenNetwork {
+  CitizenNetwork._(this.countryCode, this.configurationData, this._info);
+  factory CitizenNetwork.fromConfiguration(String countryCode, Uint8List data,
+      {int modules = CitizenSdkModules.full}) {
+    CitizenSdk._checkAbi();
+    final bytes = Uint8List.fromList(data).asUnmodifiableView();
+    final info = _withMemory((m) => jsonDecode(_networkText((out, cap, n) =>
+        _api.citizensdk_validate_network(m.view(countryCode), m.view(bytes), modules, out, cap, n)))) as Map<String, dynamic>;
+    return CitizenNetwork._(countryCode, bytes, Map.unmodifiable(info));
+  }
+  final String countryCode;
+  final Uint8List configurationData;
+  final Map<String, dynamic> _info;
+  String get chainId => _info['chainId'] as String;
+  String get protocolId => _info['protocolId'] as String;
+  String get genesisHash => _info['genesisHash'] as String;
+  int get cc58Prefix => _info['cc58Format'] as int;
+  String get tokenSymbol => _info['tokenSymbol'] as String;
+  int get tokenDecimals => _info['tokenDecimals'] as int;
+  String? get bootstrapUrl => _info['bootstrapUrl'] as String?;
+  String get apiUrl => _info['apiUrl'] as String;
+  String get mediaUrl => _info['mediaUrl'] as String;
+  String get _scope => '$chainId-${genesisHash.replaceFirst("0x", "")}';
+}
+
+/// 网络身份和持久空间共同限定缓存与异步结果的归属。
+final class CitizenStorageScope {
+  CitizenStorageScope(this.network, this.value) {
+    if (!value.startsWith('${network._scope}/')) throw ArgumentError('存储空间不属于所选网络');
+    final id = value.substring(network._scope.length + 1);
+    if (!(id == 'legacy' && network.countryCode == 'CN') && !RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
+      throw ArgumentError('存储空间标识无效');
+    }
+  }
+  final CitizenNetwork network;
+  final String value;
+  bool get _legacyChina => network.countryCode == 'CN' && value.endsWith('/legacy');
+}

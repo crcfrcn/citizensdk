@@ -1,5 +1,5 @@
 // swift-tools-version: 5.9
-// 声明Apple平台SDK包的目标、依赖及公开库产品。
+// 声明Apple平台SDK包的目标、依赖及公开库产品。 / Declare the goals, dependencies and public library products of the Apple platform SDK package.
 
 import PackageDescription
 

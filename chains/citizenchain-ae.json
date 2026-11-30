@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ae",
+  "properties": {
+    "countryCode": "AE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 19,
+    "tokenSymbol": "AED",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://centralbank.ae/en/"
+  },
+  "name": "CitizenChainAE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ae"
+}

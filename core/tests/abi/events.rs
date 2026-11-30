@@ -1,4 +1,4 @@
-//! 验证有界事件队列、完成预留、序号耗尽及回调重入。
+//! 验证有界事件队列、完成预留、序号耗尽及回调重入。 / Verify the bounded event queue, complete the reservation, serial number exhaustion and callback re-entry.
 
 #![allow(clippy::unwrap_used)]
 
@@ -58,7 +58,7 @@ fn wallet_invalidation_and_completion_keep_reserved_slots_when_queue_is_full() {
         release: Mutex<mpsc::Receiver<()>>,
     }
     unsafe extern "C" fn callback(raw: *mut c_void, event: *const CitizenSdkEvent) {
-        // SAFETY: 下方DrainGuard在Context析构前释放阻塞并join分发线程。
+        // SAFETY: 下方DrainGuard在Context析构前释放阻塞并join分发线程。 / SAFETY: Below, DrainGuard releases blocking and joins distribution threads before Context deconstruction.
         let context = unsafe { &*raw.cast::<Context>() };
         let first = context.first.swap(false, Ordering::SeqCst);
         let _ = context.events.send(unsafe { *event });
@@ -241,7 +241,7 @@ struct ReentrantContext {
 }
 
 unsafe extern "C" fn reserve_from_callback(context: *mut c_void, _: *const CitizenSdkEvent) {
-    // SAFETY: 测试在关闭 dispatcher 后才释放上下文。
+    // SAFETY: 测试在关闭 dispatcher 后才释放上下文。 / SAFETY: The test releases the context after turning off the dispatcher.
     let context = unsafe { &*context.cast::<ReentrantContext>() };
     if context.first.swap(false, Ordering::SeqCst) {
         context.entered.send(()).unwrap();
@@ -287,7 +287,7 @@ fn full_queue_completion_and_callback_reentry_never_wait_on_each_other() {
             .code,
         CitizenSdkErrorCode::QueueFull
     );
-    // 回调仍被屏障阻塞，预留完成必须立即入队，不能等消费者继续运行。
+    // 回调仍被屏障阻塞，预留完成必须立即入队，不能等消费者继续运行。 / The callback is still blocked by the barrier, and the reservation must be completed immediately, and cannot wait for the consumer to continue to run.
     let producer = Arc::clone(&dispatcher);
     let (completed, completed_rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
@@ -591,7 +591,7 @@ fn concurrent_producers_are_observed_in_strict_sequence_order() {
         .unwrap_or_else(|error| panic!("dispatcher shutdown failed: {error:?}"));
 }
 
-// 序列耗尽控制只存在于测试编译，不扩展公开接口。
+// 序列耗尽控制只存在于测试编译，不扩展公开接口。 / Sequence exhaustion control only exists in test compilation and does not extend the public interface.
 impl super::EventDispatcher {
     #[cfg(test)]
     pub fn exhaust_sequences_for_test(&self) {

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-rs",
+  "properties": {
+    "countryCode": "RS",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 130,
+    "tokenSymbol": "RSD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://nbs.rs/"
+  },
+  "name": "CitizenChainRS",
+  "chainType": "Live",
+  "protocolId": "citizenchain-rs"
+}

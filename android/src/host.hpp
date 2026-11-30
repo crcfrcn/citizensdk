@@ -1,9 +1,9 @@
-// 声明Android JNI宿主资源、数据库上下文和Core回调桥接。
+// 声明Android JNI宿主资源、数据库上下文和Core回调桥接。 / Declare Android JNI host resources, database context and Core callback bridge.
 
 #ifndef ANDROID_HOST_HPP
 #define ANDROID_HOST_HPP
 
-// 管理 Android JNI 宿主与 Core 实例的生命周期、准备资源和异步回调登记。
+// 管理 Android JNI 宿主与 Core 实例的生命周期、准备资源和异步回调登记。 / Manage the lifecycle, prepare resources and asynchronous callback registration of Android JNI host and Core instances.
 #include <jni.h>
 
 #include <atomic>
@@ -17,7 +17,7 @@
 
 namespace citizen::sdk::jni {
 
-// JNI仅借用同一Host资源；不登记第二套句柄或状态。
+// JNI仅借用同一Host资源；不登记第二套句柄或状态。 / JNI only borrows the same Host resource; does not register the second set of handles or status.
 struct DatabaseContext {
   JavaVM *vm;
   jobject host;
@@ -33,9 +33,9 @@ public:
   Host(const Host &) = delete;
   Host &operator=(const Host &) = delete;
 
-  bool create(JNIEnv *env, const std::vector<uint8_t> &manifest,
-              const std::vector<uint8_t> &chain_spec,
-              const std::vector<uint8_t> &sync_state, uint32_t modules);
+  bool create(JNIEnv *env, const std::vector<uint8_t> &country,
+              const std::vector<uint8_t> &network,
+              const std::vector<uint8_t> &scope, uint32_t modules);
   bool bind(JNIEnv *env, jobject native_owner);
   bool destroy(JNIEnv *env);
 

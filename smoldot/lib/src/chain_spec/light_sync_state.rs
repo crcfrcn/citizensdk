@@ -24,10 +24,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct LightSyncState {
-    /// BABE epoch changes（PoW 链无此字段，设为可选）。
+    /// BABE epoch changes（PoW 链无此字段，设为可选）。 / BABE epoch changes (PoW chain does not have this field and is set to optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     babe_epoch_changes: Option<HexString>,
-    /// BABE finalized block weight（PoW 链无此字段，设为可选）。
+    /// BABE finalized block weight（PoW 链无此字段，设为可选）。 / BABE finalized block weight (PoW chain does not have this field, set it to optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     babe_finalized_block_weight: Option<u32>,
     finalized_block_header: HexString,
@@ -47,7 +47,7 @@ impl LightSyncState {
             Err(_err) => return Err(ParseError(ParseErrorInner::Other)),
         };
 
-        // PoW 链没有 BABE，babe_epoch_changes 为可选。
+        // PoW 链没有 BABE，babe_epoch_changes 为可选。 / There is no BABE in the PoW chain, and babe_epoch_changes is optional.
         let babe_epoch_changes = if let Some(ref babe_data) = self.babe_epoch_changes {
             match nom::Finish::finish(nom::Parser::parse(
                 &mut nom::combinator::complete(epoch_changes::<nom::error::Error<&[u8]>>),
@@ -75,7 +75,7 @@ impl LightSyncState {
 
 #[derive(Debug)]
 pub(super) struct DecodedLightSyncState {
-    /// PoW 链没有 BABE，此字段为 None。
+    /// PoW 链没有 BABE，此字段为 None。 / There is no BABE in the PoW chain, and this field is None.
     pub(super) babe_epoch_changes: Option<EpochChanges>,
     pub(super) finalized_block_header: crate::header::Header,
     pub(super) grandpa_authority_set: AuthoritySet,

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-si",
+  "properties": {
+    "countryCode": "SI",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 137,
+    "tokenSymbol": "SIT",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bsi.si/"
+  },
+  "name": "CitizenChainSI",
+  "chainType": "Live",
+  "protocolId": "citizenchain-si"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-to",
+  "properties": {
+    "countryCode": "TO",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 151,
+    "tokenSymbol": "TOP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.reservebank.to/"
+  },
+  "name": "CitizenChainTO",
+  "chainType": "Live",
+  "protocolId": "citizenchain-to"
+}

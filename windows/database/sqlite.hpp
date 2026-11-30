@@ -1,4 +1,4 @@
-// 声明Windows HANDLE VFS及SQLite同步资源和提交前安全检查。
+// 声明Windows HANDLE VFS及SQLite同步资源和提交前安全检查。 / Declare Windows HANDLE VFS and SQLite synchronization resources and pre-submission security check.
 
 #ifndef WINDOWS_SQLITE_HPP
 #define WINDOWS_SQLITE_HPP
@@ -46,7 +46,7 @@ class SQLiteStore {
   virtual ~SQLiteStore();
 
   void close() noexcept;
-  // 同步资源入口复用既有VFS、权限检查及连接锁。
+  // 同步资源入口复用既有VFS、权限检查及连接锁。 / Synchronized resource entrance reuses the existing VFS, permission check and connection lock.
   template<class F> auto run(F f)->decltype(f(static_cast<sqlite3*>(nullptr))){return read(f);}
   void check(){enforce_file_permissions();}
 
@@ -71,7 +71,7 @@ class SQLiteStore {
       execute(database, "BEGIN IMMEDIATE");
       try {
         auto value = function(database);
-        // 安全检查和结果构造都在 COMMIT 之前；持久提交后不能再抛错。
+        // 安全检查和结果构造都在 COMMIT 之前；持久提交后不能再抛错。 / SECURITY CHECK AND RESULT CONSTRUCTION ARE BEFORE COMMIT; NO MORE MISTAKES CAN BE THROWn AFTER PERSISTENT SUBMISSION.
         enforce_file_permissions();
         execute(database, "COMMIT");
         return value;

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-bj",
+  "properties": {
+    "countryCode": "BJ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 168,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bceao.int/"
+  },
+  "name": "CitizenChainBJ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-bj"
+}

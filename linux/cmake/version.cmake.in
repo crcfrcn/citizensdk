@@ -1,4 +1,4 @@
-# 按产品主版本和请求版本判定Linux SDK兼容性及精确匹配。
+# 按产品主版本和请求版本判定Linux SDK兼容性及精确匹配。 / Determine the compatibility and accurate matching of Linux SDK according to the main version of the product and the requested version.
 
 set(PACKAGE_VERSION "@PROJECT_VERSION@")
 if(NOT PACKAGE_FIND_VERSION)

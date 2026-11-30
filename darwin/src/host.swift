@@ -1,14 +1,17 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 按实例模块装配Apple数据库和系统金库回调，管理资源借用生命周期。
+// 按实例模块装配Apple数据库和系统金库回调，管理资源借用生命周期。 / Assemble Apple database and system vault callback by instance module, and manage resources to borrow lifecycle.
 
 import Foundation
 
-/// 按模块拥有公共SQLite资源、安全存储与 KEK/DEK 金库，不创建未选择的系统资源。
-/// 核心在创建时复制回调表；上下文借用和已打开资源一直存活到核心成功销毁。
+/// 按模块拥有公共SQLite资源、安全存储与 KEK/DEK 金库，不创建未选择的系统资源。 / Have public SQLite resources, secure storage and KEK/DEK vaults by module, and do not create unselected system resources.
+/// 核心在创建时复制回调表；上下文借用和已打开资源一直存活到核心成功销毁。 / The kernel copies the callback table when it is created; context borrowing and open resources survive until the kernel is successfully destroyed.
 internal final class Host {
     private let modules: CitizenSDKModules
     private let base: URL
+    private let storageLease:UInt64
+    let scope:String
+    let keyNamespace:String
     private let applicationID: String
     private let resourceLock = NSRecursiveLock()
     private let database: Database
@@ -18,10 +21,27 @@ internal final class Host {
     private var vaultVTable = citizensdk_host_secret_vault_v1_t()
 
     init(root: URL? = nil, applicationID: String? = Bundle.main.bundleIdentifier,
-         modules: CitizenSDKModules = .full) throws {
-        // 构造仅保存身份和路径，不创建文件、不探测硬件；核心先校验模块，再调用所需资源。
+         modules: CitizenSDKModules = .full,network:CitizenNetwork? = nil) throws {
+        // 构造仅保存身份和路径，不创建文件、不探测硬件；核心先校验模块，再调用所需资源。 / The construction only saves the identity and path, does not create files and does not detect the hardware; the core first checks the module, and then calls the required resources.
         self.applicationID = try RecordKey.applicationID(applicationID)
-        self.base = try root ?? Self.defaultRoot(applicationID: self.applicationID)
+        let original=try root ?? Self.defaultRoot(applicationID:self.applicationID)
+        var lease:UInt64=0
+        if let network {
+        try Core.withViews([Data(network.countryCode.utf8),network.data,Data(original.resolvingSymlinksInPath().path.utf8)]) { views in
+            try Checks.requireOK(citizensdk_storage_open(views[0],views[1],views[2],root == nil ? 0:1,modules.rawValue,&lease),"SDK空间认领失败")
+        }
+        do {
+            let value=try networkOutput { citizensdk_storage_info(lease,$0,$1,$2) }
+            guard let info=try JSONSerialization.jsonObject(with:value) as? [String:Any],let path=info["path"] as? String,
+                  let scope=info["scope"] as? String,let legacy=info["legacy"] as? Bool else {throw CitizenSDKError(.integrity,"空间信息无效")}
+            self.base=URL(fileURLWithPath:path,isDirectory:true);self.scope=scope
+            self.keyNamespace=legacy ? "":scope.replacingOccurrences(of:"/",with:"_")
+            self.storageLease=lease
+        } catch { _=citizensdk_storage_close(lease);throw error }
+        } else {
+            guard !modules.contains(.chain) && !modules.usesSecrets else {throw CitizenSDKError(.invalidArgument,"网络快照缺失")}
+            self.base=original;self.scope="";self.keyNamespace="";self.storageLease=0
+        }
         self.modules = modules
         database = Database(directory: base.appendingPathComponent("public", isDirectory: true))
         secureDatabase = Database(directory: base.appendingPathComponent("secure", isDirectory: true),secure:true)
@@ -29,13 +49,13 @@ internal final class Host {
     }
 
     deinit {
-        database.close();secureDatabase.close()
+        database.close();secureDatabase.close();if storageLease != 0 {_=citizensdk_storage_close(storageLease)}
     }
 
     private func vault() throws -> Vault {
         resourceLock.lock(); defer { resourceLock.unlock() }
         if let value = vaultValue { return value }
-        let value = try Vault(secureStore: secureDatabase, applicationID: applicationID)
+        let value = try Vault(secureStore: secureDatabase, applicationID: applicationID,namespace:keyNamespace)
         vaultValue = value
         return value
     }
@@ -70,12 +90,14 @@ internal final class Host {
     }
 
     func withStores<T>(_ body:(UnsafePointer<citizensdk_stores_v1_t>)->T)->T {
+      return Core.withViews([Data(scope.utf8)]) { views in
       var publicConfig=database.config(),secureConfig=secureDatabase.config()
       return withUnsafePointer(to:&publicConfig){publicPointer in withUnsafePointer(to:&secureConfig){securePointer in withUnsafePointer(to:&vaultVTable){vaultPointer in
-        var stores=citizensdk_stores_v1_t();stores.struct_size=UInt32(MemoryLayout<citizensdk_stores_v1_t>.size);stores.abi_version = CITIZENSDK_ABI_VERSION
+        var stores=citizensdk_stores_v1_t();stores.struct_size=UInt32(MemoryLayout<citizensdk_stores_v1_t>.size);stores.abi_version = CITIZENSDK_ABI_VERSION;stores.scope=views[0]
         stores.public_store=modules.contains(.chain) ? publicPointer : nil;stores.secure_store=modules.usesSecrets ? securePointer : nil;stores.secret_vault=modules.usesSecrets ? vaultPointer : nil
         return withUnsafePointer(to:&stores,body)
       }}}
+      }
     }
 
 
@@ -108,7 +130,7 @@ internal final class Host {
                                                                  in: .userDomainMask).first else {
             throw CitizenSDKError(.storage, "Apple application-support directory is unavailable")
         }
-        // 沙盒外的 macOS Application Support 由同用户共享，必须先按宿主分区。
+        // 沙盒外的 macOS Application Support 由同用户共享，必须先按宿主分区。 / macOS Application Support outside the sandbox is shared with the same user and must be partitioned by host first.
         let root = try storageRoot(applicationSupport: applicationSupport, applicationID: applicationID)
         return root
     }
@@ -134,7 +156,7 @@ internal final class Host {
     fileprivate func vaultUnwrap(hostOperationID: UInt64, key: WalletKey,
                                  wrapped: Data, output: UnsafeMutableRawBufferPointer,
                                  completion: @escaping (CitizenSDKErrorCode) -> Void) throws {
-        // 持有短资源锁完成实际 Vault 的登记，防止取消落在“已通知但尚未派发”的窗口。
+        // 持有短资源锁完成实际 Vault 的登记，防止取消落在“已通知但尚未派发”的窗口。 / Hold the short resource lock to complete the registration of the actual Vault to prevent the cancellation from falling into the window of "notified but not yet distributed".
         resourceLock.lock(); defer { resourceLock.unlock() }
         guard privateKeyAuthentications[hostOperationID] != true else {
             throw CitizenSDKError(.authenticationCancelled, "private key authentication was cancelled")
@@ -320,50 +342,30 @@ private func vaultRetire(_ context: UnsafeMutableRawPointer?, _ operationID: UIn
     catch { return errorCode(error) }
 }
 
-// 从正式Apple框架Bundle定位唯一链信任资产。
+// 从正式Apple框架Bundle定位唯一链信任资产。 / Position the unique chain of trust assets from the official Apple framework Bundle.
 
 
-internal struct Assets {
-    let manifest: Data
-    let chainSpec: Data
-    let lightSyncState: Data
-
-    static func load(bundle: Bundle = Bundle(for: BundleMarker.self)) throws -> Assets {
-        // 构建器将SDK根下chain三文件原样装入Framework的chain资源目录。
-        // 以下位置对应正式Bundle布局；不读取旧资源目录或建立第二资产真源。
-        let roots = [
-            bundle.resourceURL?.appendingPathComponent("chain", isDirectory: true),
-            bundle.resourceURL?.appendingPathComponent("Resources/chain", isDirectory: true),
-            bundle.resourceURL?
-                .appendingPathComponent("CitizenSDKResources.bundle", isDirectory: true)
-                .appendingPathComponent("chain", isDirectory: true),
-        ].compactMap { $0 }
-
-        func read(_ name: String) throws -> Data {
-            guard let url = roots.lazy.map({ $0.appendingPathComponent(name) }).first(where: {
-                FileManager.default.fileExists(atPath: $0.path)
-            }) else {
-                throw CitizenSDKError(.integrity, "CitizenSDK resource \(name) is missing")
-            }
-            let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-            guard !data.isEmpty else { throw CitizenSDKError(.integrity, "CitizenSDK resource \(name) is empty") }
-            return data
+internal enum Assets {
+    static func load(countryCode:String,bundle:Bundle=Bundle(for:BundleMarker.self)) throws -> Data {
+        guard countryCode.range(of:"^[A-Z]{2}$",options:.regularExpression) != nil else {
+            throw CitizenSDKError(.invalidArgument,"国家代码无效")
         }
-
-        // Asset identity, genesis binding and all manifest hashes are
-        // revalidated by Rust during `citizensdk_create`; Swift only
-        // locates and supplies the exact packaged bytes.
-        return try Assets(
-            manifest: read("manifest.json"),
-            chainSpec: read("chainspec.json"),
-            lightSyncState: read("light_sync_state.json")
-        )
+        let name="citizenchain-\(countryCode.lowercased()).json"
+        let roots=[bundle.resourceURL?.appendingPathComponent("chains",isDirectory:true),
+                   bundle.resourceURL?.appendingPathComponent("Resources/chains",isDirectory:true),
+                   bundle.resourceURL?.appendingPathComponent("CitizenSDKResources.bundle/chains",isDirectory:true)].compactMap{$0}
+        guard let path=roots.map({$0.appendingPathComponent(name)}).first(where:{FileManager.default.fileExists(atPath:$0.path)}) else {
+            throw CitizenSDKError(.integrity,"国家文件缺失")
+        }
+        let bytes=try Data(contentsOf:path,options:.mappedIfSafe)
+        guard !bytes.isEmpty,bytes.count<=16*1024*1024 else {throw CitizenSDKError(.integrity,"国家文件大小无效")}
+        return bytes
     }
 }
 
 private final class BundleMarker: NSObject {}
 
-// 报告Apple前后台及录屏状态，向宿主提供屏幕安全事实。
+// 报告Apple前后台及录屏状态，向宿主提供屏幕安全事实。 / Report the front-end and screen recording status of Apple to provide the host with screen security facts.
 
 #if os(iOS)
 import UIKit
@@ -371,7 +373,7 @@ import UIKit
 import AppKit
 #endif
 
-/// 只报告系统前后台/录屏事实，不创建遮罩、窗口、文本或约束；原UI保护层属于宿主。
+/// 只报告系统前后台/录屏事实，不创建遮罩、窗口、文本或约束；原UI保护层属于宿主。 / Only report the front-back/screen recording facts of the system, and do not create masks, windows, text or constraints; the original UI protection layer belongs to the host.
 @MainActor
 internal final class ScreenSecurity {
     enum Change: Sendable { case inactive, background, capture }

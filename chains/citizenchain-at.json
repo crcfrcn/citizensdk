@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-at",
+  "properties": {
+    "countryCode": "AT",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 28,
+    "tokenSymbol": "ATS",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.oenb.at/"
+  },
+  "name": "CitizenChainAT",
+  "chainType": "Live",
+  "protocolId": "citizenchain-at"
+}

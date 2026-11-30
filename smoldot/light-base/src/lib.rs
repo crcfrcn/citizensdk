@@ -80,12 +80,12 @@
 #![cfg_attr(not(any(test, feature = "std")), no_std)]
 #![forbid(unsafe_code)]
 #![deny(rustdoc::broken_intra_doc_links)]
-// 开发依赖会触发 Rust 误报，因此在上游 rust-lang/rust#95513 解决前不启用此 lint。
+// 开发依赖会触发 Rust 误报，因此在上游 rust-lang/rust#95513 解决前不启用此 lint。 / Development dependencies will trigger Rust false alarms, so this lint will not be enabled before the upstream rust-lang/rust#95513 is resolved.
 // #![deny(unused_crate_dependencies)]
 
 extern crate alloc;
 
-// WASM 的 no_std 目标不提供 std prelude，字符串错误分支必须显式引入 alloc Trait。
+// WASM 的 no_std 目标不提供 std prelude，字符串错误分支必须显式引入 alloc Trait。 / The no_std target of WASM does not provide std prelude, and the string error branch must explicitly introduce alloc Trait.
 use alloc::{
     borrow::ToOwned as _,
     boxed::Box,
@@ -270,8 +270,8 @@ struct ChainKey {
     /// Hash of the genesis block of the chain.
     genesis_block_hash: [u8; 32],
 
-    // 当前键不包含轻客户端检查点；引入该输入时必须同步扩展键，避免错误复用服务。
-    // 链规范启用 forkBlocks 或 badBlocks 后也必须将对应字段纳入键。
+    // 当前键不包含轻客户端检查点；引入该输入时必须同步扩展键，避免错误复用服务。 / The current key does not contain light client checkpoints; the extension key must be synchronized when introducing this input to avoid incorrect reuse of the service.
+    // 链规范启用 forkBlocks 或 badBlocks 后也必须将对应字段纳入键。 / After enabling forkBlocks or badBlocks in the chain specification, the corresponding fields must also be included in the key.
     /// If the chain is a parachain, contains the relay chain and the "para ID" on this relay
     /// chain.
     relay_chain: Option<(Box<ChainKey>, u32)>,
@@ -323,7 +323,7 @@ impl<TPlat: platform::PlatformRef> Clone for ChainServices<TPlat> {
 /// doubles its stride and deterministically compacts. Eviction only increases network work.
 const FINALIZED_ANCESTRY_BASE_STRIDE: u64 = 64;
 const FINALIZED_ANCESTRY_MAX_ANCHORS: usize = 4_096;
-/// 至少容纳四个正式 120-block batch；当前 batch 在淘汰时始终受保护。
+/// 至少容纳四个正式 120-block batch；当前 batch 在淘汰时始终受保护。 / Accommodates at least four formal 120-block batches; the current batch is always protected when eliminated.
 const FINALIZED_EXACT_RECENT_CAPACITY: usize = 512;
 
 struct FinalizedAncestryAnchorCache {
@@ -423,7 +423,7 @@ impl FinalizedAncestryAnchorCache {
         Ok(())
     }
 
-    /// 一次 ancestry 全部验证成功后，原子登记 sparse path 与请求区间的 exact identities。
+    /// 一次 ancestry 全部验证成功后，原子登记 sparse path 与请求区间的 exact identities。 / After all the ancestry verification is successful, the atomically registers the sparse path and the exact identities of the request interval.
     fn commit_proven_batch(
         &mut self,
         staged_stride: u64,
@@ -604,13 +604,13 @@ impl RecentBlockCache {
         Ok(())
     }
 
-    /// 在重建订阅视图前只保留旧 finalized 边界已经证明的历史。
+    /// 在重建订阅视图前只保留旧 finalized 边界已经证明的历史。 / Only keep the history of the old finalized boundary that has been proven before rebuilding the subscription view.
     ///
-    /// 旧 best 分支中高于旧 finalized 的条目仍可能被新订阅重组。若直接按
-    /// `number < new_finalized` 继承，旧 A 分支会被拼到新 B finalized head 下面并被
-    /// `chain_known_block_hash` 错误提升为 finalized canonical。旧 finalized 及以前的
-    /// 条目已经由轻客户端 finality 证明，可以安全保留；中间缺口必须等待新视图提供
-    /// 可验证祖先，当前无法证明时宁可返回 `None`。
+    /// 旧 best 分支中高于旧 finalized 的条目仍可能被新订阅重组。若直接按 / Items higher than the old finalized in the old best branch may still be reorganized by new subscriptions. If you press directly
+    /// `number < new_finalized` 继承，旧 A 分支会被拼到新 B finalized head 下面并被 / `number < new_finalized` inheritance, the old A branch will be spelled under the new B finalized head and will be
+    /// `chain_known_block_hash` 错误提升为 finalized canonical。旧 finalized 及以前的 / `chain_known_block_hash` is upgraded to finalized canonical by error. Old finalized and previous
+    /// 条目已经由轻客户端 finality 证明，可以安全保留；中间缺口必须等待新视图提供 / The entry has been proved by the light client finality and can be safely retained; the middle notch must wait for the new view to be provided.
+    /// 可验证祖先，当前无法证明时宁可返回 `None`。 / The ancestor can be verified. If it cannot be proved at present, it is better to return `None`.
     fn begin_subscription_reset(
         &mut self,
         finalized_number: u64,
@@ -636,7 +636,7 @@ impl RecentBlockCache {
         Ok(())
     }
 
-    /// 丢弃无法继续证明的整个按高度视图；调用方随后必须从新订阅重新建立。
+    /// 丢弃无法继续证明的整个按高度视图；调用方随后必须从新订阅重新建立。 / Discard the entire height view that cannot be continued to prove; the caller must then re-subscribe from the new subscription.
     fn invalidate(&mut self) {
         self.canonical_chain.clear();
         self.observed_blocks.clear();
@@ -865,7 +865,7 @@ pub struct ChainStatusSnapshot {
     pub peer_count: u64,
     /// Whether the client is believed to still be catching up with the head.
     pub is_syncing: bool,
-    /// 唯一业务可用性判定；上层不得再根据高度、历史状态或 UI 计时重新计算。
+    /// 唯一业务可用性判定；上层不得再根据高度、历史状态或 UI 计时重新计算。 / Unique business availability judgment; the upper layer shall not be recalculated according to height, historical status or UI timing.
     pub is_usable: bool,
     /// Number of the current best block.
     pub best_block_number: u64,
@@ -875,23 +875,23 @@ pub struct ChainStatusSnapshot {
     pub finalized_block_number: u64,
     /// Hash of the current finalized block.
     pub finalized_block_hash: [u8; 32],
-    /// 同步状态机当前阶段，直接来自 sync service。
+    /// 同步状态机当前阶段，直接来自 sync service。 / The current stage of the synchronization status machine comes directly from the sync service.
     pub sync_phase: SyncPhase,
-    /// 本次 addChain 真实采用的 finalized 起点来源。
+    /// 本次 addChain 真实采用的 finalized 起点来源。 / The finalized starting point source actually adopted by addChain this time.
     pub startup_finalized_source: Option<StartupFinalizedSource>,
-    /// 本次 addChain 实际采用的 finalized 起点。
+    /// 本次 addChain 实际采用的 finalized 起点。 / The finalized starting point actually adopted by this addChain.
     pub startup_finalized_block_number: Option<u64>,
-    /// 本次 addChain 实际采用的 finalized 起点 hash。
+    /// 本次 addChain 实际采用的 finalized 起点 hash。 / The finalized starting point hash actually adopted by this addChain.
     pub startup_finalized_block_hash: Option<[u8; 32]>,
-    /// 已连接 peer 公布的最高 GRANDPA finalized 高度。
+    /// 已连接 peer 公布的最高 GRANDPA finalized 高度。 / The highest GRANDPA finalized height published by the connected peer.
     pub highest_peer_finalized_block_number: Option<u64>,
-    /// 已经构建出完整 chain information 的可信 finalized 高度。
+    /// 已经构建出完整 chain information 的可信 finalized 高度。 / The reliable finalized height of the complete chain information has been built.
     pub current_verified_finalized_block_number: u64,
-    /// `current_verified_finalized_block_number` 对应的 hash。
+    /// `current_verified_finalized_block_number` 对应的 hash。 / The hash corresponding to `current_verified_finalized_block_number`.
     pub current_verified_finalized_block_hash: [u8; 32],
-    /// fragment proof 当前指向的 warp 目标高度；完成前不能作为可信 finalized。
+    /// fragment proof 当前指向的 warp 目标高度；完成前不能作为可信 finalized。 / Fragment proof is the current target height of warp; it cannot be regarded as a trusted finalized before completion.
     pub warp_target_finalized_block_number: Option<u64>,
-    /// `warp_target_finalized_block_number` 对应的 hash；proof 尚未验证时为 `None`。
+    /// `warp_target_finalized_block_number` 对应的 hash；proof 尚未验证时为 `None`。 / The hash corresponding to `warp_target_finalized_block_number`; proof is `None` when it has not been verified.
     pub warp_target_finalized_block_hash: Option<[u8; 32]>,
     pub warp_request_count: u64,
     pub active_warp_fragment_request_count: u64,
@@ -919,23 +919,23 @@ pub struct ChainStorageValuesSnapshot {
     pub values: Vec<Option<Vec<u8>>>,
 }
 
-/// 同一次已固定 best runtime 调用得到的账户 nonce 与准确块身份。
+/// 同一次已固定 best runtime 调用得到的账户 nonce 与准确块身份。 / The account nonce and accurate block identity obtained by the same fixed best runtime call.
 ///
-/// `block_hash`、`block_number` 和 `nonce` 在一个 runtime subscription/pin 生命周期内
-/// 产生；调用方不得用调用前后的 head 采样替代本快照，因为中间可能发生 A→B→A。
+/// `block_hash`、`block_number` 和 `nonce` 在一个 runtime subscription/pin 生命周期内 / `block_hash`, `block_number` and `nonce` in a runtime subscription/pin lifecycle
+/// 产生；调用方不得用调用前后的 head 采样替代本快照，因为中间可能发生 A→B→A。 / Generate; the caller shall not replace this snapshot with the head sampling before and after the call, because A→B→A may occur in the middle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChainAccountNonceSnapshot {
-    /// 发起本次 runtime 调用的原始 AccountId 字节。
+    /// 发起本次 runtime 调用的原始 AccountId 字节。 / The original AccountId byte that initiated this runtime call.
     pub account_id: Vec<u8>,
-    /// 本次 runtime 调用实际固定的 best 块高度。
+    /// 本次 runtime 调用实际固定的 best 块高度。 / This runtime calls the actual fixed best block height.
     pub block_number: u64,
-    /// 本次 runtime 调用实际固定的 best 块 hash。
+    /// 本次 runtime 调用实际固定的 best 块 hash。 / This runtime calls the actual fixed best block hash.
     pub block_hash: [u8; 32],
-    /// `AccountNonceApi_account_nonce` 在该准确块返回的 nonce。
+    /// `AccountNonceApi_account_nonce` 在该准确块返回的 nonce。 / `AccountNonceApi_account_nonce` is the nonce returned in this accurate block.
     pub nonce: u64,
 }
 
-/// nonce准确块接纳的闭集错误；网络证明失败保留原分类正文供provider处理。
+/// nonce准确块接纳的闭集错误；网络证明失败保留原分类正文供provider处理。 / The closed set error accepted by the nonce accurate block; the network proves failure to keep the original classification text for the provider to process.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ChainAccountNonceError {
     InvalidArgument,
@@ -957,7 +957,7 @@ impl fmt::Display for ChainAccountNonceError {
     }
 }
 
-/// 同一准确块的已验证Runtime版本与metadata；不重新采样当前头拼接结果。
+/// 同一准确块的已验证Runtime版本与metadata；不重新采样当前头拼接结果。 / The verified Runtime version and metadata of the same accurate block; do not resample the current header splicing results.
 pub struct ChainRuntimeContextSnapshot {
     pub block_hash: [u8; 32],
     pub block_number: u64,
@@ -966,14 +966,14 @@ pub struct ChainRuntimeContextSnapshot {
     pub metadata: Vec<u8>,
 }
 
-/// 由 verified finalized ancestry 证明的一个 canonical 块身份。
+/// 由 verified finalized ancestry 证明的一个 canonical 块身份。 / A canonical block identity certified by verified finalized ancestry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChainFinalizedBlockSnapshot {
     pub block_number: u64,
     pub block_hash: [u8; 32],
 }
 
-/// 从同一个 verified finalized 上界回溯得到的升序 canonical 块闭区间。
+/// 从同一个 verified finalized 上界回溯得到的升序 canonical 块闭区间。 / The ascending canonical block closed interval obtained from the same verified finalized upper boundary.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChainFinalizedBlocksSnapshot {
     pub upper_block_number: u64,
@@ -981,7 +981,7 @@ pub struct ChainFinalizedBlocksSnapshot {
     pub blocks: Vec<ChainFinalizedBlockSnapshot>,
 }
 
-/// finalized ancestry 的强类型失败分类，供上层保持安全错误语义。
+/// finalized ancestry 的强类型失败分类，供上层保持安全错误语义。 / The strong type failure classification of finalized ancestry is for the upper layer to maintain safe error semantics.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ChainFinalizedAncestryError {
     InvalidArgument(String),
@@ -1031,10 +1031,10 @@ fn validated_finalized_ancestry_range_len(
     })
 }
 
-/// 对网络返回的 header 逐步执行 hash/number/parent ancestry 验证。
+/// 对网络返回的 header 逐步执行 hash/number/parent ancestry 验证。 / Perform hash/number/parent ancestry verification step by step on the header returned by the network.
 ///
-/// 唯一信任根是同步状态机给出的 exact verified finalized 上界；best 通知、recent block
-/// cache 和 peer 自报高度都不会进入本状态机。
+/// 唯一信任根是同步状态机给出的 exact verified finalized 上界；best 通知、recent block / The only trust root is the exact verified finalized upper boundary given by the synchronous state machine; best notification, recent block
+/// cache 和 peer 自报高度都不会进入本状态机。 / Neither cache nor peer self-reporting height will enter this state machine.
 struct FinalizedAncestryVerifier {
     upper_block_number: u64,
     upper_block_hash: [u8; 32],
@@ -1409,9 +1409,9 @@ mod finalized_ancestry_tests {
     fn lock_linearized_resample_does_not_misread_legal_upper_progress_as_regression() {
         let mut cache = FinalizedAncestryAnchorCache::new();
 
-        // 请求 A 在等待 cache 锁之前看到 #100；请求 B 先获得锁，并在线性化区间内
-        // 看到、提交 #101。生产路径要求 A 取得锁后重新采样，所以它随后也观察 #101，
-        // 不能把锁外的旧 #100 交给 cache。
+        // 请求 A 在等待 cache 锁之前看到 #100；请求 B 先获得锁，并在线性化区间内 / Request A sees #100 before waiting for the cache lock; request B gets the lock first, and within the linearization interval
+        // 看到、提交 #101。生产路径要求 A 取得锁后重新采样，所以它随后也观察 #101， / See and submit #101. The production path requires A to re-sample after obtaining the lock, so it then also observes #101,
+        // 不能把锁外的旧 #100 交给 cache。 / The old #100 outside the lock can't be handed over to the cache.
         let stale_sample_before_lock = (100, [0x10; 32]);
         let request_b_sample_inside_lock = (101, [0x11; 32]);
         cache
@@ -1452,10 +1452,10 @@ mod finalized_ancestry_tests {
     }
 }
 
-/// 统一 runtime 近头启发式与同步状态机阶段的完成语义。
+/// 统一 runtime 近头启发式与同步状态机阶段的完成语义。 / Unify the completion semantics of runtime near-head heuristic and synchronous state machine stages.
 ///
-/// runtime 已接近链头只说明目标 runtime 可用；只要 GRANDPA warp 尚未回到
-/// `Regular`，上层仍必须继续轮询，不能提前保存 database 或开放业务读写。
+/// runtime 已接近链头只说明目标 runtime 可用；只要 GRANDPA warp 尚未回到 / Runtime is close to the chain head, which only means that the target runtime is available; as long as GRANDPA warp has not returned
+/// `Regular`，上层仍必须继续轮询，不能提前保存 database 或开放业务读写。 / `Regular`, the upper level must still continue to poll, and cannot save the database in advance or open the business to read and write.
 fn chain_status_is_syncing(runtime_is_near_head: bool, sync_phase: SyncPhase) -> bool {
     !runtime_is_near_head || sync_phase != SyncPhase::Regular
 }
@@ -1580,7 +1580,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         let block_number_bytes = services.sync_service.block_number_bytes();
 
         Ok(Box::pin(async move {
-            // 中文注释：直接从同步服务抓当前 finalized/best 视图，避免再经过 system_health。
+            // 中文注释：直接从同步服务抓当前 finalized/best 视图，避免再经过 system_health。 / Chinese annotation: Grab the current finalized/best view directly from the synchronization service to avoid going through system_health again.
             let subscribe_all = services.sync_service.subscribe_all(16, false).await;
             let finalized_block_hash = header::hash_from_scale_encoded_header(
                 &subscribe_all.finalized_block_scale_encoded_header,
@@ -1655,11 +1655,11 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         }))
     }
 
-    /// 从同步状态机的 exact verified finalized 锚回溯并验证一个 canonical 高度闭区间。
+    /// 从同步状态机的 exact verified finalized 锚回溯并验证一个 canonical 高度闭区间。 / Trace back from the exact verified finalized anchor of the synchronous state machine and verify a canonical highly closed interval.
     ///
-    /// 每一步都按上一步 header 的 parent hash 请求下一条 header，并核对响应 hash、完整
-    /// SCALE header hash 与期望高度。该过程不读取 best 通知或 mixed recent block cache，
-    /// 因而 stale best、通知延迟和 A→B fork 不会改变 finalized 结论。
+    /// 每一步都按上一步 header 的 parent hash 请求下一条 header，并核对响应 hash、完整 / Each step requests the next header according to the parent hash of the previous header, and check the response hash, complete
+    /// SCALE header hash 与期望高度。该过程不读取 best 通知或 mixed recent block cache， / SCALE header hash and expected height. The process does not read the best notification or mixed recent block cache,
+    /// 因而 stale best、通知延迟和 A→B fork 不会改变 finalized 结论。 / Therefore, stale best, notification delay and A→B fork will not change the finalized conclusion.
     pub fn chain_finalized_blocks_at(
         &self,
         chain_id: ChainId,
@@ -1676,7 +1676,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         >,
         ChainFinalizedAncestryError,
     > {
-        // 先做纯算术门禁；超大范围不能触发 service clone、网络请求或结果分配。
+        // 先做纯算术门禁；超大范围不能触发 service clone、网络请求或结果分配。 / Do pure arithmetic access control first; super-large range cannot trigger service clone, network request or result allocation.
         let _expected_len =
             validated_finalized_ancestry_range_len(start_number, end_number, maximum_blocks)?;
         let services = self
@@ -1685,12 +1685,12 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         let block_number_bytes = services.sync_service.block_number_bytes();
 
         Ok(Box::pin(async move {
-            // 先取得独立 finalized proof cache 的串行化锁，再读取同步状态机的 verified
-            // 字段。否则并发调用可能让较早采到 upper=100 的请求排在已提交 upper=101 的
-            // 请求之后进入缓存，把合法推进误判成回退。该锁本来就覆盖整次 ancestry walk，
-            // 因而把快照采样移入锁内不会扩大并发边界。
+            // 先取得独立 finalized proof cache 的串行化锁，再读取同步状态机的 verified / First acquire the independent finalized proof cache serialization lock, then read the sync state machine verified
+            // 字段。否则并发调用可能让较早采到 upper=100 的请求排在已提交 upper=101 的 / fields. Otherwise, a concurrent request that sampled upper=100 earlier could enter the cache after one that already committed upper=101,
+            // 请求之后进入缓存，把合法推进误判成回退。该锁本来就覆盖整次 ancestry walk， / misclassifying valid advancement as rollback. This lock already covers the entire ancestry walk,
+            // 因而把快照采样移入锁内不会扩大并发边界。 / so moving snapshot sampling inside the lock does not expand the concurrency boundary.
             let mut anchor_cache = services.finalized_ancestry_cache.lock().await;
-            // 必须直接读取同步状态机的 verified 字段；surface finalized/best 通知可能仍旧。
+            // 必须直接读取同步状态机的 verified 字段；surface finalized/best 通知可能仍旧。 / The verified field of the synchronous state machine must be read directly; the surface finalized/best notification may still be.
             let activity = services.sync_service.sync_activity_snapshot().await;
             if end_number > activity.current_verified_finalized_block_number {
                 return Err(ChainFinalizedAncestryError::AboveVerifiedUpper(
@@ -1703,8 +1703,8 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                     activity.current_verified_finalized_block_hash,
                 )
                 .map_err(ChainFinalizedAncestryError::Integrity)?;
-            // exact recent 只能来自此前完整成功的 ancestry batch；命中仍已先完成 current
-            // verified upper 的单调性/同高 hash 复核，因此它是性能索引而非第二安全真源。
+            // exact recent 只能来自此前完整成功的 ancestry batch；命中仍已先完成 current / Exact recent can only come from the previous complete and successful ancestry batch; the hit has still been completed first current
+            // verified upper 的单调性/同高 hash 复核，因此它是性能索引而非第二安全真源。 / The monotony/high hash review of verified upper, so it is a performance index rather than a second security source.
             if let Some(blocks) = anchor_cache.exact_blocks(start_number, end_number) {
                 return Ok(ChainFinalizedBlocksSnapshot {
                     upper_block_number: activity.current_verified_finalized_block_number,
@@ -1712,8 +1712,8 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                     blocks,
                 });
             }
-            // 只选此前从 verified ancestry 推导并保持无冲突的独立 sparse anchor。
-            // 缓存淘汰时回退到当前 verified upper，仅影响请求数量，不改变验证步骤。
+            // 只选此前从 verified ancestry 推导并保持无冲突的独立 sparse anchor。 / Only select the independent sparse anchor previously derived from verified ancestry and maintained without conflict.
+            // 缓存淘汰时回退到当前 verified upper，仅影响请求数量，不改变验证步骤。 / When the cache is eliminated, it retreats to the current verified upper, which only affects the number of requests and does not change the verification steps.
             let (proof_anchor_number, proof_anchor_hash) = anchor_cache
                 .nearest_anchor_at_or_above(
                     end_number,
@@ -1803,7 +1803,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
             }
 
             let block_number_bytes = services.sync_service.block_number_bytes();
-            // 中文注释：缓存未命中时，再用一次当前同步视图兜住 finalized / non-finalized 头部区间。
+            // 中文注释：缓存未命中时，再用一次当前同步视图兜住 finalized / non-finalized 头部区间。 / Chinese annotation: When the cache is not hit, use the current synchronization view to cover the finalized / non-finalized header interval again.
             let subscribe_all = services.sync_service.subscribe_all(16, false).await;
             let finalized_block_hash = header::hash_from_scale_encoded_header(
                 &subscribe_all.finalized_block_scale_encoded_header,
@@ -1850,7 +1850,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         }
 
         Ok(Box::pin(async move {
-            // 中文注释：直接按 block hash 向 peer 拉 body，优先避免再走 legacy `chain_getBlock`。
+            // 中文注释：直接按 block hash 向 peer 拉 body，优先避免再走 legacy `chain_getBlock`。 / Chinese annotation: Directly press block hash to pull body to peer, and avoid going to legacy `chain_getBlock` first.
             let block_data = services
                 .sync_service
                 .clone()
@@ -2067,8 +2067,8 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                 });
             }
 
-            // 中文注释：金额展示统一读 finalized 状态根，避免 best 头上短暂可见的余额
-            // 和最终确认后的余额不一致；交易三段状态仍由上层监听 best/inBlock/finalized。
+            // 中文注释：金额展示统一读 finalized 状态根，避免 best 头上短暂可见的余额 / Chinese annotation: The amount display uniformly reads the finalized status root to avoid the briefly visible balance on the head of best.
+            // 和最终确认后的余额不一致；交易三段状态仍由上层监听 best/inBlock/finalized。 / Inconsistent with the balance after final confirmation; the status of the three segments of the transaction is still monitored by the upper level best/inBlock/finalized.
             let mut values: Vec<Option<Option<Vec<u8>>>> =
                 (0..storage_keys.len()).map(|_| None).collect();
             let mut query = services
@@ -2247,9 +2247,9 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         }))
     }
 
-    /// 在调用方已验证的准确块上取得同一Runtime的版本和metadata。
-    /// 当前订阅已经固定的最终根、非最终块直接复用Runtime；历史块必须按目标hash
-    /// 验证header与代码存储证明。不会把另一次采样的当前头当成请求块。
+    /// 在调用方已验证的准确块上取得同一Runtime的版本和metadata。 / Get the version and metadata of the same Runtime on the exact block verified by the caller.
+    /// 当前订阅已经固定的最终根、非最终块直接复用Runtime；历史块必须按目标hash / The final root and non-final blocks that have been fixed in the current subscription are directly reused with Runtime; the history block must be hashed according to the target.
+    /// 验证header与代码存储证明。不会把另一次采样的当前头当成请求块。 / Verify the header and the code storage certificate. The current header of another sample will not be treated as a request block.
     pub fn chain_runtime_context_at(
         &self,
         chain_id: ChainId,
@@ -2293,14 +2293,14 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
             let result = async {
                 let span = RuntimeDiagnosticSpan::start("runtime_context_pin");
                 let pinned = if reported {
-                    // 已报告但pin失败意味着订阅失效；必须报错，不能改取另一个块。
+                    // 已报告但pin失败意味着订阅失效；必须报错，不能改取另一个块。 / It has been reported but pin failure means that the subscription is invalid; an error must be reported and cannot be changed to another block.
                     services
                         .runtime_service
                         .pin_pinned_block_runtime(subscription_id, block_hash)
                         .await
                         .map_err(|_| "Runtime subscription is obsolete".to_owned())
                 } else {
-                    // 历史块不属于订阅固定集合；保留准确header与代码证明读取能力。
+                    // 历史块不属于订阅固定集合；保留准确header与代码证明读取能力。 / The history block does not belong to the subscription fixed collection; it retains the accurate header and code proof reading ability.
                     let span = RuntimeDiagnosticSpan::start("runtime_context_historical");
                     let result = async {
                         let block = services
@@ -2399,7 +2399,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         }))
     }
 
-    /// 只查询调用方指定的准确best；同一Runtime订阅核对后才发起证明请求。
+    /// 只查询调用方指定的准确best；同一Runtime订阅核对后才发起证明请求。 / Only query the exact best specified by the caller; the same Runtime subscription is checked before initiating the proof request.
     pub fn chain_account_next_index_snapshot(
         &self,
         chain_id: ChainId,
@@ -2445,7 +2445,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
             );
 
             let result = async {
-                // 两种best状态均使用同一pin入口；目标不符时不能改查另一个块。
+                // 两种best状态均使用同一pin入口；目标不符时不能改查另一个块。 / Both best states use the same pin entry; when the target does not match, the other block cannot be checked.
                 let (block_hash, block_number) = target?;
                 let pin_span = RuntimeDiagnosticSpan::start("nonce_pin_runtime");
                 let pinned = services
@@ -2459,7 +2459,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                     return Err(ChainAccountNonceError::Integrity);
                 }
 
-                // 账户、块和状态根都来自本次已接纳请求及同一pin，证明执行保持原值。
+                // 账户、块和状态根都来自本次已接纳请求及同一pin，证明执行保持原值。 / The account, block and status root all come from this accepted request and the same pin, which proves that the execution maintains the original value.
                 let requested_account_id = account_id.clone();
                 let call_span = RuntimeDiagnosticSpan::start("nonce_runtime_call");
                 let nonce_result = services
@@ -2491,7 +2491,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                 })
             }
             .await;
-            // 接纳失败、pin失败和证明失败均释放同一订阅；取消沿原RAII清理。
+            // 接纳失败、pin失败和证明失败均释放同一订阅；取消沿原RAII清理。 / Accept failure, pin failure and proof failure all release the same subscription; cancel along the original RAII cleanup.
             drop(cleanup);
             let _ = cleanup_rx.await;
             result
@@ -2529,8 +2529,8 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
             print_warning_genesis_root_chainspec,
             genesis_block_state_root,
         ) = {
-            // 上游 smol-dot/smoldot#1017 完成前，读取创世哈希仍需构建完整链信息。
-            // 当前调用方只消费链信息，运行时返回值由该接口在此处显式丢弃。
+            // 上游 smol-dot/smoldot#1017 完成前，读取创世哈希仍需构建完整链信息。 / Before the upstream smol-dot/smoldot#1017 is completed, it is still necessary to build a complete chain information to read the Genesis hash.
+            // 当前调用方只消费链信息，运行时返回值由该接口在此处显式丢弃。 / The current caller only consumes chain information, and the runtime return value is explicitly discarded by the interface here.
             let genesis_chain_information = chain_spec.to_chain_information().map(|(ci, _)| ci);
 
             match genesis_chain_information {
@@ -2593,8 +2593,8 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                 .light_sync_state()
                 .map(|s| s.to_chain_information());
 
-            // 启动锚点诊断只记录结构化高度，不输出 database 正文，便于确认本机
-            // finalized database 是否被成功解码以及与安装包 checkpoint 的优先级。
+            // 启动锚点诊断只记录结构化高度，不输出 database 正文，便于确认本机 / Start the anchor point diagnosis to record only the structured height and do not output the database body, which is convenient to confirm the local machine.
+            // finalized database 是否被成功解码以及与安装包 checkpoint 的优先级。 / Whether the finalized database is successfully decoded and the priority of the installation package checkpoint.
             log!(
                 &self.platform,
                 Debug,
@@ -2657,10 +2657,10 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                 ) => (None, false, known_nodes, runtime_code_hint),
                 (None, None, None) => (None, false, Vec::new(), None),
 
-                // CitizenApp 的签名安装包固定内置创世 checkpoint。该 checkpoint 在
-                // chain-spec 层以 `GenesisBlockCheckpoint` 表示，但本机 database 中
-                // 更高的 chain information 仍必须成为真实同步起点；否则每次冷启动
-                // 都会错误回到 `#0` 并重复 warp。
+                // CitizenApp 的签名安装包固定内置创世 checkpoint。该 checkpoint 在 / The signature installation package of CitizenApp is fixed to the built-in Genesis checkpoint. The checkpoint is in
+                // chain-spec 层以 `GenesisBlockCheckpoint` 表示，但本机 database 中 / The chain-spec layer is represented by `GenesisBlockCheckpoint`, but in the local database
+                // 更高的 chain information 仍必须成为真实同步起点；否则每次冷启动 / Higher chain information must still be the starting point of real synchronization; otherwise, every cold start
+                // 都会错误回到 `#0` 并重复 warp。 / It will return to `#0` by mistake and repeat warp.
                 (
                     Some(_),
                     None
@@ -3009,7 +3009,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
                     );
                 }
 
-                // 上游 paritytech/smoldot#2584 完成前保留 badBlocks 警告检查。
+                // 上游 paritytech/smoldot#2584 完成前保留 badBlocks 警告检查。 / Upstream paritytech/smoldot#2584 Keep the badBlocks warning check before completion.
                 if chain_spec.bad_blocks_hashes().count() != 0 {
                     log!(
                         &self.platform,
@@ -3111,7 +3111,7 @@ impl<TPlat: platform::PlatformRef, TChain> Client<TPlat, TChain> {
         {
             let frontend = json_rpc_service::service(json_rpc_service::Config {
                 platform: self.platform.clone(),
-                // 当前同一条链下的多个 JSON-RPC 服务共用日志名，由调用上下文区分。
+                // 当前同一条链下的多个 JSON-RPC 服务共用日志名，由调用上下文区分。 / Multiple JSON-RPC services under the same chain currently share log names, which are distinguished by the call context.
                 log_name: log_name.clone(),
                 max_pending_requests,
                 max_subscriptions,
@@ -3268,7 +3268,7 @@ fn convert_runtime_version_snapshot(
     }
 }
 
-/// 只接纳同次订阅的准确best；Runtime落后时未就绪，换块或高度冲突时拒绝。
+/// 只接纳同次订阅的准确best；Runtime落后时未就绪，换块或高度冲突时拒绝。 / Only accept the exact best of the same subscription; it is not ready when the Runtime is behind, and it is rejected when the block is changed or highly conflicted.
 fn nonce_target(
     finalized_header: &[u8],
     blocks: &[runtime_service::BlockNotification],
@@ -3290,7 +3290,7 @@ fn nonce_target(
     Err(ChainAccountNonceError::Conflict)
 }
 
-// 本SDK的nonce扩展只提取闭集错误分类，不输出证明、节点、账户或上游错误载荷。
+// 本SDK的nonce扩展只提取闭集错误分类，不输出证明、节点、账户或上游错误载荷。 / The nonce extension of this SDK only extracts the closed set error classification, and does not output the proof, node, account or upstream error load.
 fn nonce_runtime_error(error: runtime_service::RuntimeCallError) -> String {
     use runtime_service::{RuntimeCallError, RuntimeCallInaccessibleError};
     use network_service::CallProofRequestError as CallProofError;
@@ -3308,7 +3308,7 @@ fn nonce_runtime_error(error: runtime_service::RuntimeCallError) -> String {
                 RuntimeCallInaccessibleError::ChildStorageRequest(_) => 4,
             };
             counts[index] += 1;
-            // 只展开已有网络错误枚举；不输出peer、请求、响应或证明字节。
+            // 只展开已有网络错误枚举；不输出peer、请求、响应或证明字节。 / Only expand the existing network error enumeration; do not output peer, request, response or proof bytes.
             if let RuntimeCallInaccessibleError::Network(error) = error {
                 let index = match error {
                     CallProofError::NoConnection => 0,
@@ -3333,7 +3333,7 @@ fn nonce_runtime_error(error: runtime_service::RuntimeCallError) -> String {
     format!("Failed to execute AccountNonceApi_account_nonce: {error}; proof_network={} proof_invalid={} proof_missing={} storage_request={} child_storage_request={} network_no_connection={} network_request_too_large={} network_remote_couldnt_answer={} network_response_decode={} network_connection_shutdown={} network_timeout={} network_protocol_unavailable={} network_substream_closed={} network_substream_reset={} network_negotiation={} network_response_invalid_leb128={} network_response_too_large={}", counts[0], counts[1], counts[2], counts[3], counts[4], network[0], network[1], network[2], network[3], network[4], network[5], network[6], network[7], network[8], network[9], network[10], network[11])
 }
 
-/// AccountNonceApi v1在本链返回SCALE u32；拒绝截断、空值和多余字节。
+/// AccountNonceApi v1在本链返回SCALE u32；拒绝截断、空值和多余字节。 / AccountNonceApi v1 returns SCALE u32 in this chain; rejects truncation, empty values and redundant bytes.
 fn decode_account_nonce(output: &[u8]) -> Result<u64, String> {
     let bytes: [u8; 4] = output
         .try_into()
@@ -3341,7 +3341,7 @@ fn decode_account_nonce(output: &[u8]) -> Result<u64, String> {
     Ok(u64::from(u32::from_le_bytes(bytes)))
 }
 
-/// 校验历史header自身hash和高度；状态根随后只从这份header解码。
+/// 校验历史header自身hash和高度；状态根随后只从这份header解码。 / Check the history header's own hash and height; the state root then only decodes from this header.
 fn validate_runtime_header(
     encoded: &[u8],
     number_bytes: usize,
@@ -3359,7 +3359,7 @@ fn validate_runtime_header(
     Ok(())
 }
 
-/// Runtime查询共用的引用释放；取消也独立排空本订阅已报告的引用。
+/// Runtime查询共用的引用释放；取消也独立排空本订阅已报告的引用。 / Shared reference release for Runtime queries; cancellation also independently drains references reported by this subscription.
 fn runtime_subscription_cleanup<TPlat: platform::PlatformRef>(
     platform: TPlat,
     service: Arc<runtime_service::RuntimeService<TPlat>>,
@@ -3405,7 +3405,7 @@ fn runtime_subscription_cleanup<TPlat: platform::PlatformRef>(
     (cleanup, rx)
 }
 
-/// 只拥有一次释放动作；正常完成、错误返回与Future取消共用同一析构路径。
+/// 只拥有一次释放动作；正常完成、错误返回与Future取消共用同一析构路径。 / Only one release action; normal completion, error return and Future cancel share the same deconstruction path.
 struct RuntimeCleanup<F: FnOnce()>(Option<F>);
 
 impl<F: FnOnce()> Drop for RuntimeCleanup<F> {
@@ -3416,7 +3416,7 @@ impl<F: FnOnce()> Drop for RuntimeCleanup<F> {
     }
 }
 
-// 只将现有错误枚举映射为源码固定类别，不格式化节点、证明或上游错误载荷。
+// 只将现有错误枚举映射为源码固定类别，不格式化节点、证明或上游错误载荷。 / Only map the existing error enumeration to the source code fixed category, without formatting nodes, proofs or upstream error loads.
 #[cfg(any(feature = "std", test))]
 fn runtime_error_categories(error: &runtime_service::RuntimeCallError) -> (&'static str, Vec<&'static str>) {
     use runtime_service::{RuntimeCallError, RuntimeCallExecutionError, RuntimeCallInaccessibleError, RuntimeError};
@@ -3443,7 +3443,7 @@ fn runtime_error_categories(error: &runtime_service::RuntimeCallError) -> (&'sta
     }
 }
 
-// 两种诊断共用闭集分类，不能把上游错误正文带入日志。
+// 两种诊断共用闭集分类，不能把上游错误正文带入日志。 / The two diagnostics share the closed set classification, and the upstream error text cannot be brought into the log.
 #[cfg(any(feature = "std", test))]
 fn runtime_proof_category(error: &network_service::CallProofRequestError) -> &'static str {
     use network_service::CallProofRequestError as CallProofError;
@@ -3467,7 +3467,7 @@ fn runtime_proof_category(error: &network_service::CallProofRequestError) -> &'s
     }
 }
 
-// 只接受两种固定调用及原三次尝试；类型化公开PeerID无法注入日志字段。
+// 只接受两种固定调用及原三次尝试；类型化公开PeerID无法注入日志字段。 / Only two fixed calls and the original three attempts are accepted; the typed public PeerID cannot inject the log field.
 #[cfg(any(feature = "std", test))]
 fn runtime_proof_diagnostic(
     enabled: bool,
@@ -3490,7 +3490,7 @@ fn runtime_proof_diagnostic(
     ))
 }
 
-// 默认关闭；不接收账户、块、参数、Runtime或证明载荷，输出失败不覆盖原网络错误。
+// 默认关闭；不接收账户、块、参数、Runtime或证明载荷，输出失败不覆盖原网络错误。 / Shut down by default; do not receive accounts, blocks, parameters, Runtime or proof loads, and the output failure does not overwrite the original network error.
 fn runtime_proof_error(
     _peer: &network_service::PeerId,
     _function: &str,
@@ -3514,8 +3514,8 @@ fn runtime_proof_error(
     }
 }
 
-/// 定向诊断默认关闭，只输出固定阶段、结果及错误枚举类别；不接收业务值或错误文本。
-/// no_std构建完全移除系统环境、时钟及输出，仍使用完全相同的Runtime读取逻辑。
+/// 定向诊断默认关闭，只输出固定阶段、结果及错误枚举类别；不接收业务值或错误文本。 / Directional diagnosis is turned off by default, and only fixed stages, results and error enumeration categories are output; business values or error texts are not received.
+/// no_std构建完全移除系统环境、时钟及输出，仍使用完全相同的Runtime读取逻辑。 / The no_std construction completely removes the system environment, clock and output, and still uses exactly the same Runtime reading logic.
 struct RuntimeDiagnosticSpan {
     #[cfg(feature = "std")]
     inner: Option<(&'static str, std::time::Instant)>,
@@ -3589,7 +3589,7 @@ mod runtime_query_tests {
             (Network::Request(Wire::Request(Request::Substream(Stream::ResponseInvalidLeb128))), "network_response_invalid_leb128"),
             (Network::Request(Wire::Request(Request::Substream(Stream::ResponseTooLarge))), "network_response_too_large"),
         ];
-        // 两个合成公钥区分同一对端重复尝试和不同对端；不读取真实节点或密钥。
+        // 两个合成公钥区分同一对端重复尝试和不同对端；不读取真实节点或密钥。 / Two synthetic public keys distinguish between repeated attempts at the same end and different ends; do not read the real node or key.
         for key in [7, 8] {
             let peer = network_service::PeerId::from_public_key(&PublicKey::Ed25519([key; 32]));
             for function in ["AccountNonceApi_account_nonce", "Metadata_metadata"] {
@@ -3612,7 +3612,7 @@ mod runtime_query_tests {
         );
         let error = network_service::CallProofRequestError::NoConnection;
         assert!(runtime_proof_diagnostic(false, &peer, "Metadata_metadata", 1, &error).is_none());
-        // 动态方法中的业务值和换行不能进入固定字段；序号超界也不扩大诊断输出。
+        // 动态方法中的业务值和换行不能进入固定字段；序号超界也不扩大诊断输出。 / The business value and line change in the dynamic method cannot enter the fixed field; the serial number exceeds the boundary and does not expand the diagnostic output.
         for function in ["", "state_call", "Metadata_metadata\naccount=synthetic", "AccountNonceApi_account_nonce extra"] {
             assert!(runtime_proof_diagnostic(true, &peer, function, 1, &error).is_none());
         }
@@ -3621,7 +3621,7 @@ mod runtime_query_tests {
         }
     }
 
-    // 合成错误只验证闭集分类；不构造真实节点、证明或Runtime载荷。
+    // 合成错误只验证闭集分类；不构造真实节点、证明或Runtime载荷。 / Synthetic errors only verify the closed set classification; do not construct real nodes, proofs or Runtime loads.
     #[test]
     fn runtime_diagnostics_classify_errors_without_exposing_payloads() {
         use runtime_service::{RuntimeCallError as Call, RuntimeCallExecutionError as Execution,
@@ -3678,7 +3678,7 @@ mod runtime_query_tests {
         let finalized = encoded_header(10, 10);
         let finalized_hash = header::hash_from_scale_encoded_header(&finalized);
         assert_eq!(nonce_target(&finalized, &[], 4, finalized_hash, 10), Ok((finalized_hash, 10)));
-        // 存在未成为best的分叉时，只能接纳指定的最终根。
+        // 存在未成为best的分叉时，只能接纳指定的最终根。 / When there is a fork that does not become the best, only the specified final root can be accepted.
         assert_eq!(
             nonce_target(&finalized, &[block(11, false)], 4, finalized_hash, 10),
             Ok((finalized_hash, 10))
@@ -3700,7 +3700,7 @@ mod runtime_query_tests {
         fork.scale_encoded_header = encoded_header(12, 99);
         let fork_hash = header::hash_from_scale_encoded_header(&fork.scale_encoded_header);
         let blocks = [best, fork];
-        // 同高度不同hash、已前进的head、同hash错高度都不能获得可执行目标。
+        // 同高度不同hash、已前进的head、同hash错高度都不能获得可执行目标。 / Hash with different heights, heads that have moved forward, and heads with different heights with the same hash cannot obtain executable goals.
         for (hash, number) in [
             (fork_hash, 12),
             (header::hash_from_scale_encoded_header(&finalized), 10),
@@ -3708,7 +3708,7 @@ mod runtime_query_tests {
         ] {
             assert_eq!(nonce_target(&finalized, &blocks, 4, hash, number), Err(ChainAccountNonceError::Conflict));
         }
-        // Runtime视图尚落后时明确未就绪；不能把自己的best改作请求目标。
+        // Runtime视图尚落后时明确未就绪；不能把自己的best改作请求目标。 / The Runtime view is clearly not ready when it is still behind; you can't change your best to the request target.
         assert_eq!(nonce_target(&finalized, &blocks, 4, [1; 32], 13), Err(ChainAccountNonceError::NotReady));
         assert_eq!(nonce_target(&finalized, &blocks, 4, [1; 32], u64::MAX), Err(ChainAccountNonceError::NotReady));
     }
@@ -4173,8 +4173,8 @@ fn spawn_recent_block_cache_task<TPlat: platform::PlatformRef>(
                 {
                     true
                 } else {
-                    // finality 回退、同高度冲突或畸形 header 都使旧视图失去可组合性。
-                    // 清空后重新订阅，期间历史查询只会返回 `None`，不会把旧分支提升。
+                    // finality 回退、同高度冲突或畸形 header 都使旧视图失去可组合性。 / Finality regress, high-level conflict or deformed header all make the old view lose its combinability.
+                    // 清空后重新订阅，期间历史查询只会返回 `None`，不会把旧分支提升。 / After clearing, re-subscribe. During the period, the historical query will only return `None` and will not upgrade the old branch.
                     cache.invalidate();
                     false
                 }

@@ -1,11 +1,11 @@
-//! 验证metadata驱动的账户地址、存储、调用及常量编解码。
+//! 验证metadata驱动的账户地址、存储、调用及常量编解码。 / Verify the account address, storage, call and constant coding and decoding of metadata-driven.
 
 use super::*;
 use crate::chain::codec::decode_metadata_strict;
 
 const METADATA_HEX: &str = include_str!("runtime.hex");
 
-// 固定历史metadata按自身索引取名，禁止把历史捕获的名称当作现行Runtime合同。
+// 固定历史metadata按自身索引取名，禁止把历史捕获的名称当作现行Runtime合同。 / Fixed historical metadata is named according to its own index, and it is forbidden to treat the name of historical capture as the current Runtime contract.
 fn fixture_pallet_name(metadata: &Metadata, index: u8) -> String {
     metadata.pallet_by_index(index).expect("fixture pallet index").name().to_owned()
 }
@@ -73,7 +73,7 @@ fn call_indices(metadata: &Metadata, pallet_name: &str, call_name: &str) -> (u8,
 
 #[test]
 fn revive_metadata_preserves_native_calls_and_zero_byte_set_origin() {
-    // 固定历史Wasm的V15金标；源码测试版本为0/0，不代表现行链上版本。
+    // 固定历史Wasm的V15金标；源码测试版本为0/0，不代表现行链上版本。 / V15 golden fixtures of fixed history Wasm; the source code test version is 0/0, which does not represent the current on-chain version.
     let text = include_str!("revive.hex").trim();
     let hex = text.strip_prefix("0x").expect("metadata prefix");
     let bytes = (0..hex.len())
@@ -238,7 +238,7 @@ fn chain_codec_reads_unsigned_constant_from_verified_metadata() {
             .trim_start_matches("0x"),
     )
     .unwrap();
-    // 链上转账历史合同只在其v15金标中验证，不把历史pallet名带入当前个人金标。
+    // 链上转账历史合同只在其v15金标中验证，不把历史pallet名带入当前个人金标。 / The on-chain transfer history contract is only verified in its v15 golden fixtures, and the historical pallet name is not brought into the current personal golden fixtures.
     let historical = hex::decode(
         include_str!("revive.hex")
             .trim()
@@ -267,7 +267,7 @@ fn chain_codec_reads_unsigned_constant_from_verified_metadata() {
     assert!(read(&metadata, "System", "Version").is_err());
 }
 
-/// 当前个人模块的公开metadata来自实际编译Runtime，历史夹具及原断言保持。
+/// 当前个人模块的公开metadata来自实际编译Runtime，历史夹具及原断言保持。 / The public metadata of the current personal module comes from the actual compilation Runtime, and the historical fixtures and the original assertions are maintained.
 #[test]
 fn personal_metadata_keeps_pallet_and_call_contract() {
     let bytes = hex::decode(
@@ -299,7 +299,7 @@ fn personal_metadata_keeps_pallet_and_call_contract() {
             "missing personal storage: {name}"
         );
     }
-    // 以真实metadata验证三字段成员，旧CID槽不得混入当前调用。
+    // 以真实metadata验证三字段成员，旧CID槽不得混入当前调用。 / Verify the three-field members with real metadata, and the old CID slot must not be mixed into the current call.
     let create_call = |cid_slot: bool| {
         let mut call = vec![7, 0, 4, b'x', 8];
         for wallet in [1u8, 2] {
@@ -330,7 +330,7 @@ fn personal_metadata_keeps_pallet_and_call_contract() {
     );
 }
 
-/// 真实Runtime导出的当前机构协议：两个结构没有旧枚举或钱包字段。
+/// 真实Runtime导出的当前机构协议：两个结构没有旧枚举或钱包字段。 / The current institutional protocol exported by the real Runtime: the two structures do not have old enumeration or wallet fields.
 #[test]
 fn institution_metadata_encodes_person_cids_seats_and_separate_registration() {
     use scale_value::Value;
@@ -413,7 +413,7 @@ fn institution_metadata_encodes_person_cids_seats_and_separate_registration() {
             }
             let mut trailing = encoded.clone(); trailing.push(0);
             assert!(validate_opaque_runtime_call(&current, &OpaqueTransactionCall::try_new(trailing).unwrap()).is_err());
-            // 旧治理enum前缀、登记法代槽和call10不能被新metadata解释为有效调用。
+            // 旧治理enum前缀、登记法代槽和call10不能被新metadata解释为有效调用。 / The old governance enum prefix, registration method substitute slot and call10 cannot be interpreted as effective calls by the new metadata.
             let mut legacy = vec![index, call_index];
             legacy.extend(cid.to_vec().encode()); legacy.push(1);
             legacy.extend_from_slice(&encoded[2 + cid.to_vec().encode().len()..]);
@@ -441,7 +441,7 @@ fn institution_metadata_encodes_person_cids_seats_and_separate_registration() {
         expected.extend(persons[0].as_bytes().to_vec().encode());
         assert_eq!(legal, expected);
     }
-    // RoleVoters的第二个键直接是RoleSubject，不套AuthorizationSubject::Institution枚举。
+    // RoleVoters的第二个键直接是RoleSubject，不套AuthorizationSubject::Institution枚举。 / The second key of RoleVoters is directly RoleSubject, without AuthorizationSubject::Institution enumeration.
     let key = super::chain_codec(&bytes, &serde_json::to_vec(&serde_json::json!({
         "op":"storage", "pallet":"VotingEngine", "entry":"RoleVoters", "keys":[
             {"kind":"integer","value":"42"},

@@ -1,4 +1,4 @@
-// 验证 Windows Host 只读取三个精确命名的普通 CitizenChain 资产文件。
+// 验证 Windows Host 只读取所选国家精确命名的普通 CitizenChain 资产文件。 / Verify that Windows Host only reads the selected country file.
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -27,28 +27,24 @@ int main() {
   using citizen_sdk::HostError;
 
   citizen_sdk::windows::test::TempDirectory temporary("assets");
-  const auto directory = temporary.path() / "chain";
+  const auto directory = temporary.path() / "chains";
   std::filesystem::create_directories(directory);
-  write(directory / "manifest.json", "manifest");
-  write(directory / "chainspec.json", "chainspec");
-  write(directory / "light_sync_state.json", "sync");
+  write(directory / "citizenchain-cn.json", "network-cn");
+  write(directory / "citizenchain-ad.json", "disabled-ad");
   write(directory / "untrusted-extra.json", "ignored");
 
-  const auto assets = Assets::load(directory);
-  assert(std::string(assets.manifest.begin(), assets.manifest.end()) ==
-         "manifest");
-  assert(std::string(assets.chain_spec.begin(), assets.chain_spec.end()) ==
-         "chainspec");
-  assert(std::string(assets.light_sync_state.begin(),
-                     assets.light_sync_state.end()) == "sync");
+  const auto assets = Assets::load(directory, "CN");
+  assert(std::string(assets.network_config.begin(), assets.network_config.end()) == "network-cn");
+  const auto other = Assets::load(directory, "AD");
+  assert(std::string(other.network_config.begin(), other.network_config.end()) == "disabled-ad");
 
-  std::filesystem::remove(directory / "manifest.json");
-  // 硬链接不要求提升权限，仍必须因多链接的同一文件身份而拒绝。
-  std::filesystem::create_hard_link(directory / "chainspec.json",
-                                   directory / "manifest.json");
+  std::filesystem::remove(directory / "citizenchain-cn.json");
+  // 硬链接不要求提升权限，仍必须因多链接的同一文件身份而拒绝。 / Hard links do not require upgrade permissions, and must still be rejected because of the identity of the same file of multiple links.
+  std::filesystem::create_hard_link(directory / "citizenchain-ad.json",
+                                   directory / "citizenchain-cn.json");
   bool symlink_rejected = false;
   try {
-    (void)Assets::load(directory);
+    (void)Assets::load(directory, "CN");
   } catch (const HostError &error) {
     symlink_rejected = error.code() == CITIZENSDK_ERROR_INTEGRITY;
   }
@@ -56,7 +52,7 @@ int main() {
 
   bool relative_rejected = false;
   try {
-    (void)Assets::load("relative-assets");
+    (void)Assets::load("relative-assets", "CN");
   } catch (const HostError &error) {
     relative_rejected = error.code() == CITIZENSDK_ERROR_INVALID_ARGUMENT;
   }

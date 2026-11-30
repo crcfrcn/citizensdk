@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-za",
+  "properties": {
+    "countryCode": "ZA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 21,
+    "tokenSymbol": "ZAR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.resbank.co.za/en/home"
+  },
+  "name": "CitizenChainZA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-za"
+}

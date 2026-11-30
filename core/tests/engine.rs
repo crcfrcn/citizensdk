@@ -1,4 +1,4 @@
-//! 验证Engine的模块组合、链状态持久化及依赖失败边界。
+//! 验证Engine的模块组合、链状态持久化及依赖失败边界。 / Verify the module combination, chain state persistence and dependency failure boundary of Engine.
 
 #![cfg(feature = "chain")]
 
@@ -67,8 +67,8 @@ fn hex_bytes(value: &str) -> Vec<u8> {
 
 fn identity(genesis: u8) -> ChainIdentity {
     match ChainIdentity::try_new(
-        "citizenchain-cn",
-        "citizenchain-cn",
+        "test-chain",
+        "test-chain",
         Hash32::from_bytes([genesis; 32]),
     ) {
         Ok(identity) => identity,
@@ -205,7 +205,7 @@ impl ChainDatabaseStore for FakeChainDatabase {
 
 impl VerifiedChainClient for FakeClient {
     fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
-        Box::pin(async { Ok(ChainIdentity::citizenchain()) })
+        Box::pin(async { Ok(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone()) })
     }
 
     fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
@@ -271,7 +271,7 @@ impl VerifiedChainClient for FakeClient {
         self.exports.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             ExportedChainState::try_new(
-                ChainIdentity::citizenchain(),
+                citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
                 CHAIN_STATE_FORMAT_VERSION,
                 self.block.require_finalized()?,
                 vec![1],
@@ -375,7 +375,7 @@ fn engine_with_options_and_runtime_cache(
             });
             store
         });
-    let components = CitizenEngine::new(
+    let components = CitizenEngine::new(Some(citizensdk::chain::assets::network("CN").unwrap().config),
         Some(client),
         None,
         Some(Arc::clone(&chain_database) as Arc<dyn ChainDatabaseStore>),
@@ -599,7 +599,7 @@ fn engine_owns_import_startup_and_export_lifecycle() {
         .require_finalized()
         .unwrap_or_else(|error| panic!("finalized fixture failed: {error}"));
     let imported = match ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         finalized,
         vec![1],
@@ -653,7 +653,7 @@ fn empty_chain_database_restore_is_a_pre_start_noop() {
 fn stored_chain_database_is_restored_and_revision_committed_before_start() {
     let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 100);
     let stored = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         finalized,
         vec![0x51, 0x52],
@@ -698,7 +698,7 @@ fn corrupt_persisted_chain_state_is_rejected_before_provider_import() {
 #[test]
 fn restore_cas_conflict_after_provider_import_is_one_way_start_failed() {
     let stored = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 100),
         vec![0x51],
@@ -721,7 +721,7 @@ fn restore_cas_conflict_after_provider_import_is_one_way_start_failed() {
 fn restore_rejects_finalized_rollback_against_provisional_import() {
     let (engine, context, _, counters) = engine(None);
     let newer = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         FinalizedBlockRef::from_parts(Hash32::from_bytes([0x10; 32]), 101),
         vec![0x10],
@@ -731,7 +731,7 @@ fn restore_rejects_finalized_rollback_against_provisional_import() {
         .unwrap_or_else(|error| panic!("provisional import failed: {error}"));
 
     let older = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         context
             .block()
@@ -881,7 +881,7 @@ fn provider_import_failure_cannot_reopen_the_same_engine() {
         .require_finalized()
         .unwrap_or_else(|error| panic!("finalized fixture failed: {error}"));
     let imported = match ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         finalized,
         vec![1],
@@ -899,7 +899,7 @@ fn provider_import_failure_cannot_reopen_the_same_engine() {
 fn rebuilt_engine_rejects_state_older_than_persisted_finalized_anchor() {
     let stored_finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([10; 32]), 101);
     let stored = match ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         stored_finalized,
         vec![2],
@@ -910,7 +910,7 @@ fn rebuilt_engine_rejects_state_older_than_persisted_finalized_anchor() {
     let (engine, context, _, counters) =
         engine_with_options(None, false, Some(stored), StoreFailure::None);
     let older = match ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         context
             .block()
@@ -930,7 +930,7 @@ fn rebuilt_engine_rejects_state_older_than_persisted_finalized_anchor() {
 #[test]
 fn rebuilt_engine_rejects_same_height_persisted_finality_conflict() {
     let stored = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         FinalizedBlockRef::from_parts(Hash32::from_bytes([8; 32]), 100),
         vec![2],
@@ -939,7 +939,7 @@ fn rebuilt_engine_rejects_same_height_persisted_finality_conflict() {
     let (engine, context, _, counters) =
         engine_with_options(None, false, Some(stored), StoreFailure::None);
     let conflicting = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         context
             .block()
@@ -959,7 +959,7 @@ fn chain_database_write_after_error_converges_but_missing_write_closes_engine() 
     let (converging, context, _, converging_counters) =
         engine_with_options(None, false, None, StoreFailure::AfterWrite);
     let imported = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         context
             .block()
@@ -984,7 +984,7 @@ fn chain_database_write_after_error_converges_but_missing_write_closes_engine() 
 fn chain_database_cas_detects_replacement_even_when_loaded_state_matches_import() {
     let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 100);
     let imported = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
         finalized,
         vec![1],

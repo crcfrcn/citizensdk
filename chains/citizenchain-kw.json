@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-kw",
+  "properties": {
+    "countryCode": "KW",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 88,
+    "tokenSymbol": "KWD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbk.gov.kw/"
+  },
+  "name": "CitizenChainKW",
+  "chainType": "Live",
+  "protocolId": "citizenchain-kw"
+}

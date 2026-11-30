@@ -1,4 +1,4 @@
-//! 从实际模块和宿主探测事实生成SDK能力及就绪状态的ABI快照。
+//! 从实际模块和宿主探测事实生成SDK能力及就绪状态的ABI快照。 / Generate ABI snapshots of SDK capabilities and readiness status from actual modules and hosts to detect facts.
 
 #[cfg(feature = "chain")]
 use crate::chain::client::ProviderLifecycle;
@@ -19,10 +19,10 @@ use crate::abi::value::CitizenSdkCapabilitySnapshot;
 use crate::abi::value::CitizenSdkCapabilityStatus;
 use crate::abi::value::CitizenSdkLifecycle;
 
-/// 由产品内部组合实际探测出的组件事实；宿主不能直接提交这组布尔值。
+/// 由产品内部组合实际探测出的组件事实；宿主不能直接提交这组布尔值。 / The fact of the component actually detected by the internal combination of the product; the host cannot directly submit this set of Boolean values.
 ///
-/// chain-only 与完整钱包的区别由 同一实例所选模块与实际资源推导。任何存储或
-/// vault 探测失败都保留“构建支持”事实，但关闭 runtime readiness。
+/// chain-only 与完整钱包的区别由 同一实例所选模块与实际资源推导。任何存储或 / The difference between chain-only and complete wallet is derived from the selected module and actual resources of the same instance. Any storage or
+/// vault 探测失败都保留“构建支持”事实，但关闭 runtime readiness。 / Vault detection failure retains the fact of "build support", but turns off runtime readiness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ProductCapabilityFacts {
     wallet_composed: bool,
@@ -72,7 +72,7 @@ impl ProductCapabilityFacts {
         }
     }
 
-    /// 历史仓储必须独立执行真实探测，不能从钱包存在性或回调指针猜测可读。
+    /// 历史仓储必须独立执行真实探测，不能从钱包存在性或回调指针猜测可读。 / Historical warehousing must independently perform real detection, and cannot be readable from the existence of the wallet or callback pointer.
     pub(crate) const fn with_history(
         mut self,
         history_store_ready: bool,
@@ -84,11 +84,11 @@ impl ProductCapabilityFacts {
         self
     }
 
-    /// 构造阶段只声明钱包组件已经按完整 bundle 组合，不同步调用宿主存储或金库。
+    /// 构造阶段只声明钱包组件已经按完整 bundle 组合，不同步调用宿主存储或金库。 / Construction only declares that wallet components are assembled as a complete bundle; it does not synchronously call host storage or vault services.
     ///
-    /// `citizensdk_create` 可以从 Android/iOS 主线程调用；若在构造函数内等待
-    /// 宿主异步 completion，会让随后需要回到同一线程的系统金库形成死锁。真实
-    /// availability/readiness 在 SDK 工作线程第一次刷新能力时取得。
+    /// `citizensdk_create` 可以从 Android/iOS 主线程调用；若在构造函数内等待 / `citizensdk_create` can be called from the main thread of Android/iOS; if you wait in the constructor
+    /// 宿主异步 completion，会让随后需要回到同一线程的系统金库形成死锁。真实 / Host asynchronous completion will cause the system vault that needs to return to the same thread to form a deadlock. True
+    /// availability/readiness 在 SDK 工作线程第一次刷新能力时取得。 / Availability/readiness is obtained when the SDK working thread refreshes the ability for the first time.
     pub(crate) const fn wallet_configured() -> Self {
         Self {
             wallet_composed: true,
@@ -104,8 +104,8 @@ impl ProductCapabilityFacts {
     }
 }
 
-/// 模块选择、编译支持、设备事实和运行时就绪分别投影；不从平台名称推断业务能力。
-/// 钱包与签名共享设备安全资源，但互不依赖公开能力的启用状态；历史探测独立于钱包。
+/// 模块选择、编译支持、设备事实和运行时就绪分别投影；不从平台名称推断业务能力。 / Module selection, compilation support, device facts and runtime readiness are projected separately; business capabilities are not inferred from the platform name.
+/// 钱包与签名共享设备安全资源，但互不依赖公开能力的启用状态；历史探测独立于钱包。 / Wallets and signatures share device security resources, but do not rely on each other to enable the public ability; historical detection is independent of the wallet.
 pub(crate) fn product_probes(
     provider_is_usable: bool,
     facts: ProductCapabilityFacts,
@@ -166,7 +166,7 @@ pub(crate) fn product_probes(
                     modules.contains(Modules::HISTORY),
                 ),
             };
-            // 未选择模块时不探测设备，更不能把“未装配”误报成“构建不支持”。
+            // 未选择模块时不探测设备，更不能把“未装配”误报成“构建不支持”。 / Do not detect the device when the module is not selected, let alone misreport "not assembled" as "construction not supported".
             let mut probe = CapabilityProbe {
                 name,
                 supported,
@@ -326,7 +326,7 @@ const fn reason_to_abi(reason: CapabilityReason) -> CitizenSdkCapabilityReason {
 
 #[cfg(test)]
 mod tests {
-//! 验证模块独立选择、真实资源探测及冷热签名的能力接纳边界。
+//! 验证模块独立选择、真实资源探测及冷热签名的能力接纳边界。 / Verify the ability of module independent selection, real resource detection and cold and hot signature to accept the boundary.
 
 use super::product_probes;
 use super::ProductCapabilityFacts;
@@ -343,7 +343,7 @@ fn selected(bits: u32) -> Modules {
 #[cfg(all(feature = "chain", feature = "transactions"))]
 #[test]
 fn cold_transaction_build_does_not_depend_on_local_vault_or_wallet_probe() {
-    // 构造仅绑定链状态/nonce；真正执行仍由冷热签名能力分别核验。
+    // 构造仅绑定链状态/nonce；真正执行仍由冷热签名能力分别核验。 / The construction only binds the chain state/nonce; the real execution is still verified separately by the cold and hot signature ability.
     for vault in [
         VaultAvailability::Unsupported,
         VaultAvailability::Unavailable,

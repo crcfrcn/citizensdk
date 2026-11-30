@@ -1,8 +1,8 @@
-//! 定义链身份、准确区块、账户和验证型客户端契约。
+//! 定义链身份、准确区块、账户和验证型客户端契约。 / Define chain identity, accurate blocks, accounts and verified client contracts.
 
 #![forbid(unsafe_code)]
 
-// 带验证语义的 CitizenChain 客户端合同。
+// 带验证语义的 CitizenChain 客户端合同。 / CitizenChain client contract with verification semantics.
 
 use std::fmt;
 use std::sync::Arc;
@@ -16,10 +16,7 @@ use crate::transaction::ExtrinsicWatchEvent;
 use crate::transaction::SignedExtrinsic;
 use crate::transaction::SubmittedExtrinsic;
 
-/// CitizenSDK 唯一正式链身份；不得由绑定层另造网络别名。
-pub const CITIZENCHAIN_CHAIN_ID: &str = "citizenchain-cn";
-pub const CITIZENCHAIN_PROTOCOL_ID: &str = "citizenchain-cn";
-/// 单次 finalized ancestry/history 请求允许的最大连续块数；Engine 与 provider 共用本常量。
+/// 单次 finalized ancestry/history 请求允许的最大连续块数；Engine 与 provider 共用本常量。 / The maximum number of consecutive blocks allowed by a single finalized ancestry/history request; Engine and provider share this constant.
 pub const MAX_FINALIZED_BLOCKS_PER_BATCH: u64 = 120;
 /// Public exact-block reads are bounded before provider allocation or host projection.
 pub const MAX_STORAGE_KEY_BYTES: usize = 4 * 1024;
@@ -34,14 +31,9 @@ pub const MAX_HEADER_DIGEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RUNTIME_METADATA_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_BLOCK_BODY_EXTRINSICS: usize = 16 * 1024;
 pub const MAX_BLOCK_BODY_BYTES: usize = 64 * 1024 * 1024;
-pub const CITIZENCHAIN_GENESIS_HASH: Hash32 = Hash32::from_bytes([
-    0x18, 0x84, 0x7a, 0x5d, 0xfd, 0x26, 0x32, 0x72, 0xf2, 0xe7, 0x72, 0x78, 0x36, 0xfe, 0x65, 0x82,
-    0xf8, 0xc4, 0x46, 0x3f, 0xf4, 0x86, 0x09, 0xdf, 0x7b, 0x96, 0xd5, 0xe4, 0xd9, 0xdd, 0x24, 0xdd,
-]);
-
-/// 验证 finalized 闭区间并返回安全的本机元素数量。
+/// 验证 finalized 闭区间并返回安全的本机元素数量。 / Verify the finalized closed interval and return the number of secure native elements.
 ///
-/// 本函数必须在网络访问和结果集合分配前调用；121 块、反向区间及长度算术溢出均失败。
+/// 本函数必须在网络访问和结果集合分配前调用；121 块、反向区间及长度算术溢出均失败。 / This function must be called before network access and result set allocation; 121 blocks, inverse intervals and length arithmetic overflows all fail.
 pub fn validated_finalized_block_range_len(
     start_number: u64,
     end_number: u64,
@@ -75,8 +67,8 @@ pub fn validated_finalized_block_range_len(
     })
 }
 
-/// 32 字节链哈希。区块哈希、genesis hash 和 extrinsic hash 共享字节宽度，调用处仍须
-/// 通过字段名保持业务语义，不允许从可变长度文本猜测。
+/// 32 字节链哈希。区块哈希、genesis hash 和 extrinsic hash 共享字节宽度，调用处仍须 / 32-byte chain hash. Block hash, genesis hash and extrinsic hash share the byte width, and the call must still
+/// 通过字段名保持业务语义，不允许从可变长度文本猜测。 / Maintain business semantics through field names, and guessing from variable-length text is not allowed.
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Hash32([u8; 32]);
 
@@ -100,7 +92,7 @@ impl fmt::Debug for Hash32 {
     }
 }
 
-/// CitizenChain AccountId32；与字符串形式的 CC58 展示地址分离。
+/// CitizenChain AccountId32；与字符串形式的 CC58 展示地址分离。 / CitizenChain AccountId32; separated from the CC58 display address in string form.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct AccountId32([u8; 32]);
 
@@ -148,14 +140,14 @@ impl fmt::Display for AccountId32 {
     }
 }
 
-/// provider 已核对出的块语义；不能把 best 口头当成 finalized。
+/// provider 已核对出的块语义；不能把 best 口头当成 finalized。 / The block semantics that provider has checked; best cannot be verbally regarded as finalized.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlockFinality {
     Best,
     Finalized,
 }
 
-/// 带哈希、高度和验证语义的准确块引用。
+/// 带哈希、高度和验证语义的准确块引用。 / Accurate block references with hash, height and verification semantics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VerifiedBlockRef {
     hash: Hash32,
@@ -201,7 +193,7 @@ impl VerifiedBlockRef {
     }
 }
 
-/// 编译期强制 finalized-only 调用不能接收 best 块。
+/// 编译期强制 finalized-only 调用不能接收 best 块。 / The compilation period forced finalized-only call cannot receive the best block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FinalizedBlockRef(VerifiedBlockRef);
 
@@ -433,7 +425,7 @@ impl RuntimeVersion {
     }
 }
 
-/// 同一准确块上的runtime version与不可变共享metadata；克隆不复制完整字节。
+/// 同一准确块上的runtime version与不可变共享metadata；克隆不复制完整字节。 / Runtime version on the same accurate block shares metadata with immutable; clone does not copy the full byte.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeContext {
     block: VerifiedBlockRef,
@@ -479,7 +471,7 @@ impl RuntimeContext {
     }
 }
 
-/// 一条链的不可混淆身份。
+/// 一条链的不可混淆身份。 / The identity of a chain cannot be confused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChainIdentity {
     chain_id: String,
@@ -488,15 +480,6 @@ pub struct ChainIdentity {
 }
 
 impl ChainIdentity {
-    /// 构造由随包资产 manifest 固定的唯一 CitizenChain 身份。
-    pub fn citizenchain() -> Self {
-        Self {
-            chain_id: CITIZENCHAIN_CHAIN_ID.to_owned(),
-            protocol_id: CITIZENCHAIN_PROTOCOL_ID.to_owned(),
-            genesis_hash: CITIZENCHAIN_GENESIS_HASH,
-        }
-    }
-
     pub fn try_new(
         chain_id: impl Into<String>,
         protocol_id: impl Into<String>,
@@ -530,7 +513,7 @@ impl ChainIdentity {
     }
 }
 
-/// provider 导出的轻节点数据库信封；只含公开链状态，不含钱包或秘密。
+/// provider 导出的轻节点数据库信封；只含公开链状态，不含钱包或秘密。 / The light node database envelope exported by the provider; only contains the public chain status, not the wallet or secret.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExportedChainState {
     identity: ChainIdentity,
@@ -581,7 +564,7 @@ impl ExportedChainState {
     }
 }
 
-/// provider 接受导入后的回执；Engine 仍须在调用前独立完成全部门禁。
+/// provider 接受导入后的回执；Engine 仍须在调用前独立完成全部门禁。 / The provider returns a receipt after accepting an import; Engine must still independently enforce all checks before the call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StateImportReceipt {
     finalized: FinalizedBlockRef,
@@ -597,7 +580,7 @@ impl StateImportReceipt {
     }
 }
 
-/// 经过验证语义收口的链客户端；不得增加任意 JSON-RPC 公共入口。
+/// 经过验证语义收口的链客户端；不得增加任意 JSON-RPC 公共入口。 / Chain client with verified semantics; do not add an arbitrary public JSON-RPC entry point.
 pub trait VerifiedChainClient: Send + Sync {
     fn identity(&self) -> ContractFuture<'_, ChainIdentity>;
 
@@ -615,8 +598,8 @@ pub trait VerifiedChainClient: Send + Sync {
         })
     }
 
-    /// 通知只表示 provider 已验证的 finalized 快照变化；不得把未验证 RPC 头当作证明。
-    /// 未提供订阅的组合明确失败一次后结束，不以轮询伪装订阅。
+    /// 通知只表示 provider 已验证的 finalized 快照变化；不得把未验证 RPC 头当作证明。 / The notification only indicates the finalized snapshot changes that the provider has verified; the unverified RPC header shall not be used as proof.
+    /// 未提供订阅的组合明确失败一次后结束，不以轮询伪装订阅。 / The combination that does not provide subscriptions ends after a clear failure, and does not disguise the subscription with polling.
     fn subscribe_finalized_heads(&self) -> ContractStream<'_, FinalizedBlockRef> {
         struct Unsupported(bool);
         impl futures_core::Stream for Unsupported {
@@ -638,10 +621,10 @@ pub trait VerifiedChainClient: Send + Sync {
         Box::pin(Unsupported(true))
     }
 
-    /// 读取一个准确 finalized 块上的有界 storage key 页面。
+    /// 读取一个准确 finalized 块上的有界 storage key 页面。 / Read the bounded storage key page on an accurate finalized block.
     ///
-    /// prefix/start key 都是 opaque 字节；provider 不解释业务 storage，也不得把本方法
-    /// 扩展为任意 RPC。默认实现明确拒绝，不以扫描或逐 key 查询伪装分页能力。
+    /// prefix/start key 都是 opaque 字节；provider 不解释业务 storage，也不得把本方法 / Prefix/start key are both opaque bytes; provider does not explain business storage, and must not use this method
+    /// 扩展为任意 RPC。默认实现明确拒绝，不以扫描或逐 key 查询伪装分页能力。 / Expand to any RPC. By default, it is clearly rejected, and the paging ability is not disguised by scanning or querying by key.
     fn get_storage_keys_paged(
         &self,
         _block: FinalizedBlockRef,
@@ -657,9 +640,9 @@ pub trait VerifiedChainClient: Send + Sync {
         })
     }
 
-    /// 在一个 provider-verified 准确块上执行有界 Runtime API。
+    /// 在一个 provider-verified 准确块上执行有界 Runtime API。 / Execute bounded Runtime API on a provider-verified accurate block.
     ///
-    /// method 和 arguments 对 SDK 保持 opaque；业务方法、参数与返回解码属于调用 App。
+    /// method 和 arguments 对 SDK 保持 opaque；业务方法、参数与返回解码属于调用 App。 / Method and arguments keep opaque to SDK; business methods, parameters and return decoding belong to the call App.
     fn call_runtime_api(
         &self,
         _block: VerifiedBlockRef,
@@ -674,11 +657,11 @@ pub trait VerifiedChainClient: Send + Sync {
         })
     }
 
-    /// 解析一个高度在当前 verified finalized 上界内的 canonical finalized 块。
+    /// 解析一个高度在当前 verified finalized 上界内的 canonical finalized 块。 / Analyze a canonical finalized block that is high in the upper bounds of the current verified finalized.
     ///
-    /// 生产 provider 必须先读取 verified finalized 上界，再解析目标高度的 canonical hash；
-    /// 不得先读 hash、再用稍后的头部采样补写 finality。默认实现只返回它能直接证明的当前
-    /// finalized head：历史高度和未来高度均失败关闭，绝不为未知高度伪造 hash。
+    /// 生产 provider 必须先读取 verified finalized 上界，再解析目标高度的 canonical hash； / The production provider must first read the verified finalized upper bound, and then parse the canonical hash of the target height;
+    /// 不得先读 hash、再用稍后的头部采样补写 finality。默认实现只返回它能直接证明的当前 / Do not read the hash first, and then use the head sample later to make up the finality. The default implementation only returns the current that it can directly prove.
+    /// finalized head：历史高度和未来高度均失败关闭，绝不为未知高度伪造 hash。 / Finalized head: both historical height and future height fail to close, and never forge hash for unknown heights.
     fn get_finalized_block_at(&self, number: u64) -> ContractFuture<'_, FinalizedBlockRef> {
         Box::pin(async move {
             let upper = self.get_finalized_head().await?;
@@ -693,11 +676,11 @@ pub trait VerifiedChainClient: Send + Sync {
         })
     }
 
-    /// 按高度升序解析一个闭区间内的 canonical finalized 块。
+    /// 按高度升序解析一个闭区间内的 canonical finalized 块。 / Analyze a canonical finalized block in a closed interval in ascending order of height.
     ///
-    /// 生产 provider 应从一次准确 verified finalized 锚完成整段 ancestry 验证，避免每个
-    /// 高度分别从链头回溯形成 O(n²)。默认实现仅逐项委托强类型单块入口，安全但不承诺
-    /// 历史解析能力；空区间以参数错误失败，绝不返回部分结果。
+    /// 生产 provider 应从一次准确 verified finalized 锚完成整段 ancestry 验证，避免每个 / The production provider should complete the whole ancestry verification from an accurate verified finalized anchor to avoid each
+    /// 高度分别从链头回溯形成 O(n²)。默认实现仅逐项委托强类型单块入口，安全但不承诺 / The height is traced back from the chain head to form O(n²). By default, only one-by-item entrusting strong type single-block entry, which is safe but not committed.
+    /// 历史解析能力；空区间以参数错误失败，绝不返回部分结果。 / Historical analysis ability; empty intervals fail with parameter errors and never return some results.
     fn get_finalized_blocks_at(
         &self,
         start_number: u64,
@@ -731,10 +714,10 @@ pub trait VerifiedChainClient: Send + Sync {
         })
     }
 
-    /// 把不受信任的 hash/height 解析为 provider 已证明位于 finalized canonical 链上的块。
+    /// 把不受信任的 hash/height 解析为 provider 已证明位于 finalized canonical 链上的块。 / Parse the untrusted hash/height into a block that provider has been proven to be located on the finalized canonical chain.
     ///
-    /// 生产 provider 必须支持历史 finalized 块；默认实现只安全接受当前 finalized head，供
-    /// 最小只读 provider 使用。Engine 不得把宿主传入的 `finality` 位当成证明。
+    /// 生产 provider 必须支持历史 finalized 块；默认实现只安全接受当前 finalized head，供 / The production provider must support the historical finalized block; the default implementation only safely accepts the current finalized head, for
+    /// 最小只读 provider 使用。Engine 不得把宿主传入的 `finality` 位当成证明。 / The minimum read-only provider is used. Engine shall not take the `finality` bit passed by the host as proof.
     fn resolve_finalized_block(
         &self,
         hash: Hash32,
@@ -765,7 +748,7 @@ pub trait VerifiedChainClient: Send + Sync {
         keys: Vec<Vec<u8>>,
     ) -> ContractFuture<'_, Vec<Option<Vec<u8>>>>;
 
-    /// finalized-only 强类型读取；余额、历史和不可逆事实必须使用该入口。
+    /// finalized-only 强类型读取；余额、历史和不可逆事实必须使用该入口。 / Finalized-only strong type reading; balance, history and irreversible facts must use this entrance.
     fn get_finalized_storage_at(
         &self,
         block: FinalizedBlockRef,
@@ -774,7 +757,7 @@ pub trait VerifiedChainClient: Send + Sync {
         self.get_storage_at(block.into(), key)
     }
 
-    /// finalized-only 批量读取，返回顺序必须与输入 key 完全一致。
+    /// finalized-only 批量读取，返回顺序必须与输入 key 完全一致。 / Finalized-only batch reading, the return order must be exactly the same as the input key.
     fn get_finalized_storage_batch_at(
         &self,
         block: FinalizedBlockRef,
@@ -807,7 +790,7 @@ pub trait VerifiedChainClient: Send + Sync {
         self.get_runtime_context_at(block.into())
     }
 
-    /// 读取目标块完整 extrinsic 字节，供 Engine 按完整哈希定位准确 index。
+    /// 读取目标块完整 extrinsic 字节，供 Engine 按完整哈希定位准确 index。 / Read the complete extrinsic byte of the target block for the Engine to locate the accurate index according to the complete hash.
     fn get_block_extrinsics_at(&self, block: VerifiedBlockRef) -> ContractFuture<'_, Vec<Vec<u8>>>;
 
     fn get_block_body_at(&self, block: VerifiedBlockRef) -> ContractFuture<'_, VerifiedBlockBody> {
@@ -824,13 +807,13 @@ pub trait VerifiedChainClient: Send + Sync {
         self.get_block_extrinsics_at(block.into())
     }
 
-    /// 节点接收只返回提交事实，不代表入块、finalized 或 runtime 执行成功。
+    /// 节点接收只返回提交事实，不代表入块、finalized 或 runtime 执行成功。 / The node reception only returns the submission fact, which does not mean that the block, finalized or runtime execution is successful.
     fn submit_extrinsic(
         &self,
         extrinsic: SignedExtrinsic,
     ) -> ContractFuture<'_, SubmittedExtrinsic>;
 
-    /// watch 事件的块锚必须携带 provider 已核对的 `VerifiedBlockRef`。
+    /// watch 事件的块锚必须携带 provider 已核对的 `VerifiedBlockRef`。 / The block anchor of the watch event must carry the `VerifiedBlockRef` checked by the provider.
     fn watch_extrinsic(
         &self,
         extrinsic: SignedExtrinsic,
@@ -838,12 +821,12 @@ pub trait VerifiedChainClient: Send + Sync {
 
     fn export_state(&self) -> ContractFuture<'_, ExportedChainState>;
 
-    /// 只允许在 provider 启动前调用。Engine 仍须先核对身份、格式、finalized 与非倒退。
+    /// 只允许在 provider 启动前调用。Engine 仍须先核对身份、格式、finalized 与非倒退。 / It is only allowed to call before the provider starts. Engine still needs to check the identity, format, finalized and non-regression.
     fn import_state(&self, state: ExportedChainState) -> ContractFuture<'_, StateImportReceipt>;
 }
 #[cfg(test)]
 mod finalized_block_range_tests {
-    //! 验证最终块范围的数量、顺序和溢出边界。
+    //! 验证最终块范围的数量、顺序和溢出边界。 / Verify the quantity, order and overflow boundary of the final block range.
 
     use super::*;
 
@@ -856,12 +839,12 @@ mod finalized_block_range_tests {
     }
 }
 
-/// Substrate `Perbill` 的固定分母。
+/// Substrate `Perbill` 的固定分母。 / Substrate the fixed denominator of `Perbill`.
 pub const PERBILL_DENOMINATOR: u128 = 1_000_000_000;
 
-/// 在一个准确 finalized 块解码出的账户余额，单位均为 CitizenChain 整数分。
+/// 在一个准确 finalized 块解码出的账户余额，单位均为 CitizenChain 整数分。 / The account balance decoded in an accurate finalized block is all CitizenChain integer points.
 ///
-/// `free + reserved` 必须仍能由 u128 精确表示；合同层不会静默回绕或饱和一份链上事实。
+/// `free + reserved` 必须仍能由 u128 精确表示；合同层不会静默回绕或饱和一份链上事实。 / `free + reserved` must still be able to be accurately represented by u128; the contract layer will not silently go back or saturated a fact on the chain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FinalizedAccountBalance {
     block: FinalizedBlockRef,
@@ -879,7 +862,7 @@ impl FinalizedAccountBalance {
         free_fen: u128,
         reserved_fen: u128,
     ) -> ContractResult<Self> {
-        require_citizenchain_identity(identity)?;
+        require_registered_identity(identity)?;
         let total_fen = free_fen.checked_add(reserved_fen).ok_or_else(|| {
             ContractError::new(
                 ContractErrorCode::Integrity,
@@ -916,12 +899,12 @@ impl FinalizedAccountBalance {
     }
 }
 
-/// 在一个准确 best 块取得的账户 Runtime nonce。
+/// 在一个准确 best 块取得的账户 Runtime nonce。 / Runtime nonce of the account obtained in an accurate best block.
 ///
-/// 交易构造必须把本对象与同一 best 块的 [`crate::chain::RuntimeContext`] 配对，不能把不同时刻
-/// 的 nonce、metadata 和 runtime version 拼成一笔交易。本对象只表达链上 Runtime
-/// 已确认值，不冒充宿主或本机交易池的并发预留；钱包交易入口还必须在持久历史 CAS 中
-/// 执行同账户 single-flight 门禁，确保最多一笔未决提交能够广播。
+/// 交易构造必须把本对象与同一 best 块的 [`crate::chain::RuntimeContext`] 配对，不能把不同时刻 / The transaction structure must pair this object with the [`crate::chain::RuntimeContext`] of the same best block, and different moments cannot be
+/// 的 nonce、metadata 和 runtime version 拼成一笔交易。本对象只表达链上 Runtime / Nonce, metadata and runtime version are put together into a transaction. This object only expresses Runtime on the chain.
+/// 已确认值，不冒充宿主或本机交易池的并发预留；钱包交易入口还必须在持久历史 CAS 中 / Confirmed value, does not impersonate the host or the concurrent reservation of the local trading pool; the wallet transaction entrance must also be in the persistent history CAS.
+/// 执行同账户 single-flight 门禁，确保最多一笔未决提交能够广播。 / Enforce a single-flight gate for the same account so that at most one pending submission can broadcast.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccountNonce {
     best_block: VerifiedBlockRef,
@@ -936,7 +919,7 @@ impl AccountNonce {
         account_id: AccountId32,
         value: u64,
     ) -> ContractResult<Self> {
-        require_citizenchain_identity(identity)?;
+        require_registered_identity(identity)?;
         if best_block.finality() != BlockFinality::Best {
             return Err(ContractError::new(
                 ContractErrorCode::InvalidArgument,
@@ -963,14 +946,14 @@ impl AccountNonce {
     }
 }
 
-/// CitizenChain 准确 best Runtime nonce 来源。
+/// CitizenChain 准确 best Runtime nonce 来源。 / CitizenChain accurate best Runtime nonce source.
 ///
-/// 生产实现必须在一次已固定的 Runtime 调用内取得 nonce 和准确块身份，不能用调用前后的
-/// head 采样拼接，也不能从另一 finalized `System.Account` 读取冒充 best。smoldot 的
-/// `AccountNonceApi_account_nonce` 不包含本机交易池预留，因此本合同不宣称 pool-aware；
-/// 钱包 Engine 必须另以持久 pending single-flight 门阻止同账户并发复用 nonce。实现必须
-/// 返回与 `at_best` 同一准确 best 块、同一账户绑定的 [`AccountNonce`]；本接口不提供任意
-/// RPC 方法。
+/// 生产实现必须在一次已固定的 Runtime 调用内取得 nonce 和准确块身份，不能用调用前后的 / Production implementation must obtain nonce and accurate block identity within a fixed Runtime call, and cannot be used before and after the call.
+/// head 采样拼接，也不能从另一 finalized `System.Account` 读取冒充 best。smoldot 的 / Head sampling splicing, can't read from another finalized `System.Account` to pretend to be best. Smoldot's
+/// `AccountNonceApi_account_nonce` 不包含本机交易池预留，因此本合同不宣称 pool-aware； / `AccountNonceApi_account_nonce` does not include the local trading pool reservation, so this contract does not declare pool-aware;
+/// 钱包 Engine 必须另以持久 pending single-flight 门阻止同账户并发复用 nonce。实现必须 / The wallet Engine must also prevent the concurrent reuse of nonce with the same account with a persistent pending single-flight gate. It is necessary to realize
+/// 返回与 `at_best` 同一准确 best 块、同一账户绑定的 [`AccountNonce`]；本接口不提供任意 / Returns the same accurate best block as `at_best` and the same account binding [`AccountNonce`]; this interface does not provide arbitrary
+/// RPC 方法。 / RPC method.
 pub trait AccountNonceSource: Send + Sync {
     fn account_next_index(
         &self,
@@ -979,10 +962,10 @@ pub trait AccountNonceSource: Send + Sync {
     ) -> ContractFuture<'_, AccountNonce>;
 }
 
-/// 从同一准确 runtime metadata 解码出的链上资金交易费率。
+/// 从同一准确 runtime metadata 解码出的链上资金交易费率。 / The on-chain fund transaction rate decoded from the same accurate runtime metadata.
 ///
-/// `fee_rate_parts` 对应 `Onchain.OnchainFeeRate`，`minimum_fee_fen` 对应
-/// `Onchain.OnchainMinFee`。本对象不允许本地默认值或无效的零费率。
+/// `fee_rate_parts` 对应 `Onchain.OnchainFeeRate`，`minimum_fee_fen` 对应 / `fee_rate_parts` corresponds to `Onchain.OnchainFeeRate`, `minimum_fee_fen` corresponds to
+/// `Onchain.OnchainMinFee`。本对象不允许本地默认值或无效的零费率。 / `Onchain.OnchainMinFee`. This object does not allow local defaults or invalid zero rates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OnchainFeePolicy {
     block: VerifiedBlockRef,
@@ -997,7 +980,7 @@ impl OnchainFeePolicy {
         fee_rate_parts: u32,
         minimum_fee_fen: u128,
     ) -> ContractResult<Self> {
-        require_citizenchain_identity(identity)?;
+        require_registered_identity(identity)?;
         if block.finality() != BlockFinality::Best {
             return Err(ContractError::new(
                 ContractErrorCode::InvalidArgument,
@@ -1035,10 +1018,10 @@ impl OnchainFeePolicy {
         self.minimum_fee_fen
     }
 
-    /// 与现有 Dart/Runtime `mul_perbill_round` 一致地估算费用。
+    /// 与现有 Dart/Runtime `mul_perbill_round` 一致地估算费用。 / Estimate the cost consistent with the existing Dart/Runtime `mul_perbill_round`.
     ///
-    /// 中间 u128 运算使用饱和语义，余量加半个 Perbill 分母后执行 half-up 整数舍入；
-    /// 最终结果不得低于链上最小费用。
+    /// 中间 u128 运算使用饱和语义，余量加半个 Perbill 分母后执行 half-up 整数舍入； / The middle u128 operation uses saturation semantics, and the half-up integer rounding is performed after adding half of the Perbill denominator to the remainder;
+    /// 最终结果不得低于链上最小费用。 / The final result shall not be lower than the minimum cost on the chain.
     pub fn estimate(&self, amount_fen: u128) -> ContractResult<u128> {
         let parts = u128::from(self.fee_rate_parts);
         let whole = amount_fen / PERBILL_DENOMINATOR;
@@ -1052,9 +1035,9 @@ impl OnchainFeePolicy {
         Ok(by_rate.max(self.minimum_fee_fen))
     }
 
-    /// 计算现有钱包“最低链上费用 + 存在性存款”的最低自付余额。
+    /// 计算现有钱包“最低链上费用 + 存在性存款”的最低自付余额。 / Calculate the minimum depoid balance of the existing wallet "minimum on-chain fee + existential deposit".
     ///
-    /// 与费率估算不同，这是一份必须精确展示给用户的余额门槛，溢出时明确失败，不能饱和。
+    /// 与费率估算不同，这是一份必须精确展示给用户的余额门槛，溢出时明确失败，不能饱和。 / Unlike the rate estimate, this is a balance threshold that must be accurately displayed to the user. When overflowing, it clearly fails and cannot be saturated.
     pub fn minimum_self_pay(&self, existential_deposit_fen: u128) -> ContractResult<u128> {
         self.minimum_fee_fen
             .checked_add(existential_deposit_fen)
@@ -1067,18 +1050,9 @@ impl OnchainFeePolicy {
     }
 }
 
-/// 只接受 CitizenSDK 随包清单冻结的唯一正式网络身份。
-pub(crate) fn require_citizenchain_identity(identity: &ChainIdentity) -> ContractResult<()> {
-    if identity.chain_id() != CITIZENCHAIN_CHAIN_ID
-        || identity.protocol_id() != CITIZENCHAIN_PROTOCOL_ID
-        || identity.genesis_hash() != CITIZENCHAIN_GENESIS_HASH
-    {
-        return Err(ContractError::new(
-            ContractErrorCode::Integrity,
-            "链身份不是 CitizenSDK 冻结的正式 citizenchain 网络",
-        ));
-    }
-    Ok(())
+/// 值对象只接受发行目录中的启用身份；实例另核对其所属网络。
+pub(crate) fn require_registered_identity(identity:&ChainIdentity)->ContractResult<()> {
+    assets::registered_identity(identity)
 }
 
 pub(crate) fn blake2b<const N: usize>(input: &[u8]) -> [u8; N] {
@@ -1099,11 +1073,11 @@ pub mod account;
 pub mod codec;
 pub mod context;
 pub mod state;
-pub(crate) mod assets;
+pub mod assets;
 
 #[cfg(test)]
 mod tests {
-    //! 验证账户标识解析、链客户端块语义、对象安全及同块Runtime合同。
+    //! 验证账户标识解析、链客户端块语义、对象安全及同块Runtime合同。 / Verify account identification resolution, chain client block semantics, object security and same-block Runtime contracts.
 
     use std::future::Future;
     use std::pin::Pin;
@@ -1127,9 +1101,6 @@ mod tests {
     use crate::transaction::SubmittedExtrinsic;
     use crate::chain::VerifiedBlockRef;
     use crate::chain::VerifiedChainClient;
-    use crate::chain::CITIZENCHAIN_CHAIN_ID;
-    use crate::chain::CITIZENCHAIN_GENESIS_HASH;
-    use crate::chain::CITIZENCHAIN_PROTOCOL_ID;
     use crate::chain::MAX_RUNTIME_METADATA_BYTES;
     use futures_core::Stream;
 
@@ -1163,7 +1134,7 @@ mod tests {
     }
 
     fn identity() -> ContractResult<ChainIdentity> {
-        ChainIdentity::try_new("citizenchain-cn", "citizenchain-cn", Hash32::from_bytes([1; 32]))
+        ChainIdentity::try_new("test-chain", "test-chain", Hash32::from_bytes([1; 32]))
     }
 
     struct FakeChainClient;
@@ -1267,19 +1238,13 @@ mod tests {
     }
 
     #[test]
-    fn citizenchain_identity_is_the_single_fixed_engine_policy() {
-        let identity = ChainIdentity::citizenchain();
-        assert_eq!(identity.chain_id(), CITIZENCHAIN_CHAIN_ID);
-        assert_eq!(identity.protocol_id(), CITIZENCHAIN_PROTOCOL_ID);
-        assert_eq!(identity.genesis_hash(), CITIZENCHAIN_GENESIS_HASH);
-        assert_eq!(
-            identity.genesis_hash().into_bytes(),
-            [
-                0x18, 0x84, 0x7a, 0x5d, 0xfd, 0x26, 0x32, 0x72, 0xf2, 0xe7, 0x72, 0x78, 0x36, 0xfe,
-                0x65, 0x82, 0xf8, 0xc4, 0x46, 0x3f, 0xf4, 0x86, 0x09, 0xdf, 0x7b, 0x96, 0xd5, 0xe4,
-                0xd9, 0xdd, 0x24, 0xdd,
-            ]
-        );
+    fn selected_country_identity_matches_the_country_file() {
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
+        assert_eq!(identity.chain_id(), "citizenchain-cn");
+        assert_eq!(identity.protocol_id(), "citizenchain-cn");
+        assert_eq!(identity.genesis_hash(), crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash());
+        let country: serde_json::Value = serde_json::from_str(include_str!("../../../chains/citizenchain-cn.json")).unwrap();
+        assert_eq!(format!("0x{}", hex::encode(identity.genesis_hash().as_bytes())), country["properties"]["genesisHash"]);
     }
 
     #[test]
@@ -1294,7 +1259,7 @@ mod tests {
         assert_eq!(context.version().spec_version(), 100);
         assert_eq!(context.version().transaction_version(), 12);
         assert_eq!(context.metadata(), b"meta");
-        // 克隆保持不可变字节共享，不能使每次缓存读取重新分配完整metadata。
+        // 克隆保持不可变字节共享，不能使每次缓存读取重新分配完整metadata。 / Cloning maintains immutable byte sharing, and cannot redistribute the complete metadata every time the cache is read.
         let cloned = context.clone();
         assert!(std::ptr::eq(
             context.metadata().as_ptr(),
@@ -1371,8 +1336,8 @@ mod tests {
         assert!(matches!(event, ExtrinsicWatchEvent::InBlock { .. }));
 
         let exported = value_or_panic(block_on(client.export_state()));
-        assert_eq!(exported.identity().chain_id(), "citizenchain-cn");
-        assert_eq!(exported.identity().protocol_id(), "citizenchain-cn");
+        assert_eq!(exported.identity().chain_id(), "test-chain");
+        assert_eq!(exported.identity().protocol_id(), "test-chain");
         assert_eq!(exported.finalized().number(), 7);
     }
 
@@ -1397,7 +1362,7 @@ mod tests {
 
 #[cfg(test)]
 mod account_tests {
-    //! 验证公开账户、钱包目录、准确nonce及费用策略的强类型合同。
+    //! 验证公开账户、钱包目录、准确nonce及费用策略的强类型合同。 / Verify the strong type of contracts for public accounts, wallet catalogs, accurate nonce and cost strategies.
 
     use std::future::Future;
 
@@ -1425,15 +1390,15 @@ mod account_tests {
 
     fn wrong_identity() -> ChainIdentity {
         value_or_panic(ChainIdentity::try_new(
-            "citizenchain-cn",
-            "citizenchain-cn",
+            "test-chain",
+            "test-chain",
             Hash32::from_bytes([0xff; 32]),
         ))
     }
 
     #[test]
     fn finalized_balance_keeps_exact_block_and_rejects_overflow_or_wrong_network() {
-        let identity = ChainIdentity::citizenchain();
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let block = FinalizedBlockRef::from_parts(Hash32::from_bytes([1; 32]), 42);
         let account_id = AccountId32::from_bytes([2; 32]);
         let balance = value_or_panic(FinalizedAccountBalance::try_new(
@@ -1466,7 +1431,7 @@ mod account_tests {
 
     #[test]
     fn account_next_index_is_typed_and_bound_to_an_exact_best_block() {
-        let identity = ChainIdentity::citizenchain();
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let best = VerifiedBlockRef::best(Hash32::from_bytes([3; 32]), 43);
         let finalized = VerifiedBlockRef::finalized(Hash32::from_bytes([4; 32]), 42);
         let account_id = AccountId32::from_bytes([5; 32]);
@@ -1491,7 +1456,7 @@ mod account_tests {
 
     #[test]
     fn fee_policy_matches_runtime_rounding_and_has_explicit_overflow_paths() {
-        let identity = ChainIdentity::citizenchain();
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let block = VerifiedBlockRef::best(Hash32::from_bytes([6; 32]), 44);
         let policy = value_or_panic(OnchainFeePolicy::try_new(&identity, block, 2_000_000, 10));
         assert_eq!(policy.block(), block);

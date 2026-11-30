@@ -1,4 +1,4 @@
-//! 以实际Runtime向量验证交易准备、认证绑定、并发及篡改拒绝。
+//! 以实际Runtime向量验证交易准备、认证绑定、并发及篡改拒绝。 / Verify transaction preparation, authentication binding, concurrency and tampering rejection with the actual Runtime vector.
 
 use super::*;
 use subxt_core::ext::codec::{Decode, Encode};
@@ -159,7 +159,9 @@ fn v5_persisted_transactions_revalidate_authentication_and_reject_tampering() {
         let block = VerifiedBlockRef::best(Hash32::from_bytes([0x41; 32]), 2);
         let context =
             RuntimeContext::try_new(block, RuntimeVersion::new(0, 0), bytes("metadata")).unwrap();
-        let identity = ChainIdentity::citizenchain();
+        let identity = ChainIdentity::try_new(
+            "test-chain", "test-chain", Hash32::from_bytes(bytes("genesis").try_into().unwrap())
+        ).unwrap();
         let account: [u8; 32] = bytes("account").try_into().unwrap();
         let metadata = decode_metadata_strict(context.metadata()).unwrap();
         let address = subxt_core::dynamic::storage(
@@ -242,7 +244,7 @@ fn v5_persisted_transactions_revalidate_authentication_and_reject_tampering() {
 fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
     use crate::wallet::model::{citizen_cc58_address, ColdWalletAccount, WalletState};
     use crate::wallet::WalletStateSnapshot;
-    // 沿用call9金标的结构；仅在内存同步现行Identity名称，不改历史原件或版本。
+    // 沿用call9金标的结构；仅在内存同步现行Identity名称，不改历史原件或版本。 / Follow the structure of call9 golden fixtures; only synchronize the current Identity name in memory, and do not change the historical original or version.
     let metadata = hex::decode(
         include_str!("revive.hex")
             .trim()
@@ -270,8 +272,8 @@ fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
         7,
         None,
         vec![
-            ColdWalletAccount::try_new(1, old, citizen_cc58_address(old), "原账户", 0).unwrap(),
-            ColdWalletAccount::try_new(2, target, citizen_cc58_address(target), "新账户", 0)
+            ColdWalletAccount::try_new(1, old, citizen_cc58_address(old, crate::chain::assets::network("CN").unwrap().config.cc58_prefix()), "原账户", 0).unwrap(),
+            ColdWalletAccount::try_new(2, target, citizen_cc58_address(target, crate::chain::assets::network("CN").unwrap().config.cc58_prefix()), "新账户", 0)
                 .unwrap(),
         ],
         vec![old, target],
@@ -291,7 +293,7 @@ fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
         let mut registry = PreparedTransactionRegistry::default();
         let id = registry.reserve(target).unwrap();
         let block = crate::chain::VerifiedBlockRef::best(Hash32::from_bytes([3; 32]), 42);
-        let identity = ChainIdentity::citizenchain();
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let mut prepared = PreparedTransaction {
             summary: PreparedTransactionSummary::try_new(
                 id,

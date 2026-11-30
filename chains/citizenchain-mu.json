@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-mu",
+  "properties": {
+    "countryCode": "MU",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 107,
+    "tokenSymbol": "MUR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bom.mu/"
+  },
+  "name": "CitizenChainMU",
+  "chainType": "Live",
+  "protocolId": "citizenchain-mu"
+}

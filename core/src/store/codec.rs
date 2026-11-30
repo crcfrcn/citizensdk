@@ -1,4 +1,4 @@
-//! 编解码带版本和域隔离摘要的宿主持久记录，并校验载荷边界。
+//! 编解码带版本和域隔离摘要的宿主持久记录，并校验载荷边界。 / Encode and decode the host persistent record with version and domain isolation summary, and check the load boundary.
 
 use sha2::Digest;
 use sha2::Sha256;
@@ -48,7 +48,7 @@ const HOST_RECORD_DIGEST_OFFSET: usize = 24;
 const HOST_RECORD_DIGEST_LEN: usize = 32;
 const HOST_RECORD_DIGEST_DOMAIN: &[u8] = b"CitizenSDK host record\0";
 const TYPED_PAYLOAD_VERSION: u16 = 1;
-/// 钱包名称和付款选择随目录原子保存；只读v3，拒绝旧格式而不迁移或当作空钱包。
+/// 钱包名称和付款选择随目录原子保存；只读v3，拒绝旧格式而不迁移或当作空钱包。 / The wallet name and payment selection are saved with the directory atom; read-only v3, reject the old format without migration or as an empty wallet.
 const WALLET_TYPED_PAYLOAD_VERSION: u16 = 3;
 const MAX_CHAIN_ID_BYTES: usize = 128;
 const RUNTIME_CONTEXT_FIXED_TYPED_BYTES: usize = 55;
@@ -80,8 +80,8 @@ impl HostRecordDomain {
             // The verified light-client database is currently capped at 256
             // KiB by Engine.  The envelope allows bounded schema overhead.
             Self::ChainDatabase => 512 * 1024,
-            // 四个平台的 SQLite store 都把完整 record 限制为 8 MiB；这里扣除
-            // host envelope，让 codec 的 encoded 上限与真实持久化边界一致。
+            // 四个平台的 SQLite store 都把完整 record 限制为 8 MiB；这里扣除 / The SQLite store of all four platforms limits the complete record to 8 MiB; deduct here
+            // host envelope，让 codec 的 encoded 上限与真实持久化边界一致。 / Host envelope, so that the encoded upper limit of codec is consistent with the real persistence boundary.
             Self::RuntimeCache => {
                 MAX_PERSISTED_RUNTIME_METADATA_BYTES + RUNTIME_CONTEXT_FIXED_TYPED_BYTES
             }
@@ -532,7 +532,7 @@ pub fn decode_wallet_state(encoded: &[u8]) -> Result<WalletState, HostCodecError
             for _ in 0..ordered_count {
                 ordered_account_ids.push(AccountId32::from_bytes(reader.fixed()?));
             }
-            // 沿原有效账户目录投影：只过滤已归属于异常记录的标识；未知或重复顺序仍失败。
+            // 沿原有效账户目录投影：只过滤已归属于异常记录的标识；未知或重复顺序仍失败。 / Projection along the original valid account directory: only filter the identification that has been attributed to the abnormal record; unknown or repeated order still fails.
             let unique: std::collections::BTreeSet<_> =
                 ordered_account_ids.iter().copied().collect();
             if unique.len() != ordered_account_ids.len() {
@@ -704,7 +704,7 @@ fn decode_profile_record(reader: &mut TypedReader<'_>) -> Result<WalletRecord, H
 
 fn decode_wallet_profile(reader: &mut TypedReader<'_>) -> Result<WalletProfile, HostCodecError> {
     let record = decode_profile_record(reader)?;
-    // 在途计划的前态不是可展示异常槽；它必须仍是完整可验证的原热钱包所有权。
+    // 在途计划的前态不是可展示异常槽；它必须仍是完整可验证的原热钱包所有权。 / The forestate of the in-process plan is not a displayable abnormal slot; it must still be the ownership of the original hot wallet that can be verified.
     if record.sign_mode() != "hot" {
         return Err(model_integrity("provisioning profile mode is invalid"));
     }
@@ -1096,7 +1096,7 @@ pub fn decode_encrypted_secret_blob_snapshot(
     Ok(snapshot)
 }
 
-/// 平台存在性查询复用同一完整解码；不让各语言按偏移猜sealed/tombstone状态。
+/// 平台存在性查询复用同一完整解码；不让各语言按偏移猜sealed/tombstone状态。 / The platform's existential query reuses the same complete decoding; do not allow each language to guess the sealed/tombstone status by offset.
 pub fn encrypted_secret_record_has_secret(
     account_id: AccountId32,
     expected_revision: u64,
@@ -1359,7 +1359,7 @@ impl<'a> TypedReader<'a> {
                 "typed host collection count exceeds this platform",
             )
         })?;
-        // 集合至少每项一字节；先拒绝不可能的计数，不能按声明的序号范围预分配。
+        // 集合至少每项一字节；先拒绝不可能的计数，不能按声明的序号范围预分配。 / The collection has at least one byte per item; reject the impossible count first, and cannot be pre-allocated according to the declared serial number range.
         if value > max || value > self.bytes.len().saturating_sub(self.offset) {
             return Err(HostCodecError::new(
                 HostCodecErrorKind::PayloadTooLarge,
@@ -1369,7 +1369,7 @@ impl<'a> TypedReader<'a> {
         Ok(value)
     }
 
-    // 钱包账户/SecretRef/目录ID先按固定字段最小字节数核验，再按真实数量分配。
+    // 钱包账户/SecretRef/目录ID先按固定字段最小字节数核验，再按真实数量分配。 / The wallet account/SecretRef/directory ID is first verified by the minimum number of bytes in the fixed field, and then assigned according to the real number.
     fn item_count(&mut self, max: usize, minimum_bytes: usize) -> Result<usize, HostCodecError> {
         let count = self.count(max)?;
         if count > self.bytes.len().saturating_sub(self.offset) / minimum_bytes {

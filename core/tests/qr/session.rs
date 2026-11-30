@@ -1,4 +1,4 @@
-//! 验证二维码会话绑定、期限和消费边界，以及SDK模块唯一入口。
+//! 验证二维码会话绑定、期限和消费边界，以及SDK模块唯一入口。 / Verify the QR code session binding, term and consumption boundary, and the unique entrance of the SDK module.
 
 use super::*;
 use crate::sign::AccountSignature;
@@ -221,7 +221,7 @@ fn pq_response_round_trips_shared_frames_and_is_consumed_once() {
     assert!(store.verify_and_consume_response(&answer).is_err());
 }
 
-// 模块公开入口必须承载原业务实现，禁止恢复被替代的汇总层。
+// 模块公开入口必须承载原业务实现，禁止恢复被替代的汇总层。 / The public entrance of the module must carry the original business implementation, and it is forbidden to restore the replaced summary layer.
 #[test]
 fn qr_store_and_contract_entries_have_one_public_surface() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -349,7 +349,7 @@ fn qr_store_and_contract_entries_have_one_public_surface() {
         "enabled::create_external_qr_session", "enabled::drop_sessions_for_owner",
         "enabled::external_qr_session_pending", "enabled::QrReviewResult", "enabled::*",
     ];
-    // 词法边界和声明格式独立覆盖；注释、字符串及同名原始标识符不能当成转导。
+    // 词法边界和声明格式独立覆盖；注释、字符串及同名原始标识符不能当成转导。 / The lexical boundary and the declaration format are independently overwritten; annotations, strings and original identifiers of the same name cannot be used as transposition.
     assert!(reexports("// pub use forbidden;\n/* outer /* pub use forbidden; */ */").is_empty());
     assert!(reexports("let text = \"pub use forbidden;\"; let raw = r#\"pub use forbidden;\"#; let r#pub = 1;").is_empty());
     for visibility in ["pub", "pub(crate)", "pub(super)", "pub(in crate::abi)"] {

@@ -1,6 +1,6 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 通过Apple系统金库和LAContext执行硬件机密操作并管理授权取消。
+// 通过Apple系统金库和LAContext执行硬件机密操作并管理授权取消。 / Perform hardware-secret operations and manage authorization cancellations through Apple's system vault and LAContext.
 
 import Foundation
 import LocalAuthentication
@@ -61,13 +61,14 @@ internal final class Vault: @unchecked Sendable {
     private static let dekBytes = 32
     private let secureStore: Database
     private let applicationID: String
+    private let namespace:String
     private let queue = DispatchQueue(label: "org.citizen.sdk.apple-vault", qos: .userInitiated)
     private let operationLock = NSLock()
     private var pendingAuthentications: Set<UInt64> = []
     private var authenticationContexts: [UInt64: LAContext] = [:]
     private var cancelledAuthentications: Set<UInt64> = []
 
-    /// 必须同时匹配实际 unwrap 与该 LAContext，不能用任意系统认证作为本视图的豁免。
+    /// 必须同时匹配实际 unwrap 与该 LAContext，不能用任意系统认证作为本视图的豁免。 / The actual unwrap must be matched with the LAContext at the same time, and arbitrary system authentication cannot be used as an exemption for this view.
     func isAuthenticationActive(_ operationID: UInt64) -> Bool {
         operationLock.lock(); defer { operationLock.unlock() }
         return authenticationContexts[operationID] != nil && !cancelledAuthentications.contains(operationID)
@@ -78,7 +79,7 @@ internal final class Vault: @unchecked Sendable {
         cancelledAuthentications.insert(operationID)
         let context = authenticationContexts[operationID]
         operationLock.unlock()
-        // 仅撤销本次设备认证；不提前结束 accepted，也不释放 Rust 的借用输出。
+        // 仅撤销本次设备认证；不提前结束 accepted，也不释放 Rust 的借用输出。 / Only cancel this device authentication; do not end accepted in advance, and do not release the borrowing output of Rust.
         context?.invalidate()
     }
     func releasePrivateKeyAuthentication(_ operationID: UInt64) {
@@ -86,7 +87,8 @@ internal final class Vault: @unchecked Sendable {
         cancelledAuthentications.remove(operationID)
     }
 
-    init(secureStore: Database, applicationID: String) throws {
+    init(secureStore: Database, applicationID: String,namespace:String) throws {
+        self.namespace=namespace
         self.applicationID = try RecordKey.applicationID(applicationID)
         self.secureStore = secureStore
     }
@@ -146,12 +148,12 @@ internal final class Vault: @unchecked Sendable {
     }
 
 
-    /// 只枚举属性，不读取钥或触发授权；未知SDK别名/系统错误不能被解释为没有钥。
+    /// 只枚举属性，不读取钥或触发授权；未知SDK别名/系统错误不能被解释为没有钥。 / Only enumerate attributes, do not read keys or trigger authorization; unknown SDK alias/system errors cannot be interpreted as no key.
     func hasAnyWalletKey(walletIndex: UInt32) throws -> Bool {
         try secureStore.withVaultLock {
             var known: [Data: UInt32] = [:]
             for (index, generation) in try secureStore.vaultGenerations() {
-                let tag = try RecordKey.keychainTag(applicationID: applicationID, walletIndex: index, generation: generation)
+                let tag = try RecordKey.keychainTag(namespace:namespace,applicationID: applicationID, walletIndex: index, generation: generation)
                 guard known.updateValue(index, forKey: tag) == nil else {
                     throw CitizenSDKError(.integrity, "金库别名重复")
                 }
@@ -174,14 +176,14 @@ internal final class Vault: @unchecked Sendable {
                 throw CitizenSDKError(.integrity, "金库枚举结果边界无效")
             }
             let tags = values.compactMap { $0[kSecAttrApplicationTag as String] as? Data }
-            return try Self.walletKeyPresent(walletIndex: walletIndex, known: known, tags: tags)
+            return try Self.walletKeyPresent(namespace:namespace,walletIndex: walletIndex, known: known, tags: tags)
         }
     }
 
-    /// 与生产枚举共用归属判断，有限测试只替换系统返回的非秘密属性。
-    static func walletKeyPresent(walletIndex: UInt32, known: [Data: UInt32], tags: [Data]) throws -> Bool {
+    /// 与生产枚举共用归属判断，有限测试只替换系统返回的非秘密属性。 / Sharing attribution judgment with production enumeration, limited tests only replace the non-secret attributes returned by the system.
+    static func walletKeyPresent(namespace:String,walletIndex: UInt32, known: [Data: UInt32], tags: [Data]) throws -> Bool {
         guard tags.count <= 65536 else { throw CitizenSDKError(.integrity, "金库枚举结果超限") }
-        let prefix = Data("citizensdk_wallet_".utf8)
+        let prefix = RecordKey.prefix(namespace)
         for tag in tags where tag.starts(with: prefix) {
             guard let index = known[tag] else { throw CitizenSDKError(.integrity, "存在无法归属的SDK物理钥") }
             if index == walletIndex { return true }
@@ -205,7 +207,7 @@ internal final class Vault: @unchecked Sendable {
         try Checks.require(plaintext.count == Self.dekBytes && plaintext.baseAddress != nil,
                                      "DEK must be an exact Rust-owned 32-byte view")
         return try secureStore.withVaultLock {
-            // 追加只使用原钥；创建所有权由独立初始化步骤验证，封装绝不重新创建钥。
+            // 追加只使用原钥；创建所有权由独立初始化步骤验证，封装绝不重新创建钥。 / Only the original key is used for addition; the creation ownership is verified by independent initialization steps, and the encapsulation will never recreate the key.
             try Checks.require(walletIndex == 0 && generation.count == 16 &&
                                          provisioningOperationID.count == 16, "wallet KEK identity is malformed")
             guard try secureStore.isGenerationActive(walletIndex: walletIndex, generation: generation) else {
@@ -231,7 +233,7 @@ internal final class Vault: @unchecked Sendable {
         }
     }
 
-    /// 一次整批追加仅执行系统生物认证，不解封既有账户，也不保留成功状态。
+    /// 一次整批追加仅执行系统生物认证，不解封既有账户，也不保留成功状态。 / Only carry out system biological authentication for a whole batch of addition, do not unblock existing accounts, and do not keep the successful status.
     func authorizeAddAccounts(operationID: UInt64, walletIndex: UInt32, generation: Data,
                               provisioningOperationID: Data,
                               completion: @escaping (CitizenSDKErrorCode) -> Void) throws {
@@ -355,7 +357,7 @@ internal final class Vault: @unchecked Sendable {
         try secureStore.withVaultLock {
             try secureStore.retireGeneration(walletIndex: walletIndex, generation: generation,
                                              operationID: cleanupOperationID)
-            let tag = try RecordKey.keychainTag(applicationID: applicationID, walletIndex: walletIndex, generation: generation)
+            let tag = try RecordKey.keychainTag(namespace:namespace,applicationID: applicationID, walletIndex: walletIndex, generation: generation)
             let status = SecItemDelete(keyQuery(tag: tag, context: nil, allowInteraction: false) as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else {
                 throw CitizenSDKError(.storage, "retired wallet KEK could not be removed from Keychain")
@@ -364,7 +366,7 @@ internal final class Vault: @unchecked Sendable {
     }
 
     private func createPrivateKey(walletIndex: UInt32, generation: Data) throws {
-        let tag = try RecordKey.keychainTag(applicationID: applicationID, walletIndex: walletIndex, generation: generation)
+        let tag = try RecordKey.keychainTag(namespace:namespace,applicationID: applicationID, walletIndex: walletIndex, generation: generation)
         var accessError: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(
             nil,
@@ -394,7 +396,7 @@ internal final class Vault: @unchecked Sendable {
 
     private func copyPrivateKey(walletIndex: UInt32, generation: Data, context: LAContext?,
                                 allowInteraction: Bool) throws -> SecKey? {
-        let tag = try RecordKey.keychainTag(applicationID: applicationID, walletIndex: walletIndex, generation: generation)
+        let tag = try RecordKey.keychainTag(namespace:namespace,applicationID: applicationID, walletIndex: walletIndex, generation: generation)
         var query = keyQuery(tag: tag, context: context, allowInteraction: allowInteraction)
         query[kSecReturnRef] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
@@ -444,12 +446,13 @@ internal final class Vault: @unchecked Sendable {
     }
 }
 
-// 以宿主Bundle身份和钱包代际构造隔离的金库记录标识。
+// 以宿主Bundle身份和钱包代际构造隔离的金库记录标识。 / The vault record identification separated by the host Bundle identity and the wallet generational construction.
 
 import CryptoKit
 
 internal enum RecordKey {
-    /// 采用宿主 Bundle ID 原值，拒绝缺失、路径分隔符和空段；不以 SDK 标识代替宿主。
+    static func prefix(_ namespace:String)->Data {Data((namespace.isEmpty ? "citizensdk_wallet_":"citizensdk_"+namespace+"_wallet_").utf8)}
+    /// 采用宿主 Bundle ID 原值，拒绝缺失、路径分隔符和空段；不以 SDK 标识代替宿主。 / Use the original value of the host Bundle ID to reject missing, path separators and empty segments; do not replace the host with SDK identification.
     static func applicationID(_ value: String?) throws -> String {
         guard let value, (3...253).contains(value.utf8.count),
               value.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", options: .regularExpression) == value.startIndex..<value.endIndex else {
@@ -460,13 +463,13 @@ internal enum RecordKey {
 
 
 
-    static func keychainTag(applicationID: String, walletIndex: UInt32, generation: Data) throws -> Data {
+    static func keychainTag(namespace:String,applicationID: String, walletIndex: UInt32, generation: Data) throws -> Data {
         let applicationID = try self.applicationID(applicationID)
         try Checks.require(generation.count == 16,"vault generation must contain 16 bytes")
         let identity = "\(applicationID):v1:\(walletIndex):\(generation.hex)"
         let digest = SHA256.hash(data: Data(identity.utf8))
-        // 产品标识保持 citizensdk；摘要同时绑定宿主和钱包代际，避免同用户不同 App 选中同一 KEK。
-        return Data("citizensdk_wallet_\(Data(digest).hex)".utf8)
+        // 产品标识保持 citizensdk；摘要同时绑定宿主和钱包代际，避免同用户不同 App 选中同一 KEK。 / The product logo maintains citizensdk; the summary binds the host and the wallet generation at the same time to avoid selecting the same KEK for different apps from the user.
+        return prefix(namespace)+Data(Data(digest).hex.utf8)
     }
 }
 

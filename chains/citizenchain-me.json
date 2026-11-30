@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-me",
+  "properties": {
+    "countryCode": "ME",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 182,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbcg.me/"
+  },
+  "name": "CitizenChainME",
+  "chainType": "Live",
+  "protocolId": "citizenchain-me"
+}

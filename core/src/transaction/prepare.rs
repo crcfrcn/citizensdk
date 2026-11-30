@@ -1,4 +1,4 @@
-//! 将不透明RuntimeCall绑定准确链上下文，构造并登记不可变待签交易。
+//! 将不透明RuntimeCall绑定准确链上下文，构造并登记不可变待签交易。 / Bind the opaque RuntimeCall to the exact chain context, and construct and register the immutiable pending transactions.
 
 use std::collections::HashMap;
 
@@ -47,7 +47,7 @@ pub(crate) struct PreparedTransaction {
     pq_registered: bool,
     signed_extensions: Vec<String>,
     generation: u64,
-    /// 仅自助换绑持有签名前的公开目录；不进入签名、ABI或持久交易格式。
+    /// 仅自助换绑持有签名前的公开目录；不进入签名、ABI或持久交易格式。 / Only self-service bind the public directory before holding the signature; do not enter the signature, ABI or persistent transaction format.
     rebind_wallet: Option<crate::wallet::WalletStateSnapshot>,
 }
 
@@ -63,7 +63,7 @@ impl core::fmt::Debug for PreparedTransaction {
 }
 
 impl PreparedTransaction {
-    /// 用真实 metadata 识别自助换绑；SCALE 仍由官方 Decode 完整消费。
+    /// 用真实 metadata 识别自助换绑；SCALE 仍由官方 Decode 完整消费。 / Use real metadata to identify self-service binding; SCALE is still completely consumed by the official Decode.
     pub(crate) fn rebind_parameters(&self) -> Result<Option<(Vec<u8>, u64)>, EngineError> {
         let metadata = decode_metadata_strict(self.runtime_context.metadata())?;
         let bytes = self.call_data();
@@ -128,7 +128,7 @@ impl PreparedTransaction {
     pub(crate) fn call_data(&self) -> &[u8] {
         &self.call_data
     }
-    /// 在签名器确定使用 sr 或 PQ 前，预留足够的交易历史容量。
+    /// 在签名器确定使用 sr 或 PQ 前，预留足够的交易历史容量。 / Reserve enough transaction history capacity before the signer determines the use of sr or PQ.
     pub(crate) fn signed_extrinsic_len(&self) -> usize {
         self.call_data.len()
             + self.extension_bytes.len()
@@ -146,7 +146,7 @@ impl PreparedTransaction {
         self.nonce
     }
 
-    /// 核对签名账户与冻结消息后，完成热签或冷签交易组装。
+    /// 核对签名账户与冻结消息后，完成热签或冷签交易组装。 / After checking the signed account and the frozen message, complete the hot signature or cold signature transaction assembly.
     pub(crate) fn complete_with_signature(
         self,
 

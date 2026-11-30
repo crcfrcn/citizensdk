@@ -1,4 +1,4 @@
-// 验证TPM提供程序属性、错误映射及显式隔离硬件授权入口。
+// 验证TPM提供程序属性、错误映射及显式隔离硬件授权入口。 / Verify TPM provider attributes, error mapping and explicit isolation hardware authorization entrance.
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -26,7 +26,7 @@ void expect(bool condition) {
 }
 
 citizen_sdk::SensitiveBytes test_password() {
-  // 公开合成输入，不是生产口令、账户材料或可恢复真实机密的夹具。
+  // 公开合成输入，不是生产口令、账户材料或可恢复真实机密的夹具。 / Public synthetic input is not the production of passwords, account materials or fixtures that can recover real secrets.
   constexpr uint8_t input[] = {'s', 'y', 'n', 't', 'h', 'e', 't', 'i', 'c', '-', 't', 'p', 'm'};
   return citizen_sdk::SensitiveBytes(input, sizeof(input));
 }
@@ -46,7 +46,7 @@ struct NcryptHandle final {
 
 void require_authentication_failure(SECURITY_STATUS status) {
   const auto mapped = map_cng_error(static_cast<uint32_t>(status), CITIZENSDK_ERROR_INTERNAL);
-  // 锁定、坏格式或丢失 key 不算认证检查通过，避免“全都坏了”形成假阳性。
+  // 锁定、坏格式或丢失 key 不算认证检查通过，避免“全都坏了”形成假阳性。 / Pinned, bad format or lost key is not considered to pass the authentication check, to avoid "all broken" to form a false positive.
   expect(status != ERROR_SUCCESS && mapped.code == CITIZENSDK_ERROR_AUTHENTICATION_REQUIRED &&
       !mapped.dictionary_attack_lockout);
 }
@@ -62,7 +62,7 @@ void unauthorized_decrypt(NCRYPT_PROV_HANDLE provider, const citizen_sdk::VaultO
     return;
   }
   if (wrong_password) {
-    // 仅隔离 opt-in 路径提交一次错误授权；生产 availability/open/sign 不运行此探针。
+    // 仅隔离 opt-in 路径提交一次错误授权；生产 availability/open/sign 不运行此探针。 / Only the isolated opt-in path submits an error authorization once; production availability/open/sign does not run this probe.
     wchar_t wrong[] = L"synthetic-wrong-authorization";
     const SECURITY_STATUS set = ::NCryptSetProperty(key.value, NCRYPT_PIN_PROPERTY,
         reinterpret_cast<PBYTE>(wrong), static_cast<DWORD>(sizeof(wrong)), NCRYPT_SILENT_FLAG);
@@ -81,7 +81,7 @@ void unauthorized_decrypt(NCRYPT_PROV_HANDLE provider, const citizen_sdk::VaultO
 }
 
 int cold_process_child(int count, wchar_t **arguments) {
-  // 子模式也独立检查 opt-in，不能因父进程的参数或缺少环境变量静默跳过后返回成功。
+  // 子模式也独立检查 opt-in，不能因父进程的参数或缺少环境变量静默跳过后返回成功。 / The sub-mode also checks opt-in independently, and cannot return success after silently skipping due to the parameters of the parent process or the lack of environment variables.
   if (count != 5 || std::wstring(arguments[1]) != L"--isolated-decrypt" ||
       !isolated_tpm_enabled()) return 2;
   try {
@@ -110,8 +110,8 @@ int cold_process_child(int count, wchar_t **arguments) {
     NcryptHandle provider;
     expect(::NCryptOpenStorageProvider(&provider.value,
         MS_PLATFORM_KEY_STORAGE_PROVIDER, 0) == ERROR_SUCCESS);
-    // 冷进程没有父进程的 provider/key 句柄与正确口令；只打开公开名称并尝试一次解密。
-    // 只有明确的认证拒绝才成功，锁定、启动失败、无 key 或其它错误均不能冒充通过。
+    // 冷进程没有父进程的 provider/key 句柄与正确口令；只打开公开名称并尝试一次解密。 / The cold process does not have the provider/key handle and correct password of the parent process; only open the public name and try to decrypt it once.
+    // 只有明确的认证拒绝才成功，锁定、启动失败、无 key 或其它错误均不能冒充通过。 / Only a clear authentication rejection can be successful, and pinned, startup failure, no key or other errors cannot be impersonated to pass.
     unauthorized_decrypt(provider.value, object, wrapped, mode == L"wrong-pin");
     return 0;
   } catch (...) { return 1; }
@@ -131,7 +131,7 @@ void cold_process_rejection(const citizen_sdk::VaultObject &object, const citize
     ciphertext.push_back(digits[byte >> 4]);
     ciphertext.push_back(digits[byte & 15]);
   }
-  // 命令行仅携带公开 key_name 与 RSA 封装密文；不传 DEK、PIN、口令或账户秘密。
+  // 命令行仅携带公开 key_name 与 RSA 封装密文；不传 DEK、PIN、口令或账户秘密。 / The command line only carries public key_name and RSA encapsulated cidtext; DEK, PIN, password or account secrets are not transmitted.
   const std::wstring name(object.key_name.begin(), object.key_name.end());
   std::wstring command = L"\"" + std::wstring(executable.data(), length) +
       L"\" --isolated-decrypt " + name + L" " + ciphertext +
@@ -145,7 +145,7 @@ void cold_process_rejection(const citizen_sdk::VaultObject &object, const citize
   UniqueHandle thread(information.hThread);
   const DWORD waited = ::WaitForSingleObject(process.get(), 30000);
   if (waited != WAIT_OBJECT_0) {
-    // 只终止本次启动且尚未结束的测试子进程；超时从不视作认证拒绝。
+    // 只终止本次启动且尚未结束的测试子进程；超时从不视作认证拒绝。 / Only terminate the test sub-process that has been started this time and has not been completed; the timeout is never regarded as an authentication rejection.
     (void)::TerminateProcess(process.get(), 3);
     (void)::WaitForSingleObject(process.get(), 30000);
     expect(false);
@@ -155,7 +155,7 @@ void cold_process_rejection(const citizen_sdk::VaultObject &object, const citize
 }
 
 void isolated_tpm_contract() {
-  Cng cng;
+  Cng cng("");
   expect(cng.availability() == CngAvailability::kAvailable);
   citizen_sdk::WalletKey wallet{};
   expect(::BCryptGenRandom(nullptr, wallet.generation.data(),
@@ -176,8 +176,8 @@ void isolated_tpm_contract() {
       expect(std::memcmp(output.data(), input.data(), 32) == 0);
     };
     positive();
-    // warm 后同 provider 重开、跨 provider 重开、显式错误授权都必须被拒绝。
-    // 每个负向之后再跑正确口令，不能把 TPM 全局锁定误判为安全认证。
+    // warm 后同 provider 重开、跨 provider 重开、显式错误授权都必须被拒绝。 / After warm, the same provider reopening, cross-provider reopening, and explicit error authorization must be rejected.
+    // 每个负向之后再跑正确口令，不能把 TPM 全局锁定误判为安全认证。 / Run the correct password after each negative direction, and do not misjudge TPM global pinned as security authentication.
     NcryptHandle provider;
     expect(::NCryptOpenStorageProvider(&provider.value, MS_PLATFORM_KEY_STORAGE_PROVIDER, 0) == ERROR_SUCCESS);
     unauthorized_decrypt(provider.value, *object, wrapped, false);
@@ -190,7 +190,7 @@ void isolated_tpm_contract() {
       unauthorized_decrypt(another.value, *object, wrapped, false);
     }
     positive();
-    // 再用两个独立冷进程覆盖无授权/错误授权；每次后续正向检查保护 DA 失败判定。
+    // 再用两个独立冷进程覆盖无授权/错误授权；每次后续正向检查保护 DA 失败判定。 / Then use two independent cold processes to override unauthorized/error authorization; each subsequent positive check protects DA failure judgment.
     cold_process_rejection(*object, wrapped, false);
     positive();
     cold_process_rejection(*object, wrapped, true);
@@ -206,9 +206,9 @@ void isolated_tpm_contract() {
     expect(rejected);
     cng.delete_key(wallet, object);
     deleted = true;
-    cng.delete_key(wallet, object);  // 精确删除可重试，不扫描其它 key。
+    cng.delete_key(wallet, object);  // 精确删除可重试，不扫描其它 key。 / Accurate deletion can be retryed, and other keys are not scanned.
   } catch (...) {
-    // 异常退出也只清理本测试随机 generation 的 key，不清 TPM、不重置 DA、不枚举。
+    // 异常退出也只清理本测试随机 generation 的 key，不清 TPM、不重置 DA、不枚举。 / Abnormal exit only cleans up the key of the random generation of this test, does not clear TPM, does not reset DA, and does not enumeration.
     if (!deleted) { try { cng.delete_key(wallet, object); } catch (...) {} }
     throw;
   }
@@ -217,7 +217,7 @@ void isolated_tpm_contract() {
 }  // namespace
 
 int wmain(int count, wchar_t **arguments) {
-  // 硬件正向合同独立返回CTest跳过码；普通合同不能将未执行记为通过。
+  // 硬件正向合同独立返回CTest跳过码；普通合同不能将未执行记为通过。 / The hardware returns the CTest skip code to the contract independently; the ordinary contract cannot be recorded as unexecuted as passed.
   if (count == 2 && std::wstring(arguments[1]) == L"--hardware") {
     if (!isolated_tpm_enabled()) return 77;
     try { isolated_tpm_contract(); } catch (...) { return 1; }
@@ -264,7 +264,7 @@ int wmain(int count, wchar_t **arguments) {
     assert(rejected);
   }
 
-  // 格式边界使用公开合成模数；这不是可用 RSA key，也不宣称执行过 TPM。
+  // 格式边界使用公开合成模数；这不是可用 RSA key，也不宣称执行过 TPM。 / The format boundary uses open synthetic modulus; this is not an available RSA key, nor does it claim to have performed TPM.
   const BCRYPT_RSAKEY_BLOB header{BCRYPT_RSAPUBLIC_MAGIC, 2048, 3, 256, 0, 0};
   citizen_sdk::Bytes public_blob(sizeof(header) + 3 + 256, 0);
   std::memcpy(public_blob.data(), &header, sizeof(header));
@@ -291,16 +291,16 @@ int wmain(int count, wchar_t **arguments) {
 
   citizen_sdk::WalletKey wallet{};
   wallet.generation[0] = 0x12;
-  assert(cng_key_name(wallet) == "citizensdk.12000000000000000000000000000000");
+  assert(cng_key_name(wallet, "") == "citizensdk.12000000000000000000000000000000");
   wallet.wallet_index = 1;
   bool rejected = false;
-  try { (void)cng_key_name(wallet); }
+  try { (void)cng_key_name(wallet, ""); }
   catch (const citizen_sdk::HostError &error) { rejected = error.code() == CITIZENSDK_ERROR_INVALID_ARGUMENT; }
   assert(rejected);
   std::array<uint8_t, 32> output{};
   output.fill(0xa5);
   rejected = false;
-  try { Cng().decrypt_dek(citizen_sdk::VaultObject{}, citizen_sdk::Bytes{}, citizen_sdk::SensitiveBytes{}, output.data()); }
+  try { Cng("").decrypt_dek(citizen_sdk::VaultObject{}, citizen_sdk::Bytes{}, citizen_sdk::SensitiveBytes{}, output.data()); }
   catch (const citizen_sdk::HostError &error) { rejected = error.code() == CITIZENSDK_ERROR_INVALID_ARGUMENT; }
   assert(rejected && std::all_of(output.begin(), output.end(), [](uint8_t byte) { return byte == 0; }));
   return 0;

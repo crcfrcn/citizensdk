@@ -1,4 +1,4 @@
-//! 验证既有平台数据库布局互通、系统元数据保留及额外结构拒绝。
+//! 验证既有平台数据库布局互通、系统元数据保留及额外结构拒绝。 / Verify the interoperability of the existing platform database layout, system metadata retention and additional structure rejection.
 
 use citizensdk::{abi, chain, error, sign, store, transaction};
 mod db;
@@ -17,7 +17,7 @@ use futures::executor::block_on;
 fn android_system_metadata_is_preserved_and_extra_business_objects_still_fail() {
     let db = db::Db::open();
     let mut conn = db.0.lock().unwrap();
-    // 原Android数据文件可能已由系统写入locale表，不能删除或算作未知业务表。
+    // 原Android数据文件可能已由系统写入locale表，不能删除或算作未知业务表。 / The original Android data file may have been written to the locale table by the system and cannot be deleted or counted as an unknown business table.
     conn.execute("PRAGMA auto_vacuum=INCREMENTAL", &[]).unwrap();
     conn.execute("CREATE TABLE android_metadata(locale TEXT)", &[])
         .unwrap();
@@ -95,7 +95,7 @@ fn existing_schema_and_cshr_records_are_read_without_rewrite() {
         7,
         Some(
             ExportedChainState::try_new(
-                ChainIdentity::citizenchain(),
+                citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
                 1,
                 FinalizedBlockRef::from_parts(Hash32::from_bytes([7; 32]), 17),
                 vec![1, 2, 3],
@@ -170,7 +170,7 @@ fn physical_tables_and_columns_are_exact_and_have_no_derived_keys() {
     ] {
         let db = db::Db::open();
         let expected = if let Some(format) = format {
-            block_on(WalletProfileStore::load(&SecureStore::with_format(
+            block_on(WalletProfileStore::load(&SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config,
                 db.clone(),
                 format,
             )))
@@ -270,7 +270,7 @@ fn old_database_versions_are_rejected_without_migration() {
         connection.execute("CREATE TABLE wallet(wallet_index INTEGER PRIMARY KEY, data BLOB NOT NULL)",&[]).unwrap();
         connection.execute("PRAGMA user_version=1",&[]).unwrap();
     }
-    let store=citizensdk::store::secure::SecureStore::with_format(db.clone(),citizensdk::store::secure::Format::Device);
+    let store=citizensdk::store::secure::SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db.clone(),citizensdk::store::secure::Format::Device);
     assert!(block_on(WalletProfileStore::load(&store)).is_err());
     assert_eq!(db.0.lock().unwrap().query("PRAGMA user_version",&[],1,64).unwrap()[0].integer(0,0,2).unwrap(),1);
 }

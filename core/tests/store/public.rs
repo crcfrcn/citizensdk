@@ -1,4 +1,4 @@
-//! 以真实SQLite验证公开仓储CAS、并发耐久性、历史分页及事务回滚。
+//! 以真实SQLite验证公开仓储CAS、并发耐久性、历史分页及事务回滚。 / Use actual SQLite to verify public-storage CAS, concurrent durability, history pagination, and transaction rollback.
 
 use citizensdk::{abi, chain, error, sign, store, transaction};
 mod db;
@@ -181,7 +181,7 @@ fn store_survives_process_exit_and_concurrent_writers() {
                 }
             }
         }
-        // 故意绕过Rust/SQLite析构，不能依靠close/checkpoint完成耐久提交。
+        // 故意绕过Rust/SQLite析构，不能依靠close/checkpoint完成耐久提交。 / Deliberately bypass Rust/SQLite deconstruction, and cannot rely on close/checkpoint to complete the durable submission.
         std::process::exit(0);
     }
     let directory = std::env::temp_dir().join(format!(
@@ -439,7 +439,7 @@ fn schema_and_record_corruption_never_reset() {
     assert!(block_on(ChainDatabaseStore::compare_and_swap(&store, 1, None)).is_err());
 }
 
-/// 真实磁盘SQLite/WAL、同一PublicStore合同；每轮只使用独占临时文件。
+/// 真实磁盘SQLite/WAL、同一PublicStore合同；每轮只使用独占临时文件。 / Real disk SQLite/WAL, the same PublicStore contract; only exclusive temporary files are used in each round.
 #[test]
 fn sqlite_history_baseline() {
     use std::time::Instant;
@@ -530,7 +530,7 @@ fn sqlite_history_baseline() {
 
 #[cfg(test)]
 mod contract {
-    //! 五类数据仓储的强类型、对象安全和钱包公开状态合同。
+    //! 五类数据仓储的强类型、对象安全和钱包公开状态合同。 / Five types of data warehousing strong types, object security and wallet public status contracts.
 
     use std::collections::HashMap;
     use std::future::Future;
@@ -839,7 +839,7 @@ mod contract {
             index,
             AccountId32::from_bytes([account_byte; 32]),
             secret_ref_for(1, owner, account_byte),
-            citizen_cc58_address(AccountId32::from_bytes([account_byte; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([account_byte; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             format!("account-{index}"),
             100 + u64::from(index),
         ))
@@ -892,10 +892,17 @@ mod contract {
             0xb7, 0x00, 0x68, 0xf0, 0x45, 0xc6, 0x66, 0xf2, 0xe7, 0xf4, 0xf9, 0xcc, 0x5f, 0x47, 0xdb,
             0x89, 0x72,
         ]);
-        assert_eq!(
-            citizen_cc58_address(account_id),
-            "w5CZACAABUbK4jspzPB5be9trhtSgRCRZFafGe7kvFPvxq8M2"
-        );
+        let golden: serde_json::Value = serde_json::from_str(include_str!("../derivation.json")).unwrap();
+        assert_eq!(hex::encode(account_id.as_bytes()), golden["cases"][0]["accounts"][0]["account_id"].as_str().unwrap().trim_start_matches("0x"));
+        let address = bs58::decode(citizen_cc58_address(account_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix())).into_vec().unwrap();
+        let (prefix, offset) = if address[0] < 64 {
+            (u16::from(address[0]), 1)
+        } else {
+            (u16::from_be_bytes([address[1] & 63, (address[0] << 2) | (address[1] >> 6)]), 2)
+        };
+        let spec: serde_json::Value = serde_json::from_str(include_str!("../../../chains/citizenchain-cn.json")).unwrap();
+        assert_eq!(u64::from(prefix), spec["properties"]["cc58Format"].as_u64().unwrap());
+        assert_eq!(&address[offset..offset + 32], account_id.as_bytes());
         let secret_ref = SecretRef::account_mini_secret(
             0,
             VaultGeneration::from_bytes([1; 16]),
@@ -904,14 +911,14 @@ mod contract {
         );
         assert!(WalletAccount::try_new(0, account_id, secret_ref, "wrong", "", 0).is_err());
 
-        let encoded = citizen_cc58_address(account_id);
+        let encoded = citizen_cc58_address(account_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix());
         assert_eq!(
-            value_or_panic(parse_citizen_cc58_address(&encoded)),
+            value_or_panic(parse_citizen_cc58_address(&encoded, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix())),
             account_id
         );
-        assert!(parse_citizen_cc58_address(&format!("{encoded}1")).is_err());
+        assert!(parse_citizen_cc58_address(&format!("{encoded}1"), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()).is_err());
         assert!(
-            parse_citizen_cc58_address("5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXQaE4iAqYvFfu").is_err()
+            parse_citizen_cc58_address("5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXQaE4iAqYvFfu", citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()).is_err()
         );
     }
 
@@ -923,7 +930,7 @@ mod contract {
         let cold = value_or_panic(ColdWalletAccount::try_new(
             1,
             cold_id,
-            citizen_cc58_address(cold_id),
+            citizen_cc58_address(cold_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             " 冷账户 ",
             200,
         ));
@@ -964,7 +971,7 @@ mod contract {
         let duplicates_hot = value_or_panic(ColdWalletAccount::try_new(
             1,
             hot_id,
-            citizen_cc58_address(hot_id),
+            citizen_cc58_address(hot_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "重复",
             200,
         ));
@@ -992,7 +999,7 @@ mod contract {
         )
         .is_err());
         assert!(
-            ColdWalletAccount::try_new(0, cold_id, citizen_cc58_address(cold_id), "非法", 200,)
+            ColdWalletAccount::try_new(0, cold_id, citizen_cc58_address(cold_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()), "非法", 200,)
                 .is_err()
         );
     }
@@ -1005,7 +1012,7 @@ mod contract {
             0,
             first_id,
             secret_ref(10, 4),
-            citizen_cc58_address(first_id),
+            citizen_cc58_address(first_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "first",
             100,
         ));
@@ -1013,7 +1020,7 @@ mod contract {
             0,
             AccountId32::from_bytes([5; 32]),
             secret_ref(2, 5),
-            citizen_cc58_address(AccountId32::from_bytes([5; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([5; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "second",
             101,
         ));
@@ -1028,14 +1035,14 @@ mod contract {
         )
         .is_ok());
 
-        // 同一有效钱包基准下分别隔离 owner 重复和 owner/generation 撞值。
+        // 同一有效钱包基准下分别隔离 owner 重复和 owner/generation 撞值。 / Under the same valid wallet benchmark, isolate owner duplicates and owner/generation collision values respectively.
         for owner in [10, 1] {
             let account_id = AccountId32::from_bytes([8; 32]);
             let invalid = value_or_panic(WalletAccount::try_new(
                 1,
                 account_id,
                 secret_ref(owner, 8),
-                citizen_cc58_address(account_id),
+                citizen_cc58_address(account_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
                 "owner",
                 102,
             ));
@@ -1061,7 +1068,7 @@ mod contract {
             1,
             AccountId32::from_bytes([6; 32]),
             foreign_ref,
-            citizen_cc58_address(AccountId32::from_bytes([6; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([6; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "foreign",
             102,
         ));
@@ -1086,7 +1093,7 @@ mod contract {
             1,
             AccountId32::from_bytes([7; 32]),
             foreign_generation_ref,
-            citizen_cc58_address(AccountId32::from_bytes([7; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([7; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "generation",
             103,
         ));
@@ -1110,7 +1117,7 @@ mod contract {
             1,
             master,
             secret_ref(1, 4),
-            citizen_cc58_address(master),
+            citizen_cc58_address(master, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "master",
             100,
         ));
@@ -1130,7 +1137,7 @@ mod contract {
             0,
             wrong_zero_id,
             secret_ref(2, 5),
-            citizen_cc58_address(wrong_zero_id),
+            citizen_cc58_address(wrong_zero_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "wrong-zero",
             100,
         ));
@@ -1149,7 +1156,7 @@ mod contract {
             0,
             master,
             secret_ref(3, 4),
-            citizen_cc58_address(master),
+            citizen_cc58_address(master, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "master",
             100,
         ));
@@ -1158,7 +1165,7 @@ mod contract {
             MAX_WALLET_ACCOUNT_INDEX,
             maximum_id,
             secret_ref(4, 6),
-            citizen_cc58_address(maximum_id),
+            citizen_cc58_address(maximum_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "maximum",
             101,
         ));
@@ -1177,7 +1184,7 @@ mod contract {
             MAX_WALLET_ACCOUNT_INDEX + 1,
             maximum_id,
             secret_ref(5, 6),
-            citizen_cc58_address(maximum_id),
+            citizen_cc58_address(maximum_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "too-high",
             100,
         ));
@@ -1498,7 +1505,7 @@ mod contract {
         if let WalletRecord::Profile { accounts, .. } = &renamed {
             assert_eq!(accounts[0].name, profile.accounts()[0].name());
         }
-        assert!(state.try_with_diagnostics(Vec::new()).is_err()); // 已选择的异常槽不能被无声丢弃。
+        assert!(state.try_with_diagnostics(Vec::new()).is_err()); // 已选择的异常槽不能被无声丢弃。 / The selected abnormal slot cannot be discarded silently.
         assert!(state
             .try_with_diagnostics(vec![record.clone(), record.clone()])
             .is_err());
@@ -1512,7 +1519,7 @@ mod contract {
             None,
             Vec::new(),
         ));
-        assert!(valid.try_with_diagnostics(vec![record]).is_err()); // 正常与异常不可占用同一槽。
+        assert!(valid.try_with_diagnostics(vec![record]).is_err()); // 正常与异常不可占用同一槽。 / Normal and abnormal cannot occupy the same slot.
     }
 
     #[test]
@@ -1575,13 +1582,13 @@ mod contract {
         } = &mut record
         {
             *sign_mode = "cold".into();
-            accounts[0].cc58_address = citizen_cc58_address(AccountId32::from_bytes([9; 32]));
+            accounts[0].cc58_address = citizen_cc58_address(AccountId32::from_bytes([9; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix());
         }
         assert_eq!(
             record.known_sign_mode(),
             Some(citizensdk::wallet::model::WalletSignMode::Cold)
         );
-        assert_eq!(value_or_panic(record.cleanup_targets()), (expected, true)); // 颜色事实不改变原清理范围。
+        assert_eq!(value_or_panic(record.cleanup_targets()), (expected, true)); // 颜色事实不改变原清理范围。 / The color fact does not change the original cleaning range.
         if let WalletRecord::Profile {
             sign_mode,
             accounts,
@@ -1597,7 +1604,7 @@ mod contract {
             wallet_index: 1,
             sign_mode: "unknown".into(),
             account_id: AccountId32::from_bytes([4; 32]),
-            cc58_address: citizen_cc58_address(AccountId32::from_bytes([9; 32])),
+            cc58_address: citizen_cc58_address(AccountId32::from_bytes([9; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             name: "异常".into(),
             created_at_millis: 1,
         };
@@ -1612,7 +1619,7 @@ mod contract {
         let account = value_or_panic(ColdWalletAccount::try_new(
             1,
             AccountId32::from_bytes([9; 32]),
-            citizen_cc58_address(AccountId32::from_bytes([9; 32])),
+            citizen_cc58_address(AccountId32::from_bytes([9; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "冷钱包",
             7,
         ));
@@ -1636,7 +1643,7 @@ mod contract {
         assert_eq!(value_or_panic(record.validate_cold_identity()), account);
         assert!(WalletState::empty()
             .try_with_diagnostics(vec![record.clone()])
-            .is_err()); // 计数器不能复用该索引。
+            .is_err()); // 计数器不能复用该索引。 / The counter cannot reuse the index.
         let other = value_or_panic(ColdWalletAccount::try_new(
             2,
             account.account_id(),
@@ -1657,7 +1664,7 @@ mod contract {
         assert!(valid.try_with_diagnostics(vec![record]).is_err());
     }
 
-    // 独立用例必须处于模块层级，确保Cargo实际发现并执行跨代际查询回归。
+    // 独立用例必须处于模块层级，确保Cargo实际发现并执行跨代际查询回归。 / Independent use cases must be at the module level to ensure that Cargo actually discovers and executes cross-generational query regression testing.
     #[test]
     fn account_secret_presence_covers_generations_and_ignores_tombstones_without_hiding_errors() {
         use citizensdk::error::ContractErrorCode;
@@ -1718,7 +1725,7 @@ mod contract {
         let cold = value_or_panic(ColdWalletAccount::try_new(
             index,
             id,
-            citizen_cc58_address(id),
+            citizen_cc58_address(id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "独立冷账户",
             200,
         ));

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-mh",
+  "properties": {
+    "countryCode": "MH",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 183,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://mof.gov.mh/"
+  },
+  "name": "CitizenChainMH",
+  "chainType": "Live",
+  "protocolId": "citizenchain-mh"
+}

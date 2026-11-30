@@ -1,4 +1,4 @@
-// 通过同一C接口验证C++句柄、用途拒绝及失败时输出保持。
+// 通过同一C接口验证C++句柄、用途拒绝及失败时输出保持。 / Through the same C interface to verify the C++ handle, the use is rejected and the output is maintained when it fails.
 
 #include "citizensdk.h"
 #include "../../cpp/input.hpp"
@@ -8,6 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <regex>
+#include <sstream>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -17,18 +22,33 @@
 #endif
 
 int main() {
-  // C++直接消费同一C接口，覆盖真实句柄、用途拒绝和失败输出不写入。
+  // C++直接消费同一C接口，覆盖真实句柄、用途拒绝和失败输出不写入。 / C++ directly consumes the same C interface, covering the real handle, use rejection and failure output without writing.
   static_assert(std::is_standard_layout_v<citizensdk_create_options_t>);
   static_assert(std::is_standard_layout_v<citizensdk_stores_v1_t>);
   static_assert(sizeof(citizensdk_account_id_t) == 32);
   static_assert(offsetof(citizensdk_create_options_t, abi_version) == 4);
   assert(citizensdk_abi_version() == CITIZENSDK_ABI_VERSION);
-  assert(citizensdk_cc58_prefix() == 2027);
+  const auto assets = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "chains";
+  std::ifstream spec_file(assets / "citizenchain-cn.json");
+  assert(spec_file.is_open());
+  std::ostringstream spec_stream;
+  spec_stream << spec_file.rdbuf();
+  const auto spec = spec_stream.str();
+  std::smatch prefix_match;
+  assert(std::regex_search(spec, prefix_match, std::regex(R"("cc58Format"\s*:\s*([0-9]+))")));
+  const std::string country = "CN";
+  const citizensdk_bytes_view_t country_view{reinterpret_cast<const uint8_t*>(country.data()),country.size()};
+  const citizensdk_bytes_view_t network{reinterpret_cast<const uint8_t*>(spec.data()),spec.size()};
+  uint16_t prefix = 0;
+  assert(citizensdk_cc58_prefix(country_view,network,&prefix) == CITIZENSDK_OK);
+  assert(prefix == std::stoul(prefix_match[1].str()));
   citizensdk_account_id_t source{};
   source.bytes[0] = 0x7a;
   for (const auto &[encode, decode] : {
-           std::pair{&citizensdk_account_id_encode, &citizensdk_account_id_decode},
-           std::pair{&citizensdk_cc58_encode, &citizensdk_cc58_decode}}) {
+           std::pair{std::function<citizensdk_error_code_t(const citizensdk_account_id_t*,uint8_t*,uint64_t,uint64_t*)>(&citizensdk_account_id_encode),
+                     std::function<citizensdk_error_code_t(citizensdk_bytes_view_t,citizensdk_account_id_t*)>(&citizensdk_account_id_decode)},
+           std::pair{std::function<citizensdk_error_code_t(const citizensdk_account_id_t*,uint8_t*,uint64_t,uint64_t*)>([&](auto a,auto b,auto c,auto d){return citizensdk_cc58_encode(country_view,network,a,b,c,d);}),
+                     std::function<citizensdk_error_code_t(citizensdk_bytes_view_t,citizensdk_account_id_t*)>([&](auto a,auto b){return citizensdk_cc58_decode(country_view,network,a,b);})}}) {
     std::array<uint8_t, 66> bytes{};
     uint64_t count = 0;
     assert(encode(&source, bytes.data(), bytes.size(), &count) == CITIZENSDK_OK);
@@ -68,7 +88,7 @@ int main() {
   assert(citizensdk_destroy(sdk) == CITIZENSDK_OK);
   assert(citizensdk_destroy(sdk) == CITIZENSDK_ERROR_INVALID_HANDLE);
   assert(citizensdk_get_lifecycle(sdk, &lifecycle) == CITIZENSDK_ERROR_INVALID_HANDLE);
-  // 桌面相机适配器独立恢复真实UR；接收完成可复用，关闭幂等且不能继续收帧。
+  // 桌面相机适配器独立恢复真实UR；接收完成可复用，关闭幂等且不能继续收帧。 / The desktop-camera adapter independently reconstructs actual UR; reuse is allowed after receipt completes, while close is idempotent and prevents further frames.
   {
     citizen_sdk::QrReceiver receiver;
     const std::string raw = "ordinary-account-code";

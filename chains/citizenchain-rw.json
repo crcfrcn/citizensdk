@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-rw",
+  "properties": {
+    "countryCode": "RW",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 132,
+    "tokenSymbol": "RWF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bnr.rw/"
+  },
+  "name": "CitizenChainRW",
+  "chainType": "Live",
+  "protocolId": "citizenchain-rw"
+}

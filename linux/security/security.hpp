@@ -1,10 +1,10 @@
-// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。
+// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。 / Mergent the same functional platform services according to the original link goal, and maintain the original namespace, interface and resource semantics.
 
 #ifndef LINUX_SECURITY_HPP
 #define LINUX_SECURITY_HPP
 
 
-// 定义TPM2能力、密钥操作及稳定错误分类接口。
+// 定义TPM2能力、密钥操作及稳定错误分类接口。 / Define TPM2 capability, key operation and stable error classification interface.
 
 
 #include <array>
@@ -45,7 +45,7 @@ class Tpm2 final {
 }  // namespace citizen_sdk::linux
 
 
-// 声明Linux用户认证结果、凭据请求及独立追加认证接口。
+// 声明Linux用户认证结果、凭据请求及独立追加认证接口。 / Declare Linux user authentication results, credentials requests and independent additional authentication interfaces.
 
 
 #include <condition_variable>
@@ -62,7 +62,7 @@ struct AuthenticationResult final {
   SensitiveBytes password;
 };
 
-// 管理设备凭据与独立追加生物认证；没有认证成功缓存或替代签名器。
+// 管理设备凭据与独立追加生物认证；没有认证成功缓存或替代签名器。 / Manage device credentials and independent additional bio-authentication; no authentication success cache or alternative signer.
 class UserAuth final {
  public:
   UserAuth() = default;
@@ -92,7 +92,7 @@ class UserAuth final {
     AuthenticationResult result;
   };
   AuthenticationResult request(uint32_t key_purpose, uint64_t host_operation_id);
-  // 独立回调锁保证request先于cancel；允许宿主同步回包或重入取消。
+  // 独立回调锁保证request先于cancel；允许宿主同步回包或重入取消。 / The independent callback lock ensures that the request precedes the cancel; allows the host to return the packet or re-enter the cancellation synchronously.
   std::recursive_mutex callback_lock_;
   mutable std::mutex lock_;
   std::shared_ptr<Provider> provider_;
@@ -102,10 +102,10 @@ class UserAuth final {
 
 }  // namespace citizen_sdk::linux
 
-// 声明Linux硬件金库的封装、解封、授权及取消接口。
+// 声明Linux硬件金库的封装、解封、授权及取消接口。 / Declare the encapsulation, unblocking, authorization and cancellation interface of the Linux hardware vault.
 
 
-// 协调 Linux 安全存储、TPM 密钥与用户授权，按宿主操作管理密钥封装、解封和取消。
+// 协调 Linux 安全存储、TPM 密钥与用户授权，按宿主操作管理密钥封装、解封和取消。 / Coordinate Linux security storage, TPM key and user authorization, and manage key encapsulation, unblocking and cancellation by host operation.
 #include "../../core/cpp/operation.hpp"
 
 namespace citizen_sdk::linux {

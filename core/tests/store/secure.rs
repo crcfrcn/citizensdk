@@ -1,4 +1,4 @@
-//! 验证钱包密文条件更新、永久墓碑及不确定提交的准确回读。
+//! 验证钱包密文条件更新、永久墓碑及不确定提交的准确回读。 / Verify the update of wallet ciphertext conditions, permanent tombstone and accurate re-reading of uncertain submissions.
 
 use citizensdk::{abi, chain, error, sign, store, transaction};
 mod db;
@@ -24,7 +24,7 @@ fn reference() -> SecretRef {
 #[test]
 fn wallet_revision_cas_preserves_records_and_rejects_envelope_tampering() {
     let db = db::Db::open();
-    let store = SecureStore::new(db.clone());
+    let store = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db.clone());
     assert_eq!(
         block_on(WalletProfileStore::load(&store)).unwrap(),
         WalletState::empty()
@@ -70,7 +70,7 @@ fn wallet_revision_cas_preserves_records_and_rejects_envelope_tampering() {
 #[test]
 fn ciphertext_tombstone_cannot_be_overwritten_or_revived() {
     let db = db::Db::open();
-    let store = SecureStore::new(db.clone());
+    let store = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db.clone());
     let reference = reference();
     assert_eq!(
         block_on(EncryptedSecretBlobStore::load(&store, reference)).unwrap(),
@@ -108,7 +108,7 @@ fn all_existing_platform_schemas_open_without_rewriting_records() {
             }
             conn.execute("PRAGMA user_version=2", &[]).unwrap();
         }
-        let store = SecureStore::with_format(db.clone(), format);
+        let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db.clone(), format);
         assert_eq!(
             block_on(WalletProfileStore::load(&store)).unwrap(),
             WalletState::empty()
@@ -117,7 +117,7 @@ fn all_existing_platform_schemas_open_without_rewriting_records() {
             .unwrap()
             .execute("CREATE TABLE unexpected(value)", &[])
             .unwrap();
-        assert!(block_on(WalletProfileStore::load(&SecureStore::with_format(
+        assert!(block_on(WalletProfileStore::load(&SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config,
             db, format
         )))
         .is_err());
@@ -138,7 +138,7 @@ fn sealed() -> EncryptedSecretBlobState {
 #[test]
 fn secret_presence_and_exact_reference_keys_preserve_sealed_and_retired_generations() {
     let db = db::Db::open();
-    let store = SecureStore::new(db.clone());
+    let store = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db.clone());
     let first = reference();
     let second = SecretRef::account_mini_secret(
         first.wallet_index(),
@@ -199,7 +199,7 @@ fn secret_presence_and_exact_reference_keys_preserve_sealed_and_retired_generati
 fn secure_uncertain_commit_requires_exact_candidate_and_keeps_failed_writes_absent() {
     for landed in [false, true] {
         let db = db::Db::open();
-        let store = SecureStore::new(db.clone());
+        let store = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db.clone());
         block_on(WalletProfileStore::load(&store)).unwrap();
         {
             let mut conn = db.0.lock().unwrap();
@@ -243,7 +243,7 @@ fn secure_uncertain_commit_requires_exact_candidate_and_keeps_failed_writes_abse
 #[test]
 fn corrupt_private_records_fail_without_reset_or_overwrite() {
     let db = db::Db::open();
-    let store = SecureStore::with_format(db.clone(), Format::Device);
+    let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db.clone(), Format::Device);
     block_on(WalletProfileStore::load(&store)).unwrap();
     db.0.lock()
         .unwrap()
@@ -267,7 +267,7 @@ fn secure_schema_literal_changes_are_rejected() {
         }
         conn.execute("PRAGMA user_version=2", &[]).unwrap();
     }
-    assert!(block_on(WalletProfileStore::load(&SecureStore::with_format(
+    assert!(block_on(WalletProfileStore::load(&SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config,
         db,
         Format::Tpm
     )))
@@ -277,7 +277,7 @@ fn secure_schema_literal_changes_are_rejected() {
 fn secret_scan_stops_early_and_rejects_more_than_65536_candidates() {
     use citizensdk::store::sqlite::Value;
     let db = db::Db::open();
-    let store = SecureStore::new(db.clone());
+    let store = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db.clone());
     block_on(WalletProfileStore::load(&store)).unwrap();
     let tomb = EncryptedSecretBlobSnapshot::empty()
         .try_advance(EncryptedSecretBlobState::Tombstone {
@@ -317,7 +317,7 @@ fn malformed_revisions_never_overwrite_and_independent_databases_remain_isolated
     use citizensdk::store::sqlite::Value;
     for record in [vec![0], vec![1, 2], vec![0xff; 80]] {
         let db = db::Db::open();
-        let store = SecureStore::with_format(db.clone(), Format::Device);
+        let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db.clone(), Format::Device);
         block_on(WalletProfileStore::load(&store)).unwrap();
         db.0.lock()
             .unwrap()
@@ -344,8 +344,8 @@ fn malformed_revisions_never_overwrite_and_independent_databases_remain_isolated
                 .unwrap();
         assert_eq!(rows[0].0, vec![Value::Blob(record)]);
     }
-    let first = SecureStore::new(db::Db::open());
-    let second = SecureStore::new(db::Db::open());
+    let first = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db::Db::open());
+    let second = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db::Db::open());
     let next = WalletState::try_from_catalog_parts(1, None, vec![], vec![], 1, None, None, vec![])
         .unwrap();
     block_on(WalletProfileStore::compare_and_swap(&first, 0, next)).unwrap();

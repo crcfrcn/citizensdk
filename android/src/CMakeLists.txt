@@ -1,4 +1,4 @@
-# 连接Android JNI桥、Rust Core和二维码图像库。
+# 连接Android JNI桥、Rust Core和二维码图像库。 / Connect Android JNI bridge, Rust Core and QR code image library.
 
 cmake_minimum_required(VERSION 3.31.6)
 project(citizensdk_jni LANGUAGES CXX)
@@ -64,7 +64,7 @@ target_link_options(citizensdk_jni PRIVATE
   "-Wl,--no-undefined"
 )
 
-# 版本脚本只导出JNI注册及6项图像/Dart辅助。不能用exclude-libs隐藏Dart要查找的静态包装符号；148项业务及4项元数据仍只归Core。
+# 版本脚本只导出JNI注册及6项图像/Dart辅助。不能用exclude-libs隐藏Dart要查找的静态包装符号；148项业务及4项元数据仍只归Core。 / The version script only exports JNI registration and 6 images/Dart assistance. You can't use exclude-libs to hide the static packaging symbols that Dart wants to find; 148 services and 4 metadata still only belong to Core.
 set_target_properties(citizensdk_jni PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES

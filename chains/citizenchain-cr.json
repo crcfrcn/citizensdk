@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-cr",
+  "properties": {
+    "countryCode": "CR",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 47,
+    "tokenSymbol": "CRC",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bccr.fi.cr/"
+  },
+  "name": "CitizenChainCR",
+  "chainType": "Live",
+  "protocolId": "citizenchain-cr"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-bt",
+  "properties": {
+    "countryCode": "BT",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 40,
+    "tokenSymbol": "BTN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.rma.org.bt/"
+  },
+  "name": "CitizenChainBT",
+  "chainType": "Live",
+  "protocolId": "citizenchain-bt"
+}

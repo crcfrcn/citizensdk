@@ -1,4 +1,4 @@
-//! 验证真实宿主桥接的金库代际、回调结果和秘密所有权边界。
+//! 验证真实宿主桥接的金库代际、回调结果和秘密所有权边界。 / Verify the intergenerational, callback results and secret ownership boundaries of the real host bridge.
 
 use {crate::chain::AccountId32, crate::error::ContractError, crate::error::ContractErrorCode, crate::wallet::vault::EncryptedSecretEnvelope, crate::wallet::vault::Hash32Bytes, crate::wallet::vault::SecretBuffer, crate::wallet::vault::SecretOwner, crate::wallet::vault::SecretRef, crate::wallet::vault::VaultGeneration};
 use std::future::Future;
@@ -126,7 +126,7 @@ unsafe extern "C" fn fake_vault_ensure(
     sdk_context: *mut c_void,
     completion: CitizenSdkHostStatusCompletionV1,
 ) -> i32 {
-    // SAFETY: 合成金库由测试持有，持久创建归属和退休规则与平台一致。
+    // SAFETY: 合成金库由测试持有，持久创建归属和退休规则与平台一致。 / SAFETY: The synthetic vault is held by the test, and the persistent creation of attribution and retirement rules are consistent with the platform.
     let fake = unsafe { fake_vault(host_context) };
     *fake.ensure_calls.lock().unwrap() += 1;
     let identity = (
@@ -140,7 +140,7 @@ unsafe extern "C" fn fake_vault_ensure(
     }
     *owner = Some(identity);
     drop(owner);
-    // SAFETY: 同步完成后不保留任何输入借用。
+    // SAFETY: 同步完成后不保留任何输入借用。 / SAFETY: No input borrowing will be retained after the synchronization is completed.
     unsafe { complete_status_ok(operation_id, sdk_context, completion) };
     CitizenSdkErrorCode::Ok.as_i32()
 }
@@ -152,7 +152,7 @@ unsafe extern "C" fn fake_vault_has(
     sdk_context: *mut c_void,
     completion: CitizenSdkHostBoolCompletionV1,
 ) -> i32 {
-    // SAFETY: 测试持有合成金库，存在性必须反映创建和退休后的实际状态。
+    // SAFETY: 测试持有合成金库，存在性必须反映创建和退休后的实际状态。 / SAFETY: Test holding synthetic vaults, the existence must reflect the actual state after creation and retirement.
     let fake = unsafe { fake_vault(host_context) };
     let present = !*fake.retired.lock().unwrap()
         && fake.key_owner.lock().unwrap().as_ref().is_some_and(|key| {
@@ -179,7 +179,7 @@ unsafe extern "C" fn fake_vault_wrap(
     sdk_context: *mut c_void,
     completion: CitizenSdkHostBytesCompletionV1,
 ) -> i32 {
-    // SAFETY: 合成提供者只允许使用既有活动钥，封装不会隐式创建。
+    // SAFETY: 合成提供者只允许使用既有活动钥，封装不会隐式创建。 / SAFETY: The synthetic provider only allows the use of existing active keys, and the encapsulation will not be created implicitly.
     let fake = unsafe { fake_vault(host_context) };
     if *fake.retired.lock().unwrap()
         || !fake.key_owner.lock().unwrap().as_ref().is_some_and(|key| {
@@ -279,7 +279,7 @@ unsafe extern "C" fn fake_vault_authorize_add_accounts(
     if *fake.retired.lock().unwrap() || fake.key_owner.lock().unwrap().is_none() {
         return CitizenSdkErrorCode::KeyInvalidated.as_i32();
     }
-    // 合成认证仅回报状态，绝不能调用创建或解封来制造成功。
+    // 合成认证仅回报状态，绝不能调用创建或解封来制造成功。 / Synthetic authentication only returns the state, and must not be created or unblocked to make it successful.
     unsafe { complete_status_ok(operation_id, sdk_context, completion) };
     CitizenSdkErrorCode::Ok.as_i32()
 }
@@ -292,7 +292,7 @@ unsafe extern "C" fn fake_vault_retire(
     sdk_context: *mut c_void,
     completion: CitizenSdkHostStatusCompletionV1,
 ) -> i32 {
-    // SAFETY: 退休只改变本测试拥有的合成金库。
+    // SAFETY: 退休只改变本测试拥有的合成金库。 / SAFETY: Retirement only changes the synthetic vault owned by this test.
     *unsafe { fake_vault(host_context) }.retired.lock().unwrap() = true;
     // SAFETY: the fake completes synchronously after its durable no-op.
     unsafe { complete_status_ok(operation_id, sdk_context, completion) };
@@ -444,7 +444,7 @@ fn private_view_authorizing_uses_actual_operation_id_and_rejection_drains_withou
         secret_ref.generation(),
     ))
     .unwrap();
-    // 复用既有公开测试材料，只记录非秘密 operation_id，不打印密钥或密文。
+    // 复用既有公开测试材料，只记录非秘密 operation_id，不打印密钥或密文。 / Reuse the existing public test materials, only record the non-secret operation_id, and do not print the key or ciric text.
     let envelope = block_on(ordinary.seal(
         [11; 16],
         secret_ref,

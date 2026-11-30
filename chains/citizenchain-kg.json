@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-kg",
+  "properties": {
+    "countryCode": "KG",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 84,
+    "tokenSymbol": "KGS",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nbkr.kg/"
+  },
+  "name": "CitizenChainKG",
+  "chainType": "Live",
+  "protocolId": "citizenchain-kg"
+}

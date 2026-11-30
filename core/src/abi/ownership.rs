@@ -1,6 +1,6 @@
-//! 管理实例和结果的真实句柄、借用及释放所有权。
+//! 管理实例和结果的真实句柄、借用及释放所有权。 / Manage the real handles of instances and results, borrow and release ownership.
 
-// 登记公开结果及受控资源的所有权，并限制借用和释放。
+// 登记公开结果及受控资源的所有权，并限制借用和释放。 / Register the ownership of public results and controlled resources, and restrict borrowing and release.
 
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -376,7 +376,7 @@ pub fn get(handle: CitizenSdkResultHandle) -> FfiResult<OwnedResult> {
     with_result(handle, |result| Ok(result.clone()))
 }
 
-/// 只在短锁内读结果，不克隆完整目录、不向锁外借出引用。
+/// 只在短锁内读结果，不克隆完整目录、不向锁外借出引用。 / Only read the results in the short lock, do not clone the complete directory, and do not lend references outside the lock.
 pub(crate) fn with_result<T>(
     handle: CitizenSdkResultHandle,
     read: impl FnOnce(&OwnedResult) -> FfiResult<T>,
@@ -396,8 +396,8 @@ pub(crate) fn with_result<T>(
     }
 }
 
-/// 批量余额按索引读取时不能克隆整批；此处只在 registry 短锁内借用公开事实。
-/// 私有闭包在本模块内同步执行，不调用宿主，也不把引用带出锁的生命周期。
+/// 批量余额按索引读取时不能克隆整批；此处只在 registry 短锁内借用公开事实。 / When the batch balance is read by index, the whole batch cannot be cloned; here only the public facts are borrowed in the registry short lock.
+/// 私有闭包在本模块内同步执行，不调用宿主，也不把引用带出锁的生命周期。 / Run private closures synchronously within this module, without calling the host or allowing references to outlive the lock.
 fn with_account_balances<T>(
     handle: CitizenSdkResultHandle,
     read: impl FnOnce(&[FinalizedAccountBalance]) -> FfiResult<T>,
@@ -459,7 +459,7 @@ pub fn release(handle: CitizenSdkResultHandle) -> FfiResult<OwnedResult> {
     }
 }
 
-// 结果归属仍只有既有registry一份；查询owner不复制可能很大的业务载荷。
+// 结果归属仍只有既有registry一份；查询owner不复制可能很大的业务载荷。 / As a result, there is still only one existing registry; the query owner does not copy the business load that may be large.
 pub(crate) fn owner(handle: u64) -> Option<u64> {
     match lock_results().get(&handle) {
         Some(ResultEntry::Ready(value)) => Some(value.owner),
@@ -493,7 +493,7 @@ fn next_nonzero(counter: &AtomicU64) -> FfiResult<u64> {
 
 #[cfg(test)]
 mod tests {
-// 验证结果句柄单次释放、永久耗尽和未完成预留回收。
+// 验证结果句柄单次释放、永久耗尽和未完成预留回收。 / Verification result handle single release, permanent exhaustion and incomplete reserved recovery.
 
 use std::sync::atomic::Ordering;
 

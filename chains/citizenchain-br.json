@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-br",
+  "properties": {
+    "countryCode": "BR",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 11,
+    "tokenSymbol": "BRL",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcb.gov.br/en"
+  },
+  "name": "CitizenChainBR",
+  "chainType": "Live",
+  "protocolId": "citizenchain-br"
+}

@@ -1,4 +1,4 @@
-// 校验桌面绑定输入并定义可公开的宿主错误。
+// 校验桌面绑定输入并定义可公开的宿主错误。 / Check the desktop binding input and define the host error that can be made public.
 
 #ifndef INPUT_HPP
 #define INPUT_HPP
@@ -32,7 +32,7 @@ inline void require(bool value, citizensdk_error_code_t code,
 }
 using Bytes = std::vector<uint8_t>;
 
-// 桌面捕获窗口独立持有公共UR会话；这里只适配字节接口，不实现分帧或恢复算法。
+// 桌面捕获窗口独立持有公共UR会话；这里只适配字节接口，不实现分帧或恢复算法。 / The desktop capture window holds a public UR session independently; only the byte interface is adapted here, and the split-frame or recovery algorithm is not implemented.
 class QrReceiver final {
   uint32_t handle_{};
 public:

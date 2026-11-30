@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-es",
+  "properties": {
+    "countryCode": "ES",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 59,
+    "tokenSymbol": "ESP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bde.es/"
+  },
+  "name": "CitizenChainES",
+  "chainType": "Live",
+  "protocolId": "citizenchain-es"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-bg",
+  "properties": {
+    "countryCode": "BG",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 34,
+    "tokenSymbol": "BGN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bnb.bg/"
+  },
+  "name": "CitizenChainBG",
+  "chainType": "Live",
+  "protocolId": "citizenchain-bg"
+}

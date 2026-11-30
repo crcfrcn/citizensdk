@@ -1,10 +1,10 @@
-//! 按随包链身份和生命周期校验轻节点数据库导入、启动及导出。
+//! 按随包链身份和生命周期校验轻节点数据库导入、启动及导出。 / Import, start and export the light node database according to the package chain identity and lifecycle verification.
 
 use crate::chain::ChainIdentity;
 use crate::chain::ExportedChainState;
 use crate::chain::FinalizedBlockRef;
 
-/// CitizenSDK 当前公开链数据库信封格式。
+/// CitizenSDK 当前公开链数据库信封格式。 / CitizenSDK current public chain database envelope format.
 pub const CHAIN_STATE_FORMAT_VERSION: u32 = 1;
 
 /// Provider lifecycle relevant to state import. Import is legal only while an
@@ -50,10 +50,10 @@ pub struct StateImportPolicy {
 }
 
 impl StateImportPolicy {
-    /// 只建立 CitizenSDK 随包 manifest 对应的正式链策略；绑定层不能注入第二套链身份或格式。
-    pub fn citizenchain(current_finalized: Option<FinalizedBlockRef>) -> Self {
+    /// 按当前发行包的链资料建立恢复策略，拒绝跨链缓存。 / Establish a recovery strategy according to the chain data of the current distribution package and reject cross-chain caching.
+    pub fn new(identity: ChainIdentity, current_finalized: Option<FinalizedBlockRef>) -> Self {
         Self {
-            identity: ChainIdentity::citizenchain(),
+            identity,
             format_version: CHAIN_STATE_FORMAT_VERSION,
             current_finalized,
         }

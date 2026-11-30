@@ -1233,8 +1233,8 @@ impl<TPlat: PlatformRef> ParachainBackgroundTask<TPlat> {
                     }),
                     _,
                 ) => {
-                    // 中文注释：parachain 同步不使用本文件的 GRANDPA warp 状态机。
-                    // 保留统一 typed 接口，但只报告 regular，warp 计数恒为零。
+                    // 中文注释：parachain 同步不使用本文件的 GRANDPA warp 状态机。 / Chinese comment: parachain synchronization does not use the GRANDPA warp state machine of this file.
+                    // 保留统一 typed 接口，但只报告 regular，warp 计数恒为零。 / Keep the unified typed interface, but only report regular, and the warp count is always zero.
                     let current_verified_finalized_block_number =
                         header::decode(&self.obsolete_finalized_parahead, self.block_number_bytes)
                             .expect("stored parachain finalized header must remain valid")

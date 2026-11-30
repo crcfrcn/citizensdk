@@ -1,4 +1,4 @@
-// 导出统一Dart SDK接口及公开模型。
+// 导出统一Dart SDK接口及公开模型。 / Export a unified Dart SDK interface and public model.
 
 library;
 

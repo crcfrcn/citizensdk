@@ -1,4 +1,4 @@
-// 在独占测试目录验证Windows ACL、链接拒绝和安全路径访问。
+// 在独占测试目录验证Windows ACL、链接拒绝和安全路径访问。 / Verify Windows ACL, link rejection and secure path access in the exclusive test directory.
 
 #include "host.hpp"
 #include "../testing/support.hpp"
@@ -50,7 +50,7 @@ void public_acl(HANDLE handle) {
 }
 
 void junction(const std::filesystem::path &path, const std::filesystem::path &target) {
-  // 使用 Windows 官方 mount-point reparse 布局，不依赖 symlink 管理员特权。
+  // 使用 Windows 官方 mount-point reparse 布局，不依赖 symlink 管理员特权。 / Use the official Windows mount-point reparse layout without relying on symlink administrator privileges.
   assert(CreateDirectoryW(path.c_str(), nullptr));
   UniqueHandle handle(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ |
       FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
@@ -87,7 +87,7 @@ int main() {
   const auto root = temporary.path() / "state";
   Directory directory(root);
   directory.verify();
-  // C:/ 由 std::filesystem 官方分隔符正规化；不应误拒 cygpath -m 输入。
+  // C:/ 由 std::filesystem 官方分隔符正规化；不应误拒 cygpath -m 输入。 / C:/ is formalized by the official separator std::filesystem; cygpath -m input should not be mistakenly rejected.
   Directory slashes(std::filesystem::u8path(root.generic_u8string()));
   assert(Directory::same_identity(Directory::identity(directory.handle()),
                                  Directory::identity(slashes.handle())));
@@ -114,7 +114,7 @@ int main() {
   rejects([&] { Directory relative("relative"); }, CITIZENSDK_ERROR_INVALID_ARGUMENT);
   rejects([&] { Directory traversing(root / ".." / "escape"); }, CITIZENSDK_ERROR_INVALID_ARGUMENT);
 
-  // 同一个文件对象的额外硬链接须拒绝，包括已经打开后的 link count 变化。
+  // 同一个文件对象的额外硬链接须拒绝，包括已经打开后的 link count 变化。 / Additional hard links of the same file object must be rejected, including the change of link count after it has been opened.
   {
     auto file = directory.open(L"hard.bin", GENERIC_READ | GENERIC_WRITE, 2);
   }
@@ -129,7 +129,7 @@ int main() {
   rejects([&] { Directory nested(link / "must-not-create"); }, CITIZENSDK_ERROR_PERMISSION_DENIED);
   assert(!std::filesystem::exists(target / "must-not-create"));
 
-  // 活动祖先/主文件禁止 rename；关闭后普通 rename 仍可由宿主执行。
+  // 活动祖先/主文件禁止 rename；关闭后普通 rename 仍可由宿主执行。 / Rename is prohibited from the active ancestor/master file; after closing, ordinary rename can still be executed by the host.
   std::error_code rename_error;
   std::filesystem::rename(root, temporary.path() / "renamed", rename_error);
   assert(rename_error);
@@ -150,14 +150,14 @@ int main() {
   public_acl(wide_handle.get());
   const auto before = security(wide_handle.get());
   rejects([&] { Directory rejected(wide); }, CITIZENSDK_ERROR_PERMISSION_DENIED);
-  assert(security(wide_handle.get()) == before);  // 不偷偷收紧现存用户数据权限。
+  assert(security(wide_handle.get()) == before);  // 不偷偷收紧现存用户数据权限。 / Don't secretly tighten the existing user data permissions.
   wide_handle.reset();
 
   const auto installed = temporary.path() / "assets";
-  { Directory created(installed); auto file = created.open(L"manifest.json", GENERIC_READ | GENERIC_WRITE, 2); }
+  { Directory created(installed); auto file = created.open(L"citizenchain-cn.json", GENERIC_READ | GENERIC_WRITE, 2); }
   auto assets = Directory::assets(installed);
-  assert(assets.read("manifest.json", 1024).empty());
+  assert(assets.read("citizenchain-cn.json", 1024).empty());
   rejects([&] { (void)assets.open(L"new", GENERIC_READ | GENERIC_WRITE, 3); }, CITIZENSDK_ERROR_PERMISSION_DENIED);
-  rejects([&] { assets.remove(L"manifest.json"); }, CITIZENSDK_ERROR_PERMISSION_DENIED);
+  rejects([&] { assets.remove(L"citizenchain-cn.json"); }, CITIZENSDK_ERROR_PERMISSION_DENIED);
   return 0;
 }

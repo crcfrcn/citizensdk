@@ -1,4 +1,4 @@
-//! 当前公共数据库唯一结构；严格拒绝不匹配结构，不升级或重建真实数据库。
+//! 当前公共数据库唯一结构；严格拒绝不匹配结构，不升级或重建真实数据库。 / The unique structure of the current public database; strictly reject the mismatch structure, and do not upgrade or rebuild the real database.
 use crate::store::integrity;
 use crate::store::sqlite::scalar;
 use crate::store::sqlite::transaction;
@@ -71,7 +71,7 @@ fn objects(connection: &mut dyn Connection, android: bool) -> ContractResult<i64
     scalar(
         connection,
         if android {
-            // NO_LOCALIZED_COLLATORS不再创建此表；已有Android系统元数据保持原样。
+            // NO_LOCALIZED_COLLATORS不再创建此表；已有Android系统元数据保持原样。 / NO_LOCALIZED_COLLATORS no longer creates this table; the existing Android system metadata remains the same.
             "SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' AND NOT(type = 'table' AND name = 'android_metadata')"
         } else {
             "SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'"
@@ -103,7 +103,7 @@ pub(crate) fn initialize_schema(
             &[],
         )?;
         transaction(connection, |connection| {
-            // 另一个实例可能已先完成初始化；在写锁内重新检查。
+            // 另一个实例可能已先完成初始化；在写锁内重新检查。 / Another instance may have been initialized first; recheck it in the write lock.
             let version = scalar(connection, "PRAGMA user_version")?;
             let count = objects(connection, android)?;
             if version == 0 && count == 0 {
@@ -117,7 +117,7 @@ pub(crate) fn initialize_schema(
             Ok(())
         })?;
     } else if version != version_expected
-        // 两次独立读取间，对端可能已原子提交完整schema；只回读版本，不重跑初始化。
+        // 两次独立读取间，对端可能已原子提交完整schema；只回读版本，不重跑初始化。 / Another process may atomically commit the full schema between two independent reads; reread only its version without repeating initialization.
         && scalar(connection, "PRAGMA user_version")? != version_expected
     {
         return Err(integrity("public database schema version differs"));
@@ -153,7 +153,7 @@ pub(crate) fn initialize_schema(
     }
     connection.wal()?;
     connection.execute("PRAGMA foreign_keys=ON", &[])?;
-    // Android外键/WAL公开API会重配连接池，随后重新应用同一设置到线程会话。
+    // Android外键/WAL公开API会重配连接池，随后重新应用同一设置到线程会话。 / The Android foreign key/WAL public API will reconfigur the connection pool, and then reapply the same settings to the thread session.
     settings(connection, secure)?;
     for sql in ["PRAGMA synchronous=FULL", "PRAGMA busy_timeout=5000"] {
         connection.execute(sql, &[])?;
@@ -171,8 +171,8 @@ pub(crate) fn initialize_schema(
         }
     }
     let trusted = connection.query("PRAGMA trusted_schema", &[], 1, 1024)?;
-    // trusted_schema自SQLite3.31提供；Android API24..30原系统引擎没有此设置。
-    // 仅该已知平台能力允许空结果；执行错误、错误值及其它平台缺失均拒绝。
+    // trusted_schema自SQLite3.31提供；Android API24..30原系统引擎没有此设置。 / Trusted_schema is provided by SQLite3.31; the original system engine of Android API24..30 does not have this setting.
+    // 仅该已知平台能力允许空结果；执行错误、错误值及其它平台缺失均拒绝。 / Only the known platform capability allows empty results; execution errors, error values and other missing platforms are rejected.
     if !(android && trusted.is_empty()) && (trusted.len() != 1 || trusted[0].integer(0, 0, 1)? != 0)
     {
         return Err(integrity("public database trusted-schema setting differs"));

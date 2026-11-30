@@ -1,4 +1,4 @@
-// 实现桌面宿主请求登记、资源租用及Core实例生命周期协调。
+// 实现桌面宿主请求登记、资源租用及Core实例生命周期协调。 / Realize desktop host request registration, resource rental and Core instance lifecycle coordination.
 
 #include "citizensdk_host.h"
 
@@ -15,19 +15,19 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include <windows.h>
-#else // 系统差异
+#else // 系统差异 / System differences
 #include <glib.h>
-#endif // 系统差异
+#endif // 系统差异 / System differences
 #include "host.hpp"
 #include "input.hpp"
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 namespace citizen_sdk::windows {
-#else  // 系统差异
+#else  // 系统差异 / System differences
 namespace citizen_sdk::linux {
-#endif // 系统差异
+#endif // 系统差异 / System differences
 namespace {
 
 thread_local std::string last_error;
@@ -36,7 +36,7 @@ std::mutex &registry_lock() {
   return *value;
 }
 
-/* 捕获一次保有租约，全部路由/取消闭包共享它；终态不提前释放并发取消仍借用的context。
+/* 捕获一次保有租约，全部路由/取消闭包共享它；终态不提前释放并发取消仍借用的context。 / Capture one ownership lease shared by all routing/cancellation closures; reaching a terminal state must not release a context still borrowed by concurrent cancellation.
  */
 struct HostRequest final {
   citizensdk_host_request_v1_t callbacks;
@@ -175,11 +175,11 @@ citizensdk_error_code_t begin_retirement(citizensdk_host_handle_t handle,
     return abandon && entry->abandoned ? CITIZENSDK_OK : CITIZENSDK_ERROR_BUSY;
   }
   // Never wait for another public call here. A callback-registration call may
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   // itself be waiting for this callback thread, and Win32 calls may be needed
-#else  // 系统差异
+#else  // 系统差异 / System differences
   // itself be waiting for this callback thread, and GTK calls may be needed
-#endif // 系统差异
+#endif // 系统差异 / System differences
   // to finish a provider. Returning BUSY keeps both callers able to unwind.
   if (!abandon && entry->active_calls != 1)
     return CITIZENSDK_ERROR_BUSY;
@@ -206,17 +206,17 @@ std::string required_utf8(citizensdk_bytes_view_t view, uint64_t maximum,
   const Bytes bytes = copy_view(view, maximum, label);
   require(!bytes.empty() &&
               std::find(bytes.begin(), bytes.end(), 0) == bytes.end() &&
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
               bytes.size() <=
                   static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
               MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
                                   reinterpret_cast<const char *>(bytes.data()),
                                   static_cast<int>(bytes.size()), nullptr,
                                   0) > 0,
-#else  // 系统差异
+#else  // 系统差异 / System differences
               g_utf8_validate(reinterpret_cast<const gchar *>(bytes.data()),
                               static_cast<gssize>(bytes.size()), nullptr),
-#endif // 系统差异
+#endif // 系统差异 / System differences
           CITIZENSDK_ERROR_INVALID_ARGUMENT, label);
   return std::string(bytes.begin(), bytes.end());
 }
@@ -283,13 +283,13 @@ void supervise_abandoned_host(
 }
 
 } // namespace
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 } // namespace citizen_sdk::windows
-#else  // 系统差异
+#else  // 系统差异 / System differences
 } // namespace citizen_sdk::linux
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
-// 全局C入口显式使用共用校验与异常映射。
+// 全局C入口显式使用共用校验与异常映射。 / Global C entrance explicitly uses shared check and exception mapping.
 extern "C" {
 
 uint32_t citizensdk_host_abi_version(void) {
@@ -303,11 +303,11 @@ uint32_t citizensdk_host_config_size(void) {
 citizensdk_error_code_t
 citizensdk_host_create(const citizensdk_host_config_v1_t *config,
                        uint32_t modules, citizensdk_host_handle_t *out_host) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   if (out_host == nullptr)
     return expose(CITIZENSDK_ERROR_INVALID_ARGUMENT);
   *out_host = 0;
@@ -323,35 +323,22 @@ citizensdk_host_create(const citizensdk_host_config_v1_t *config,
     const std::string storage = required_utf8(
         config->storage_root_utf8, citizen_sdk::input_limits::kMaximumPathBytes,
         "CitizenSDK storage root is invalid UTF-8");
-    const std::string assets =
-        (modules & CITIZENSDK_MODULE_CHAIN) != 0
-            ? required_utf8(config->asset_root_utf8,
-                            citizen_sdk::input_limits::kMaximumPathBytes,
-                            "CitizenSDK asset root is invalid UTF-8")
-            : std::string{};
+    const bool network_selected=(modules & (CITIZENSDK_MODULE_CHAIN|CITIZENSDK_MODULE_WALLET|CITIZENSDK_MODULE_SIGNING))!=0;
+    std::string country;
+    std::vector<uint8_t> network;
+    if(network_selected) {
+      country=required_utf8(config->country_code,2,"SDK country is invalid");
+      uint64_t n=0;auto code=citizensdk_validate_network(config->country_code,config->network_config,modules,nullptr,0,&n);
+      citizen_sdk::require(code==0,code,"SDK network validation failed");
+      network.assign(config->network_config.data,config->network_config.data+config->network_config.len);
+    } else citizen_sdk::require(config->country_code.len==0&&config->network_config.len==0,CITIZENSDK_ERROR_INVALID_ARGUMENT,"QR-only network input is not empty");
+    citizen_sdk::require(config->isolated_storage<=1,CITIZENSDK_ERROR_INVALID_ARGUMENT,"Storage isolation flag is invalid");
     const std::string application_id =
         citizen_sdk::input_limits::validate_application_id(
             config->application_id_utf8);
-#if defined(_WIN32) // 系统差异
-    citizen_sdk::require(std::filesystem::u8path(storage).is_absolute() &&
-#else  // 系统差异
-    citizen_sdk::require(std::filesystem::path(storage).is_absolute() &&
-#endif // 系统差异
-                             ((modules & CITIZENSDK_MODULE_CHAIN) == 0 ||
-#if defined(_WIN32) // 系统差异
-                              std::filesystem::u8path(assets).is_absolute()),
-#else  // 系统差异
-                              std::filesystem::path(assets).is_absolute()),
-#endif // 系统差异
-                         CITIZENSDK_ERROR_INVALID_ARGUMENT,
-                         "CitizenSDK storage and asset roots must be absolute");
-    auto bridge = std::make_shared<Host>(
-#if defined(_WIN32) // 系统差异
-        std::filesystem::u8path(storage), std::filesystem::u8path(assets),
-#else  // 系统差异
-        std::filesystem::path(storage), std::filesystem::path(assets),
-#endif // 系统差异
-        application_id, config->parent, modules);
+    citizen_sdk::require(std::filesystem::u8path(storage).is_absolute(),CITIZENSDK_ERROR_INVALID_ARGUMENT,"SDK storage root must be absolute");
+    auto bridge=std::make_shared<Host>(std::filesystem::u8path(storage),country,std::move(network),config->isolated_storage!=0,
+        application_id,config->parent,modules);
     std::lock_guard<std::mutex> guard(registry_lock());
     citizen_sdk::require(!host_identity_exhausted(),
                          CITIZENSDK_ERROR_UNAVAILABLE,
@@ -382,11 +369,11 @@ citizensdk_host_create(const citizensdk_host_config_v1_t *config,
 citizensdk_error_code_t
 citizensdk_host_create_sdk(citizensdk_host_handle_t host_handle,
                            citizensdk_handle_t *out_sdk) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(host_handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -396,11 +383,11 @@ citizensdk_host_create_sdk(citizensdk_host_handle_t host_handle,
 citizensdk_error_code_t
 citizensdk_host_sdk(citizensdk_host_handle_t host_handle,
                     citizensdk_handle_t *out_sdk) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   if (out_sdk == nullptr)
     return expose(CITIZENSDK_ERROR_INVALID_ARGUMENT);
   auto host = acquire_host(host_handle);
@@ -414,11 +401,11 @@ citizensdk_error_code_t
 citizensdk_host_set_event_callback(citizensdk_host_handle_t host_handle,
                                    citizensdk_event_callback_t callback,
                                    void *context) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(host_handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -434,11 +421,11 @@ citizensdk_error_code_t
 citizensdk_host_submit_request(citizensdk_host_handle_t handle,
                                const citizensdk_host_request_v1_t *request,
                                citizensdk_request_id_t *out_request_id) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   if (out_request_id == nullptr)
     return expose(CITIZENSDK_ERROR_INVALID_ARGUMENT);
   *out_request_id = 0;
@@ -462,7 +449,7 @@ citizensdk_host_submit_request(citizensdk_host_handle_t handle,
         },
         [state](citizensdk_result_handle_t result) noexcept {
           state->finished.store(true);
-          // 原Core结果所有权转交一次；接收者必须按其真实种类释放或保有。
+          // 原Core结果所有权转交一次；接收者必须按其真实种类释放或保有。 / The ownership of the original Core result is transferred once; the recipient must release or retain it according to its true type.
           state->callbacks.complete(state->callbacks.context, state->request_id,
                                     result);
         },
@@ -481,11 +468,11 @@ citizensdk_host_submit_request(citizensdk_host_handle_t handle,
 citizensdk_error_code_t citizensdk_host_set_credential_provider(
     citizensdk_host_handle_t handle,
     const citizensdk_credential_provider_v1_t *provider) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -499,11 +486,11 @@ citizensdk_error_code_t
 citizensdk_host_respond_credential(citizensdk_host_handle_t handle,
                                    uint64_t host_operation_id,
                                    citizensdk_bytes_view_t credential) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -516,11 +503,11 @@ citizensdk_host_respond_credential(citizensdk_host_handle_t handle,
 citizensdk_error_code_t
 citizensdk_host_cancel_credential(citizensdk_host_handle_t handle,
                                   uint64_t host_operation_id) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -532,31 +519,31 @@ citizensdk_host_cancel_credential(citizensdk_host_handle_t handle,
 }
 
 citizensdk_error_code_t citizensdk_host_set_parent_window(
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
     citizensdk_host_handle_t host_handle, void *hwnd) {
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
     citizensdk_host_handle_t host_handle, void *parent) {
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(host_handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   return expose(host->set_parent_window(hwnd));
-#else  // 系统差异
+#else  // 系统差异 / System differences
   return expose(host->set_parent_window(parent));
-#endif // 系统差异
+#endif // 系统差异 / System differences
 }
 
 citizensdk_error_code_t citizensdk_host_vault_availability(
     citizensdk_host_handle_t host_handle,
     citizensdk_host_vault_availability_t *out_availability) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   if (out_availability == nullptr)
     return expose(CITIZENSDK_ERROR_INVALID_ARGUMENT);
   auto host = acquire_host(host_handle);
@@ -568,11 +555,11 @@ citizensdk_error_code_t citizensdk_host_vault_availability(
 
 citizensdk_error_code_t
 citizensdk_host_destroy(citizensdk_host_handle_t host_handle) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(host_handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -610,11 +597,11 @@ citizensdk_host_destroy(citizensdk_host_handle_t host_handle) {
 
 citizensdk_error_code_t
 citizensdk_host_abandon(citizensdk_host_handle_t host_handle) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(host_handle, true);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -667,11 +654,11 @@ citizensdk_host_abandon(citizensdk_host_handle_t host_handle) {
 citizensdk_error_code_t
 citizensdk_host_last_error_copy(uint8_t *buffer, uint64_t capacity,
                                 uint64_t *out_required) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   if (out_required == nullptr)
     return CITIZENSDK_ERROR_INVALID_ARGUMENT;
   *out_required = static_cast<uint64_t>(last_error.size());
@@ -687,11 +674,11 @@ citizensdk_error_code_t citizensdk_host_open_qr_capture(
     citizensdk_host_handle_t handle, uint32_t purpose,
     const citizensdk_qr_capture_callbacks_v1_t *callbacks,
     uint64_t *out_resource) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   if (!out_resource)
     return expose(CITIZENSDK_ERROR_INVALID_ARGUMENT);
   *out_resource = 0;
@@ -711,11 +698,11 @@ citizensdk_error_code_t
 citizensdk_host_control_qr_capture(citizensdk_host_handle_t handle,
                                    uint64_t resource, uint64_t operation,
                                    uint32_t action, uint8_t enabled) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   auto host = acquire_host(handle);
   if (!host)
     return expose(CITIZENSDK_ERROR_INVALID_HANDLE);
@@ -731,11 +718,11 @@ citizensdk_host_decode_qr_image(citizensdk_host_handle_t handle,
                                 citizensdk_bytes_view_t encoded,
                                 uint32_t purpose, uint8_t *buffer,
                                 uint64_t capacity, uint64_t *out_required) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   using namespace citizen_sdk::windows;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   using namespace citizen_sdk::linux;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   if (!out_required || (!buffer && capacity != 0))
     return expose(CITIZENSDK_ERROR_INVALID_ARGUMENT);
   auto host = acquire_host(handle);

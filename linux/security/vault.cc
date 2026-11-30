@@ -1,4 +1,4 @@
-// 验证 Vault 只管理 generation KEK/随机 DEK，并在缺失能力时失败关闭。
+// 验证 Vault 只管理 generation KEK/随机 DEK，并在缺失能力时失败关闭。 / Verify that Vault only manages generation KEK/random DEK, and fails to close when the ability is missing.
 #include <algorithm>
 #include <cstdlib>
 #include <chrono>
@@ -25,7 +25,7 @@
 
 
 namespace {
-// 仅使用合成凭据；不访问真实钱包和设备认证界面。
+// 仅使用合成凭据；不访问真实钱包和设备认证界面。 / Only use synthetic credentials; do not access the real wallet and device authentication interface.
 void headless_credential_contract() {
   using namespace citizen_sdk::linux;
   UserAuth auth;
@@ -79,7 +79,7 @@ void headless_credential_contract() {
   assert(provider.id == 41 && provider.purpose == 1);
   assert(created.code == CITIZENSDK_OK && created.password.size() == 12);
   provider.bytes[0] = 'b';
-  assert(created.password.data()[0] == 'a'); // 回调返回后独立持有可擦除副本。
+  assert(created.password.data()[0] == 'a'); // 回调返回后独立持有可擦除副本。 / Hold an erasable copy independently after returning the callback.
   created.password.clear();
   assert(auth.respond(41, {provider.bytes.data(), 12}) == CITIZENSDK_ERROR_INVALID_STATE);
   provider.bytes.assign(1024, 'a');
@@ -89,7 +89,7 @@ void headless_credential_contract() {
   unlocked.password.clear();
   for (const auto length : {0, 11, 1025}) {
     provider.bytes.assign(static_cast<std::size_t>(length), 'a');
-    provider.bytes.reserve(1); // 非NULL空输入不能冒充null取消。
+    provider.bytes.reserve(1); // 非NULL空输入不能冒充null取消。 / Non-NULL empty input cannot be canceled as null.
     const auto invalid = auth.unlock_vault_password(43);
     assert(invalid.code == CITIZENSDK_ERROR_INVALID_ARGUMENT);
     assert(provider.response == CITIZENSDK_ERROR_INVALID_ARGUMENT);
@@ -110,7 +110,7 @@ void headless_credential_contract() {
   provider.throws = true;
   assert(auth.unlock_vault_password(48).code == CITIZENSDK_ERROR_AUTHENTICATION_CANCELLED);
   provider.throws = false;
-  // Host隔离、真实请求号、取消和迟到回包不以UI是否显示为判断依据。
+  // Host隔离、真实请求号、取消和迟到回包不以UI是否显示为判断依据。 / Host isolation, real request number, cancellation and late return package are not judged by whether the UI is displayed.
   provider.hold = true;
   auto accepted = provider.accepted.get_future();
   auto pending = std::async(std::launch::async, [&] { return auth.unlock_vault_password(49); });
@@ -127,7 +127,7 @@ void headless_credential_contract() {
   assert(auth.respond(49, {provider.bytes.data(), 12}) == CITIZENSDK_ERROR_INVALID_STATE);
   assert(auth.idle() && provider.cancellations == 3);
   provider.provider_idle = false;
-  assert(!auth.idle()); // 已取消Core等待，不等于提供者异步资源排空。
+  assert(!auth.idle()); // 已取消Core等待，不等于提供者异步资源排空。 / Cancelling the Core wait does not mean provider asynchronous resources have drained.
   assert(auth.configure(nullptr) == CITIZENSDK_ERROR_BUSY);
   provider.provider_idle = true;
   assert(auth.configure(nullptr) == CITIZENSDK_OK && !auth.available());
@@ -148,7 +148,7 @@ int main(int count, char **arguments) {
       assert(tpm.validate_key(object));
       std::array<uint8_t,32> plain{},output{}; plain.fill(7);
       const auto wrapped=tpm.encrypt_dek(object,plain.data());
-      // 新提供程序实例重新载入同一TPM封装对象，不以软件密钥或可用性代替解封。
+      // 新提供程序实例重新载入同一TPM封装对象，不以软件密钥或可用性代替解封。 / The new provider instance reloads the same TPM encapsulated object without replacing the unblocking with the software key or availability.
       citizen_sdk::linux::Tpm2 reopened;
       reopened.decrypt_dek(object,wrapped,password,output.data());
       assert(output==plain); output.fill(0);
@@ -192,7 +192,7 @@ int main(int count, char **arguments) {
     assert(!vault.has_wallet_kek(missing));
     std::array<uint8_t, 32> output{};
     output.fill(0xa5);
-    // 缺钥封装不得初始化generation；退休后同样不可复活。
+    // 缺钥封装不得初始化generation；退休后同样不可复活。 / Missing key encapsulation cannot initialize generation; it cannot be revived after retirement.
     auto reject_wrap = [&] {
       bool rejected = false;
       try { (void)vault.wrap_dek(8, missing, operation, output.data()); }

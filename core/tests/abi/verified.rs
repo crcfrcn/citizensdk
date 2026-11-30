@@ -1,4 +1,4 @@
-//! 验证正式provider的类型化链合同、准确块上下文及定向实网入口。
+//! 验证正式provider的类型化链合同、准确块上下文及定向实网入口。 / Verify the typified chain contract, accurate block context and directional real network entrance of the official provider.
 
 use crate::chain::client::ProviderLifecycle;
 use crate::chain::client::SmoldotProviderConfig;
@@ -9,17 +9,17 @@ use crate::error::ContractErrorCode;
 use crate::chain::ExportedChainState;
 use crate::chain::FinalizedBlockRef;
 use crate::chain::VerifiedChainClient;
-use crate::chain::CITIZENCHAIN_GENESIS_HASH;
 
-const CHAIN_SPEC: &str = include_str!("../../../chain/chainspec.json");
-const INVALID_CHAIN_SPEC: &str =
-    r#"{"name":"CitizenChainCN","id":"citizenchain-cn","protocolId":"citizenchain-cn"}"#;
+const CHAIN_SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
+fn invalid_chain_spec() -> String {
+    serde_json::json!({"name":"IncompleteTestChain", "id":"citizenchain-cn", "protocolId":"citizenchain-cn"}).to_string()
+}
 
 fn assert_verified_client<T: VerifiedChainClient>() {}
 
-// 实网诊断只记录固定阶段、既有错误枚举及分类布尔值，不回显原始错误或链业务数据。
+// 实网诊断只记录固定阶段、既有错误枚举及分类布尔值，不回显原始错误或链业务数据。 / Real network diagnosis only records fixed stages, existing error enumeration and classification Boolean values, and does not show original errors or chain business data.
 fn observe_error(error: &ContractError, operation: &'static str) {
-    // 只解析SDK扩展附加的固定数字字段，不回显整个错误字符串。
+    // 只解析SDK扩展附加的固定数字字段，不回显整个错误字符串。 / Only parse the fixed number fields attached to the SDK extension, and do not replay the entire error string.
     let count = |name: &str| {
         error
             .message()
@@ -63,11 +63,11 @@ fn require_err<T, E>(result: Result<T, E>, context: &str) -> E {
     }
 }
 
-// 四项实网验收共用国储会既有WSS地址和PeerID；不访问动态节点建议。
+// 四项实网验收共用当前链规中的WSS节点和PeerID。 / The four real network acceptances share the WSS nodes and PeerID in the current chain specification.
 fn live_config(name: &str) -> SmoldotProviderConfig {
     let mut spec: serde_json::Value = require_ok(serde_json::from_str(CHAIN_SPEC), "chainspec");
     spec["lightSyncState"] = require_ok(
-        serde_json::from_str(include_str!("../../../chain/light_sync_state.json")),
+        serde_json::from_str::<serde_json::Value>(include_str!("../../../chains/citizenchain-cn.json")).map(|v| v["lightSyncState"].clone()),
         "checkpoint",
     );
     let nodes: Vec<_> = spec["bootNodes"]
@@ -75,25 +75,24 @@ fn live_config(name: &str) -> SmoldotProviderConfig {
         .expect("bootnodes")
         .iter()
         .filter_map(serde_json::Value::as_str)
-        .filter(|node| node.starts_with("/dns4/nrcgch.crcfrcn.com/tcp/30333/wss/p2p/"))
+        .filter(|node| node.contains("/wss/p2p/"))
         .map(str::to_owned)
         .collect();
-    let [node] = nodes.as_slice() else {
-        panic!("国储会既有WSS节点必须唯一");
-    };
+    let node = nodes.first().expect("本国链规必须提供WSS节点");
     let config = require_ok(
         require_ok(
-            SmoldotProviderConfig::try_new(spec.to_string(), name, "2.4.0"),
+            SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,spec.to_string(), name, "2.4.0"),
             "config",
         )
         .with_bootnode(node),
         "selected bootnode",
     );
-    // 固定目标是配置事实；连接及读取成功仍由原实网断言判定。
+    // 固定目标是配置事实；连接及读取成功仍由原实网断言判定。 / The fixed goal is to configure the facts; the success of connection and reading is still determined by the assertions of the original real network.
     use std::io::Write as _;
     let _ = writeln!(
         std::io::stderr().lock(),
-        "LIVE_TARGET node=nrcgch.crcfrcn.com transport=wss peer_expected={}",
+        "LIVE_TARGET node={} transport=wss peer_expected={}",
+        node.split('/').nth(2).expect("host"),
         node.rsplit("/p2p/").next().expect("peer")
     );
     config
@@ -104,7 +103,7 @@ fn concrete_provider_implements_the_formal_chain_contract() {
     assert_verified_client::<SmoldotVerifiedChainClient>();
 }
 
-/// 冷启动及同块并发/重复读取只读验收；只输出固定阶段、耗时和一致布尔值。
+/// 冷启动及同块并发/重复读取只读验收；只输出固定阶段、耗时和一致布尔值。 / Cold start and same-block concurrency/repeated reading read-only acceptance; only output fixed stage, time-consuming and consistent Boolean values.
 #[test]
 #[ignore = "需要显式执行Runtime只读实网耗时验收"]
 fn live_runtime_context_reuses_verified_exact_block() {
@@ -136,7 +135,7 @@ fn live_runtime_context_reuses_verified_exact_block() {
                     println!("RUNTIME_OBSERVATION session={session} stage=repeat sample={sample} elapsed_us={} exact_match={same}", start.elapsed().as_micros());
                     if !same { eprintln!("LIVE_FAILURE operation=runtime_compare mismatch=true"); return None; }
                 }
-                // 历史块仍经准确身份/状态证明读取；仅核对身份，不输出任何链业务值。
+                // 历史块仍经准确身份/状态证明读取；仅核对身份，不输出任何链业务值。 / The history block is still read by accurate identity/status proof; only the identity is checked, and no chain business value is output.
                 if block.number() > 0 {
                     let historical = provider.get_finalized_block_at(block.number() - 1).await.inspect_err(|error| observe_error(error, "runtime_historical_block")).ok()?;
                     let start = Instant::now();
@@ -157,7 +156,7 @@ fn live_runtime_context_reuses_verified_exact_block() {
     }
 }
 
-/// 防止当前块入口重新拆成两个RPC请求或移除状态证明与历史块校验。
+/// 防止当前块入口重新拆成两个RPC请求或移除状态证明与历史块校验。 / Prevent the current block entry from being disassembled into two RPC requests or remove the status certificate and history block verification.
 #[test]
 fn runtime_context_entry_preserves_pin_proof_and_history() {
     let source = include_str!("../../../smoldot/light-base/src/lib.rs");
@@ -188,8 +187,8 @@ fn runtime_context_entry_preserves_pin_proof_and_history() {
     assert_eq!(entry.matches("validate_exact_block(").count(), 2);
 }
 
-/// 真实网络只读nonce验收：每轮新建provider，覆盖首次读取与同块重复读取。
-/// 仅使用合成公有账户，不读取钱包、不提交交易、不输出nonce或块/账户标识。
+/// 真实网络只读nonce验收：每轮新建provider，覆盖首次读取与同块重复读取。 / Real network read-only nonce acceptance: create a new provider in each round, covering the first reading and repeated reading of the same block.
+/// 仅使用合成公有账户，不读取钱包、不提交交易、不输出nonce或块/账户标识。 / Only use synthetic public accounts, do not read wallets, do not submit transactions, do not output nonce or block/account identification.
 #[test]
 #[ignore = "需要显式执行nonce只读实网耗时验收"]
 fn live_nonce_queries_reuse_pinned_runtime_without_transaction_submission() {
@@ -214,7 +213,7 @@ fn live_nonce_queries_reuse_pinned_runtime_without_transaction_submission() {
                 let mut previous = None;
                 for sample in 0..3 {
                     let started = Instant::now();
-                    // 同步可用不代表目标Runtime已经就绪；只等待明确NotReady，不重试证明失败。
+                    // 同步可用不代表目标Runtime已经就绪；只等待明确NotReady，不重试证明失败。 / Synchronization is available does not mean that the target Runtime is ready; just wait for the clear NotReady, and do not try again to prove failure.
                     let mut waiting = false;
                     let nonce = loop {
                         match provider.account_next_index(account_id, best).await {
@@ -261,7 +260,7 @@ fn nonce_entry_uses_one_pinned_runtime_path_and_retains_proof_execution() {
         .nth(1)
         .and_then(|tail| tail.split("pub fn add_chain(").next())
         .expect("nonce entry");
-    // 防止最终根分支重新走代码下载，或优化时误删证明执行、API版本和准确身份。
+    // 防止最终根分支重新走代码下载，或优化时误删证明执行、API版本和准确身份。 / Prevent the final root branch from going back to download the code, or mistakenly deleting the certificate execution, API version and accurate identity during optimization.
     assert!(!entry.contains("compile_runtime_for_block("));
     assert_eq!(entry.matches(".pin_pinned_block_runtime(").count(), 1);
     assert_eq!(entry.matches(".runtime_call(").count(), 1);
@@ -271,7 +270,7 @@ fn nonce_entry_uses_one_pinned_runtime_path_and_retains_proof_execution() {
     assert!(entry.contains("requested_account_id"));
 }
 
-/// 无peer时不能把已固定Runtime误当作账户状态证明；超时取消后必须能停止实例。
+/// 无peer时不能把已固定Runtime误当作账户状态证明；超时取消后必须能停止实例。 / When there is no peer, the fixed Runtime cannot be mistaken for proof of account status; the instance must be stopped after the timeout cancellation.
 #[test]
 fn nonce_without_proof_never_returns_a_cached_or_fabricated_value() {
     use {crate::chain::AccountId32, crate::chain::AccountNonceSource, crate::chain::VerifiedBlockRef};
@@ -279,12 +278,12 @@ fn nonce_without_proof_never_returns_a_cached_or_fabricated_value() {
     let mut spec: serde_json::Value = require_ok(serde_json::from_str(CHAIN_SPEC), "chainspec");
     spec["bootNodes"] = serde_json::json!([]);
     spec["lightSyncState"] = require_ok(
-        serde_json::from_str(include_str!("../../../chain/light_sync_state.json")),
+        serde_json::from_str::<serde_json::Value>(include_str!("../../../chains/citizenchain-cn.json")).map(|v| v["lightSyncState"].clone()),
         "light sync state",
     );
     let provider = require_ok(
         SmoldotVerifiedChainClient::new(require_ok(
-            SmoldotProviderConfig::try_new(spec.to_string(), "CitizenSDK offline nonce", "2.4.0"),
+            SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,spec.to_string(), "CitizenSDK offline nonce", "2.4.0"),
             "config",
         )),
         "provider",
@@ -299,7 +298,7 @@ fn nonce_without_proof_never_returns_a_cached_or_fabricated_value() {
                 Duration::from_millis(300),
                 provider.account_next_index(
                     AccountId32::from_bytes([0x11; 32]),
-                    VerifiedBlockRef::best(CITIZENCHAIN_GENESIS_HASH, 0),
+                    VerifiedBlockRef::best(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash(), 0),
                 ),
             )
             .await
@@ -312,7 +311,7 @@ fn nonce_without_proof_never_returns_a_cached_or_fabricated_value() {
             tokio::time::timeout(
                 Duration::from_millis(300),
                 provider
-                    .get_runtime_context_at(VerifiedBlockRef::best(CITIZENCHAIN_GENESIS_HASH, 0)),
+                    .get_runtime_context_at(VerifiedBlockRef::best(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash(), 0)),
             )
             .await
         }),
@@ -324,22 +323,22 @@ fn nonce_without_proof_never_returns_a_cached_or_fabricated_value() {
     );
     require_ok(provider.stop(), "stop cancelled provider");
     assert!(futures::executor::block_on(
-        provider.get_runtime_context_at(VerifiedBlockRef::best(CITIZENCHAIN_GENESIS_HASH, 0))
+        provider.get_runtime_context_at(VerifiedBlockRef::best(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash(), 0))
     )
     .is_err());
     let stopped = require_err(
         futures::executor::block_on(provider.account_next_index(
             AccountId32::from_bytes([0x11; 32]),
-            VerifiedBlockRef::best(CITIZENCHAIN_GENESIS_HASH, 0),
+            VerifiedBlockRef::best(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash(), 0),
         )),
         "stopped provider must reject nonce",
     );
     assert_eq!(stopped.code(), ContractErrorCode::NotReady);
 }
 
-/// 使用正式provider与随包信任资产，只连接国储会的只读实网验收。
-/// 不提交交易；只输出公开高度和固定状态，不输出块哈希、账户或原始错误。
-/// 必须显式选择，离线回归不依赖实网；宿主观测不能冒充手机进程内部状态。
+/// 使用正式provider与随包信任资产，只连接国储会的只读实网验收。 / Use the official provider and the package trust assets, and only connect to the read-only real network of the National Reserve Committee for acceptance.
+/// 不提交交易；只输出公开高度和固定状态，不输出块哈希、账户或原始错误。 / Do not submit transactions; only output public height and fixed status, do not output block hash, account or original error.
+/// 必须显式选择，离线回归不依赖实网；宿主观测不能冒充手机进程内部状态。 / It must be explicitly selected. Offline regression testing does not depend on the real network; host observation cannot pretend to be the internal state of the mobile phone process.
 #[test]
 #[ignore = "需要显式执行只读实网链状态验收"]
 fn live_chain_status_observation_without_transaction_submission() {
@@ -377,7 +376,7 @@ fn live_chain_status_observation_without_transaction_submission() {
         }
         (usable_samples, equal_samples)
     }), "observation executor");
-    // 无可用 peer、超时或同步未完成均不能当成空闲链证据；先结束实例再断言。
+    // 无可用 peer、超时或同步未完成均不能当成空闲链证据；先结束实例再断言。 / No available peer, timeout or incomplete synchronization cannot be regarded as idle chain evidence; end the instance first and then assertions.
     require_ok(provider.stop(), "stop provider");
     println!("CHAIN_OBSERVATION usable_samples={usable_samples} equal_samples={equal_samples}");
     assert_eq!(usable_samples, 12, "实网可用状态样本不足");
@@ -388,7 +387,7 @@ fn finalized_subscription_before_start_fails_once_and_ends() {
     use futures::StreamExt;
     let provider = require_ok(
         SmoldotVerifiedChainClient::new(require_ok(
-            SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK test", "2.4.0"),
+            SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,CHAIN_SPEC, "CitizenSDK test", "2.4.0"),
             "config",
         )),
         "provider",
@@ -399,8 +398,8 @@ fn finalized_subscription_before_start_fails_once_and_ends() {
     assert!(futures::executor::block_on(stream.next()).is_none());
 }
 
-/// 用无账户、无签名的 Timestamp 固有调用走本地外部交易验证；不得通过或广播。
-/// 在同一 best==finalized 块上得到 Runtime 拒绝，证明无需等新区块即可启动验证。
+/// 用无账户、无签名的 Timestamp 固有调用走本地外部交易验证；不得通过或广播。 / Use the accountless and signatureless Timestamp inherent call for local external transaction verification; do not pass or broadcast.
+/// 在同一 best==finalized 块上得到 Runtime 拒绝，证明无需等新区块即可启动验证。 / Runtime rejection on the same best==finalized block proves that verification can be started without waiting for the new block.
 #[test]
 #[ignore = "需要显式执行空闲实网验证，固有调用不得广播"]
 fn live_idle_chain_rejects_inherent_without_a_new_block() {
@@ -420,7 +419,7 @@ fn live_idle_chain_rejects_inherent_without_a_new_block() {
         provider.drive(async {
             tokio::time::timeout(Duration::from_secs(90), async {
                 let before = loop {
-                    // 启动过渡中的不可读快照不能提前结束实网验收，仍受外层90秒限制。
+                    // 启动过渡中的不可读快照不能提前结束实网验收，仍受外层90秒限制。 / Unreadable snapshots in the startup transition cannot end the real network acceptance in advance, and are still limited by the outer layer of 90 seconds.
                     if let Ok(Ok(status)) = tokio::time::timeout(
                         Duration::from_secs(3), provider.get_sync_status()).await {
                         if status.is_usable()
@@ -434,8 +433,8 @@ fn live_idle_chain_rejects_inherent_without_a_new_block() {
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 };
-                // SCALE长度4、V5 Bare、Timestamp(1)::set(0)、compact时刻0。
-                // 格式合法，Executive 在外部验证中以 MandatoryValidation 拒绝，绝不执行调用。
+                // SCALE长度4、V5 Bare、Timestamp(1)::set(0)、compact时刻0。 / SCALE length 4, V5 Bare, Timestamp(1)::set(0), compact moment 0.
+                // 格式合法，Executive 在外部验证中以 MandatoryValidation 拒绝，绝不执行调用。 / The format is legal, and Executive rejects MandatoryValidation in external verification and never executes the call.
                 let inherent = SignedExtrinsic::try_new(vec![16, 5, 1, 0, 0]).inspect_err(|error| observe_error(error, "idle_inherent_input")).ok()?;
                 let mut watch = provider.watch_extrinsic(inherent);
                 let first = tokio::time::timeout(Duration::from_secs(45), watch.next())
@@ -446,7 +445,7 @@ fn live_idle_chain_rejects_inherent_without_a_new_block() {
                     Some(Ok(ExtrinsicWatchEvent::Invalid)) => true,
                     Some(Err(error)) => {
                         observe_error(&error, "idle_first_event");
-                        // 只输出固定枚举与分类布尔值，失败也不能回显原始错误。
+                        // 只输出固定枚举与分类布尔值，失败也不能回显原始错误。 / Only output fixed enumeration and classification Boolean values, and failure cannot show the original error.
                         let execution = error.message().contains("Error during the execution of the runtime:");
                         println!("IDLE_VALIDATION error_code={:?} execution={} api_requirement={} inaccessible={} rpc_rejected={}",
                             error.code(), execution,
@@ -505,15 +504,15 @@ fn real_smoldot_subscription_drops_and_drains_without_peers() {
     let mut spec: serde_json::Value = serde_json::from_str(CHAIN_SPEC).unwrap();
     spec["bootNodes"] = serde_json::json!([]);
     spec["lightSyncState"] =
-        serde_json::from_str(include_str!("../../../chain/light_sync_state.json")).unwrap();
+        serde_json::from_str::<serde_json::Value>(include_str!("../../../chains/citizenchain-cn.json")).map(|v| v["lightSyncState"].clone()).unwrap();
     let provider = SmoldotVerifiedChainClient::new(
-        SmoldotProviderConfig::try_new(spec.to_string(), "CitizenSDK offline test", "2.4.0")
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,spec.to_string(), "CitizenSDK offline test", "2.4.0")
             .unwrap(),
     )
     .unwrap();
     provider.drive(provider.start()).unwrap().unwrap();
     let mut subscription = provider.subscribe_finalized_heads();
-    // 有无初始通知取决于上游 runtime readiness；没有 peers 不允许自行终止订阅。
+    // 有无初始通知取决于上游 runtime readiness；没有 peers 不允许自行终止订阅。 / Whether there is an initial notification depends on the upstream runtime readiness; no peers is not allowed to terminate the subscription by itself.
     let event = provider
         .drive(async {
             tokio::time::timeout(std::time::Duration::from_millis(300), subscription.next()).await
@@ -532,7 +531,7 @@ fn real_smoldot_subscription_drops_and_drains_without_peers() {
 #[test]
 fn static_identity_is_available_before_start_but_chain_reads_are_not() {
     let config = require_ok(
-        SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK test", "1.0.0"),
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,CHAIN_SPEC, "CitizenSDK test", "1.0.0"),
         "bundled chainspec identity must be valid",
     );
     let provider = require_ok(
@@ -549,7 +548,7 @@ fn static_identity_is_available_before_start_but_chain_reads_are_not() {
             futures::executor::block_on(provider.identity()),
             "static identity must be readable",
         ),
-        ChainIdentity::citizenchain()
+        crate::chain::assets::network("CN").unwrap().config.identity().clone()
     );
     let error = require_err(
         futures::executor::block_on(provider.get_best_head()),
@@ -584,16 +583,16 @@ fn static_identity_is_available_before_start_but_chain_reads_are_not() {
 #[test]
 fn import_is_exact_idempotent_and_conflicting_replacement_fails_closed() {
     let config = require_ok(
-        SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK test", "1.0.0"),
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,CHAIN_SPEC, "CitizenSDK test", "1.0.0"),
         "bundled chainspec identity must be valid",
     );
     let provider = require_ok(
         SmoldotVerifiedChainClient::new(config),
         "provider runtime must start",
     );
-    let finalized = FinalizedBlockRef::from_parts(CITIZENCHAIN_GENESIS_HASH, 0);
+    let finalized = FinalizedBlockRef::from_parts(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash(), 0);
     let imported = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        crate::chain::assets::network("CN").unwrap().config.identity().clone(),
         1,
         finalized,
         br#"{"genesisHash":"citizenchain"}"#.to_vec(),
@@ -611,7 +610,7 @@ fn import_is_exact_idempotent_and_conflicting_replacement_fails_closed() {
     assert_eq!(repeated.finalized(), finalized);
 
     let replacement = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        crate::chain::assets::network("CN").unwrap().config.identity().clone(),
         1,
         finalized,
         br#"{"genesisHash":"replacement"}"#.to_vec(),
@@ -634,7 +633,7 @@ fn public_source_does_not_expose_arbitrary_rpc() {
 #[test]
 fn controlled_executor_is_usable_without_a_tokio_context() {
     let config = require_ok(
-        SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK worker", "1.0.0"),
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,CHAIN_SPEC, "CitizenSDK worker", "1.0.0"),
         "bundled chainspec identity must be valid",
     );
     let provider = require_ok(
@@ -652,7 +651,7 @@ fn controlled_executor_is_usable_without_a_tokio_context() {
 #[test]
 fn failed_start_is_one_way_and_fallback_requires_a_fresh_provider() {
     let config = require_ok(
-        SmoldotProviderConfig::try_new(INVALID_CHAIN_SPEC, "CitizenSDK test", "1.0.0"),
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,invalid_chain_spec(), "CitizenSDK test", "1.0.0"),
         "identity-only config validation must accept the test fixture",
     );
     let provider = require_ok(

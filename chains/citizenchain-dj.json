@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-dj",
+  "properties": {
+    "countryCode": "DJ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 52,
+    "tokenSymbol": "DJF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://banque-centrale.dj/"
+  },
+  "name": "CitizenChainDJ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-dj"
+}

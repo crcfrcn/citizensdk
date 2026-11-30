@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-gh",
+  "properties": {
+    "countryCode": "GH",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 64,
+    "tokenSymbol": "GHS",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bog.gov.gh/"
+  },
+  "name": "CitizenChainGH",
+  "chainType": "Live",
+  "protocolId": "citizenchain-gh"
+}

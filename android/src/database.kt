@@ -1,4 +1,4 @@
-// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
 package org.citizen.sdk.internal
 
@@ -19,11 +19,11 @@ import kotlin.concurrent.withLock
 import org.citizen.sdk.CitizenSdkErrorCode
 import org.citizen.sdk.CitizenSdkException
 
-// 以Android数据库实现Core宿主存储，管理事务、连接锁和失效连接。
+// 以Android数据库实现Core宿主存储，管理事务、连接锁和失效连接。 / Implement Core host storage with the Android database, managing transactions, connection locks, and invalidated connections.
 
 
 
-/** SQLite连接与文件锁资源；schema、记录和CAS由Rust唯一实现。 */
+/** SQLite连接与文件锁资源；schema、记录和CAS由Rust唯一实现。 / SQLite connection and file lock resources; schema, record and CAS are uniquely implemented by Rust. */
 internal class Database(private val directory: File, secure: Boolean = false) : AutoCloseable {
     private val lock = ReentrantLock(true)
     private val database: SQLiteDatabase
@@ -42,7 +42,7 @@ internal class Database(private val directory: File, secure: Boolean = false) : 
     fun release() {
         try {
             if (database.inTransaction()) {
-                // 未排空的事务不能成为下一请求的可见状态；退休连接，禁止重开或降级。
+                // 未排空的事务不能成为下一请求的可见状态；退休连接，禁止重开或降级。 / An undrained transaction must not become visible state for the next request; retire the connection without reopening or downgrading it.
                 failed = true
                 database.close()
                 throw CitizenSdkException(CitizenSdkErrorCode.STORAGE, "SQLite transaction did not end")
@@ -112,7 +112,7 @@ internal class Database(private val directory: File, secure: Boolean = false) : 
         }
         return database.compileStatement(sql).use { bind(it, values); it.executeUpdateDelete().toLong() }
     }
-    /** 同进程统一 owner 加操作系统文件锁，覆盖数据库状态与物理 Keystore 的跨进程副作用。 */
+    /** 同进程统一 owner 加操作系统文件锁，覆盖数据库状态与物理 Keystore 的跨进程副作用。 / Unify the owner and the operating system file lock with the same process to cover the cross-process side effects of the database status and physical Keystore. */
     fun <T> withVaultLock(body: () -> T): T {
         val file = File(directory, "vault.lock")
         val path = file.toPath()

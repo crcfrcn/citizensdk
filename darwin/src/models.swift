@@ -1,10 +1,10 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 定义Apple绑定的公开钱包、账户、模块和链状态模型。
+// 定义Apple绑定的公开钱包、账户、模块和链状态模型。 / Define the public wallet, account, module and chain status model bound by Apple.
 
 import Foundation
 
-/// 与Core同一原因闭集；界面文字由宿主按自己的原交互呈现。
+/// 与Core同一原因闭集；界面文字由宿主按自己的原交互呈现。 / Closed set for the same reason as Core; the interface text is presented by the host according to its own original interaction.
 public enum CitizenWalletInputReason: UInt32, Sendable {
     case valid = 0, inputTooLong = 1, wordCount = 2, unknownWord = 3, checksum = 4
     case passwordFormat = 5, mnemonicFormat = 6, passwordLength = 7, passwordNormalization = 8
@@ -15,7 +15,7 @@ public struct CitizenWalletInputValidation: Sendable, Equatable {
     public var isValid: Bool { reason == .valid }
 }
 
-/// 同一 Rust 核心的模块集合；这里只投影位值，组合合法性由核心统一校验。
+/// 同一 Rust 核心的模块集合；这里只投影位值，组合合法性由核心统一校验。 / Module collection of the same Rust core; only the bit value is projected here, and the legality of the combination is verified by the core.
 public struct CitizenSDKModules: OptionSet, Sendable {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
@@ -246,7 +246,7 @@ public struct CitizenWalletAccount: Equatable, Sendable {
 }
 
 public struct CitizenWalletProfile: Equatable, Sendable {
-    /// 独立钱包级标签，不复用账户0名称。
+    /// 独立钱包级标签，不复用账户0名称。 / Independent wallet-level label, do not reuse the account 0 name.
     public let walletName: String
     public let origin: CitizenWalletOrigin
     public let walletIndex: UInt32
@@ -268,13 +268,13 @@ public struct CitizenWalletStateAccount: Equatable, Sendable {
     public let isDefault: Bool
 }
 
-/// 同一Core精确校验输出的公开清理目标；不含秘密引用，不授予删除权限。
+/// 同一Core精确校验输出的公开清理目标；不含秘密引用，不授予删除权限。 / The public cleaning target of the same Core accurately checks the output; does not include secret references and does not grant deletion permissions.
 public struct CitizenWalletCleanupTargets: Equatable, Sendable {
     public let accountIDs: [Data]
     public let deleteWalletWideKey: Bool
 }
 
-/// 只读异常事实，不是可签名账户；缺失地址不伪造为空地址。
+/// 只读异常事实，不是可签名账户；缺失地址不伪造为空地址。 / Only read abnormal facts, not a signable account; the missing address is not forged as an empty address.
 public struct CitizenWalletDiagnostic: Equatable, Sendable {
     public let walletIndex: UInt32
     public let walletName: String
@@ -292,7 +292,7 @@ public struct CitizenWalletState: Equatable, Sendable {
     public let accounts: [CitizenWalletStateAccount]
     public let initializationState: UInt32
     public let cleanupPending: Bool
-    /// 独立付款钱包，不改变默认账户或热钱包activeAccountID。
+    /// 独立付款钱包，不改变默认账户或热钱包activeAccountID。 / Independent payment wallet, do not change the default account or hot wallet activeAccountID.
     public let activeWalletIndex: UInt32?
     public let removedAccountIDs: [Data]
     public let diagnostics: [CitizenWalletDiagnostic]
@@ -433,7 +433,7 @@ public struct CitizenTransactionHistoryPage: Equatable, Sendable {
 
 public enum CitizenAccountDerivation: UInt32, Sendable { case automatic = 0, sr25519 = 1, mldsa65 = 2 }
 
-// 定义Apple公开错误类别、失败阶段和跨界结果检查。
+// 定义Apple公开错误类别、失败阶段和跨界结果检查。 / Define Apple's public error categories, failure stages, and cross-border result checks.
 
 
 /// Stable error vocabulary shared verbatim with `citizensdk_error_code_t`.
@@ -528,21 +528,21 @@ internal enum Checks {
     }
 }
 
-// 定义带单调序号的Apple公开生命周期、请求和状态事件。
+// 定义带单调序号的Apple公开生命周期、请求和状态事件。 / Define Apple public lifecycle, request and status events with monotonous serial numbers.
 
 
-/// Apple 平台公开的无秘密事件闭集；每项携带单调序列号供调用方保持一致观察顺序。
+/// Apple 平台公开的无秘密事件闭集；每项携带单调序列号供调用方保持一致观察顺序。 / Closed set without secret events published on the Apple platform; each item carries a monotonous serial number for the caller to maintain a consistent observation order.
 public enum CitizenSDKEvent: Equatable, Sendable {
     /// Invalidation only; read the latest state with the existing history API.
     case historyChanged(sequence: UInt64)
-    /// 只使宿主回读真实钱包目录，不携带秘密或成功假设。
+    /// 只使宿主回读真实钱包目录，不携带秘密或成功假设。 / Only let the host read back the real wallet directory without carrying secrets or success assumptions.
     case walletChanged(sequence: UInt64)
     case finalizedBlockChanged(sequence: UInt64, finalized: CitizenBlockRef)
     case lifecycleChanged(sequence: UInt64, lifecycle: CitizenSDKLifecycle)
     case capabilitiesChanged(sequence: UInt64, capabilities: CitizenSDKCapabilities)
 }
 
-// 校验Apple公开接口的批量大小、派生序号和输入容量边界。
+// 校验Apple公开接口的批量大小、派生序号和输入容量边界。 / Check the batch size, derived serial number and input capacity boundary of Apple's public interface.
 
 
 internal enum InputLimits {
@@ -550,7 +550,7 @@ internal enum InputLimits {
     static let maximumSigningPayloadBytes = 16 * 1_024 * 1_024
     static let maximumWalletSecretBytes = 1_024
     static let maximumAdditionalAccounts = 1_989
-    // 热序号范围与冷容量、追加批次独立；不按范围预分配账户。
+    // 热序号范围与冷容量、追加批次独立；不按范围预分配账户。 / The range of the hot serial number is independent of the cold capacity and the additional batch; the account is not pre-allocated according to the scope.
     static let maximumAccountIndex: UInt32 = 19_890_604
     static let maximumWalletAccounts = 19_890_605
     static let maximumColdAccounts = 1_990
@@ -565,7 +565,7 @@ internal enum InputLimits {
         return value
     }
 
-    /// 批量余额不是历史订阅：允许空列表与重复账户，不排序或去重。
+    /// 批量余额不是历史订阅：允许空列表与重复账户，不排序或去重。 / The bulk balance is not a historical subscription: empty lists and duplicate accounts are allowed, without sorting or de-weighting.
     static func balanceAccountIDs(_ values: [Data]) throws -> [Data] {
         try Checks.require(values.count <= maximumBalanceAccounts,
                                      "accountIDs must contain 0...\(maximumBalanceAccounts) entries")
@@ -612,5 +612,43 @@ internal enum InputLimits {
         try Checks.require(Set(values).count == values.count && values.allSatisfy { (1...maximumAccountIndex).contains($0) },
                                      "wallet indices must be unique values in 1...19890604")
         return values
+    }
+}
+
+// 只读C结果复制；不分配SDK实例或探测设备。
+internal func networkOutput(_ copy:(UnsafeMutablePointer<UInt8>?,UInt64,UnsafeMutablePointer<UInt64>?)->Int32) throws -> Data {
+    var count:UInt64=0
+    try Checks.requireOK(copy(nil,0,&count),"网络结果查询失败")
+    guard count<=16*1024*1024 else {throw CitizenSDKError(.integrity,"网络结果超限")}
+    var result=Data(count:Int(count))
+    try result.withUnsafeMutableBytes { raw in
+        try Checks.requireOK(copy(raw.bindMemory(to:UInt8.self).baseAddress,count,&count),"网络结果复制失败")
+    }
+    return result
+}
+/// 已校验国家单文件的值快照，不暴露可变配置。
+public final class CitizenNetwork: @unchecked Sendable {
+    public let countryCode:String
+    internal let data:Data
+    public var configurationData:Data { data }
+    public let chainID:String
+    public let protocolID:String
+    public let genesisHash:String
+    public let cc58Prefix:UInt16
+    public let tokenSymbol:String
+    public let tokenDecimals:UInt8
+    public init(countryCode:String,data:Data,modules:CitizenSDKModules) throws {
+        try Core.validateModules(modules)
+        let metadata=try Core.withViews([Data(countryCode.utf8),data]) { views in
+            try networkOutput { citizensdk_validate_network(views[0],views[1],modules.rawValue,$0,$1,$2) }
+        }
+        guard let info=try JSONSerialization.jsonObject(with:metadata) as? [String:Any],
+              let chain=info["chainId"] as? String,let protocolID=info["protocolId"] as? String,
+              let hash=info["genesisHash"] as? String,let prefix=info["cc58Format"] as? UInt16,
+              let symbol=info["tokenSymbol"] as? String,let decimals=info["tokenDecimals"] as? UInt8 else {
+            throw CitizenSDKError(.integrity,"国家信息格式无效")
+        }
+        self.countryCode=countryCode;self.data=data;self.chainID=chain;self.protocolID=protocolID
+        self.genesisHash=hash;self.cc58Prefix=prefix;self.tokenSymbol=symbol;self.tokenDecimals=decimals
     }
 }

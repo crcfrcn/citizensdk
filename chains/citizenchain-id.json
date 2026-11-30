@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-id",
+  "properties": {
+    "countryCode": "ID",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 16,
+    "tokenSymbol": "IDR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bi.go.id/en/"
+  },
+  "name": "CitizenChainID",
+  "chainType": "Live",
+  "protocolId": "citizenchain-id"
+}

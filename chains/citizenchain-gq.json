@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-gq",
+  "properties": {
+    "countryCode": "GQ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 67,
+    "tokenSymbol": "GQE",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.beac.int/"
+  },
+  "name": "CitizenChainGQ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-gq"
+}

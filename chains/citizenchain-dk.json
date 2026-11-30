@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-dk",
+  "properties": {
+    "countryCode": "DK",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 53,
+    "tokenSymbol": "DKK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nationalbanken.dk/"
+  },
+  "name": "CitizenChainDK",
+  "chainType": "Live",
+  "protocolId": "citizenchain-dk"
+}

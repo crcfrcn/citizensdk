@@ -1,4 +1,4 @@
-//! 以真实执行索引验证System事件结论及交易和区块证据绑定。
+//! 以真实执行索引验证System事件结论及交易和区块证据绑定。 / Verify the system event conclusion and transaction and block evidence binding with real execution index.
 
 #![cfg(feature = "chain")]
 

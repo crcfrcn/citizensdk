@@ -1,7 +1,7 @@
-//! 通过真实原始指针C接口验证实例创建前重新核验链资产。
+//! 通过真实原始指针C接口验证实例创建前重新核验链资产。 / Re-verify the chain assets before creating the real primitive pointer C interface verification instance.
 
 #![allow(unsafe_code)]
-// 此黑盒夹具验证真实链资产；纯本地模块不读取这些资产。
+// 此黑盒夹具验证真实链资产；纯本地模块不读取这些资产。 / This black box fixtures verifies real chain assets; the pure local module does not read these assets.
 #![cfg(feature = "chain")]
 
 mod resources;
@@ -14,9 +14,7 @@ use citizensdk::abi::value::CitizenSdkHandle;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 use {citizensdk::abi, citizensdk::store};
 
-const MANIFEST: &[u8] = include_bytes!("../../../chain/manifest.json");
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chain/chainspec.json");
-const LIGHT_STATE: &[u8] = include_bytes!("../../../chain/light_sync_state.json");
+const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
 
 fn view(bytes: &[u8]) -> CitizenSdkBytesView {
     CitizenSdkBytesView {
@@ -29,9 +27,8 @@ fn options(chain_spec: &[u8]) -> CitizenSdkCreateOptions {
     CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
-        asset_manifest: view(MANIFEST),
-        chain_spec: view(chain_spec),
-        light_sync_state: view(LIGHT_STATE),
+        country_code: view(b"CN"),
+        network_config: view(chain_spec),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }

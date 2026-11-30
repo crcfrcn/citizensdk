@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-td",
+  "properties": {
+    "countryCode": "TD",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 190,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.beac.int/"
+  },
+  "name": "CitizenChainTD",
+  "chainType": "Live",
+  "protocolId": "citizenchain-td"
+}

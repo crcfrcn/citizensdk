@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-tj",
+  "properties": {
+    "countryCode": "TJ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 147,
+    "tokenSymbol": "TJS",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nbt.tj/"
+  },
+  "name": "CitizenChainTJ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-tj"
+}

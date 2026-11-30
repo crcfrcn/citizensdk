@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-pe",
+  "properties": {
+    "countryCode": "PE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 121,
+    "tokenSymbol": "PEN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcrp.gob.pe/"
+  },
+  "name": "CitizenChainPE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-pe"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-fm",
+  "properties": {
+    "countryCode": "FM",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 174,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bankingboard.gov.fm/"
+  },
+  "name": "CitizenChainFM",
+  "chainType": "Live",
+  "protocolId": "citizenchain-fm"
+}

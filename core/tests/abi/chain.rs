@@ -1,4 +1,4 @@
-//! 验证准确块Runtime缓存、并发合并、取消及容量和链身份边界。
+//! 验证准确块Runtime缓存、并发合并、取消及容量和链身份边界。 / Verify accurate block Runtime cache, concurrent merge, cancellation and capacity and chain identity boundaries.
 
 use super::*;
 use smoldot_light::ChainFinalizedBlockSnapshot;
@@ -8,7 +8,7 @@ fn runtime_fixture(block: VerifiedBlockRef, version: u32) -> RuntimeContext {
         .expect("fixture")
 }
 
-/// 同块finality推进只改变已独立验证的标记；不同块/升级绝不沿用旧内容。
+/// 同块finality推进只改变已独立验证的标记；不同块/升级绝不沿用旧内容。 / The same block finality push only changes the independently verified mark; different blocks/upgrades will never follow the old content.
 #[test]
 fn runtime_cache_reuses_exact_block_and_separates_forks_and_upgrades() {
     futures::executor::block_on(async {
@@ -43,7 +43,7 @@ fn runtime_cache_reuses_exact_block_and_separates_forks_and_upgrades() {
     });
 }
 
-/// 一个网络读取服务并发请求；另一个块可以在其等待期间独立完成。
+/// 一个网络读取服务并发请求；另一个块可以在其等待期间独立完成。 / One network reads the request at the same time; the other block can be completed independently while it is waiting.
 #[test]
 fn runtime_cache_coalesces_requests_without_serializing_other_blocks() {
     futures::executor::block_on(async {
@@ -69,7 +69,7 @@ fn runtime_cache_coalesces_requests_without_serializing_other_blocks() {
     });
 }
 
-/// 失败向全部等待者传播一次且不缓存；下一次显式调用可以重新读取。
+/// 失败向全部等待者传播一次且不缓存；下一次显式调用可以重新读取。 / The failure spreads to all waiters once and does not cache; the next explicit call can be read again.
 #[test]
 fn runtime_cache_failure_is_shared_and_retry_is_not_poisoned() {
     futures::executor::block_on(async {
@@ -204,7 +204,7 @@ fn runtime_cache_waiter_cancel_preserves_owner_and_bounds_requests() {
     });
 }
 
-/// 总字节淘汰与条数淘汰独立，不能让少量大metadata突破内存上限。
+/// 总字节淘汰与条数淘汰独立，不能让少量大metadata突破内存上限。 / The total byte elimination is independent of the number of bars elimination, and a small amount of large metadata cannot break through the memory limit.
 #[test]
 fn runtime_cache_evicts_by_total_metadata_bytes() {
     let mut cache = RuntimeContexts::default();
@@ -256,7 +256,7 @@ fn runtime_snapshot_rejects_wrong_identity_and_empty_metadata() {
 
 #[test]
 fn transaction_diagnostics_only_expose_fixed_categories() {
-    // 成功分类、未知内容、伪装前缀和超长输入都不能透传任意描述。
+    // 成功分类、未知内容、伪装前缀和超长输入都不能透传任意描述。 / Successful classification, unknown content, disguised prefix and ultra-long input cannot be transmitted arbitrarily.
     assert_eq!(
         transaction_invalid_category("Invalid transaction: Stale"),
         "invalid_stale"
@@ -376,7 +376,7 @@ fn best_block_validation_uses_verified_heads_and_rejects_unproven_history() {
     let verified_finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0x09; 32]), 9);
     let heads = StorageBatchHeads {
         best,
-        // 表面 finalized 高度不能扩大可接受的历史 best 范围。
+        // 表面 finalized 高度不能扩大可接受的历史 best 范围。 / The surface finalized height cannot expand the acceptable historical best range.
         surface_finalized: FinalizedBlockRef::from_parts(Hash32::from_bytes([0x0a; 32]), 10),
         verified_finalized,
     };
@@ -389,7 +389,7 @@ fn best_block_validation_uses_verified_heads_and_rejects_unproven_history() {
         best_block_needs_finalized_proof(old_finalized, heads).ok(),
         Some(true)
     );
-    // 高度已 finalized 但 hash 错误时仍必须交给 ancestry 核对，不能直接放行。
+    // 高度已 finalized 但 hash 错误时仍必须交给 ancestry 核对，不能直接放行。 / The height has been finalized, but the hash error must still be handed over to ancestry for checking, and cannot be released directly.
     let wrong_finalized = VerifiedBlockRef::best(Hash32::from_bytes([0xff; 32]), 9);
     assert_eq!(
         best_block_needs_finalized_proof(wrong_finalized, heads).ok(),
@@ -533,7 +533,7 @@ fn storage_key_pages_sort_full_set_before_cursor_and_limit() {
     assert!(parse_storage_keys_page(&json!([]), &[1], None, 2)
         .unwrap()
         .is_empty());
-    // 完整集合聚合字节限制不因limit很小而失效。
+    // 完整集合聚合字节限制不因limit很小而失效。 / The complete set aggregation byte limit is not invalid because the limit is very small.
     let oversized = Value::Array(
         (0..=MAX_STORAGE_KEYS_PAGE_BYTES / MAX_STORAGE_KEY_BYTES)
             .map(|i| {
@@ -671,7 +671,7 @@ fn ancestry_error_kinds_preserve_security_classification() {
     }
 }
 
-// 不消费时必须在固定容量停止接纳，并独立保留明确溢出错误。
+// 不消费时必须在固定容量停止接纳，并独立保留明确溢出错误。 / When not consumed, it must stop accepting the fixed capacity and keep the clear overflow error independently.
 #[test]
 fn transaction_watch_queue_is_bounded_and_reports_overflow() {
     futures::executor::block_on(async {
@@ -685,7 +685,7 @@ fn transaction_watch_queue_is_bounded_and_reports_overflow() {
             }
             accepted += 1;
         }
-        // futures mpsc为唯一sender保留一个槽；没有clone，空间始终受限。
+        // futures mpsc为唯一sender保留一个槽；没有clone，空间始终受限。 / Futures mpsc reserves a slot for the only sender; without clone, the space is always limited.
         assert!((MAX_WATCH_EVENTS..=MAX_WATCH_EVENTS + 1).contains(&accepted));
         assert!(overflow.is_none());
         drop(sender);
@@ -711,11 +711,11 @@ fn transaction_watch_receiver_cancel_is_distinct_from_overflow() {
     assert!(overflow.is_some());
 }
 
-// 只构造 provider，不启动、连接节点或发起交易。
+// 只构造 provider，不启动、连接节点或发起交易。 / Only construct provider, do not start, connect nodes or initiate transactions.
 fn v5_broadcast_provider() -> std::sync::Arc<SmoldotVerifiedChainClient> {
     SmoldotVerifiedChainClient::new(
-        crate::chain::client::SmoldotProviderConfig::try_new(
-            include_str!("../../../chain/chainspec.json"),
+        crate::chain::client::SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,
+            include_str!("../../../chains/citizenchain-cn.json"),
             "V5 directed test",
             "1.0.0",
         )
@@ -733,7 +733,7 @@ fn v5_provider_accepts_both_algorithms_and_keeps_lifecycle_closed() {
         .into_iter()
         .map(|name| hex::decode(fixture[name].as_str().unwrap()).unwrap())
         .collect();
-    // V5 Bare 与 General 管线 0 保留外层格式；是否能执行仍由 runtime 判定。
+    // V5 Bare 与 General 管线 0 保留外层格式；是否能执行仍由 runtime 判定。 / V5 Bare and General pipeline 0 retain the outer format; whether it can be executed is still determined by runtime.
     cases.extend([vec![16, 5, 1, 0, 0], vec![20, 0x45, 0, 35, 0, 0]]);
     for bytes in cases {
         let signed = SignedExtrinsic::try_new(bytes).unwrap();

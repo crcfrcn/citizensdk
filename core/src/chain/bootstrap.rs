@@ -1,11 +1,10 @@
-//! SDK 启动节点建议。HTTPS 清单不是链状态真源，不能提供 RPC 或替换随包信任资产。
+//! SDK 启动节点建议。HTTPS 清单不是链状态真源，不能提供 RPC 或替换随包信任资产。 / SDK startup node suggestion. The HTTPS list is not the true source of the chain state and cannot provide RPC or replace the trusted assets that accompany the package.
 
 #![forbid(unsafe_code)]
 use crate::error::ContractError;
 use crate::error::ContractErrorCode;
 use crate::error::ContractResult;
-use crate::chain::CITIZENCHAIN_GENESIS_HASH;
-use crate::wallet::model::CITIZEN_CC58_PREFIX;
+
 use http_body_util::BodyExt;
 use http_body_util::Empty;
 use hyper_rustls::HttpsConnectorBuilder;
@@ -16,12 +15,11 @@ use serde_json::Value;
 use std::time::Duration;
 use url::Url;
 
-const DEFAULT_BASE_URL: &str = "https://www.crcfrcn.com/api";
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(6);
 
 fn invalid() -> ContractError {
-    // 不记录远端响应原文；其中可能混入非 SDK 数据。
+    // 不记录远端响应原文；其中可能混入非 SDK 数据。 / The original remote response is not recorded; non-SDK data may be mixed in.
     ContractError::new(
         ContractErrorCode::Integrity,
         "CitizenSDK 启动节点建议不符合固定链合同",
@@ -59,8 +57,8 @@ fn has_forbidden_key(value: &Value) -> bool {
     }
 }
 
-/// 仅生成内存中的 bootNodes 投影，所有其他字段原值保留；不修改随包文件或数据库。
-pub(crate) fn merge_bootnodes(chain_spec: &str, bytes: &[u8]) -> ContractResult<String> {
+/// 仅生成内存中的 bootNodes 投影，所有其他字段原值保留；不修改随包文件或数据库。 / Only the bootNodes projection in the memory is generated, and the original value of all other fields is retained; the package file or database is not modified.
+pub(crate) fn merge_bootnodes(configured:&crate::chain::assets::ChainConfig,chain_spec: &str, bytes: &[u8]) -> ContractResult<String> {
     if bytes.len() > MAX_RESPONSE_BYTES {
         return Err(invalid());
     }
@@ -119,19 +117,19 @@ pub(crate) fn merge_bootnodes(chain_spec: &str, bytes: &[u8]) -> ContractResult<
         ],
     )?;
     let p2p = object(&root["p2p"], &["bootnodes", "min_peer_count_hint"])?;
-    // 这两个字符串是服务端现有 wire 的逻辑资产标识，不作本机文件路径使用。
+    // 这两个字符串是服务端现有 wire 的逻辑资产标识，不作本机文件路径使用。 / These two strings are the logical asset identification of the existing wire on the server side and are not used as the local file path.
     if light["mode"] != "smoldot"
         || light["truth_source"] != "p2p_finalized_storage"
         || light["api_is_truth"] != false
         || light["bundled_assets_required"]
-            != serde_json::json!(["assets/chainspec.json", "assets/light_sync_state.json"])
+            != serde_json::json!([format!("chains/citizenchain-{}.json",configured.country_code.to_ascii_lowercase())])
         || security.values().any(|value| value != &Value::Bool(false))
         || p2p["min_peer_count_hint"].as_u64().is_none()
     {
         return Err(invalid());
     }
     let mut spec: Value = serde_json::from_str(chain_spec).map_err(|_| invalid())?;
-    let genesis_hash = format!("0x{}", hex::encode(CITIZENCHAIN_GENESIS_HASH.as_bytes()));
+    let genesis_hash = format!("0x{}", hex::encode(configured.identity.genesis_hash().as_bytes()));
     let remote_genesis = chain["genesis_hash"]
         .as_str()
         .ok_or_else(invalid)?
@@ -140,23 +138,23 @@ pub(crate) fn merge_bootnodes(chain_spec: &str, bytes: &[u8]) -> ContractResult<
         .as_str()
         .ok_or_else(invalid)?
         .to_ascii_lowercase();
-    if chain["chain_id"] != "citizenchain-cn"
-        || chain["protocol_id"] != "citizenchain-cn"
+    if chain["chain_id"] != configured.identity.chain_id()
+        || chain["protocol_id"] != configured.identity.protocol_id()
         || spec["id"] != chain["chain_id"]
         || spec["protocolId"] != chain["protocol_id"]
         || remote_genesis != genesis_hash
         || spec["genesis"]["stateRootHash"] != remote_state
-        || chain["cc58_format"] != CITIZEN_CC58_PREFIX
+        || chain["cc58_format"] != configured.cc58_prefix
         || spec["properties"]["cc58Format"] != chain["cc58_format"]
-        || chain["token_symbol"] != "GMB"
-        || chain["token_decimals"] != 2
+        || chain["token_symbol"] != configured.token_symbol
+        || chain["token_decimals"] != configured.token_decimals
     {
         return Err(invalid());
     }
     let raw = p2p["bootnodes"].as_array().ok_or_else(invalid)?;
     let mut nodes: Vec<Value> = Vec::new();
     for value in raw {
-        // 建议只能包含DNS/WSS；真正multiaddr/peer-id解析及握手仍只由smoldot完成。
+        // 建议只能包含DNS/WSS；真正multiaddr/peer-id解析及握手仍只由smoldot完成。 / It is recommended that only DNS/WSS can be included; real multiaddr/peer-id resolution and handshake are still only done by smoldot.
         if let Some(node) = value
             .as_str()
             .filter(|node| node.len() <= 256 && matches!(node.split('/').collect::<Vec<_>>().as_slice(), ["", "dns" | "dns4" | "dns6", host, "tcp", port, "wss", "p2p", peer] if !host.is_empty() && port.parse::<u16>().is_ok_and(|value| value != 0) && !peer.is_empty()))
@@ -176,7 +174,7 @@ pub(crate) fn merge_bootnodes(chain_spec: &str, bytes: &[u8]) -> ContractResult<
     serde_json::to_string(&spec).map_err(|_| invalid())
 }
 
-fn endpoint(base: &str) -> ContractResult<Url> {
+pub(crate) fn endpoint(base: &str) -> ContractResult<Url> {
     let base = base.trim().trim_end_matches('/');
     let url = Url::parse(base).map_err(|_| invalid())?;
     if url.scheme() != "https"
@@ -217,12 +215,13 @@ fn append_bounded(bytes: &mut Vec<u8>, chunk: &[u8]) -> ContractResult<()> {
     Ok(())
 }
 
-/// 复用 provider 的 Tokio runtime；证书与主机名交给系统验证器，完整响应受
-/// 同一六秒预算与实际字节数上限约束，不使用进程全局的 TLS 提供者。
-pub(crate) async fn discover(chain_spec: &str) -> ContractResult<String> {
-    let configured =
-        option_env!("CITIZEN_SDK_BOOTSTRAP_URL").filter(|value| !value.trim().is_empty());
-    let url = endpoint(configured.unwrap_or(DEFAULT_BASE_URL))?;
+/// 复用 provider 的 Tokio runtime；证书与主机名交给系统验证器，完整响应受 / Reuse provider's Tokio runtime; the certificate and host name are handed over to the system verifier, and the full response is
+/// 同一六秒预算与实际字节数上限约束，不使用进程全局的 TLS 提供者。 / The same six-second budget is constrained by the actual byte limit, and the global TLS provider of the process is not used.
+pub(crate) async fn discover(configured:&crate::chain::assets::ChainConfig,chain_spec: &str) -> ContractResult<String> {
+    let Some(base) = configured.bootstrap_url.as_deref() else {
+        return Ok(chain_spec.to_owned());
+    };
+    let url = endpoint(base)?;
     tokio::time::timeout(TIMEOUT, async {
         let connector = HttpsConnectorBuilder::new()
             .with_provider_and_platform_verifier(rustls::crypto::ring::default_provider())
@@ -251,7 +250,7 @@ pub(crate) async fn discover(chain_spec: &str) -> ContractResult<String> {
                 .map_err(|_| invalid())?;
             append_bounded(&mut bytes, &chunk)?;
         }
-        merge_bootnodes(chain_spec, &bytes)
+        merge_bootnodes(configured,chain_spec, &bytes)
     })
     .await
     .map_err(|_| {
@@ -264,22 +263,33 @@ pub(crate) async fn discover(chain_spec: &str) -> ContractResult<String> {
 
 #[cfg(test)]
 mod tests {
-//! 原 Dart 启动清单的信任边界在正式 provider 上验证；不访问公网，直接消费所有者的正式链身份夹具。
-// 测试只使用固定公开夹具；解析失败必须终止测试，生产解析仍返回类型化错误。
+//! 原 Dart 启动清单的信任边界在正式 provider 上验证；不访问公网，直接消费所有者的正式链身份夹具。 / The trust boundary of the original Dart launch list is verified on the official provider; do not access the public network and directly consume the official chain identity fixtures of the owner.
+// 测试只使用固定公开夹具；解析失败必须终止测试，生产解析仍返回类型化错误。 / The test only uses fixed public fixtures; if the parsing fails, the test must be terminated, and the production parsing still returns typified errors.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
 
-const SPEC: &str = include_str!("../../../chain/chainspec.json");
+const SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
 const WIRE: &str = include_str!("../../tests/abi/bootstrap.json");
 
 fn manifest() -> Value {
-    serde_json::from_str(WIRE).expect("shared bootstrap fixture")
+    let mut wire: Value = serde_json::from_str(WIRE).expect("shared bootstrap fixture");
+    let spec: Value = serde_json::from_str(SPEC).expect("spec");
+    let config = crate::chain::assets::network("CN").unwrap().config;
+    wire["chain"]["chain_id"] = config.identity.chain_id().into();
+    wire["chain"]["protocol_id"] = config.identity.protocol_id().into();
+    wire["chain"]["genesis_hash"] = format!("0x{}", hex::encode(config.identity.genesis_hash().as_bytes())).into();
+    wire["chain"]["state_root"] = spec["genesis"]["stateRootHash"].clone();
+    wire["chain"]["cc58_format"] = config.cc58_prefix.into();
+    wire["chain"]["token_symbol"] = config.token_symbol.clone().into();
+    wire["chain"]["token_decimals"] = config.token_decimals.into();
+    wire["p2p"]["bootnodes"] = spec["bootNodes"].clone();
+    wire
 }
 
 fn merge(wire: &Value) -> ContractResult<Value> {
     let bytes = serde_json::to_vec(wire).expect("fixture JSON");
-    serde_json::from_str(&merge_bootnodes(SPEC, &bytes)?).map_err(|_| invalid())
+    serde_json::from_str(&merge_bootnodes(&crate::chain::assets::network("CN").unwrap().config,SPEC, &bytes)?).map_err(|_| invalid())
 }
 
 #[test]
@@ -314,19 +324,26 @@ fn rejects_unknown_fields_at_every_wire_boundary() {
 
 #[test]
 fn rejects_wrong_identity_or_authority_even_with_valid_bootnodes() {
+    let original = manifest();
+    let changed_text = |key: &str| Value::from(format!("{}-other", original["chain"][key].as_str().unwrap()));
+    let changed_hash = |key: &str| {
+        let mut hash = original["chain"][key].as_str().unwrap().as_bytes().to_vec();
+        hash[2] = if hash[2] == b'0' { b'1' } else { b'0' };
+        Value::from(String::from_utf8(hash).unwrap())
+    };
     for (pointer, bad) in [
         ("/is_ok", Value::Bool(false)),
         ("/schema", "other".into()),
-        ("/chain/chain_id", "other".into()),
-        ("/chain/protocol_id", "other".into()),
+        ("/chain/chain_id", changed_text("chain_id")),
+        ("/chain/protocol_id", changed_text("protocol_id")),
         (
             "/chain/genesis_hash",
-            format!("0x{}", "11".repeat(32)).into(),
+            changed_hash("genesis_hash"),
         ),
-        ("/chain/state_root", format!("0x{}", "22".repeat(32)).into()),
-        ("/chain/cc58_format", 42.into()),
-        ("/chain/token_symbol", "OTHER".into()),
-        ("/chain/token_decimals", 12.into()),
+        ("/chain/state_root", changed_hash("state_root")),
+        ("/chain/cc58_format", (u64::from(crate::chain::assets::network("CN").unwrap().config.cc58_prefix) + 1).into()),
+        ("/chain/token_symbol", changed_text("token_symbol")),
+        ("/chain/token_decimals", ((original["chain"]["token_decimals"].as_u64().unwrap() + 1) % 256).into()),
         ("/light_client/mode", "rpc".into()),
         ("/light_client/truth_source", "api".into()),
         ("/light_client/api_is_truth", true.into()),
@@ -411,9 +428,9 @@ fn endpoint_is_fixed_https_and_rejects_credentials_queries_and_fragments() {
 
 #[test]
 fn malformed_or_oversized_responses_are_not_accepted() {
-    assert!(merge_bootnodes(SPEC, b"not json").is_err());
-    assert!(merge_bootnodes(SPEC, &vec![b' '; MAX_RESPONSE_BYTES + 1]).is_err());
-    assert!(merge_bootnodes("{}", &serde_json::to_vec(&manifest()).unwrap()).is_err());
+    assert!(merge_bootnodes(&crate::chain::assets::network("CN").unwrap().config,SPEC, b"not json").is_err());
+    assert!(merge_bootnodes(&crate::chain::assets::network("CN").unwrap().config,SPEC, &vec![b' '; MAX_RESPONSE_BYTES + 1]).is_err());
+    assert!(merge_bootnodes(&crate::chain::assets::network("CN").unwrap().config,"{}", &serde_json::to_vec(&manifest()).unwrap()).is_err());
 }
 
 #[test]

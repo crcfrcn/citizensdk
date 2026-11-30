@@ -1,4 +1,4 @@
-// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。
+// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。 / Verify the SDK contract with the same function, and retain the original test class, method, assertions and clean-up boundaries.
 
 package org.citizen.sdk
 
@@ -13,34 +13,34 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 验证Flutter资源参数的准确形状及非法类型和业务调用拒绝。
+// 验证Flutter资源参数的准确形状及非法类型和业务调用拒绝。 / Verify the exact shape of Flutter resource parameters and the illegal type and business call rejection.
 
 class CodecTest {
  @Test fun resourcesUseExactShapes(){
-  assertEquals(32,(Codec.decode("open",listOf(2,32,false)) as Codec.Request.Open).modules)
-  val request=Codec.decode("openPrivateKey",listOf(2,"sdk",1L,"0x"+"01".repeat(32))) as Codec.Request.Account
+  assertEquals(32,(Codec.decode("open",listOf(3,32,false,"",byteArrayOf(),null)) as Codec.Request.Open).modules)
+  val request=Codec.decode("openPrivateKey",listOf(3,"sdk",1L,"0x"+"01".repeat(32))) as Codec.Request.Account
   assertEquals("sdk",request.sessionId);assertArrayEquals(ByteArray(32){1},request.accountId)
-  for(method in listOf("close","readDiagnostics"))Codec.decode(method,listOf(2,"sdk",2L))
+  for(method in listOf("close","readDiagnostics"))Codec.decode(method,listOf(3,"sdk",2L))
  }
  @Test fun resourceBoundaryRejectsWrongTypesAndBusinessRequests(){
-  for(args in listOf(listOf(2,"sdk",true),listOf(2,"sdk",0L),listOf(2,"sdk",1.5)))assertTrue(runCatching{Codec.decode("close",args)}.isFailure)
-  assertTrue(runCatching{Codec.decode("openPrivateKey",listOf(2,"sdk",1L,17))}.isFailure)
-  assertTrue(runCatching{Codec.decode("openQrCapture",listOf(2,"sdk",1L,6))}.isFailure)
+  for(args in listOf(listOf(3,"sdk",true),listOf(3,"sdk",0L),listOf(3,"sdk",1.5)))assertTrue(runCatching{Codec.decode("close",args)}.isFailure)
+  assertTrue(runCatching{Codec.decode("openPrivateKey",listOf(3,"sdk",1L,17))}.isFailure)
+  assertTrue(runCatching{Codec.decode("openQrCapture",listOf(3,"sdk",1L,6))}.isFailure)
   for(method in listOf("getWalletState","cancelOperation")){
-   val error=runCatching{Codec.decode(method,listOf(2,"sdk",1L))}.exceptionOrNull()
+   val error=runCatching{Codec.decode(method,listOf(3,"sdk",1L))}.exceptionOrNull()
    assertEquals(4,(error as Codec.ContractFailure).errorCode)
   }
  }
 }
 
-// 验证预览旋转、会话诊断及停止失败时的实例和错误保留。
+// 验证预览旋转、会话诊断及停止失败时的实例和错误保留。 / Verify the instance and error retention when preview rotation, session diagnosis and stop failure.
 
 
 
 class SessionsTest {
     @Test
     fun surfaceTexturePreviewCompensatesOnlyRemainingRotationAndKeepsAspectRatio() {
-        // 后置传感器90度：已由纹理转正，竖屏不能再旋转；横屏仅补显示方向。
+        // 后置传感器90度：已由纹理转正，竖屏不能再旋转；横屏仅补显示方向。 / Rear sensor 90 degrees: the texture has been turned positive, and the vertical screen can no longer be rotated; the horizontal screen only makes up the display direction.
         val expected = listOf(
             CitizenQrPreview(480, 640, 0), CitizenQrPreview(480, 640, 270),
             CitizenQrPreview(480, 640, 180), CitizenQrPreview(480, 640, 90),
@@ -48,11 +48,11 @@ class SessionsTest {
         for ((target, sensorToTarget) in listOf(90, 0, 270, 180).withIndex()) {
             assertEquals(expected[target], CitizenQrPreview.fromSurfaceTexture(640, 480, sensorToTarget, target, true))
         }
-        // 前置270度与自然横屏设备同样只扣除已有旋转；不额外加入镜像。
+        // 前置270度与自然横屏设备同样只扣除已有旋转；不额外加入镜像。 / The front 270 degrees and the natural horizontal screen device also only deduct the existing rotation; no additional mirror image is added.
         assertEquals(CitizenQrPreview(480, 640, 0), CitizenQrPreview.fromSurfaceTexture(640, 480, 270, 0, true))
         assertEquals(CitizenQrPreview(640, 480, 0), CitizenQrPreview.fromSurfaceTexture(640, 480, 0, 0, true))
         assertEquals(CitizenQrPreview(640, 480, 270), CitizenQrPreview.fromSurfaceTexture(640, 480, 270, 1, true))
-        // Surface不含camera transform时，完整角度由宿主应用，宽高不能提前互换。
+        // Surface不含camera transform时，完整角度由宿主应用，宽高不能提前互换。 / When Surface does not include camera transform, the full angle is applied by the host, and the width and height cannot be exchanged in advance.
         for (rotation in listOf(0, 90, 180, 270)) {
             assertEquals(CitizenQrPreview(640, 480, rotation), CitizenQrPreview.fromSurfaceTexture(640, 480, rotation, 0, false))
         }
@@ -60,7 +60,7 @@ class SessionsTest {
 
     @Test
     fun surfaceTexturePreviewRejectsInvalidDimensionsAndRotations() {
-        // 拒绝畸形元数据，不能取模吞掉错误后显示错误画面。
+        // 拒绝畸形元数据，不能取模吞掉错误后显示错误画面。 / Refuse deformed metadata, and do not take the mold to swallow the error and display the error screen.
         for (input in listOf(listOf(0, 480, 90, 0), listOf(640, -1, 90, 0),
             listOf(640, 480, 45, 0), listOf(640, 480, 360, 0),
             listOf(640, 480, -90, 0), listOf(640, 480, 90, -1), listOf(640, 480, 90, 4))) {
@@ -87,15 +87,15 @@ class SessionsTest {
 
     @Test
     fun envelopeSurvivesInvalidParametersAndNeverInspectsSecrets() {
-        // 这里只验证平台外壳投影，序号重复/跳号/实例隔离由唯一Rust接纳测试验证。
-        val envelope = Codec.envelope("openPrivateKey", listOf(2, "synthetic", 1, Any()))
+        // 这里只验证平台外壳投影，序号重复/跳号/实例隔离由唯一Rust接纳测试验证。 / Only the platform shell projection is verified here, and the serial number repetition/jump number/instance isolation is accepted by the unique Rust for testing and verification.
+        val envelope = Codec.envelope("openPrivateKey", listOf(3, "synthetic", 1, Any()))
         assertEquals("synthetic", envelope?.sessionId)
         assertEquals(1L, envelope?.requestSequence)
         assertThrows(Codec.ContractFailure::class.java) {
-            Codec.decode("openPrivateKey", listOf(2, "synthetic", 1, Any()))
+            Codec.decode("openPrivateKey", listOf(3, "synthetic", 1, Any()))
         }
-        assertEquals(2L, Codec.envelope("close", listOf(2, "synthetic", 2))?.requestSequence)
-        for (bad in listOf(listOf(1, "synthetic", 1), listOf(2, "synthetic", 0), listOf(2))) {
+        assertEquals(2L, Codec.envelope("close", listOf(3, "synthetic", 2))?.requestSequence)
+        for (bad in listOf(listOf(1, "synthetic", 1), listOf(3, "synthetic", 0), listOf(2))) {
             assertThrows(Codec.ContractFailure::class.java) {
                 Codec.envelope("close", bad)
             }
@@ -122,6 +122,30 @@ class SessionsTest {
         assertTrue(lines.none { it.contains("secret input") || it.contains('\n') })
         Diagnostics { throw IllegalStateException("synthetic sink failure") }
             .record("open", Diagnostics.Phase.BEGIN)
+    }
+
+    @Test
+    fun countryDiagnosticsKeepLegacyButSeparateNetworksAndSpaces() {
+        val cn = "citizenchain-cn-" + "1".repeat(64)
+        val xa = "citizenchain-xa-" + "2".repeat(64) + "/" + "a".repeat(32)
+        val xb = "citizenchain-xb-" + "3".repeat(64) + "/" + "a".repeat(32)
+        assertNull(Diagnostics.journalName(""))
+        assertEquals("citizensdk-diagnostics.log", Diagnostics.journalName(cn + "/legacy"))
+        assertNotEquals(Diagnostics.journalName(xa), Diagnostics.journalName(xb))
+        assertNotEquals(Diagnostics.journalName(xa), Diagnostics.journalName(xa.dropLast(32) + "b".repeat(32)))
+        val directory = java.nio.file.Files.createTempDirectory("citizensdk-scoped-diagnostics-").toFile().canonicalFile
+        try {
+            val first = Diagnostics { }
+            first.record("open", Diagnostics.Phase.BEGIN)
+            first.attachJournal(java.io.File(directory, Diagnostics.journalName(xa)!!))
+            first.record("open", Diagnostics.Phase.COMPLETE)
+            val reopened = Diagnostics { }
+            reopened.attachJournal(java.io.File(directory, Diagnostics.journalName(xa)!!))
+            assertEquals(listOf("BEGIN", "COMPLETE"), reopened.snapshot().map { it[1] })
+            val independent = Diagnostics { }
+            independent.attachJournal(java.io.File(directory, Diagnostics.journalName(xb)!!))
+            assertTrue(independent.snapshot().isEmpty())
+        } finally { directory.deleteRecursively() }
     }
 
     @Test
@@ -246,7 +270,7 @@ class SessionsTest {
 
     @Test
     fun asynchronousStopRejectionPreservesTheNativeErrorWithoutRetryOrDispose() {
-        // 调用真实关闭组合器，只替换原生停止结果；BUSY与其他失败不得被吞掉或触发销毁。
+        // 调用真实关闭组合器，只替换原生停止结果；BUSY与其他失败不得被吞掉或触发销毁。 / Call the real shutdown combiner and only replace the native stop result; BUSY and other failures must not be swallowed or triggered to destroy.
         for (code in listOf(CitizenSdkErrorCode.BUSY, CitizenSdkErrorCode.INVALID_STATE)) {
             val stop = CompletableFuture<Void>()
             val failure = CitizenSdkException(code, "synthetic stop rejection")
@@ -262,7 +286,7 @@ class SessionsTest {
             assertEquals(1, stopCalls)
             assertFalse(close.isDone)
             assertTrue(stop.completeExceptionally(failure))
-            // 迟到成功不得把原生拒绝改写成成功，也不能重复交付终态。
+            // 迟到成功不得把原生拒绝改写成成功，也不能重复交付终态。 / A late success must neither turn a native rejection into success nor deliver a terminal state twice.
             assertFalse(stop.complete(null))
             val error = assertThrows(CompletionException::class.java) { close.join() }
             assertSame(failure, error.cause)
@@ -274,7 +298,7 @@ class SessionsTest {
 
     @Test
     fun synchronousStopBusyIsReturnedWithoutRetryOrDispose() {
-        // 原生接纳前的同步拒绝同样保持原错误；不能靠关闭或重试掩盖并发冲突。
+        // 原生接纳前的同步拒绝同样保持原错误；不能靠关闭或重试掩盖并发冲突。 / Synchronization rejection before native acceptance also maintains the original error; concurrent conflicts cannot be covered up by closing or retrying.
         val failure = CitizenSdkException(CitizenSdkErrorCode.BUSY, "synthetic admission rejection")
         var stopCalls = 0
         var disposeCalls = 0

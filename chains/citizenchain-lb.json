@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-lb",
+  "properties": {
+    "countryCode": "LB",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 91,
+    "tokenSymbol": "LBP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bdl.gov.lb/"
+  },
+  "name": "CitizenChainLB",
+  "chainType": "Live",
+  "protocolId": "citizenchain-lb"
+}

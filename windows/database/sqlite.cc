@@ -1,4 +1,4 @@
-// Windows HANDLE VFS与SQLite连接资源；schema和业务事务规则归Rust Store。
+// Windows HANDLE VFS与SQLite连接资源；schema和业务事务规则归Rust Store。 / Windows HANDLE VFS and SQLite connection resources; Rust Store owns schema and business-transaction rules.
 #include "sqlite.hpp"
 
 #include <algorithm>
@@ -69,7 +69,7 @@ std::string file_identity(const FILE_ID_INFO &identity) {
 }
 }  // namespace
 
-// 不委托官方 VFS 的路径 I/O，也不使用只供 SQLite 测试的 SET_HANDLE 换柄指令。
+// 不委托官方 VFS 的路径 I/O，也不使用只供 SQLite 测试的 SET_HANDLE 换柄指令。 / Do not entrust the path I/O of the official VFS, and do not use the SET_HANDLE handle change instruction only for SQLite testing.
 class HandleSQLiteVfs final {
  public:
   HandleSQLiteVfs(std::shared_ptr<Directory> directory, std::string database_name)
@@ -234,7 +234,7 @@ class HandleSQLiteVfs final {
     std::memset(out, 0, sizeof(OpenFile));
     try {
       auto *self = owner(vfs);
-      // temp_store=MEMORY；没有不受控临时路径或匿名磁盘文件旁路。
+      // temp_store=MEMORY；没有不受控临时路径或匿名磁盘文件旁路。 / temp_store=MEMORY; there is no uncontrolled temporary path or anonymous disk file bypass.
       if (!self->allowed_name(name) || (flags & SQLITE_OPEN_DELETEONCLOSE) != 0 ||
           ((flags & SQLITE_OPEN_MAIN_DB) != 0 && (flags & SQLITE_OPEN_NOFOLLOW) == 0)) return SQLITE_CANTOPEN;
       const bool readonly = (flags & SQLITE_OPEN_READONLY) != 0;
@@ -261,7 +261,7 @@ class HandleSQLiteVfs final {
       auto file = self->directory_->find(Directory::utf16(name), DELETE | GENERIC_READ | GENERIC_WRITE);
       if (!file) return SQLITE_IOERR_DELETE_NOENT;
       FILE_DISPOSITION_INFO deletion{TRUE};
-      // Windows 官方 VFS 不提供目录 fsync；此处只报告真实句柄删除结果。
+      // Windows 官方 VFS 不提供目录 fsync；此处只报告真实句柄删除结果。 / Windows official VFS does not provide the directory fsync; only the real handle deletion results are reported here.
       return ::SetFileInformationByHandle(file->get(), FileDispositionInfo, &deletion, sizeof(deletion))
           ? SQLITE_OK : SQLITE_IOERR_DELETE;
     } catch (...) { return SQLITE_IOERR_DELETE; }
@@ -374,7 +374,7 @@ class HandleSQLiteVfs final {
     }
     file->level = SQLITE_LOCK_PENDING;
     if (requested == SQLITE_LOCK_PENDING) return SQLITE_OK;
-    // Windows 不能用独占锁直接覆盖自己的共享锁；PENDING 保持期间先释放再升级。
+    // Windows 不能用独占锁直接覆盖自己的共享锁；PENDING 保持期间先释放再升级。 / Windows cannot directly overwrite its own shared lock with the exclusive lock; release it before upgrading during the PENDING maintenance period.
     if (file->shared) {
       if (unlock_range(handle, kShared, kSharedCount) != SQLITE_OK) {
         file->poisoned = true;
@@ -398,8 +398,8 @@ class HandleSQLiteVfs final {
     if (requested >= file->level) return SQLITE_OK;
     const HANDLE handle = file->handle.get();
     int result = SQLITE_OK;
-    // 释放既有锁不是新 I/O 准入；ACL/线程身份变化和分配失败不能阻断清理。
-    // 全程只使用仍存活的原句柄与持锁记账，不重读 SID/DACL、不分配内存。
+    // 释放既有锁不是新 I/O 准入；ACL/线程身份变化和分配失败不能阻断清理。 / Releasing the existing lock is not a new I/O access; ACL/thread identity change and allocation failure cannot block the cleaning.
+    // 全程只使用仍存活的原句柄与持锁记账，不重读 SID/DACL、不分配内存。 / The whole process only uses the surviving original handle and locked accounting, does not re-read SID/DACL, and does not allocate memory.
     const auto release = [&](bool &held, DWORD start, DWORD count) noexcept {
       if (!held) return;
       if (unlock_range(handle, start, count) == SQLITE_OK) held = false;
@@ -463,7 +463,7 @@ class HandleSQLiteVfs final {
       if (code == SQLITE_OK) {
         FILE_END_OF_FILE_INFO end{};
         if (!::SetFileInformationByHandle(node->handle.get(), FileEndOfFileInfo, &end, sizeof(end))) return SQLITE_IOERR_SHMSIZE;
-        // 同 HANDLE 允许共享锁覆盖独占锁；一次 unlock 先释放独占锁，不留 DMS 空窗。
+        // 同 HANDLE 允许共享锁覆盖独占锁；一次 unlock 先释放独占锁，不留 DMS 空窗。 / The same HANDLE allows the shared lock to cover the exclusive lock; once unlock, the exclusive lock is released first, leaving no DMS empty window.
         code = lock_range(node->handle.get(), false, kDeadman, 1);
         if (code != SQLITE_OK || unlock_range(node->handle.get(), kDeadman, 1) != SQLITE_OK) return SQLITE_IOERR_SHMLOCK;
       } else if (code == SQLITE_BUSY) {
@@ -500,7 +500,7 @@ class HandleSQLiteVfs final {
       valid_shm(*node);
       if (node->page_size != 0 && node->page_size != size) return SQLITE_IOERR_SHMSIZE;
       node->page_size = size;
-      // WAL 可在长期读事务期间合法增长；不添加 64 页等产品合同之外的上限。
+      // WAL 可在长期读事务期间合法增长；不添加 64 页等产品合同之外的上限。 / WAL can legitimately grow during long-running read transactions; add no limits such as 64 pages outside the product contract.
       const uint64_t pages = static_cast<uint64_t>(page) + 1;
       if (pages > std::numeric_limits<uint64_t>::max() / static_cast<uint64_t>(size) ||
           pages > node->regions.max_size()) return SQLITE_IOERR_SHMSIZE;
@@ -523,7 +523,7 @@ class HandleSQLiteVfs final {
         const uint64_t offset = static_cast<uint64_t>(page) * static_cast<uint64_t>(size);
         const uint64_t aligned = offset - offset % info.dwAllocationGranularity;
         const auto delta = static_cast<std::size_t>(offset - aligned);
-        // 映射大小可扩展同一 SHM 文件；偏移按 Windows allocation granularity 对齐。
+        // 映射大小可扩展同一 SHM 文件；偏移按 Windows allocation granularity 对齐。 / The mapping size can be extended to the same SHM file; the offset is aligned according to the Windows allocation granularity.
         stage = "CreateFileMappingW";
         HANDLE raw_mapping = ::CreateFileMappingW(node->handle.get(), nullptr, PAGE_READWRITE,
             static_cast<DWORD>(required >> 32), static_cast<DWORD>(required), nullptr);
@@ -564,7 +564,7 @@ class HandleSQLiteVfs final {
       auto node = connection.node;
       std::lock_guard<std::mutex> guard(node->mutex);
       if (!node->handle) return SQLITE_IOERR_SHMLOCK;
-      // SQLite 结束写事务可能忽略 UNLOCK 的返回值；释放不可依赖新的 ACL/SID 读取。
+      // SQLite 结束写事务可能忽略 UNLOCK 的返回值；释放不可依赖新的 ACL/SID 读取。 / SQLite may ignore the UNLOCK return value when ending a write transaction; release must not depend on new ACL/SID reads.
       if (acquire) valid_shm(*node);
       const unsigned mask = ((1u << count) - 1u) << offset;
       unsigned others_shared = 0, others_exclusive = 0;
@@ -577,7 +577,7 @@ class HandleSQLiteVfs final {
         if (((connection.shared_mask | connection.exclusive_mask) & mask) != 0 ||
             (others_exclusive & mask) != 0 || (exclusive && (others_shared & mask) != 0)) return SQLITE_BUSY;
         if (exclusive || (others_shared & mask) == 0) {
-          // Windows 解锁必须对应原加锁范围；逐字节获取，失败撤销本次全部锁。
+          // Windows 解锁必须对应原加锁范围；逐字节获取，失败撤销本次全部锁。 / Windows unlocking must correspond to the original lock range; byte-by-byte acquisition, failure to cancel all locks this time.
           unsigned acquired = 0;
           for (int bit = offset; bit < offset + count; ++bit) {
             const int code = lock_range(node->handle.get(), exclusive, kShmBase + bit, 1);
@@ -621,8 +621,8 @@ class HandleSQLiteVfs final {
     std::lock_guard<std::mutex> registry(shm_mutex_);
     std::lock_guard<std::mutex> guard(node->mutex);
     int result = SQLITE_OK;
-    // 清理不做新的 SID/DACL 准入；真实解锁失败也必须摘除连接，不能留下悬空指针。
-    // 锁状态不确定时毒化同 FileId 节点，直到最后一个连接关闭才释放句柄。
+    // 清理不做新的 SID/DACL 准入；真实解锁失败也必须摘除连接，不能留下悬空指针。 / Clean up without new SID/DACL access; real unlock failure must also remove the connection, and the suspended pointer cannot be left.
+    // 锁状态不确定时毒化同 FileId 节点，直到最后一个连接关闭才释放句柄。 / When the lock status is uncertain, it is poisoned with the FileId node, and the handle is not released until the last connection is closed.
     unsigned others_shared = 0;
     for (auto *other : node->connections) if (other != connection) others_shared |= other->shared_mask;
     for (int bit = 0; bit < SQLITE_SHM_NLOCK; ++bit) {
@@ -649,7 +649,7 @@ class HandleSQLiteVfs final {
             if (!::SetFileInformationByHandle(target->get(), FileDispositionInfo, &deletion, sizeof(deletion))) return SQLITE_IOERR_DELETE;
           }
         } catch (const HostError &error) {
-          // 另一进程仍持有 SHM 时保留文件，不能删除其活动映射或绕过分享模式。
+          // 另一进程仍持有 SHM 时保留文件，不能删除其活动映射或绕过分享模式。 / Another process retains files while still holding SHM, and cannot delete its activity mapping or bypass the sharing mode.
           if (error.code() != CITIZENSDK_ERROR_BUSY) return SQLITE_IOERR_DELETE;
         } catch (...) { return SQLITE_IOERR_DELETE; }
       }
@@ -831,7 +831,7 @@ void SQLiteStore::close() noexcept {
 void SQLiteStore::enforce_file_permissions() {
   require(directory_ != nullptr, CITIZENSDK_ERROR_STORAGE, "CitizenSDK state directory is closed");
   directory_->verify();
-  // 主库和每个 sidecar 都独立做同句柄检查；不能仅保护主库后让 SQLite 另开路径。
+  // 主库和每个 sidecar 都独立做同句柄检查；不能仅保护主库后让 SQLite 另开路径。 / The main library and each sidecar do the same handle check independently; you can't just protect the main library and let SQLite open another path.
   const std::array<std::string, 4> names{
     file_name_, file_name_ + "-journal", file_name_ + "-wal", file_name_ + "-shm"
   };

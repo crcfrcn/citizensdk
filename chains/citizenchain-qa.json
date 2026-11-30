@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-qa",
+  "properties": {
+    "countryCode": "QA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 128,
+    "tokenSymbol": "QAR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.qcb.gov.qa/"
+  },
+  "name": "CitizenChainQA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-qa"
+}

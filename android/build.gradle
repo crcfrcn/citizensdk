@@ -1,12 +1,12 @@
-// 统一Android AAR和Flutter的构建配置、唯一清单、链资产及原测试合同。
+// 统一Android AAR和Flutter的构建配置、唯一清单、链资产及原测试合同。 / Unified build configuration, unique list, chain assets and original test contract of Android AAR and Flutter.
 
 group = 'org.citizen.sdk'
 version = '2.0.0'
 
-// 独立AAR使用显式原源码根；Flutter插件继续使用宿主登记的插件根。
+// 独立AAR使用显式原源码根；Flutter插件继续使用宿主登记的插件根。 / Independent AAR uses the explicit original source code root; the Flutter plug-in continues to use the plug-in root registered by the host.
 def sourcePath = System.getenv('CITIZENSDK_SOURCE_DIR')
 def workPath = System.getenv('CITIZENSDK_WORK_DIR')
-// 独立settings已约束此任务工程身份；Flutter宿主模块不承担JNI编译。
+// 独立settings已约束此任务工程身份；Flutter宿主模块不承担JNI编译。 / Independent settings have constrained the status of this task project; the Flutter host module does not undertake JNI compilation.
 def isNative = workPath != null && project.projectDir.canonicalFile ==
     new File(workPath, 'gradle-project/native').canonicalFile
 if (isNative && (!sourcePath || !new File(sourcePath).isAbsolute())) {
@@ -19,7 +19,7 @@ def sdkRoot = sourcePath == null
     ? project.projectDir.parentFile.canonicalFile : new File(sourcePath).canonicalFile
 def androidRoot = new File(sdkRoot, 'android')
 
-// Android插件与独立AAR共用同一输出校验；已有target只验真，不在配置阶段创建。
+// Android插件与独立AAR共用同一输出校验；已有target只验真，不在配置阶段创建。 / The Android plug-in shares the same output verification with the independent AAR; the existing target is only verified and is not created in the configuration stage.
 if (!isNative) {
     rootProject.ext.sdkDeviceTests = ['storage.kt', 'native.kt', 'input.kt']
     rootProject.ext.sdkOutput = { String value, String label ->
@@ -51,7 +51,7 @@ if (!isNative) {
                 throw new GradleException("CitizenSDK "+label+" must remain inside the owning product target")
             }
         }
-        // SDK作为依赖时原件整体只读；SDK自有Workflow只允许自身target，不放开源码目录。
+        // SDK作为依赖时原件整体只读；SDK自有Workflow只允许自身target，不放开源码目录。 / When the SDK is dependent, the original is read-only; the SDK's own Workflow only allows its own target, and does not put the open source code directory.
         if (output.toPath().startsWith(sdkRoot.toPath()) && sdkRoot != workspace) {
             throw new GradleException("CitizenSDK "+label+" must remain outside the source tree")
         }
@@ -59,8 +59,8 @@ if (!isNative) {
     }
 }
 
-// 独立根工程测试复用调用方同一Flutter工具的官方embedding；宿主插件工程由
-// 官方Flutter Gradle插件提供类路径，不读取此测试输入，也不打包工具原件。
+// 独立根工程测试复用调用方同一Flutter工具的官方embedding；宿主插件工程由 / Independent root engineering tests the official embedding of the same Flutter tool as the caller; the host plug-in project is
+// 官方Flutter Gradle插件提供类路径，不读取此测试输入，也不打包工具原件。 / The official Flutter Gradle plug-in provides class paths, does not read this test input, and does not package the original tool.
 def standalone = project == rootProject && sourcePath != null
 def flutterPath = standalone ? System.getenv('CITIZENSDK_FLUTTER_ROOT') : null
 def embedding = null
@@ -84,11 +84,11 @@ if (buildPath != null && !buildPath.trim().isEmpty()) {
     buildDir = new File(buildRoot, isNative ? 'native' : 'flutter')
 }
 
-// Flutter 宿主会在 :app 解析本插件的传递依赖；仓库必须登记到消费方所在的根工程。
+// Flutter 宿主会在 :app 解析本插件的传递依赖；仓库必须登记到消费方所在的根工程。 / The Flutter host will resolve the transmission dependency of this plug-in in :app; the repository must be registered with the root project where the consumer is located.
 if (!isNative) {
     rootProject.allprojects {
         repositories {
-            // SDK交付同一Cargo锁中的官方Android证书组件；消费方不准备SDK依赖。
+            // SDK交付同一Cargo锁中的官方Android证书组件；消费方不准备SDK依赖。 / The SDK ships the official Android certificate component from the same Cargo lockfile; consumers do not prepare SDK dependencies.
             exclusiveContent {
                 forRepository { maven { url = new File(androidRoot, 'maven').toURI() } }
                 filter { includeGroup 'rustls' }
@@ -100,7 +100,7 @@ if (!isNative) {
 }
 
 apply plugin: 'com.android.library'
-// AGP启用内置Kotlin；Flutter宿主或独立settings负责唯一版本选择。
+// AGP启用内置Kotlin；Flutter宿主或独立settings负责唯一版本选择。 / AGP enables built-in Kotlin; Flutter host or independent settings are responsible for the unique version selection.
 
 def facade = new File(androidRoot, 'src').canonicalFile
 def packageAbi = new File(androidRoot, 'src/main/jniLibs/arm64-v8a').canonicalFile
@@ -110,18 +110,22 @@ def stageRoot = stagePath == null || stagePath.trim().isEmpty()
     : (isNative ? file(stagePath).canonicalFile
         : rootProject.ext.sdkOutput(stagePath, 'Android native staging'))
 
-// 原生模块只解析真实输入；未提供时由原preBuild验证明确拒绝，不构造占位路径。
+// 原生模块只解析真实输入；未提供时由原preBuild验证明确拒绝，不构造占位路径。 / The native module only parses the real input; when it is not provided, it is clearly rejected by the original preBuild verification, and the place-occupying path is not constructed.
 def coreLibrary = stageRoot == null ? null : new File(stageRoot, 'libcitizensdk.so')
 def zxingPath = isNative ? System.getenv('CITIZENSDK_ZXING_SOURCE_DIR') : null
 def zxingRoot = zxingPath == null || zxingPath.trim().isEmpty()
     ? null : file(zxingPath).canonicalFile
 
-// 只把唯一chain三文件投影到本模块当前构建目录；Android标准assets容器保留chain层级，
-// 禁止把整个SDK源码根作为资产源，也不在源码中恢复assets包装目录。
-def assetRoot = layout.buildDirectory.dir('generated/chain-assets')
+// 只把195份国家单文件投影到构建目录；Android标准assets容器保留chains层级， / Project the national files into the standard Android chains asset directory.
+// 禁止把整个SDK源码根作为资产源，也不在源码中恢复assets包装目录。 / It is forbidden to use the entire SDK source code root as an asset source, and do not restore the asset packaging directory in the source code.
+def assetRoot = layout.buildDirectory.dir('generated/chains')
 def prepareAssets = tasks.register('prepareSdkAssets', Sync) {
     from(sdkRoot) {
-        include 'chain/manifest.json', 'chain/chainspec.json', 'chain/light_sync_state.json'
+        include 'chains/citizenchain-??.json'
+    }
+    doFirst {
+        def files = fileTree(new File(sdkRoot, "chains")) { include "citizenchain-??.json" }.files
+        if (files.size() != 195) throw new GradleException("SDK requires exactly 195 country files")
     }
     into(assetRoot)
 }
@@ -139,7 +143,7 @@ android {
             if (isNative) names.androidTest = 'tests'
             def sourceRoot = new File(androidRoot, names[sourceSet.name] ?: "sourceSets/${sourceSet.name}")
             sourceSet.setRoot(sourceRoot.path)
-            // 源码按类型从同一平面目录读取；package 声明保持原有 JVM/JNI 身份。
+            // 源码按类型从同一平面目录读取；package 声明保持原有 JVM/JNI 身份。 / The source code is read from the same plane directory by type; the package declaration maintains the original JVM/JNI identity.
             sourceSet.kotlin.srcDirs = [sourceRoot]
         }
         test {
@@ -150,19 +154,19 @@ android {
             manifest.srcFile(new File(androidRoot, 'src/AndroidManifest.xml'))
             // The Flutter plugin compiles the exact same public Android facade
             // as the native/AAR surface. There is no nested AAR or second adapter.
-            // 内置Kotlin只识别Kotlin源集，不能再借Java源集加入共享门面。
+            // 内置Kotlin只识别Kotlin源集，不能再借Java源集加入共享门面。 / The built-in Kotlin only recognizes the Kotlin source set, and can no longer be added to the shared facade with the Java source set.
             if (!isNative) kotlin.srcDir(facade)
-            // 交付包的官方插件入口也由同一src源集读取，不重复登记。
+            // 交付包的官方插件入口也由同一src源集读取，不重复登记。 / The official plugin entry point in the delivered package also reads the same src source set, without duplicate registration.
             assets.srcDirs = [assetRoot.get().asFile]
             // Android's jniLibs root is the parent of the fixed arm64-v8a leaf.
             jniLibs.srcDirs = stageRoot == null ? [] : [stageRoot.parentFile]
         }
         if (isNative) {
             androidTest {
-                // 显式硬件组的隔离宿主清单仅生成在本轮工程。
+                // 显式硬件组的隔离宿主清单仅生成在本轮工程。 / The isolated host list of the explicit hardware group is only generated in this round of engineering.
                 def testManifest = System.getenv('CITIZENSDK_TEST_MANIFEST')
                 if (testManifest) manifest.srcFile(testManifest)
-                // 设备用例仍只选择原三份合同，Flutter/JVM用例不进入测试APK。
+                // 设备用例仍只选择原三份合同，Flutter/JVM用例不进入测试APK。 / The device use case still only selects the original three contracts, and the Flutter/JVM use case does not enter the test APK.
                 def omitted = new File(androidRoot, 'tests').listFiles()
                     .findAll { it.name.endsWith('.kt') && !rootProject.ext.sdkDeviceTests.contains(it.name) }
                     .collect { it.name }
@@ -177,7 +181,7 @@ android {
     }
     defaultConfig {
         minSdk = 24
-        // Flutter宿主直接编译本模块；必须与独立AAR消费同一份JNI准确名称规则。
+        // Flutter宿主直接编译本模块；必须与独立AAR消费同一份JNI准确名称规则。 / The Flutter host compiles this module directly; it must consume the same JNI accurate name rules as the independent AAR.
         consumerProguardFiles new File(androidRoot, 'rules.pro')
         ndk {
             abiFilters 'arm64-v8a'
@@ -220,8 +224,8 @@ android {
     }
 }
 
-// 使用公开编译选项保持JVM17和接口默认实现语义。
-// 本文件通过 apply from 加载；从已应用插件的类加载器取公开枚举，避免脚本编译期没有插件 classpath。
+// 使用公开编译选项保持JVM17和接口默认实现语义。 / Use the public compilation option to maintain the default semantics of JVM17 and the interface.
+// 本文件通过 apply from 加载；从已应用插件的类加载器取公开枚举，避免脚本编译期没有插件 classpath。 / This file is loaded by apply from; take a public enumeration from the class loader of the applied plug-in to avoid the no plug-in classpath during the script compilation period.
 def loader = extensions.getByName('kotlin').getClass().getClassLoader()
 def targetType = loader.loadClass('org.jetbrains.kotlin.gradle.dsl.JvmTarget')
 def defaultType = loader.loadClass('org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode')
@@ -296,12 +300,12 @@ if (isNative) {
 
 dependencies {
     if (embedding != null) {
-        // 生产只编译引用；JVM测试才把同一原件放入运行类路径。
+        // 生产只编译引用；JVM测试才把同一原件放入运行类路径。 / Production only compiles references; JVM tests put the same original into the running class path.
         compileOnly files(embedding)
         testImplementation files(embedding)
     }
     implementation 'androidx.biometric:biometric:1.1.0'
-    // 与 Cargo.lock 中 rustls-platform-verifier-android 精确同版，随宿主 APK 合入 JVM 类。
+    // 与 Cargo.lock 中 rustls-platform-verifier-android 精确同版，随宿主 APK 合入 JVM 类。 / Exactly the same version as rustls-platform-verifier-android in Cargo.lock, and merges into the JVM class with the host APK.
     implementation 'rustls:rustls-platform-verifier:0.1.1'
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.fragment:fragment-ktx:1.8.9'

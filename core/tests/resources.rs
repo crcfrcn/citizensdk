@@ -1,4 +1,4 @@
-//! 验证Engine历史、Runtime缓存和会话的资源数量及所有权基线。
+//! 验证Engine历史、Runtime缓存和会话的资源数量及所有权基线。 / Verify the number of resources and ownership baseline of Engine history, Runtime cache and session.
 
 #![cfg(feature = "chain")]
 
@@ -356,7 +356,7 @@ impl RuntimeCacheStore for MemoryRuntimeCacheStore {
 
 impl VerifiedChainClient for BaselineClient {
     fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
-        Box::pin(async { Ok(ChainIdentity::citizenchain()) })
+        Box::pin(async { Ok(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone()) })
     }
 
     fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
@@ -428,7 +428,7 @@ impl VerifiedChainClient for BaselineClient {
     fn export_state(&self) -> ContractFuture<'_, ExportedChainState> {
         Box::pin(async {
             ExportedChainState::try_new(
-                ChainIdentity::citizenchain(),
+                citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
                 1,
                 FinalizedBlockRef::from_parts(Hash32::from_bytes([0x40; 32]), 1),
                 vec![0x01],
@@ -458,7 +458,7 @@ fn execution(index: usize) -> TransactionExecutionRecord {
         SignedExtrinsic::try_new(vec![0x84; 256]).expect("baseline signed extrinsic"),
         VerifiedBlockRef::best(Hash32::from_bytes([0x41; 32]), 2),
         RuntimeVersion::new(1, 1),
-        ChainIdentity::citizenchain().genesis_hash(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
         u64::try_from(index).expect("baseline nonce"),
         HistoryTransactionStatus::Pending,
         u64::try_from(index + 1).expect("baseline timestamp"),
@@ -471,7 +471,7 @@ fn running_history_engine(
     records: Vec<TransactionExecutionRecord>,
 ) -> (CitizenEngine, Arc<MemoryHistoryStore>) {
     let store = Arc::new(MemoryHistoryStore::with_records(records));
-    let components = CitizenEngine::new(
+    let components = CitizenEngine::new(Some(citizensdk::chain::assets::network("CN").unwrap().config),
         Some(Arc::new(BaselineClient::default())),
         None,
         None,
@@ -665,7 +665,7 @@ fn runtime_and_session_cardinalities_remain_explicit_and_bounded() {
 #[test]
 fn persistent_runtime_cache_retains_only_the_latest_sixty_four_contexts() {
     let store = Arc::new(MemoryRuntimeCacheStore::default());
-    let components = CitizenEngine::new(
+    let components = CitizenEngine::new(Some(citizensdk::chain::assets::network("CN").unwrap().config),
         Some(Arc::new(BaselineClient::default())),
         None,
         None,
@@ -724,7 +724,7 @@ fn runtime_metadata_above_persistent_capacity_remains_memory_usable() {
     let store = Arc::new(MemoryRuntimeCacheStore::default());
     let metadata_bytes = MAX_PERSISTED_RUNTIME_METADATA_BYTES + 1;
     let (client, runtime_requests) = BaselineClient::with_metadata_bytes(metadata_bytes);
-    let components = CitizenEngine::new(
+    let components = CitizenEngine::new(Some(citizensdk::chain::assets::network("CN").unwrap().config),
         Some(Arc::new(client)),
         None,
         None,
@@ -765,11 +765,11 @@ fn runtime_metadata_above_persistent_capacity_remains_memory_usable() {
         .is_empty());
 }
 
-/// Engine缓存/并发基线使用明确的内存替身；只测本机调度，不代表网络或Wasm执行。
+/// Engine缓存/并发基线使用明确的内存替身；只测本机调度，不代表网络或Wasm执行。 / Engine cache/concurrency baseline uses a clear memory alias; it only tests the local scheduling and does not represent the network or Wasm execution.
 #[test]
 fn runtime_dispatch_baseline() {
     let (client, requests) = BaselineClient::with_metadata_bytes(1024);
-    let engine = CitizenEngine::new(Some(Arc::new(client)), None, None, None, None, None, None)
+    let engine = CitizenEngine::new(Some(citizensdk::chain::assets::network("CN").unwrap().config), Some(Arc::new(client)), None, None, None, None, None, None)
         .with_modules(Modules::try_new(Modules::CHAIN).unwrap());
     engine
         .update_capabilities(

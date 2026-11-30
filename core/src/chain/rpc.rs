@@ -1,11 +1,11 @@
-//! 以固定方法白名单传输smoldot内部JSON-RPC，关联响应及最终块订阅。
+//! 以固定方法白名单传输smoldot内部JSON-RPC，关联响应及最终块订阅。 / Use a fixed method to whitelist to transmit smoldot's internal JSON-RPC, associated response and final block subscription.
 
 #![forbid(unsafe_code)]
-//! crate 私有的 smoldot JSON-RPC allowlist 运输层。
+//! crate 私有的 smoldot JSON-RPC allowlist 运输层。 / Crate private smoldot JSON-RPC allowlist transport layer.
 //!
-//! `smoldot-light` 目前只有当前 best/finalized 的部分 typed API；准确历史块、提交和观察
-//! 仍通过它自己的验证型 JSON-RPC 服务取得。本模块只接收 provider 源码内固定方法名，
-//! 不从任何公开 SDK 参数读取 method。
+//! `smoldot-light` 目前只有当前 best/finalized 的部分 typed API；准确历史块、提交和观察 / `smoldot-light` At present, there is only a partial typed API of the current best/finalized; accurate historical block, submission and observation
+//! 仍通过它自己的验证型 JSON-RPC 服务取得。本模块只接收 provider 源码内固定方法名， / It is still obtained through its own verified JSON-RPC service. This module only receives the fixed method name in the provider source code,
+//! 不从任何公开 SDK 参数读取 method。 / Do not read method from any public SDK parameters.
 
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -24,7 +24,7 @@ use smoldot_light::JsonRpcResponses;
 use tokio::sync::broadcast;
 use tokio::sync::oneshot;
 
-// 运输层沿用节点所属的唯一客户端类型，不再重复声明平台类型。
+// 运输层沿用节点所属的唯一客户端类型，不再重复声明平台类型。 / The transport layer follows the unique client type to which the node belongs, and no longer repeatedly declares the platform type.
 use crate::chain::client::contract_error;
 use crate::chain::client::provider_error;
 use crate::chain::client::NativeClient;
@@ -51,7 +51,7 @@ struct FinalizedWorkers {
     failure: Option<crate::error::ContractError>,
 }
 
-/// 租约活到取消 RPC 的真实响应结束，receiver 关闭不代表服务已经排空。
+/// 租约活到取消 RPC 的真实响应结束，receiver 关闭不代表服务已经排空。 / Keep the lease alive until the actual cancellation-RPC response completes; a closed receiver does not prove the service has drained.
 pub(crate) struct FinalizedWorkerLease(Arc<Mutex<FinalizedWorkers>>);
 impl FinalizedWorkerLease {
     pub(crate) fn stopping(&self) -> bool {
@@ -104,8 +104,8 @@ impl Rpc {
         self.request_with_timeout(method, params, true).await
     }
 
-    /// 订阅创建/销毁保留迟到响应。取消者由 worker 收到 ID 后负责 unsubscribe；
-    /// drain 超时只报错，不允许 remove_chain 后仍发出迟到请求。
+    /// 订阅创建/销毁保留迟到响应。取消者由 worker 收到 ID 后负责 unsubscribe； / Subscription creation/destroy retention late response. The canceler is responsible for unsubscribe after receiving the ID;
+    /// drain 超时只报错，不允许 remove_chain 后仍发出迟到请求。 / Drain timeout only reports an error, and it is not allowed to send a late request after remove_chain.
     async fn request_with_timeout(
         &self,
         method: &'static str,
@@ -167,8 +167,8 @@ impl Rpc {
         })
     }
 
-    /// 在排队订阅前取得广播 receiver，避免上游 transactionWatch_v1
-    /// 首条状态紧随 subscription ID 到达时丢失。
+    /// 在排队订阅前取得广播 receiver，避免上游 transactionWatch_v1 / Get the broadcast receiver before queuing up to subscribe to avoid upstream transactionWatch_v1
+    /// 首条状态紧随 subscription ID 到达时丢失。 / The first status is lost when the subscription ID arrives.
     pub(crate) async fn subscribe_extrinsic(
         &self,
         extrinsic_hex: String,
@@ -200,8 +200,8 @@ impl Rpc {
         let result = self
             .request_with_timeout("transactionWatch_v1_unwatch", json!([subscription]), false)
             .await?;
-        // transactionWatch_v1_unwatch 的成功结果是 JSON null；终态后上游
-        // 已自动移除订阅时仍由该方法返回 unit，不引入 legacy fallback。
+        // transactionWatch_v1_unwatch 的成功结果是 JSON null；终态后上游 / The successful result of transactionWatch_v1_unwatch is JSON null; upstream after the final state
+        // 已自动移除订阅时仍由该方法返回 unit，不引入 legacy fallback。 / When the subscription has been automatically removed, the method still returns unit, and legacy fallback is not introduced.
         if !result.is_null() {
             return Err(provider_error("extrinsic unsubscribe was not acknowledged"));
         }
@@ -283,8 +283,8 @@ impl Rpc {
     }
 }
 
-/// 单调预留内部 request ID。`fetch_update` 只有在 `checked_add` 成功时才写回，
-/// 因此达到 `u64::MAX` 后计数器永久停留在耗尽态，不会先回卷到 0 再复用旧 ID。
+/// 单调预留内部 request ID。`fetch_update` 只有在 `checked_add` 成功时才写回， / Monotonously reserve the internal request ID. `fetch_update` will only be written back when `checked_add` is successful.
+/// 因此达到 `u64::MAX` 后计数器永久停留在耗尽态，不会先回卷到 0 再复用旧 ID。 / Therefore, after reaching `u64::MAX`, the counter will permanently stay in the exhaustion state and will not roll back to 0 before reusing the old ID.
 fn reserve_request_number(next: &AtomicU64) -> ContractResult<u64> {
     next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
         current.checked_add(1).filter(|value| *value != 0)
@@ -340,7 +340,7 @@ pub(crate) fn subscription_result<'a>(
 
 #[cfg(test)]
 mod tests {
-//! 验证RPC订阅准确匹配及请求标识耗尽后不复用。
+//! 验证RPC订阅准确匹配及请求标识耗尽后不复用。 / Verify that the RPC subscription is exactly matched and the request identification is not reused after it is exhausted.
 
 use super::*;
 

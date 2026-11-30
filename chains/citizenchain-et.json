@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-et",
+  "properties": {
+    "countryCode": "ET",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 60,
+    "tokenSymbol": "ETB",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://nbe.gov.et/"
+  },
+  "name": "CitizenChainET",
+  "chainType": "Live",
+  "protocolId": "citizenchain-et"
+}

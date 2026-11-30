@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-vc",
+  "properties": {
+    "countryCode": "VC",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 194,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.eccb-centralbank.org/"
+  },
+  "name": "CitizenChainVC",
+  "chainType": "Live",
+  "protocolId": "citizenchain-vc"
+}

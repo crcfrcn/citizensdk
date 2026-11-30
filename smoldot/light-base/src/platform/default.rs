@@ -84,7 +84,7 @@ impl DefaultPlatform {
         Self::new_with_wss_endpoint(client_name, client_version, None)
     }
 
-    /// 可选的实例级WSS连接限制；域名、端口及TLS验证在整个实例生命周期内保持。
+    /// 可选的实例级WSS连接限制；域名、端口及TLS验证在整个实例生命周期内保持。 / Optional instance-level WSS connection restrictions; domain name, port and TLS authentication are maintained throughout the instance lifecycle.
     pub fn new_with_wss_endpoint(
         client_name: String,
         client_version: String,
@@ -124,7 +124,7 @@ impl DefaultPlatform {
 impl PlatformRef for Arc<DefaultPlatform> {
     type Delay = futures_util::future::Map<smol::Timer, fn(Instant) -> ()>;
     type Instant = Instant;
-    // 关联类型位置的 `!` 尚未稳定，使用同义的不可构造类型。
+    // 关联类型位置的 `!` 尚未稳定，使用同义的不可构造类型。 / The `! of the associated type position ` It is not stable yet, and the synonymous non-constructable type is used.
     type MultiStream = std::convert::Infallible;
     type Stream = Stream;
     type StreamConnectFuture = future::Ready<Self::Stream>;
@@ -222,7 +222,7 @@ impl PlatformRef for Arc<DefaultPlatform> {
         if self.wss_endpoint.is_some() {
             return matches!(connection_type, ConnectionType::WebSocketDns { secure: true, .. });
         }
-        // 支持所有 TCP 和 WebSocket（含 WSS）连接类型。
+        // 支持所有 TCP 和 WebSocket（含 WSS）连接类型。 / Support all TCP and WebSocket (including WSS) connection types.
         matches!(
             connection_type,
             ConnectionType::TcpIpv4
@@ -236,11 +236,11 @@ impl PlatformRef for Arc<DefaultPlatform> {
 
     fn connect_stream(&self, multiaddr: Address) -> Self::StreamConnectFuture {
         let allowed = allows_endpoint(self.wss_endpoint.as_ref(), &multiaddr);
-        // 连接模式：TCP 直连 / WS（WebSocket 明文）/ WSS（WebSocket Secure）。
+        // 连接模式：TCP 直连 / WS（WebSocket 明文）/ WSS（WebSocket Secure）。 / Connection mode: TCP direct connection / WS (WebSocket) / WSS (WebSocket Secure).
         enum ConnMode {
             Tcp,
             Ws(String),          // host:port
-            Wss(String, String), // host:port, hostname（TLS SNI 用）
+            Wss(String, String), // host:port, hostname（TLS SNI 用） / Host:port, hostname (for TLS SNI)
         }
 
         let (tcp_socket_addr, mode): (either::Either<SocketAddr, (String, u16)>, ConnMode) =
@@ -289,7 +289,7 @@ impl PlatformRef for Arc<DefaultPlatform> {
             };
 
         let socket_future = async move {
-            // 在DNS和套接字创建前拒绝其他目标；发现的地址也经过同一检查。
+            // 在DNS和套接字创建前拒绝其他目标；发现的地址也经过同一检查。 / Reject other targets before DNS and sockets are created; the addresses found also go through the same check.
             if !allowed {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "WSS endpoint not selected"));
             }
@@ -400,13 +400,13 @@ pub struct Stream(
     >,
 );
 
-/// P2P 连接流类型：纯 TCP / WS（WebSocket 明文）/ WSS（WebSocket Secure）。
+/// P2P 连接流类型：纯 TCP / WS（WebSocket 明文）/ WSS（WebSocket Secure）。 / P2P connection flow type: pure TCP / WS (WebSocket plaintext) / WSS (WebSocket Secure).
 enum TcpOrWs {
-    /// 纯 TCP 连接。
+    /// 纯 TCP 连接。 / Pure TCP connection.
     Left(smol::net::TcpStream),
-    /// WS（WebSocket 明文）连接。
+    /// WS（WebSocket 明文）连接。 / WS (WebSocket text) connection.
     Right(websocket::Connection<smol::net::TcpStream>),
-    /// WSS（WebSocket Secure）连接：TCP → TLS → WebSocket。
+    /// WSS（WebSocket Secure）连接：TCP → TLS → WebSocket。 / WSS (WebSocket Secure) connection: TCP → TLS → WebSocket.
     Wss(websocket::Connection<futures_rustls::client::TlsStream<smol::net::TcpStream>>),
 }
 
@@ -416,7 +416,7 @@ impl futures_util::AsyncRead for TcpOrWs {
         cx: &mut core::task::Context<'_>,
         buf: &mut [u8],
     ) -> core::task::Poll<io::Result<usize>> {
-        // SAFETY: 内部类型都是 Unpin 的。
+        // SAFETY: 内部类型都是 Unpin 的。 / SAFETY: The internal types are all Unpin.
         match self.get_mut() {
             TcpOrWs::Left(s) => Pin::new(s).poll_read(cx, buf),
             TcpOrWs::Right(s) => Pin::new(s).poll_read(cx, buf),
@@ -461,10 +461,10 @@ impl futures_util::AsyncWrite for TcpOrWs {
     }
 }
 
-/// 构造 WSS 唯一 TLS 客户端配置：TLS 验证握手签名，Noise 验证固定 peer ID。
+/// 构造 WSS 唯一 TLS 客户端配置：TLS 验证握手签名，Noise 验证固定 peer ID。 / Construct WSS unique TLS client configuration: TLS verification handshake signature, Noise verification fixed peer ID.
 fn tls_connector() -> io::Result<futures_rustls::TlsConnector> {
-    // CitizenChain 节点使用持久化自签 WSS 证书，信任真源是 multiaddr 固定的 libp2p peer ID。
-    // TLS 仍必须验证 CertificateVerify 签名，禁止恢复旧实现的无条件签名放行。
+    // CitizenChain 节点使用持久化自签 WSS 证书，信任真源是 multiaddr 固定的 libp2p peer ID。 / The CitizenChain node uses a persistent self-signed WSS certificate, and the trust source is the libp2p peer ID fixed by multiaddr.
+    // TLS 仍必须验证 CertificateVerify 签名，禁止恢复旧实现的无条件签名放行。 / TLS must still verify the CertificateVerify signature, and it is forbidden to restore the unconditional signature release of the old implementation.
     let provider = rustls::crypto::ring::default_provider();
     let verifier = NoiseAuthenticatedCertVerifier {
         supported: provider.signature_verification_algorithms,
@@ -475,12 +475,12 @@ fn tls_connector() -> io::Result<futures_rustls::TlsConnector> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    // WSS 使用 HTTP/1.1 Upgrade，不协商其它 ALPN 协议。
+    // WSS 使用 HTTP/1.1 Upgrade，不协商其它 ALPN 协议。 / WSS uses HTTP/1.1 Upgrade and does not negotiate other ALPN protocols.
     config.alpn_protocols.clear();
     Ok(futures_rustls::TlsConnector::from(Arc::new(config)))
 }
 
-/// 接受持久化自签证书本身，但使用 rustls provider 校验 TLS 1.2/1.3 握手签名。
+/// 接受持久化自签证书本身，但使用 rustls provider 校验 TLS 1.2/1.3 握手签名。 / Accept the persisted self-signed certificate itself, but use the rustls provider to verify TLS 1.2 and TLS 1.3 handshake signatures.
 #[derive(Debug)]
 struct NoiseAuthenticatedCertVerifier {
     supported: rustls::crypto::WebPkiSupportedAlgorithms,
@@ -521,7 +521,7 @@ impl rustls::client::danger::ServerCertVerifier for NoiseAuthenticatedCertVerifi
     }
 }
 
-/// 将拥有所有权的主机名转换为贯穿异步握手生命周期的 SNI 名称。
+/// 将拥有所有权的主机名转换为贯穿异步握手生命周期的 SNI 名称。 / Convert the ownership host name into an SNI name that runs through the asynchronous handshake lifecycle.
 fn tls_server_name(hostname: String) -> io::Result<rustls::pki_types::ServerName<'static>> {
     rustls::pki_types::ServerName::try_from(hostname)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
@@ -532,7 +532,7 @@ mod tests {
     use super::{DefaultPlatform, PlatformRef as _, tls_connector, tls_server_name};
     use smoldot::libp2p::websocket;
 
-    // 与原Runtime回归由同一产品入口执行，验证真实连接边界而非源码字符串。
+    // 与原Runtime回归由同一产品入口执行，验证真实连接边界而非源码字符串。 / The original Runtime regression testing is performed by the same product entrance to verify the real connection boundary instead of the source code string.
     mod runtime_query_tests {
         use super::super::*;
 
@@ -595,28 +595,31 @@ mod tests {
         assert!(matches!(smol::block_on(rx), Ok(())));
     }
 
-    /// 只在人工验收时访问真实公网节点，普通 CI 不依赖外部网络可用性。
+    /// 只在人工验收时访问真实公网节点，普通 CI 不依赖外部网络可用性。 / Only access the real public network node during manual acceptance, and ordinary CI does not rely on external network availability.
     #[test]
     #[ignore = "需要连接 CitizenChain 公网 WSS bootnode"]
     fn citizenchain_self_signed_wss_transport_connects() {
         smol::block_on(async {
-            const HOST: &str = "nrcgch.crcfrcn.com";
-            const PORT: u16 = 30333;
+            let spec: serde_json::Value = serde_json::from_str(include_str!("../../../../chain/chainspec.json")).expect("发行链规");
+            let node = spec["bootNodes"].as_array().expect("bootnodes").iter().filter_map(serde_json::Value::as_str).find(|node| node.contains("/wss/p2p/")).expect("WSS bootnode");
+            let parts: Vec<_> = node.split('/').collect();
+            let host = parts[2];
+            let port: u16 = parts[4].parse().expect("bootnode port");
 
-            let socket = smol::net::TcpStream::connect((HOST, PORT))
+            let socket = smol::net::TcpStream::connect((host, port))
                 .await
                 .expect("CitizenChain WSS bootnode 应可建立 TCP 连接");
             let tls = tls_connector()
                 .expect("TLS 配置应有效")
                 .connect(
-                    tls_server_name(HOST.to_owned()).expect("bootnode 域名应可作为 SNI"),
+                    tls_server_name(host.to_owned()).expect("bootnode 域名应可作为 SNI"),
                     socket,
                 )
                 .await
                 .expect("bootnode 的自签证书必须完成带签名校验的 TLS 握手");
             websocket::websocket_client_handshake(websocket::Config {
                 tcp_socket: tls,
-                host: HOST,
+                host,
                 url: "/",
             })
             .await

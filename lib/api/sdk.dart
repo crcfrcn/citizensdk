@@ -1,4 +1,4 @@
-// 拥有Dart实例的Core句柄、在途请求和实际系统资源，协调生命周期及诊断。
+// 拥有Dart实例的Core句柄、在途请求和实际系统资源，协调生命周期及诊断。 / Core handle, in-tran request and actual system resources with Dart instance, coordinate lifecycle and diagnosis.
 
 part of '../citizen_sdk.dart';
 
@@ -23,23 +23,27 @@ final c.Bindings _api = c.Bindings.fromLookup(<T extends NativeType>(
   ).lookup<T>(name);
 });
 
-// 一个实例直接拥有Core句柄、真实在途请求和资源，不保留Platform或Session对象。
+// 一个实例直接拥有Core句柄、真实在途请求和资源，不保留Platform或Session对象。 / An instance directly has Core handles, real in-tran requests and resources, and does not retain Platform or Session objects.
 final class CitizenSdk with WidgetsBindingObserver {
   CitizenSdk._(
     this._hostId,
     this._handle,
     this._credentialProvider,
     this._balanceStorage,
+    this.network,
   );
 
+  final CitizenNetwork? network;
+  late final CitizenStorageScope? storageScope = network == null ? null : CitizenStorageScope(network!, _networkText((out, cap, n) => _api.citizensdk_instance_scope(_handle, out, cap, n)));
   final CitizenBalanceStorage? _balanceStorage;
   late final balances = CitizenBalances(
+    scope: storageScope ?? (throw _failure(4)),
     getAccountBalances: _readAccountBalances,
     getFinalizedHead: getFinalizedHead,
     storage: _balanceStorage,
   );
-  static const _methods = MethodChannel('citizen/sdk/core/v2');
-  static const _nativeEvents = EventChannel('citizen/sdk/events/v2');
+  static const _methods = MethodChannel('citizen/sdk/core/v3');
+  static const _nativeEvents = EventChannel('citizen/sdk/events/v3');
   static final _instances = <String, CitizenSdk>{};
   static final _early = <String, List<List<Object?>>>{};
   static StreamSubscription<Object?>? _nativeSubscription;
@@ -91,9 +95,28 @@ final class CitizenSdk with WidgetsBindingObserver {
     }
   }
 
+  static List<CitizenCountry> networks() {
+    _checkAbi();
+    final values = jsonDecode(_networkText(_api.citizensdk_networks)) as List<dynamic>;
+    return List.unmodifiable(values.map((v) => CitizenCountry._(v as Map<String, dynamic>)));
+  }
+
+  static Future<CitizenNetwork> prepareNetwork(String countryCode,
+      {int modules = CitizenSdkModules.full}) async {
+    _checkAbi();
+    _status(_api.citizensdk_validate_modules(modules));
+    final raw = await _rawResource('validateNetwork', [3, countryCode, modules]);
+    if (raw is! List<Object?> || raw.length != 4 || raw[0] != 3 || raw[1] != '' || raw[2] != 0 || raw[3] is! List<Object?>) throw _failure(9);
+    final value = raw[3]! as List<Object?>;
+    if (value.length != 1 || value[0] is! Uint8List) throw _failure(9);
+    return CitizenNetwork.fromConfiguration(countryCode, value[0]! as Uint8List, modules: modules);
+  }
+
   static Future<CitizenSdk> open({
     int modules = CitizenSdkModules.full,
     CitizenBalanceStorage? balanceStorage,
+    CitizenNetwork? network,
+    String? storageRoot,
     Future<Uint8List?> Function(CitizenCredentialChallenge challenge)?
     credentialProvider,
   }) async {
@@ -101,9 +124,15 @@ final class CitizenSdk with WidgetsBindingObserver {
         Platform.isLinux && Abi.current() != Abi.linuxArm64) {
       throw _failure(4);
     }
+    _checkAbi();
+    _status(_api.citizensdk_validate_modules(modules));
+    final needsNetwork = (modules & ~CitizenSdkModules.qr) != 0;
+    if (!needsNetwork && (network != null || storageRoot != null)) throw _failure(1);
+    final selected = needsNetwork ? network ?? await prepareNetwork('CN', modules: modules) : null;
+    if (selected != null) CitizenNetwork.fromConfiguration(selected.countryCode, selected.configurationData, modules: modules);
     if (_channelError != null) throw _channelError!;
     _nativeSubscription ??= _nativeEvents
-        .receiveBroadcastStream(const [2])
+        .receiveBroadcastStream(const [3])
         .listen(
           _route,
           onError: (Object error, StackTrace stack) {
@@ -121,13 +150,16 @@ final class CitizenSdk with WidgetsBindingObserver {
     CitizenSdk? sdk;
     try {
       final raw = await _rawResource('open', [
-        2,
+        3,
         modules,
         credentialProvider != null,
+        selected?.countryCode ?? '',
+        selected?.configurationData ?? Uint8List(0),
+        storageRoot,
       ]);
       if (raw is! List<Object?> ||
           raw.length != 4 ||
-          raw[0] != 2 ||
+          raw[0] != 3 ||
           raw[1] is! String ||
           raw[2] != 0) {
         throw _failure(9);
@@ -143,13 +175,13 @@ final class CitizenSdk with WidgetsBindingObserver {
       final handle = _nativeId(value[2]! as String);
       if (handle == 0) throw _failure(9);
       _checkAbi();
-      sdk = CitizenSdk._(id, handle, credentialProvider, balanceStorage);
+      sdk = CitizenSdk._(id, handle, credentialProvider, balanceStorage, selected);
       sdk._attach();
       _instances[id] = sdk;
       sdk._foreground =
           WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-      sdk.balances.setForeground(sdk._foreground);
+      if (selected != null) sdk.balances.setForeground(sdk._foreground);
       WidgetsBinding.instance.addObserver(sdk);
       for (final event in _early.remove(id) ?? <List<Object?>>[]) {
         sdk._nativeEvent(event);
@@ -162,7 +194,7 @@ final class CitizenSdk with WidgetsBindingObserver {
         try {
           await sdk._cancelCredentials();
         } on Object {
-          /* 保留最先错误。 */
+          /* 保留最先错误。 / Keep the first mistake. */
         }
         _instances.remove(sdk._hostId);
         WidgetsBinding.instance.removeObserver(sdk);
@@ -173,9 +205,9 @@ final class CitizenSdk with WidgetsBindingObserver {
       }
       if (id != null) {
         try {
-          await _rawResource('close', [2, id, 1]);
+          await _rawResource('close', [3, id, 1]);
         } on Object {
-          /* 原生所有者继续负责收尾。 */
+          /* 原生所有者继续负责收尾。 / The original owner continues to be responsible for the closing. */
         }
       }
       rethrow;
@@ -199,7 +231,7 @@ final class CitizenSdk with WidgetsBindingObserver {
       final data = error.details;
       if (data is! List<Object?> ||
           data.length != 7 ||
-          data[0] != 2 ||
+          data[0] != 3 ||
           data[3] is! int ||
           data[4] is! int ||
           data[5] != method) {
@@ -230,10 +262,10 @@ final class CitizenSdk with WidgetsBindingObserver {
   Future<List<Object?>> _resource(String method, List<Object?> fields) async {
     if (_closed) throw _failure(3);
     final sequence = _resourceSequence++;
-    final raw = await _rawResource(method, [2, _hostId, sequence, ...fields]);
+    final raw = await _rawResource(method, [3, _hostId, sequence, ...fields]);
     if (raw is! List<Object?> ||
         raw.length != 4 ||
-        raw[0] != 2 ||
+        raw[0] != 3 ||
         raw[1] != _hostId ||
         raw[2] != sequence ||
         raw[3] is! List<Object?>) {
@@ -261,7 +293,7 @@ final class CitizenSdk with WidgetsBindingObserver {
   static void _route(Object? raw) {
     if (raw is! List<Object?> ||
         raw.length != 5 ||
-        raw[0] != 2 ||
+        raw[0] != 3 ||
         raw[1] is! String ||
         raw[3] is! String ||
         raw[4] is! List<Object?>) {
@@ -513,7 +545,7 @@ final class CitizenSdk with WidgetsBindingObserver {
     String? diagnostic,
   }) async => _operation(accept, read, diagnostic: diagnostic).result;
 
-  // 只把闭集事实交给既有系统诊断资源；不派发业务，不记录参数、标识或异常正文。
+  // 只把闭集事实交给既有系统诊断资源；不派发业务，不记录参数、标识或异常正文。 / Only hand over the closed set fact to the existing system diagnostic resources; do not distribute business, do not record parameters, identification or abnormal text.
   Future<void> _diagnose(
     String? method,
     String phase,
@@ -537,7 +569,7 @@ final class CitizenSdk with WidgetsBindingObserver {
     }
     try {
       await _rawResource('diagnose', [
-        2,
+        3,
         _hostId,
         [
           method,
@@ -549,7 +581,7 @@ final class CitizenSdk with WidgetsBindingObserver {
         ],
       ]);
     } on Object {
-      // 诊断持久化失败不改变原操作和真实资源终态。
+      // 诊断持久化失败不改变原操作和真实资源终态。 / The failure of persistent diagnosis does not change the original operation and the end state of the real resource.
     }
   }
 
@@ -678,9 +710,9 @@ final class CitizenSdk with WidgetsBindingObserver {
   Future<void> _close() async {
     _closing = true;
     _sync.close();
-    final closingBalances = balances.close();
+    final closingBalances = network == null ? Future<void>.value() : balances.close();
     try {
-      // 先请求取消，再等待提交资源释放；释放会等待真实终态，不能挡住取消本身。
+      // 先请求取消，再等待提交资源释放；释放会等待真实终态，不能挡住取消本身。 / Request cancellation first, and then wait for the release of the submitted resource; the release will wait for the real final state and cannot block the cancellation itself.
       for (final id in _pending.keys.toList()) {
         final elapsed = Stopwatch()..start();
         final code = _api.citizensdk_cancel_request(_handle, id);
@@ -730,7 +762,7 @@ final class CitizenSdk with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
-    balances.setForeground(_foreground);
+    if (network != null) balances.setForeground(_foreground);
     if (!_foreground) unawaited(_cancelCredentials().catchError((Object _) {}));
   }
 
@@ -744,8 +776,8 @@ final class CitizenSdk with WidgetsBindingObserver {
     }
     final pending = _Credential(event.hostOperationId);
     _credentials[event.hostOperationId] = pending;
-    // 先退出当前事件派发再调用宿主/取消通道，避免同步平台回调重入同一广播流。
-    // 立即登记真实完成Future，关闭仍须等待提供者返回及秘密副本finally清零。
+    // 先退出当前事件派发再调用宿主/取消通道，避免同步平台回调重入同一广播流。 / Exit the current event distribution first and then call the host/cancel the channel to avoid synchronizing the platform callback and re-entering the same broadcast stream.
+    // 立即登记真实完成Future，关闭仍须等待提供者返回及秘密副本finally清零。 / Immediately register to complete the real Future, and you still have to wait for the provider to return and the secret copy to be cleared.
     pending.finished = Future<void>.microtask(
       () => _provideCredential(event, pending),
     );
@@ -777,7 +809,7 @@ final class CitizenSdk with WidgetsBindingObserver {
           ),
         );
       } on Object {
-        // 宿主异常可能含输入，既不记录、也不作为SDK异常文案或事件转发。
+        // 宿主异常可能含输入，既不记录、也不作为SDK异常文案或事件转发。 / The host exception may contain input, which is neither recorded nor forwarded as SDK anomaly copy or event.
         supplied = null;
       }
       if (pending.revoked ||
@@ -793,18 +825,18 @@ final class CitizenSdk with WidgetsBindingObserver {
         return;
       }
       owned = supplied == null ? null : Uint8List.fromList(supplied);
-      // 必须等方法通道完成编码和回包再擦除，不能在返回给codec之前清零。
+      // 必须等方法通道完成编码和回包再擦除，不能在返回给codec之前清零。 / Wait until the method channel finishes encoding and returning the response before erasing; do not zero the data before returning it to the codec.
       await _resource('respondCredential', <Object?>[
         pending.id.toString(),
         owned,
       ]);
     } finally {
       owned?.fillRange(0, owned.length, 0);
-      // 只能保证SDK自己的副本；不承诺擦除宿主的只读视图或任意额外副本。
+      // 只能保证SDK自己的副本；不承诺擦除宿主的只读视图或任意额外副本。 / It can only guarantee the SDK's own copy; it does not promise to erase the host's read-only view or any additional copy.
       try {
         supplied?.fillRange(0, supplied.length, 0);
       } on UnsupportedError {
-        /* 宿主只读副本。 */
+        /* 宿主只读副本。 / The host only reads the copy. */
       }
       if (identical(_credentials[pending.id], pending)) {
         _credentials.remove(pending.id);
@@ -818,7 +850,7 @@ final class CitizenSdk with WidgetsBindingObserver {
     try {
       await _resource('cancelCredential', <Object?>[pending.id.toString()]);
     } on CitizenSdkException catch (error) {
-      // 精确请求已终结时的取消无副作用；其他失败不能伪装成原生排空成功。
+      // 精确请求已终结时的取消无副作用；其他失败不能伪装成原生排空成功。 / Cancellation after the exact request ends has no side effects; other failures must not be misreported as successful native draining.
       if (error.code != CitizenSdkErrorCode.invalidState &&
           error.code != CitizenSdkErrorCode.notFound) {
         rethrow;
@@ -834,12 +866,12 @@ final class CitizenSdk with WidgetsBindingObserver {
     for (final request in pending) {
       await _cancelCredential(request);
     }
-    // 取消通知不代替提供者实际返回；关闭等待秘密副本的finally真正完成。
+    // 取消通知不代替提供者实际返回；关闭等待秘密副本的finally真正完成。 / Cancel the notice does not actually return instead of the provider; close and wait for the secret copy to finally be completed.
     for (final request in pending) {
       try {
         await request.finished;
       } on Object {
-        /* 原始操作通过自己的结果报告失败。 */
+        /* 原始操作通过自己的结果报告失败。 / The original operation failed through its own results. */
       }
     }
   }

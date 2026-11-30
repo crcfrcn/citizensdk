@@ -1,11 +1,11 @@
-# 构建并安装Linux Host、Core集成和受控平台依赖。
+# 构建并安装Linux Host、Core集成和受控平台依赖。 / Build and install Linux Host, Core integration and controlled platform dependencies.
 
 cmake_minimum_required(VERSION 3.24)
 
 project(CitizenSDKHost VERSION 2.0.0 LANGUAGES C CXX)
 
-# 使用标准 C++，避免 GNU 扩展模式预定义的 linux 宏改写内部命名空间；
-# 同时约束 Host 与下级测试目标，不依赖调用方的默认编译方言。
+# 使用标准 C++，避免 GNU 扩展模式预定义的 linux 宏改写内部命名空间； / Use standard C++ to avoid rewriting the internal namespace of Linux macros predefined in GNU extension mode;
+# 同时约束 Host 与下级测试目标，不依赖调用方的默认编译方言。 / Constrain Host and subordinate test targets at the same time, and do not rely on the default compilation dialect of the caller.
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(GNUInstallDirs)
@@ -16,7 +16,7 @@ set_property(CACHE CITIZENSDK_PLATFORM PROPERTY STRINGS LinuxARM)
 set(CITIZENSDK_CORE_LIBRARY "" CACHE FILEPATH "Absolute path to the matching libcitizensdk.so")
 set(CITIZENSDK_CORE_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/../include" CACHE PATH "Directory containing citizensdk.h")
 set(CITIZENSDK_INTERNAL_INCLUDE_DIR "" CACHE PATH "本轮构建生成的 SDK 私有声明目录；不安装")
-set(CITIZENSDK_ASSET_DIR "${CMAKE_CURRENT_LIST_DIR}/../chain" CACHE PATH "Canonical CitizenChain asset directory")
+set(CITIZENSDK_ASSET_DIR "${CMAKE_CURRENT_LIST_DIR}/../chains" CACHE PATH "Canonical CitizenChain asset directory")
 set(CITIZENSDK_SQLITE_INCLUDE_DIR "" CACHE PATH "Pinned SQLite include directory")
 set(CITIZENSDK_OPENSSL_INCLUDE_DIR "" CACHE PATH "Pinned OpenSSL include directory")
 set(CITIZENSDK_TSS2_INCLUDE_DIR "" CACHE PATH "Pinned TPM2-TSS include directory")
@@ -32,8 +32,8 @@ option(CITIZENSDK_BUILD_TESTS "Build Linux Host contract tests" OFF)
 option(CITIZENSDK_ENABLE_QR_CAPTURE "Build non-UI camera and native image adapters" ON)
 option(CITIZENSDK_WARNINGS_AS_ERRORS "Treat CitizenSDK Linux Host warnings as errors" ON)
 
-# Flutter 只编译适配层，消费同版已安装 Host/Core；不得在插件构建中
-# 再编译一份 Host 或要求宿主重新取得 SQLite/TPM/OpenSSL 源码依赖。
+# Flutter 只编译适配层，消费同版已安装 Host/Core；不得在插件构建中 / Flutter only compiles the adaptation layer, and the same version has installed Host/Core; it is not allowed in the plug-in construction.
+# 再编译一份 Host 或要求宿主重新取得 SQLite/TPM/OpenSSL 源码依赖。 / Compile another Host or ask the host to regain the SQLite/TPM/OpenSSL source code dependency.
 if(TARGET flutter)
   include(cmake/flutter.cmake)
   return()
@@ -60,7 +60,12 @@ get_filename_component(_citizensdk_core_name "${CITIZENSDK_CORE_LIBRARY}" NAME)
 if(NOT _citizensdk_core_name STREQUAL "libcitizensdk.so")
   message(FATAL_ERROR "CITIZENSDK_CORE_LIBRARY must be named exactly libcitizensdk.so")
 endif()
-foreach(_asset manifest.json chainspec.json light_sync_state.json)
+file(GLOB _country_assets RELATIVE "${CITIZENSDK_ASSET_DIR}" "${CITIZENSDK_ASSET_DIR}/citizenchain-??.json")
+list(LENGTH _country_assets _country_count)
+if(NOT _country_count EQUAL 195)
+  message(FATAL_ERROR "SDK requires exactly 195 national files")
+endif()
+foreach(_asset IN LISTS _country_assets)
   if(NOT EXISTS "${CITIZENSDK_ASSET_DIR}/${_asset}")
     message(FATAL_ERROR "CitizenChain asset is missing: ${CITIZENSDK_ASSET_DIR}/${_asset}")
   endif()
@@ -101,8 +106,8 @@ set_target_properties(citizensdk_core PROPERTIES
 )
 add_library(CitizenSDK::Core ALIAS citizensdk_core)
 
-# 五端只链接这一份 SDK 自有窄包装；完整上游源码由构建输入显式提供，
-# 不复制、不补丁、不从系统包或网络隐式替换。
+# 五端只链接这一份 SDK 自有窄包装；完整上游源码由构建输入显式提供， / The five terminals only link this SDK with its own narrow packaging; the complete upstream source code is explicitly provided by the construction input,
+# 不复制、不补丁、不从系统包或网络隐式替换。 / No copying, no patching, no implicit replacement from the system package or network.
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../core/cpp"
                  "${CMAKE_CURRENT_BINARY_DIR}/qr")
 
@@ -117,7 +122,7 @@ add_library(citizensdk_host SHARED
 add_library(CitizenSDK::Host ALIAS citizensdk_host)
 target_include_directories(citizensdk_host PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../core/cpp")
 
-# Flutter注册器的命名空间头只在生成目录提供；第一方实际插件源码归flutter。
+# Flutter注册器的命名空间头只在生成目录提供；第一方实际插件源码归flutter。 / The namespace header of the Flutter registrar is only provided in the generation directory; the first-party actual plug-in source code belongs to flutter.
 set(_citizensdk_headers "${CMAKE_CURRENT_BINARY_DIR}/public/citizen_sdk")
 file(MAKE_DIRECTORY "${_citizensdk_headers}")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/flutter/citizen_sdk_plugin.h" "${_citizensdk_headers}/citizen_sdk_plugin.h" COPYONLY)
@@ -174,8 +179,8 @@ target_compile_options(citizensdk_host PRIVATE
 target_link_options(citizensdk_host PRIVATE
   -static-libstdc++ -static-libgcc
   "LINKER:-soname,libcitizensdk_host.so"
-  # 公开 QR 包装由静态归档并入 Host；全局排除归档会隐藏本 SDK 自有导出。
-  # 下方精确版本脚本的 local:* 负责收口所有未声明的上游符号。
+  # 公开 QR 包装由静态归档并入 Host；全局排除归档会隐藏本 SDK 自有导出。 / Public QR packaging is merging into Host from static archiving; global exclusion archiving will hide this SDK's own export.
+  # 下方精确版本脚本的 local:* 负责收口所有未声明的上游符号。 / The local:* of the precise version script below is responsible for closing all undeclared upstream symbols.
   "LINKER:--version-script=${CMAKE_CURRENT_LIST_DIR}/cmake/host.map"
   "LINKER:-z,defs" "LINKER:-z,relro" "LINKER:-z,now"
 )
@@ -196,11 +201,13 @@ install(FILES
   "${CMAKE_CURRENT_LIST_DIR}/../include/citizensdk_dart.h"
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
+set(_country_install)
+foreach(_asset IN LISTS _country_assets)
+  list(APPEND _country_install "${CITIZENSDK_ASSET_DIR}/${_asset}")
+endforeach()
 install(FILES
-  "${CITIZENSDK_ASSET_DIR}/manifest.json"
-  "${CITIZENSDK_ASSET_DIR}/chainspec.json"
-  "${CITIZENSDK_ASSET_DIR}/light_sync_state.json"
-  DESTINATION "${CMAKE_INSTALL_DATADIR}/citizensdk/chain"
+  ${_country_install}
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/citizensdk/chains"
 )
 
 set(CITIZENSDK_PACKAGE_INSTALL_DIR

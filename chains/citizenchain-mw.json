@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-mw",
+  "properties": {
+    "countryCode": "MW",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 109,
+    "tokenSymbol": "MWK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.rbm.mw/"
+  },
+  "name": "CitizenChainMW",
+  "chainType": "Live",
+  "protocolId": "citizenchain-mw"
+}

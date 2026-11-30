@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-tt",
+  "properties": {
+    "countryCode": "TT",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 153,
+    "tokenSymbol": "TTD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.central-bank.org.tt/"
+  },
+  "name": "CitizenChainTT",
+  "chainType": "Live",
+  "protocolId": "citizenchain-tt"
+}

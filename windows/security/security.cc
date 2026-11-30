@@ -1,6 +1,6 @@
-// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。
+// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。 / Mergent the same functional platform services according to the original link goal, and maintain the original namespace, interface and resource semantics.
 
-// 协调Windows金库记录、TPM和授权，以代际锁管理机密及永久退役。
+// 协调Windows金库记录、TPM和授权，以代际锁管理机密及永久退役。 / Coordinate Windows vault records, TPM and authorization to manage confidentiality and permanent retirement with intergenerational locks.
 
 #include "security.hpp"
 
@@ -19,8 +19,10 @@
 namespace citizen_sdk::windows {
 namespace {
 
-// 元数据枚举不触发认证窗口，不打开或导出私钥；只返回SDK自己的非秘密钥名称。
-std::vector<std::string> enumerate_wallet_keys() {
+// 元数据枚举不触发认证窗口，不打开或导出私钥；只返回SDK自己的非秘密钥名称。 / Metadata enumeration does not trigger the authentication window, does not open or export the private key; only returns the name of the SDK's own non-secret key.
+std::vector<std::string> enumerate_wallet_keys(const std::string &key_namespace) {
+  const auto expected=cng_key_prefix(key_namespace);
+  const std::wstring prefix(expected.begin(),expected.end());
   struct Provider {
     NCRYPT_PROV_HANDLE value{};
     ~Provider() { if (value) (void)::NCryptFreeObject(value); }
@@ -48,7 +50,7 @@ std::vector<std::string> enumerate_wallet_keys() {
     const auto length = wcsnlen_s(name.value->pszName, 4097);
     require(length <= 4096, CITIZENSDK_ERROR_INTEGRITY, "系统金库名称超过上限");
     const std::wstring wide(name.value->pszName, length);
-    if (wide.rfind(L"citizensdk.", 0) != 0) continue;
+    if (wide.rfind(prefix, 0) != 0) continue;
     require(std::all_of(wide.begin(), wide.end(), [](wchar_t value) { return static_cast<uint32_t>(value) <= 127U; }),
         CITIZENSDK_ERROR_INTEGRITY, "SDK金库名称格式无效");
     std::string name_ascii; name_ascii.reserve(wide.size());
@@ -60,14 +62,14 @@ std::vector<std::string> enumerate_wallet_keys() {
 
 void validate_identity(const WalletKey &key,
                         const std::array<uint8_t, 16> &operation_id) {
-  (void)cng_key_name(key);
+  (void)cng_key_name(key,{});
   require(std::any_of(operation_id.begin(), operation_id.end(),
                      [](uint8_t byte) { return byte != 0; }),
           CITIZENSDK_ERROR_INVALID_ARGUMENT, "CitizenSDK vault operation identity is invalid");
 }
 
-void validate_generation(const WalletKey &key, const VaultObject &object) {
-  require(object.key_name == cng_key_name(key) &&
+void validate_generation(const WalletKey &key, const VaultObject &object,const std::string &key_namespace) {
+  require(object.key_name == cng_key_name(key,key_namespace) &&
               object.auth_salt == Bytes(key.generation.begin(), key.generation.end()),
           CITIZENSDK_ERROR_KEY_INVALIDATED, "CitizenSDK TPM object belongs to another generation");
 }
@@ -81,8 +83,8 @@ void require_worker(const WindowRef *parent) {
 
 }  // namespace
 
-GenerationLock::GenerationLock(const WalletKey &key, uint32_t timeout_ms) {
-  const std::string key_name = cng_key_name(key);
+GenerationLock::GenerationLock(const WalletKey &key,const std::string &key_namespace, uint32_t timeout_ms) {
+  const std::string key_name = cng_key_name(key,key_namespace);
   Bytes sid = current_user_sid();
   LPWSTR raw_sid = nullptr;
   require(::ConvertSidToStringSidW(sid.data(), &raw_sid), CITIZENSDK_ERROR_PERMISSION_DENIED,
@@ -90,7 +92,7 @@ GenerationLock::GenerationLock(const WalletKey &key, uint32_t timeout_ms) {
   std::wstring name;
   try {
     name = L"Global\\citizensdk." + std::wstring(raw_sid) + L"." +
-        std::wstring(key_name.begin() + 11, key_name.end());
+        std::wstring(key_name.begin() + (key_namespace.empty()?11:0), key_name.end());
   } catch (...) {
     ::LocalFree(raw_sid);
     throw;
@@ -146,8 +148,8 @@ GenerationLock::GenerationLock(const WalletKey &key, uint32_t timeout_ms) {
   require(wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED, wait == WAIT_TIMEOUT
               ? CITIZENSDK_ERROR_BUSY : CITIZENSDK_ERROR_UNAVAILABLE,
           "CitizenSDK generation lock could not be acquired");
-  // 前进程崩溃后 mutex 可被接管；调用者仍必须重新读取 SQLite 墓碑、owner、PCP 身份。
-  // 不根据 abandoned 状态猜测前一次创建/删除是否成功。
+  // 前进程崩溃后 mutex 可被接管；调用者仍必须重新读取 SQLite 墓碑、owner、PCP 身份。 / After the previous process crashes, mutex can be taken over; the caller must still re-read the SQLite tombstone, owner, and PCP identity.
+  // 不根据 abandoned 状态猜测前一次创建/删除是否成功。 / Do not speculate whether the previous creation/deletion was successful based on the abandoned status.
   handle_ = mutex.release();
 }
 
@@ -158,15 +160,15 @@ GenerationLock::~GenerationLock() {
   }
 }
 
-SecretVault::SecretVault(VaultStore &store, WindowRef &parent)
-    : secure_store_(store), parent_(&parent), user_auth_(std::make_unique<UserAuth>()) {
+SecretVault::SecretVault(VaultStore &store, WindowRef &parent,std::string key_namespace)
+    : secure_store_(store), parent_(&parent), key_namespace_(std::move(key_namespace)), cng_(key_namespace_), user_auth_(std::make_unique<UserAuth>()) {
   services_.availability = [this] { return cng_.availability(); };
   services_.authentication_available = [this] { return user_auth_->available(); };
   services_.authorize_add_accounts = [this](uint64_t id) {
     require_worker(parent_);
     return user_auth_->authorize_add_accounts(id,[window=parent_](const std::atomic_bool &cancelled){
       auto result=std::make_shared<std::promise<bool>>();auto ready=result->get_future();
-      // 窗口租约只在原UI派发器内获取和释放；等待期间不持代际锁或窗口锁。
+      // 窗口租约只在原UI派发器内获取和释放；等待期间不持代际锁或窗口锁。 / The window lease is only obtained and released in the original UI dispatcher; there is no intergenerational lock or window lock during the waiting period.
       if(!window->invoke([window,result]{
         auto lease=window->acquire();
         result->set_value(lease.valid()&&lease.get()!=nullptr&&
@@ -187,7 +189,7 @@ SecretVault::SecretVault(VaultStore &store, WindowRef &parent)
     return cng_.create_key(key, password);
   };
   services_.validate_key = [this](const VaultObject &object) { return cng_.validate_key(object); };
-  services_.enumerate_wallet_keys = [] { return enumerate_wallet_keys(); };
+  services_.enumerate_wallet_keys = [this] { return enumerate_wallet_keys(key_namespace_); };
   services_.encrypt_dek = [this](const VaultObject &object, const uint8_t *input) {
     return cng_.encrypt_dek(object, input);
   };
@@ -200,8 +202,8 @@ SecretVault::SecretVault(VaultStore &store, WindowRef &parent)
   };
 }
 
-SecretVault::SecretVault(VaultStore &store, SecretVaultServices services)
-    : secure_store_(store), services_(std::move(services)) {
+SecretVault::SecretVault(VaultStore &store, SecretVaultServices services,std::string key_namespace)
+    : secure_store_(store), key_namespace_(std::move(key_namespace)), cng_(key_namespace_), services_(std::move(services)) {
   require(services_.availability && services_.enumerate_wallet_keys && services_.authentication_available &&
               services_.authorize_add_accounts && services_.create_password && services_.unlock_password &&
               services_.create_key && services_.validate_key && services_.encrypt_dek &&
@@ -223,7 +225,7 @@ citizensdk_host_vault_availability_t SecretVault::availability() const noexcept 
   }
 }
 
-// 不持有代际锁等待用户；认证前后重新核对同一代际，退休时绝不恢复钥。
+// 不持有代际锁等待用户；认证前后重新核对同一代际，退休时绝不恢复钥。 / Do not hold an intergenerational lock to wait for the user; recheck the same intergeneration before and after authentication, and never restore the key when retiring.
 void SecretVault::authorize_add_accounts(uint64_t host_operation_id, const WalletKey &key,
     const std::array<uint8_t, 16> &operation_id) {
   require(host_operation_id != 0 && std::any_of(operation_id.begin(), operation_id.end(),
@@ -242,7 +244,7 @@ void SecretVault::ensure_wallet_kek(
     uint64_t host_operation_id, const WalletKey &key, const std::array<uint8_t, 16> &operation_id) {
   validate_identity(key, operation_id);
   require_worker(parent_);
-  GenerationLock shared_guard(key);
+  GenerationLock shared_guard(key,key_namespace_);
   std::lock_guard<std::recursive_mutex> guard(generation_lock_);
   if (availability() != CITIZENSDK_HOST_VAULT_AVAILABLE) {
     throw HostError(CITIZENSDK_ERROR_AUTHENTICATION_REQUIRED,
@@ -253,7 +255,7 @@ void SecretVault::ensure_wallet_kek(
                     "wallet generation is retired or owned by another operation");
   }
   if (const auto existing = secure_store_.load_vault_object(key)) {
-    validate_generation(key, *existing);
+    validate_generation(key, *existing,key_namespace_);
     require(services_.validate_key(*existing), CITIZENSDK_ERROR_KEY_INVALIDATED,
             "wallet TPM object is unavailable");
     if (!secure_store_.generation_owned_by(key, operation_id) ||
@@ -275,7 +277,7 @@ void SecretVault::ensure_wallet_kek(
   }
   VaultObject object = services_.create_key(key, authentication.password);
   authentication.password.clear();
-  validate_generation(key, object);
+  validate_generation(key, object,key_namespace_);
   secure_store_.store_vault_object_if_owned(key, operation_id, object);
   require(secure_store_.generation_owned_by(key, operation_id) &&
               secure_store_.vault_object_is_active(key, object),
@@ -286,7 +288,7 @@ bool SecretVault::has_any_wallet_key(uint32_t wallet_index) {
   require_worker(parent_);
   std::lock_guard<std::recursive_mutex> guard(generation_lock_);
   std::map<std::string, uint32_t> known;
-  for (const auto &key : secure_store_.vault_generations()) known.emplace(cng_key_name(key), key.wallet_index);
+  for (const auto &key : secure_store_.vault_generations()) known.emplace(cng_key_name(key,key_namespace_), key.wallet_index);
   const auto names = services_.enumerate_wallet_keys();
   require(names.size() <= 65536, CITIZENSDK_ERROR_UNAVAILABLE, "物理钥数量超过上限");
   for (const auto &name : names) {
@@ -299,13 +301,13 @@ bool SecretVault::has_any_wallet_key(uint32_t wallet_index) {
 
 bool SecretVault::has_wallet_kek(const WalletKey &key) {
   require_worker(parent_);
-  GenerationLock shared_guard(key);
+  GenerationLock shared_guard(key,key_namespace_);
   std::lock_guard<std::recursive_mutex> guard(generation_lock_);
-  (void)cng_key_name(key);
+  (void)cng_key_name(key,key_namespace_);
   if (!secure_store_.is_generation_active(key)) return false;
   const auto object = secure_store_.load_vault_object(key);
   if (!object || !secure_store_.vault_object_is_active(key, *object)) return false;
-  validate_generation(key, *object);
+  validate_generation(key, *object,key_namespace_);
   const bool valid = services_.validate_key(*object);
   return valid && secure_store_.vault_object_is_active(key, *object);
 }
@@ -314,11 +316,11 @@ Bytes SecretVault::wrap_dek(uint64_t host_operation_id, const WalletKey &key,
                             const std::array<uint8_t, 16> &operation_id,
                             const uint8_t plaintext_dek[32]) {
   require_worker(parent_);
-  GenerationLock shared_guard(key);
+  GenerationLock shared_guard(key,key_namespace_);
   std::lock_guard<std::recursive_mutex> guard(generation_lock_);
   require(plaintext_dek != nullptr, CITIZENSDK_ERROR_INVALID_ARGUMENT,
           "wallet DEK must be an exact Rust-owned 32-byte view");
-  // 初始化属于新钱包操作；追加只复用已存在且仍活动的硬件钥。
+  // 初始化属于新钱包操作；追加只复用已存在且仍活动的硬件钥。 / Initialization is a new wallet operation; addition only reuses existing and still active hardware keys.
   (void)host_operation_id;
   validate_identity(key, operation_id);
   if (!secure_store_.is_generation_active(key)) {
@@ -328,7 +330,7 @@ Bytes SecretVault::wrap_dek(uint64_t host_operation_id, const WalletKey &key,
   if (!object || !secure_store_.vault_object_is_active(key, *object)) {
     throw HostError(CITIZENSDK_ERROR_KEY_INVALIDATED, "wallet TPM object is no longer active");
   }
-  validate_generation(key, *object);
+  validate_generation(key, *object,key_namespace_);
   Bytes wrapped = services_.encrypt_dek(*object, plaintext_dek);
   require(secure_store_.vault_object_is_active(key, *object),
           CITIZENSDK_ERROR_KEY_INVALIDATED, "wallet TPM object was retired while wrapping");
@@ -345,15 +347,15 @@ void SecretVault::unwrap_dek(uint64_t host_operation_id, const WalletKey &key,
   }
   try {
     require_worker(parent_);
-    GenerationLock shared_guard(key);
+    GenerationLock shared_guard(key,key_namespace_);
     std::lock_guard<std::recursive_mutex> guard(generation_lock_);
-    (void)cng_key_name(key);
+    (void)cng_key_name(key,key_namespace_);
     if (!secure_store_.is_generation_active(key)) {
       throw HostError(CITIZENSDK_ERROR_KEY_INVALIDATED, "wallet generation is retired");
     }
     const auto object = secure_store_.load_vault_object(key);
     if (!object) throw HostError(CITIZENSDK_ERROR_KEY_INVALIDATED, "wallet TPM object is unavailable");
-    validate_generation(key, *object);
+    validate_generation(key, *object,key_namespace_);
     if (availability() != CITIZENSDK_HOST_VAULT_AVAILABLE) {
       throw HostError(CITIZENSDK_ERROR_AUTHENTICATION_REQUIRED,
                       "TPM 2.0 and a credential provider are required");
@@ -364,8 +366,8 @@ void SecretVault::unwrap_dek(uint64_t host_operation_id, const WalletKey &key,
     }
     require(!authentication.password.empty(), CITIZENSDK_ERROR_AUTHENTICATION_REQUIRED,
             "CitizenSDK device-vault password is required");
-    // 跨线程/进程退休由同一 mutex 串行化；仍在锁内复核状态，防御同步重入或已落墓碑。
-    // 本次口令不能授权旧 generation 或被替换的 key。
+    // 跨线程/进程退休由同一 mutex 串行化；仍在锁内复核状态，防御同步重入或已落墓碑。 / Cross-thread/process retirement is serialized by the same mutex; still review status in the lock, defense synchronous re-entry or fallen tombstone.
+    // 本次口令不能授权旧 generation 或被替换的 key。 / This password cannot authorize the old generation or the replaced key.
     if (!secure_store_.vault_object_is_active(key, *object)) {
       throw HostError(CITIZENSDK_ERROR_KEY_INVALIDATED, "wallet TPM object was retired while authenticating");
     }
@@ -376,7 +378,7 @@ void SecretVault::unwrap_dek(uint64_t host_operation_id, const WalletKey &key,
     }
     operations_.finish(host_operation_id);
   } catch (...) {
-    // 取消不等于解封完成；所有失败均在通知 Core 前清空 Rust 输出并结算一次操作。
+    // 取消不等于解封完成；所有失败均在通知 Core 前清空 Rust 输出并结算一次操作。 / Cancellation does not mean that the unblocking is completed; all failures are cleared of the Rust output and settled once before notifying Core.
     secure_zero(output, 32);
     operations_.finish(host_operation_id);
     throw;
@@ -387,13 +389,13 @@ void SecretVault::retire_wallet_kek(
     const WalletKey &key, const std::array<uint8_t, 16> &operation_id) {
   validate_identity(key, operation_id);
   require_worker(parent_);
-  GenerationLock shared_guard(key);
+  GenerationLock shared_guard(key,key_namespace_);
   std::lock_guard<std::recursive_mutex> guard(generation_lock_);
-  // 墓碑先落盘；PCP 删除失败必须保留对象身份，供同一 generation 精确重试。
-  // 即使创建后尚未存入对象行便崩溃，也能按 generation 定址，不枚举/批量删 key。
+  // 墓碑先落盘；PCP 删除失败必须保留对象身份，供同一 generation 精确重试。 / The tombstone falls first; PCP deletion failure must keep the object identity for the same generation to try accurately.
+  // 即使创建后尚未存入对象行便崩溃，也能按 generation 定址，不枚举/批量删 key。 / Even if it collapses before the object line is stored after creation, it can be addressed by generation and the key can be deleted without enumeration/batch deletion.
   secure_store_.retire_generation(key, operation_id);
   const auto object = secure_store_.load_vault_object(key);
-  if (object) validate_generation(key, *object);
+  if (object) validate_generation(key, *object,key_namespace_);
   services_.delete_key(key, object);
   secure_store_.delete_vault_object(key);
 }
@@ -420,7 +422,7 @@ void SecretVault::cancel_credentials() {
 
 }  // namespace citizen_sdk::windows
 
-// 通过固定PCP提供程序管理TPM硬件KEK，并核对密钥属性。
+// 通过固定PCP提供程序管理TPM硬件KEK，并核对密钥属性。 / Manage TPM hardware KEK through a fixed PCP provider and check the key attributes.
 
 
 #include <bcrypt.h>
@@ -504,7 +506,7 @@ void open_provider(NcryptObject &provider) {
   require(::Tbsi_GetDeviceInfo(static_cast<UINT32>(sizeof(device)), &device) == TBS_SUCCESS &&
               device.tpmVersion == TPM_VERSION_20,
           CITIZENSDK_ERROR_UNAVAILABLE, "CitizenSDK requires an available TPM 2.0");
-  // 固定 PCP；不使用默认提供程序，不转向 Software KSP、DPAPI 或 Hello。
+  // 固定 PCP；不使用默认提供程序，不转向 Software KSP、DPAPI 或 Hello。 / Fixed PCP; do not use the default provider, do not turn to Software KSP, DPAPI or Hello.
   check(::NCryptOpenStorageProvider(&provider.value,
                                     MS_PLATFORM_KEY_STORAGE_PROVIDER, 0),
         CITIZENSDK_ERROR_UNAVAILABLE, "CitizenSDK Platform Crypto Provider is unavailable");
@@ -517,11 +519,11 @@ void open_provider(NcryptObject &provider) {
 }
 
 std::wstring public_key_name(const std::string &name) {
-  require(name.size() == 43 && name.compare(0, 11, "citizensdk.") == 0 &&
-              std::all_of(name.begin() + 11, name.end(), [](char value) {
-                return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f');
-              }),
-          CITIZENSDK_ERROR_INTEGRITY, "CitizenSDK TPM key name is invalid");
+  const auto split=name.find_last_of('.');
+  require(split!=std::string::npos && name.size()==split+33 && name.size()<256 &&
+          (name.rfind("citizensdk.",0)==0 || name.rfind("citizensdk_",0)==0) &&
+          std::all_of(name.begin()+split+1,name.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),
+          CITIZENSDK_ERROR_INTEGRITY,"CitizenSDK TPM key name is invalid");
   return std::wstring(name.begin(), name.end());
 }
 
@@ -552,7 +554,7 @@ void set_private_security(NCRYPT_KEY_HANDLE key) {
               ::SetSecurityDescriptorDacl(&descriptor, TRUE, acl, FALSE) &&
               ::SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED),
           CITIZENSDK_ERROR_PERMISSION_DENIED, "CitizenSDK key security descriptor failed");
-  // KSP 属性传递完整的自相对描述符，不能只传包含进程内 ACL/SID 指针的结构体长度。
+  // KSP 属性传递完整的自相对描述符，不能只传包含进程内 ACL/SID 指针的结构体长度。 / The KSP attribute passes a complete self-relative descriptor, and cannot only pass the length of the structure containing the ACL/SID pointer in the process.
   DWORD relative_length = 0;
   require(!::MakeSelfRelativeSD(&descriptor, nullptr, &relative_length) &&
               ::GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
@@ -629,7 +631,7 @@ VaultObject inspect_key(NCRYPT_KEY_HANDLE key, const std::string &name,
   require(actual_name.size() == (expected_name.size() + 1) * sizeof(wchar_t) &&
               std::memcmp(actual_name.data(), expected_name.c_str(), actual_name.size()) == 0,
           CITIZENSDK_ERROR_INTEGRITY, "CitizenSDK persisted key name differs");
-  // PCP 文档将这两项定义为 BOOLEAN，不能按 DWORD 读取碰巧相同的低字节。
+  // PCP 文档将这两项定义为 BOOLEAN，不能按 DWORD 读取碰巧相同的低字节。 / The PCP document defines these two as BOOLEAN and cannot read the same low bytes by DWORD.
   const BOOLEAN required = property<BOOLEAN>(key, NCRYPT_PCP_PASSWORD_REQUIRED_PROPERTY);
   const BOOLEAN exportable = property<BOOLEAN>(key, NCRYPT_PCP_EXPORT_ALLOWED_PROPERTY);
   require(required <= TRUE && exportable <= TRUE, CITIZENSDK_ERROR_INTEGRITY,
@@ -672,8 +674,8 @@ SensitiveBytes derive_pin(const SensitiveBytes &password, const Bytes &salt) {
               const_cast<PUCHAR>(salt.data()), static_cast<ULONG>(salt.size()),
               600000, derived.data(), static_cast<ULONG>(derived.size()), 0) >= 0,
           CITIZENSDK_ERROR_UNAVAILABLE, "CitizenSDK device-vault authorization derivation failed");
-  // PIN 采用官方 UTF-16 字符串合同；不臆造 PCP 内部 authValue 长度/哈希算法。
-  // 派生值及编码只存在可清零缓冲区，不创建明文 std::string/std::wstring。
+  // PIN 采用官方 UTF-16 字符串合同；不臆造 PCP 内部 authValue 长度/哈希算法。 / PIN adopts the official UTF-16 string contract; does not create the PCP internal authValue length/hash algorithm.
+  // 派生值及编码只存在可清零缓冲区，不创建明文 std::string/std::wstring。 / Derived values and encodings only exist in zero-clearable buffers, and do not create plaintext std::string/std::wstring.
   SensitiveBytes pin((64 + 1) * sizeof(wchar_t));
   constexpr wchar_t digits[] = L"0123456789abcdef";
   for (std::size_t index = 0; index < derived.size(); ++index) {
@@ -692,7 +694,7 @@ void authorize(NCRYPT_KEY_HANDLE key, SensitiveBytes &pin) {
   check(::NCryptSetProperty(key, NCRYPT_PIN_PROPERTY, pin.data(),
                             static_cast<DWORD>(pin.size()), NCRYPT_SILENT_FLAG),
         CITIZENSDK_ERROR_AUTHENTICATION_REQUIRED, "CitizenSDK TPM authorization failed");
-  // 不设置 PERSIST，不复用授权句柄；FreeObject 不被宣称为系统缓存清除证明。
+  // 不设置 PERSIST，不复用授权句柄；FreeObject 不被宣称为系统缓存清除证明。 / Do not set PERSIST and do not reuse the authorization handle; FreeObject is not claimed as a system cache clearing certificate.
   pin.clear();
 }
 
@@ -781,13 +783,17 @@ void validate_cng_public_blob(const Bytes &blob) {
           CITIZENSDK_ERROR_INTEGRITY, "CitizenSDK RSA public key parameters are invalid");
 }
 
-std::string cng_key_name(const WalletKey &key) {
+std::string cng_key_prefix(const std::string &key_namespace) {
+  require(key_namespace.size()<160 && std::all_of(key_namespace.begin(),key_namespace.end(),[](char c){return (c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'||c=='_';}),CITIZENSDK_ERROR_INVALID_ARGUMENT,"Invalid key namespace");
+  return key_namespace.empty()?"citizensdk.":"citizensdk_"+key_namespace+".";
+}
+std::string cng_key_name(const WalletKey &key,const std::string &key_namespace) {
   require(key.wallet_index == 0 &&
               std::any_of(key.generation.begin(), key.generation.end(),
                           [](uint8_t byte) { return byte != 0; }),
           CITIZENSDK_ERROR_INVALID_ARGUMENT, "CitizenSDK wallet generation is invalid");
   constexpr char digits[] = "0123456789abcdef";
-  std::string result = "citizensdk.";
+  std::string result = cng_key_prefix(key_namespace);
   for (const uint8_t byte : key.generation) {
     result.push_back(digits[byte >> 4]);
     result.push_back(digits[byte & 15]);
@@ -812,7 +818,7 @@ CngAvailability Cng::availability() const noexcept {
 
 VaultObject Cng::create_key(const WalletKey &wallet,
                             const SensitiveBytes &password) const {
-  const std::string name = cng_key_name(wallet);
+  const std::string name = cng_key_name(wallet,key_namespace_);
   const Bytes salt(wallet.generation.begin(), wallet.generation.end());
   SensitiveBytes pin = derive_pin(password, salt);
   NcryptObject provider;
@@ -823,7 +829,7 @@ VaultObject Cng::create_key(const WalletKey &wallet,
       NCRYPT_RSA_ALGORITHM, wide_name.c_str(), 0, 0);
   const bool new_key = created == ERROR_SUCCESS;
   if (created == NTE_EXISTS) {
-    // 只有上层已核验的 generation owner 能到达此处；不覆盖重试前已持久化的 KEK。
+    // 只有上层已核验的 generation owner 能到达此处；不覆盖重试前已持久化的 KEK。 / Only the generation owner that has been verified in the upper layer can reach here; do not cover the KEK that has been persisted before the retry.
     check(::NCryptOpenKey(provider.value, &key.value, wide_name.c_str(), 0, NCRYPT_SILENT_FLAG),
           CITIZENSDK_ERROR_KEY_INVALIDATED, "CitizenSDK existing TPM key is unavailable");
   } else {
@@ -840,8 +846,8 @@ VaultObject Cng::create_key(const WalletKey &wallet,
             CITIZENSDK_ERROR_UNAVAILABLE, "CitizenSDK TPM key finalization failed");
     }
     VaultObject result = inspect_key(key.value, name, salt);
-    // 正向随机 DEK 检查不注入错误授权；证明本次口令能使用恢复的持久对象。
-    // 这不是认证缓存/错误口令测试，也不能代替隔离 Windows TPM 验收。
+    // 正向随机 DEK 检查不注入错误授权；证明本次口令能使用恢复的持久对象。 / Positive random DEK check does not inject error authorization; it proves that this password can use the restored persistent object.
+    // 这不是认证缓存/错误口令测试，也不能代替隔离 Windows TPM 验收。 / This is not an authentication cache/error password test, nor can it replace the isolation of Windows TPM acceptance.
     SensitiveBytes challenge(32);
     require(::BCryptGenRandom(nullptr, challenge.data(), 32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0,
             CITIZENSDK_ERROR_UNAVAILABLE, "CitizenSDK random DEK check is unavailable");
@@ -856,7 +862,7 @@ VaultObject Cng::create_key(const WalletKey &wallet,
     require(difference == 0, CITIZENSDK_ERROR_INTEGRITY, "CitizenSDK TPM DEK check differs");
     return result;
   } catch (...) {
-    // 仅清理由本调用新建且尚未交付的 key；绝不删除 NTE_EXISTS 恢复对象。
+    // 仅清理由本调用新建且尚未交付的 key；绝不删除 NTE_EXISTS 恢复对象。 / Only clear the newly created and undelivered key of this call; never delete the NTE_EXISTS recovery object.
     if (new_key && key.value != 0 && ::NCryptDeleteKey(key.value, NCRYPT_SILENT_FLAG) == ERROR_SUCCESS) {
       key.value = 0;
     }
@@ -872,6 +878,7 @@ bool Cng::validate_key(const VaultObject &object) const {
 }
 
 Bytes Cng::encrypt_dek(const VaultObject &object, const uint8_t plaintext[32]) const {
+  require(object.key_name.rfind(cng_key_prefix(key_namespace_),0)==0,CITIZENSDK_ERROR_INTEGRITY,"TPM key belongs to another namespace");
   require(plaintext != nullptr, CITIZENSDK_ERROR_INVALID_ARGUMENT,
           "CitizenSDK DEK must be an exact Rust-owned 32-byte view");
   NcryptObject provider;
@@ -882,20 +889,22 @@ Bytes Cng::encrypt_dek(const VaultObject &object, const uint8_t plaintext[32]) c
 
 void Cng::decrypt_dek(const VaultObject &object, const Bytes &wrapped,
                       const SensitiveBytes &password, uint8_t output[32]) const {
+  require(object.key_name.rfind(cng_key_prefix(key_namespace_),0)==0,CITIZENSDK_ERROR_INTEGRITY,"TPM key belongs to another namespace");
   require(output != nullptr, CITIZENSDK_ERROR_INVALID_ARGUMENT,
           "CitizenSDK DEK output must be an exact Rust-owned 32-byte view");
   secure_zero(output, 32);
   try {
+    require(object.key_name.rfind(cng_key_prefix(key_namespace_),0)==0,CITIZENSDK_ERROR_INTEGRITY,"TPM key belongs to another namespace");
     require(wrapped.size() == kRsaBytes, CITIZENSDK_ERROR_INVALID_ARGUMENT,
             "CitizenSDK wrapped DEK must be an RSA-2048 block");
     SensitiveBytes pin = derive_pin(password, object.auth_salt);
-    // 每次使用新 provider/key handle，且明确传入本次口令；没有 SDK 授权缓存。
-    // 不调用未经 PCP 文档确认的清缓存属性，不声称操作系统缓存已被证明清空。
+    // 每次使用新 provider/key handle，且明确传入本次口令；没有 SDK 授权缓存。 / Use a new provider/key handle every time, and clearly pass this password; there is no SDK authorization cache.
+    // 不调用未经 PCP 文档确认的清缓存属性，不声称操作系统缓存已被证明清空。 / Do not call the cache attribute that has not been confirmed by the PCP document, and do not claim that the operating system cache has been proven to be empty.
     NcryptObject provider;
     NcryptObject key;
     open_key(provider, key, object);
     authorize(key.value, pin);
-    decrypt(key.value, wrapped, output);  // 输出直接写 Core 持有的 Rust buffer。
+    decrypt(key.value, wrapped, output);  // 输出直接写 Core 持有的 Rust buffer。 / Output and write directly to the Rust buffer held by Core.
   } catch (...) {
     secure_zero(output, 32);
     throw;
@@ -904,7 +913,7 @@ void Cng::decrypt_dek(const VaultObject &object, const Bytes &wrapped,
 
 void Cng::delete_key(const WalletKey &wallet,
                       const std::optional<VaultObject> &expected) const {
-  const std::string name = cng_key_name(wallet);
+  const std::string name = cng_key_name(wallet,key_namespace_);
   if (expected) {
     check_object(*expected);
     require(expected->key_name == name, CITIZENSDK_ERROR_KEY_INVALIDATED,
@@ -924,12 +933,12 @@ void Cng::delete_key(const WalletKey &wallet,
           CITIZENSDK_ERROR_KEY_INVALIDATED, "CitizenSDK retired TPM key identity changed");
   check(::NCryptDeleteKey(key.value, NCRYPT_SILENT_FLAG), CITIZENSDK_ERROR_UNAVAILABLE,
         "CitizenSDK retired TPM key deletion failed");
-  key.value = 0;  // DeleteKey 成功已释放句柄；失败路径才交给 RAII FreeObject。
+  key.value = 0;  // DeleteKey 成功已释放句柄；失败路径才交给 RAII FreeObject。 / DeleteKey has successfully released the handle; the failed path is given to RAII FreeObject.
 }
 
 }  // namespace citizen_sdk::windows
 
-// 管理Windows用户凭据和认证回调的校验、取消与完成所有权。
+// 管理Windows用户凭据和认证回调的校验、取消与完成所有权。 / Manage the verification, cancellation and completion of ownership of Windows user credentials and authentication callback.
 
 
 #include <thread>
@@ -937,8 +946,8 @@ void Cng::delete_key(const WalletKey &wallet,
 
 namespace citizen_sdk::windows {
 namespace {
-// 凭据是实际UTF-8字节，不是授权布尔值；拒绝截断、过长、代理项及非最短编码。
-// 此处只校验设备金库凭据边界，不复制Rust的BIP39派生密码规则。
+// 凭据是实际UTF-8字节，不是授权布尔值；拒绝截断、过长、代理项及非最短编码。 / Credentials is the actual UTF-8 bytes, not authorized Boolean values; reject truncation, overlon, proxy and non-shortest coding.
+// 此处只校验设备金库凭据边界，不复制Rust的BIP39派生密码规则。 / Only check the credentials boundary of the device vault here, and do not copy Rust's BIP39 derived password rules.
 bool valid_credential(citizensdk_bytes_view_t value) noexcept {
   if (value.data == nullptr || value.len < 12 ||
       value.len > input_limits::kMaximumUnlockPasswordBytes) return false;
@@ -980,7 +989,7 @@ citizensdk_error_code_t UserAuth::configure(const citizensdk_credential_provider
     previous = std::move(provider_);
     provider_ = std::move(next);
   }
-  // context的释放不在凭据锁下，且所有快照共同持有它至最后一个回调退出。
+  // context的释放不在凭据锁下，且所有快照共同持有它至最后一个回调退出。 / The release of context is not under the credentials lock, and all snapshots hold it together until the last callback exits.
   previous.reset();
   return CITIZENSDK_OK;
 }
@@ -998,13 +1007,13 @@ bool UserAuth::idle() const noexcept {
       if ((!pending_.empty() || !biometric_.empty())) return false;
       provider = provider_;
     }
-    // 不能持有callback_lock_：request可能同步回Host回包，
-    // 而关闭线程正持Host锁查询idle；反向取锁会相互等待。
+    // 不能持有callback_lock_：request可能同步回Host回包， / Can't hold callback_lock_: request may be synchronized back to Host back package,
+    // 而关闭线程正持Host锁查询idle；反向取锁会相互等待。 / And the closed thread is holding the Host lock to query the idle; the reverse lock will wait for each other.
     return !provider || provider->value.idle(provider->value.context) == 1;
   } catch (...) { return false; }
 }
 
-// WinBioWait是官方回调排空屏障；每个会话最多一个回收线程，不阻塞UI或释放未知context。
+// WinBioWait是官方回调排空屏障；每个会话最多一个回收线程，不阻塞UI或释放未知context。 / WinBioWait is the official callback-draining barrier; use at most one reaper thread per session without blocking UI or releasing unknown contexts.
 void UserAuth::close_biometric(const std::shared_ptr<Biometric> &state) {
   std::uintptr_t session=0;
   {
@@ -1013,10 +1022,10 @@ void UserAuth::close_biometric(const std::shared_ptr<Biometric> &state) {
     state->draining=true;state->close_completed=false;session=state->session;
   }
   try {
-    // 重试只在原回收线程及回调引用已经离开后接纳，沿同一状态复用真实会话。
+    // 重试只在原回收线程及回调引用已经离开后接纳，沿同一状态复用真实会话。 / Retry to accept only after the original recovery thread and callback reference have left, and reuse the real session in the same state.
     if(state->worker.joinable())state->worker.join();
     state->worker=std::thread([state,session]{
-      // 不按假定的CANCEL操作枚举/通知次数判断排空；使用同一WBF会话的官方Wait。
+      // 不按假定的CANCEL操作枚举/通知次数判断排空；使用同一WBF会话的官方Wait。 / Do not infer draining from assumed CANCEL operation enumerations or notification counts; use the official Wait on the same WBF session.
       const HRESULT waited=::WinBioWait(static_cast<WINBIO_SESSION_HANDLE>(session));
       {
         std::lock_guard<std::mutex> guard(state->mutex);
@@ -1039,14 +1048,14 @@ void UserAuth::close_biometric(const std::shared_ptr<Biometric> &state) {
   }
 }
 
-// WBF只验证当前调用用户SID；不接受其他用户的指纹、不回退为PIN或凭据密码。
+// WBF只验证当前调用用户SID；不接受其他用户的指纹、不回退为PIN或凭据密码。 / WBF only verifies the SID of the current calling user; does not accept the fingerprints of other users and does not return to the PIN or credentials password.
 citizensdk_error_code_t UserAuth::authorize_add_accounts(uint64_t host_operation_id,
     const std::function<bool(const std::atomic_bool &)> &foreground) {
   if(host_operation_id==0||!foreground)return CITIZENSDK_ERROR_INVALID_ARGUMENT;
   auto state=std::make_shared<Biometric>();
   {
     std::lock_guard<std::mutex> guard(lock_);prune_biometrics_locked();
-    // 上一会话排空前不接受另一生物认证，避免失败会话无限积累或复用成功授权。
+    // 上一会话排空前不接受另一生物认证，避免失败会话无限积累或复用成功授权。 / Accept no new biometric authentication until the prior session drains, preventing unbounded failed-session accumulation or successful-authorization reuse.
     if(!biometric_.empty())return CITIZENSDK_ERROR_BUSY;
     biometric_.emplace(host_operation_id,state);
   }
@@ -1054,7 +1063,7 @@ citizensdk_error_code_t UserAuth::authorize_add_accounts(uint64_t host_operation
     UserAuth *owner;
     ~Registration(){std::lock_guard<std::mutex> guard(owner->lock_);owner->prune_biometrics_locked();}
   } registration{this};
-  // UI检查也属于本次已登记操作；取消在WBF接纳前到达时不能再弹出生物认证。
+  // UI检查也属于本次已登记操作；取消在WBF接纳前到达时不能再弹出生物认证。 / UI check is also a registered operation this time; the cancellation can no longer pop up biological authentication when it arrives before WBF acceptance.
   const bool allowed=foreground(state->cancelled);
   if(state->cancelled.load())return CITIZENSDK_ERROR_AUTHENTICATION_CANCELLED;
   if(!allowed)return CITIZENSDK_ERROR_AUTHENTICATION_REQUIRED;
@@ -1068,7 +1077,7 @@ citizensdk_error_code_t UserAuth::authorize_add_accounts(uint64_t host_operation
   const HRESULT opened=::WinBioAsyncOpenSession(WINBIO_TYPE_FINGERPRINT,WINBIO_POOL_SYSTEM,
       WINBIO_FLAG_DEFAULT,nullptr,0,nullptr,WINBIO_ASYNC_NOTIFY_CALLBACK,nullptr,0,
       [](PWINBIO_ASYNC_RESULT value){
-        // map和本回调共同拥有同一状态；迟到回调不会访问已返回的栈或UserAuth对象。
+        // map和本回调共同拥有同一状态；迟到回调不会访问已返回的栈或UserAuth对象。 / Map and this callback have the same status; late callbacks will not access the returned stack or UserAuth object.
         auto callback=static_cast<Biometric *>(value->UserData)->shared_from_this();
         {
           std::lock_guard<std::mutex> guard(callback->mutex);
@@ -1126,7 +1135,7 @@ AuthenticationResult UserAuth::request(uint32_t key_purpose, uint64_t host_opera
         sizeof(citizensdk_credential_challenge_v1_t), CITIZENSDK_ABI_VERSION, host_operation_id, key_purpose, 0};
     try { provider->value.request(provider->value.context, &challenge); }
     catch (...) {
-      // 异常不能留下等待者或已经同步交付的凭据。
+      // 异常不能留下等待者或已经同步交付的凭据。 / The exception cannot leave the waiting person or the credentials that have been delivered synchronously.
       cancel(host_operation_id);
     }
   }
@@ -1172,7 +1181,7 @@ citizensdk_error_code_t UserAuth::cancel(uint64_t host_operation_id) {
     }
     const auto found = pending_.find(host_operation_id);
     if (found == pending_.end()) return CITIZENSDK_ERROR_INVALID_STATE;
-    // 撤销优先于尚未被工作线程领取的成功回包；迟到/重复回包不能恢复它。
+    // 撤销优先于尚未被工作线程领取的成功回包；迟到/重复回包不能恢复它。 / Revocation takes precedence over the successful return package that has not been received by the working thread; late/repeated return package cannot be restored.
     found->second->result.password.clear();
     found->second->result.code = CITIZENSDK_ERROR_AUTHENTICATION_CANCELLED;
     found->second->done = true;
@@ -1180,7 +1189,7 @@ citizensdk_error_code_t UserAuth::cancel(uint64_t host_operation_id) {
     provider = provider_;
   }
   try { if (provider) provider->value.cancel(provider->value.context, host_operation_id); }
-  catch (...) {}  // 宿主UI取消异常不得重新开放凭据交付。
+  catch (...) {}  // 宿主UI取消异常不得重新开放凭据交付。 / The host UI cancels the abnormality and must not reopen the credentials delivery.
   return CITIZENSDK_OK;
 }
 
@@ -1195,7 +1204,7 @@ void UserAuth::cancel_all() {
     prune_biometrics_locked();
     for (const auto &entry : biometric_) {
       entry.second->cancelled.store(true);
-      // 只有认证函数已返回且无回调借用时才重试关闭，不与VERIFY派发竞态。
+      // 只有认证函数已返回且无回调借用时才重试关闭，不与VERIFY派发竞态。 / ONLY WHEN THE AUTHENTICATION FUNCTION HAS BEEN RETURNED AND THERE IS NO RETURN BORROWING, IT WILL TRY TO CLOSE IT, AND IT WILL NOT DISPUT WITH VERIFY DISPUT.
       if(entry.second.use_count()==1)retired.push_back(entry.second);
     }
   }

@@ -1,9 +1,9 @@
-// 声明共用桌面宿主及二维码捕获、窗口父级和平台资源接口。
+// 声明共用桌面宿主及二维码捕获、窗口父级和平台资源接口。 / Declare shared desktop host and QR code capture, window parent and platform resource interface.
 
 #ifndef HOST_HPP
 #define HOST_HPP
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include "../../windows/host/host.hpp"
 #else
 #include "../../linux/host/host.hpp"
@@ -16,12 +16,12 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include "../../windows/security/security.hpp"
 #else
 #include "../../linux/security/security.hpp"
 #endif
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include "../../windows/database/sqlite.hpp"
 #else
 #include "../../linux/database/sqlite.hpp"
@@ -30,16 +30,16 @@
 #include "operation.hpp"
 #include "sqlite.hpp"
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 namespace citizen_sdk::windows {
-#else  // 系统差异
+#else  // 系统差异 / System differences
 namespace citizen_sdk::linux {
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
 class QrCapture;
 #if !defined(_WIN32)
 
-// 宿主GTK对象的短期强引用仅在捕获的宿主线程创建/归还；不绘制SDK界面。
+// 宿主GTK对象的短期强引用仅在捕获的宿主线程创建/归还；不绘制SDK界面。 / The short-term strong reference of the host GTK object is only created/returned in the captured host thread; the SDK interface is not drawn.
 class GtkParentLease final {
 public:
   GtkParentLease() = default;
@@ -59,7 +59,7 @@ private:
   std::thread::id ui_thread_{};
 };
 
-// 宿主对象只以GWeakRef保存，宿主销毁窗口时自动失效；短期提升不改变宿主所有权。
+// 宿主对象只以GWeakRef保存，宿主销毁窗口时自动失效；短期提升不改变宿主所有权。 / The host object is only saved in GWeakRef, and it automatically expires when the host destroys the window; short-term promotion does not change the ownership of the host.
 class GtkParentRef final {
 public:
   GtkParentRef(void *window, std::thread::id ui_thread);
@@ -80,13 +80,14 @@ private:
 
 class Host final : public std::enable_shared_from_this<Host> {
 public:
-  Host(std::filesystem::path storage_root, std::filesystem::path asset_root,
+  Host(std::filesystem::path storage_root, std::string country_code,
+       std::vector<uint8_t> network_config, bool isolated_storage,
        std::string application_id,
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
        void *hwnd, uint32_t modules);
-#else  // 系统差异
+#else  // 系统差异 / System differences
        void *parent, uint32_t modules);
-#endif // 系统差异
+#endif // 系统差异 / System differences
   Host(const Host &) = delete;
   Host &operator=(const Host &) = delete;
   ~Host();
@@ -97,13 +98,13 @@ public:
   citizensdk_handle_t public_sdk() const noexcept;
   citizensdk_error_code_t
   set_event_callback(citizensdk_event_callback_t callback, void *context);
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   citizensdk_error_code_t set_parent_window(void *hwnd) noexcept;
   WindowLease acquire_parent_window() const noexcept;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   citizensdk_error_code_t set_parent_window(void *parent) noexcept;
   GtkParentLease acquire_parent_window() const noexcept;
-#endif // 系统差异
+#endif // 系统差异 / System differences
   citizensdk_host_vault_availability_t vault_availability() noexcept;
   citizensdk_error_code_t close();
   citizensdk_error_code_t
@@ -173,19 +174,22 @@ private:
   };
   template <typename Function>
   auto service_call(Function function) -> decltype(function()) {
-    // 短租约保护Host资源生命周期；凭据等待不持有Host锁，
-    // 允许宿主异步回包、查询状态和发起真实取消/关闭。
+    // 短租约保护Host资源生命周期；凭据等待不持有Host锁， / Short-term lease protects Host resources lifecycle; credentials wait without holding Host lock,
+    // 允许宿主异步回包、查询状态和发起真实取消/关闭。 / Allow the host to return packets asynchronously, query the status and initiate real cancellation/closure.
     ServiceLease lease(*this);
     return function();
   }
 
   std::thread::id ui_thread_;
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   WindowRef parent_window_;
-#else  // 系统差异
+#else  // 系统差异 / System differences
   GtkParentRef parent_window_;
-#endif // 系统差异
-  std::filesystem::path asset_root_;
+#endif // 系统差异 / System differences
+  std::string country_code_;
+  std::vector<uint8_t> network_config_;
+  std::string scope_, key_namespace_;
+  std::shared_ptr<uint64_t> storage_lease_;
   const uint32_t modules_;
   std::unique_ptr<citizen_sdk::Database<SQLiteStore, HostError>> database_;
   std::unique_ptr<citizen_sdk::Database<SQLiteStore, HostError>>
@@ -205,7 +209,7 @@ private:
   RequestRouter private_requests_;
   std::mutex private_submit_lock_;
   CompletionAdmission completion_admission_;
-  // 真实Host直接拥有服务租约与单调关闭状态。
+  // 真实Host直接拥有服务租约与单调关闭状态。 / The real host directly owns the service lease and the monotonous shutdown status.
   void begin_service();
   void finish_service() noexcept;
   bool begin_service_close();
@@ -226,10 +230,10 @@ private:
   bool services_retired_{false};
 };
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 } // namespace citizen_sdk::windows
-#else  // 系统差异
+#else  // 系统差异 / System differences
 } // namespace citizen_sdk::linux
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
 #endif

@@ -1,6 +1,6 @@
 [package]
 name = "smoldot-light"
-# 作为 CitizenApp Rust 的路径依赖时仍必须继承收编的 smoldot workspace，禁止向外误认根 workspace。
+# 作为 CitizenApp Rust 的路径依赖时仍必须继承收编的 smoldot workspace，禁止向外误认根 workspace。 / As a path dependency of CitizenApp Rust, it must still inherit the smoldot workspace, and it is forbidden to misidentize the root workspace.
 workspace = ".."
 version = "0.19.0"
 description = "Browser bindings to a light client for Substrate-based blockchains"
@@ -42,7 +42,7 @@ zeroize = { version = "1.7.0", default-features = false, features = ["alloc"] }
 parking_lot = { version = "0.12.1", optional = true }
 log = { version = "0.4.18", default-features = false, optional = true }
 smol = { version = "2.0.0", optional = true }
-# WSS 使用受维护的 rustls 0.23，并通过 futures IO 直接兼容 smol。
+# WSS 使用受维护的 rustls 0.23，并通过 futures IO 直接兼容 smol。 / WSS uses maintained rustls 0.23 and is directly compatible with smol through futures IO.
 futures-rustls = { version = "0.26", optional = true, default-features = false, features = ["ring", "tls12"] }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
 

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-bo",
+  "properties": {
+    "countryCode": "BO",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 38,
+    "tokenSymbol": "BOB",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcb.gob.bo/"
+  },
+  "name": "CitizenChainBO",
+  "chainType": "Live",
+  "protocolId": "citizenchain-bo"
+}

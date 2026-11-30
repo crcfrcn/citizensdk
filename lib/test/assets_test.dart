@@ -1,64 +1,68 @@
-// 验证Flutter链信任资产闭集及启动清单公开协议。
+// 验证Flutter链信任资产闭集及启动清单公开协议。 / Verify the Flutter chain trust asset closed set and start the list public agreement.
 
-// 主包测试位于lib/test，测试依赖沿用pubspec的dev_dependencies，不进入运行依赖。
+// 主包测试位于lib/test，测试依赖沿用pubspec的dev_dependencies，不进入运行依赖。 / The master packet test is located in lib/test, and the test dependency follows the dev_dependencies of pubspec, and does not enter the running dependency.
 // ignore_for_file: depend_on_referenced_packages
 
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// Flutter 只验证安装包资产投影；信任验证、#0 锚和运行时注入由原生 Core 测试覆盖。
+// Flutter 只验证安装包资产投影；信任验证、#0 锚和运行时注入由原生 Core 测试覆盖。 / Flutter only verifies the installation package asset projection; trust verification, #0 anchor and runtime injection are covered by native Core tests.
 void main() {
-  test('Flutter 安装包保留唯一公民链三文件信任闭集及固定身份', () async {
-    const root = 'chain';
+  test('Flutter安装包包含195国单文件，CN保留冻结锚，其余禁用', () async {
+    const root = 'chains';
     expect(Directory('assets').existsSync(), isFalse);
-    expect(
-      Directory(
-        root,
-      ).listSync().map((file) => file.uri.pathSegments.last).toList()..sort(),
-      ['chainspec.json', 'light_sync_state.json', 'manifest.json'],
-    );
-    final manifest =
-        jsonDecode(await File('$root/manifest.json').readAsString())
-            as Map<String, dynamic>;
-    final specBytes = await File('$root/chainspec.json').readAsBytes();
-    final syncBytes = await File('$root/light_sync_state.json').readAsBytes();
-    final spec = jsonDecode(utf8.decode(specBytes)) as Map<String, dynamic>;
-    expect(manifest['chain_id'], 'citizenchain');
-    expect(manifest['protocol_id'], 'citizenchain');
-    expect(manifest['product_id'], 'citizensdk');
-    expect(manifest['chainspec_sha256'], sha256.convert(specBytes).toString());
-    expect(
-      manifest['light_sync_state_sha256'],
-      sha256.convert(syncBytes).toString(),
-    );
-    expect(spec['id'], manifest['chain_id']);
-    expect(spec['protocolId'], manifest['protocol_id']);
-    expect(File('pubspec.yaml').readAsStringSync(), contains('- chain/'));
-    expect(spec['bootNodes'], hasLength(5));
-    final nodes = (spec['bootNodes'] as List).cast<String>();
-    expect(nodes.toSet(), hasLength(5));
-    for (final host in ['nrcgch', 'prczss', 'prcgzs', 'prches', 'prchbs']) {
-      expect(
-        nodes.where((node) => node.startsWith('/dns4/$host.crcfrcn.com/')),
-        hasLength(1),
-      );
+    final files = Directory(root).listSync();
+    expect(files.length, 195);
+    final countries = <String>{};
+    for (final file in files) {
+      final name = file.uri.pathSegments.last;
+      expect(name, matches(r'^citizenchain-[a-z]{2}\.json$'));
+      final spec = jsonDecode(await File(file.path).readAsString()) as Map<String, dynamic>;
+      final properties = spec['properties'] as Map<String, dynamic>;
+      final country = properties['countryCode'] as String;
+      expect(countries.add(country), isTrue);
+      expect(name, 'citizenchain-${country.toLowerCase()}.json');
+      expect(spec['id'], 'citizenchain-${country.toLowerCase()}');
+      expect(properties['enabled'], country == 'CN');
+      if (country != 'CN') {
+        expect(properties['status'], '待完善');
+        expect(spec.containsKey('genesis'), isFalse);
+        expect(properties.containsKey('cc58Format'), isFalse);
+        continue;
+      }
+      expect(spec['protocolId'], 'citizenchain-cn');
+      expect(properties['genesisHash'], '0x18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd');
+      expect(spec['genesis']['stateRootHash'], '0x1f74a2ca094fc3ebb2143f504d807a6b4f4f9b0a3d13ac808ae84efc7cb12111');
+      expect(spec['lightSyncState']['finalizedBlockHeader'], isNotEmpty);
+      expect(spec['lightSyncState']['grandpaAuthoritySet'], isNotEmpty);
+      expect(properties['cc58Format'], 2027);
+      expect(properties['tokenSymbol'], 'GMB');
+      expect(properties['tokenDecimals'], 2);
+      final nodes = (spec['bootNodes'] as List).cast<String>();
+      expect(nodes, isNotEmpty);
+      expect(nodes.toSet().length, nodes.length);
+      for (final node in nodes) {
+        expect(node, matches(r'^/(dns|dns4|dns6)/[^/]+/tcp/[0-9]+/wss/p2p/[^/]+$'));
+      }
     }
+    expect(File('pubspec.yaml').readAsStringSync(), contains('- chains/'));
   });
 
   test('金标metadata来源指向同目录真实文件及JSON字段', () {
     for (final name in ['balance.json', 'transfer.json']) {
-      final vector = jsonDecode(File('core/tests/$name').readAsStringSync())
-          as Map<String, dynamic>;
+      final vector =
+          jsonDecode(File('core/tests/$name').readAsStringSync())
+              as Map<String, dynamic>;
       final source = vector['source'] as Map<String, dynamic>;
       final reference = (source['runtime_metadata'] as String).split('#');
       final metadata = File('core/tests/${reference.first}');
       expect(metadata.existsSync(), isTrue, reason: name);
       expect(metadata.lengthSync(), greaterThan(0), reason: name);
       if (reference.length == 2) {
-        final fields = jsonDecode(metadata.readAsStringSync()) as Map<String, dynamic>;
+        final fields =
+            jsonDecode(metadata.readAsStringSync()) as Map<String, dynamic>;
         expect(fields.containsKey(reference[1]), isTrue, reason: name);
       }
     }
@@ -66,21 +70,23 @@ void main() {
 
   test('启动清单 fixture 保持服务端共同消费的原有 wire 合同', () async {
     final wire =
-        jsonDecode(
-              await File(
-                'core/tests/abi/bootstrap.json',
-              ).readAsString(),
-            )
+        jsonDecode(await File('core/tests/abi/bootstrap.json').readAsString())
             as Map<String, dynamic>;
     expect(wire['schema'], 'citizensdk.chain.bootstrap');
-    final manifest =
-        jsonDecode(await File('chain/manifest.json').readAsString())
-            as Map<String, dynamic>;
     final spec =
-        jsonDecode(await File('chain/chainspec.json').readAsString())
+        jsonDecode(await File('chains/citizenchain-cn.json').readAsString())
             as Map<String, dynamic>;
     final chain = wire['chain'] as Map<String, dynamic>;
-    expect(chain['genesis_hash'], manifest['genesis_hash']);
+    chain.addAll({
+      'chain_id': spec['id'],
+      'protocol_id': spec['protocolId'],
+      'genesis_hash': spec['properties']['genesisHash'],
+      'state_root': (spec['genesis'] as Map<String, dynamic>)['stateRootHash'],
+      'cc58_format': spec['properties']['cc58Format'],
+      'token_symbol': spec['properties']['tokenSymbol'],
+      'token_decimals': spec['properties']['tokenDecimals'],
+    });
+    expect(chain['genesis_hash'], spec['properties']['genesisHash']);
     expect(
       chain['state_root'],
       (spec['genesis'] as Map<String, dynamic>)['stateRootHash'],

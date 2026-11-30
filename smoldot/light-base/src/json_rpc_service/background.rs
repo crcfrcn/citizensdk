@@ -866,9 +866,9 @@ pub(super) async fn run<TPlat: PlatformRef>(
                     }
 
                     methods::MethodCall::author_submitExtrinsic { transaction } => {
-                        // PoW 链交易池空时不出块，best == finalized == genesis，
-                        // submit_and_watch 会死锁（无法本地验证，因为没有 non-finalized block）。
-                        // 直接提交不等验证结果，验证交给全节点交易池完成。
+                        // PoW 链交易池空时不出块，best == finalized == genesis， / PoW chain trading pool does not come out when the block is empty, best == finalized == genesis,
+                        // submit_and_watch 会死锁（无法本地验证，因为没有 non-finalized block）。 / submit_and_watch will be deadlocked (cannot be verified locally because there is no non-finalized block).
+                        // 直接提交不等验证结果，验证交给全节点交易池完成。 / Directly submit the verification results, and the verification is handed over to the full node trading pool for completion.
                         let tx_len = transaction.0.len();
                         log!(
                             &me.platform,

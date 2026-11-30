@@ -1,6 +1,6 @@
-//! 协调钱包创建、账户修改和清理，以精确代际所有权处理机密与失败恢复。
+//! 协调钱包创建、账户修改和清理，以精确代际所有权处理机密与失败恢复。 / Coordinate wallet creation, account modification and cleaning to accurately handle confidentiality and failure recovery with intergenerational ownership.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet,BTreeMap};
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -38,7 +38,7 @@ use crate::wallet::model::WalletProvisioningPlan;
 use crate::wallet::model::WalletRecord;
 use crate::wallet::model::WalletSignMode;
 use crate::wallet::model::WalletState;
-use crate::chain::CITIZENCHAIN_GENESIS_HASH;
+
 use crate::wallet::model::CITIZEN_WALLET_INDEX;
 use crate::sign::DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES;
 use crate::wallet::model::MAX_COLD_WALLET_ACCOUNTS;
@@ -57,7 +57,7 @@ use crate::wallet::input::WalletWordCount;
 
 const MAX_CAS_ATTEMPTS: usize = 32;
 
-/// 初始化只依据同一次持久目录读取，不由界面或设备热金库可用性推断。
+/// 初始化只依据同一次持久目录读取，不由界面或设备热金库可用性推断。 / Initialization is only based on the same persistent directory reading, not inferred by the availability of the interface or the device hot treasury.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WalletInitializationState {
@@ -66,7 +66,7 @@ pub enum WalletInitializationState {
     Recovering = 2,
 }
 
-/// 稳定公开目录和恢复事实来自同一次读取；不包含内部创建/清理计划。
+/// 稳定公开目录和恢复事实来自同一次读取；不包含内部创建/清理计划。 / Stabilize the public directory and restore the facts from the same reading; it does not include the internal creation/cleanup plan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WalletStateSnapshot {
     catalog: WalletState,
@@ -162,8 +162,8 @@ impl WalletStateSnapshot {
     }
 }
 
-fn require_stable_catalog(state: &WalletState) -> Result<(), EngineError> {
-    require_no_private_key_view(state)?;
+fn require_stable_catalog(scope:&str,state: &WalletState) -> Result<(), EngineError> {
+    require_no_private_key_view(scope,state)?;
     if state.provisioning().is_some()
         || state.cleanup().is_some()
         || !state.cleanup_queue().is_empty()
@@ -176,22 +176,26 @@ fn require_stable_catalog(state: &WalletState) -> Result<(), EngineError> {
     Ok(())
 }
 
-static WALLET_OPERATION_GATE: OnceLock<AsyncMutex<()>> = OnceLock::new();
-type PrivateKeyViewLeaseId = (u32, [u8; 16]);
+static WALLET_OPERATION_GATES: OnceLock<Mutex<BTreeMap<String,std::sync::Weak<AsyncMutex<()>>>>> = OnceLock::new();
+type PrivateKeyViewLeaseId = (String,u32, [u8; 16]);
 type PrivateKeyViewLeaseSet = Mutex<BTreeSet<PrivateKeyViewLeaseId>>;
 
 static PRIVATE_KEY_VIEW_LEASES: OnceLock<PrivateKeyViewLeaseSet> = OnceLock::new();
 
-pub(crate) fn wallet_operation_gate() -> &'static AsyncMutex<()> {
-    WALLET_OPERATION_GATE.get_or_init(|| AsyncMutex::new(()))
+pub(crate) fn wallet_operation_gate(scope:&str)->Arc<AsyncMutex<()>> {
+    let mut gates=WALLET_OPERATION_GATES.get_or_init(||Mutex::new(BTreeMap::new())).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    gates.retain(|_,g|g.strong_count()>0);
+    if let Some(g)=gates.get(scope).and_then(std::sync::Weak::upgrade) {return g;}
+    let gate=Arc::new(AsyncMutex::new(()));gates.insert(scope.into(),Arc::downgrade(&gate));gate
 }
 
-fn private_key_view_leases() -> &'static Mutex<BTreeSet<(u32, [u8; 16])>> {
+fn private_key_view_leases() -> &'static PrivateKeyViewLeaseSet {
     PRIVATE_KEY_VIEW_LEASES.get_or_init(|| Mutex::new(BTreeSet::new()))
 }
 
-/// 只包含公开账户归属；租约按持久 generation 隔离，跨实例不依赖 store Arc 地址。
+/// 只包含公开账户归属；租约按持久 generation 隔离，跨实例不依赖 store Arc 地址。 / It only includes public account ownership; the lease is isolated by persistent generation, and the cross-instance does not rely on the store Arc address.
 pub(crate) struct WalletPrivateKeyView {
+    scope:String,
     account: WalletAccount,
     wallet_index: u32,
     generation: VaultGeneration,
@@ -200,17 +204,17 @@ pub(crate) struct WalletPrivateKeyView {
 impl Drop for WalletPrivateKeyView {
     fn drop(&mut self) {
         if let Ok(mut leases) = private_key_view_leases().lock() {
-            leases.remove(&(self.wallet_index, *self.generation.as_bytes()));
+            leases.remove(&(self.scope.clone(),self.wallet_index, *self.generation.as_bytes()));
         }
     }
 }
 
-fn require_no_private_key_view(state: &WalletState) -> Result<(), EngineError> {
+fn require_no_private_key_view(scope:&str,state: &WalletState) -> Result<(), EngineError> {
     let leases = private_key_view_leases()
         .lock()
         .map_err(|_| EngineError::StatePoisoned)?;
     let active =
-        |index: u32, generation: VaultGeneration| leases.contains(&(index, *generation.as_bytes()));
+        |index: u32, generation: VaultGeneration| leases.contains(&(scope.to_owned(),index, *generation.as_bytes()));
     if state
         .profile()
         .is_some_and(|profile| active(profile.wallet_index(), profile.generation()))
@@ -235,7 +239,7 @@ fn require_no_private_key_view(state: &WalletState) -> Result<(), EngineError> {
     Ok(())
 }
 
-/// 可注入的毫秒时钟；测试不依赖墙钟，正式实现使用 Unix epoch。
+/// 可注入的毫秒时钟；测试不依赖墙钟，正式实现使用 Unix epoch。 / Injectable millisecond clock; the test does not rely on the wall clock and officially realizes the use of Unix epoch.
 pub(crate) trait WalletClock: Send + Sync {
     fn now_millis(&self) -> ContractResult<u64>;
 }
@@ -260,18 +264,18 @@ impl WalletClock for SystemWalletClock {
     }
 }
 
-/// 尚未落盘的钱包创建会话。
+/// 尚未落盘的钱包创建会话。 / Create a session for the wallet that has not been settled.
 ///
-/// 用户必须先通过受控绑定读取并确认备份助记词，随后再消费本对象提交钱包。会话析构前，
-/// 助记词和可选 password 都由 Rust 可清零缓冲区持有；准备阶段不会写 profile、密文或 KEK。
+/// 用户必须先通过受控绑定读取并确认备份助记词，随后再消费本对象提交钱包。会话析构前， / The user must first read and confirm the backup mnemonic phrase through the controlled binding, and then consume this object to submit the wallet. Before the conversation is analyzed,
+/// 助记词和可选 password 都由 Rust 可清零缓冲区持有；准备阶段不会写 profile、密文或 KEK。 / Mnemonic phrase and optional password are held by Rust can clear the zero buffer; profile, ciphertext or KEK will not be written in the preparation stage.
 pub struct PreparedWalletCreation {
     mnemonic: SecretBuffer,
     password: Zeroizing<String>,
 }
 
 impl PreparedWalletCreation {
-    /// 只允许受控 Rust/C ABI 句柄在用户主动展示时短暂借用恢复词字节。
-    /// 调用方若复制明文，就进入受信任宿主边界并负责及时清零。
+    /// 只允许受控 Rust/C ABI 句柄在用户主动展示时短暂借用恢复词字节。 / Only the controlled Rust/C ABI handle is allowed to briefly borrow the recovery word byte when the user actively displays it.
+    /// 调用方若复制明文，就进入受信任宿主边界并负责及时清零。 / If the caller copies the plaintext, it will enter the trusted host boundary and be responsible for timely zeroing.
     pub fn with_mnemonic<R>(&self, access: impl FnOnce(&[u8]) -> R) -> R {
         self.mnemonic.with_secret(access)
     }
@@ -292,9 +296,12 @@ struct PendingSecret {
     secret: SecretBuffer,
 }
 
-/// 产品无关的钱包服务；平台只需注入真实 vault 与两个强原子仓储。
+/// 产品无关的钱包服务；平台只需注入真实 vault 与两个强原子仓储。 / Product-independent wallet services; the platform only needs to inject real vault and two strong atoms storage.
 #[derive(Clone)]
 pub(crate) struct WalletService {
+    network:Arc<crate::chain::assets::ChainConfig>,
+    scope:String,
+    operation_gate:Arc<AsyncMutex<()>>,
     vault: Arc<dyn SecretVault>,
     profiles: Arc<dyn WalletProfileStore>,
     encrypted_secrets: Arc<dyn EncryptedSecretBlobStore>,
@@ -304,7 +311,9 @@ pub(crate) struct WalletService {
 }
 
 impl WalletService {
-    /// 追加取消属于当前请求；独立实例不共享授权或取消状态。
+    pub(crate) fn with_scope(mut self,scope:String)->Self {self.operation_gate=wallet_operation_gate(&scope);self.scope=scope;self}
+    async fn load_state(&self)->Result<WalletState,EngineError> {let state=self.profiles.load().await?;state.require_network(self.network.cc58_prefix)?;Ok(state)}
+    /// 追加取消属于当前请求；独立实例不共享授权或取消状态。 / Additional cancellation belongs to the current request; independent instances do not share the authorization or cancellation status.
     pub(crate) fn with_add_cancellation(mut self, cancelled: Arc<AtomicBool>) -> Self {
         self.add_cancelled = cancelled;
         self
@@ -320,7 +329,7 @@ impl WalletService {
         Ok(())
     }
 
-    /// 仅内部查看替换同一宿主的带归属观察器金库；普通钱包/签名实例不受影响。
+    /// 仅内部查看替换同一宿主的带归属观察器金库；普通钱包/签名实例不受影响。 / Only view the property observer vault that replaces the same host internally; ordinary wallet/signature instances are not affected.
     pub(crate) fn with_private_key_view_vault(
         mut self,
         vault: Option<Arc<dyn SecretVault>>,
@@ -331,13 +340,13 @@ impl WalletService {
         self
     }
 
-    /// 内部查看准备只读取稳定归属，不认证、不解密、不执行恢复或持久写入。
+    /// 内部查看准备只读取稳定归属，不认证、不解密、不执行恢复或持久写入。 / The internal viewing is ready to only read the stable attribution, not authenticate, not decrypt, do not perform recovery or persistent writing.
     pub(crate) async fn prepare_private_key_view(
         &self,
         account_id: AccountId32,
     ) -> Result<Arc<WalletPrivateKeyView>, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
-        let state = self.profiles.load().await?;
+        let _guard = self.operation_gate.lock().await;
+        let state = self.load_state().await?;
         if state.provisioning().is_some()
             || state.cleanup().is_some()
             || !state.cleanup_queue().is_empty()
@@ -354,17 +363,18 @@ impl WalletService {
         let mut leases = private_key_view_leases()
             .lock()
             .map_err(|_| EngineError::StatePoisoned)?;
-        if !leases.insert((profile.wallet_index(), *profile.generation().as_bytes())) {
+        if !leases.insert((self.scope.clone(),profile.wallet_index(), *profile.generation().as_bytes())) {
             return Err(conflict("钱包已有安全查看会话"));
         }
         Ok(Arc::new(WalletPrivateKeyView {
+            scope:self.scope.clone(),
             account,
             wallet_index: profile.wallet_index(),
             generation: profile.generation(),
         }))
     }
 
-    /// 仅 SDK 内部状态机调用；授权期间用 generation 租约保护，不持钱包门等待系统 UI。
+    /// 仅 SDK 内部状态机调用；授权期间用 generation 租约保护，不持钱包门等待系统 UI。 / Only SDK internal state machine call; during the authorization period, it is protected by a generation lease, and does not hold the wallet door to wait for the system UI.
     pub(crate) async fn reveal_private_key_view(
         &self,
         view: &WalletPrivateKeyView,
@@ -383,11 +393,12 @@ impl WalletService {
                 "指定账户的设备密文不存在",
             )
         })?;
-        // 尚未进入真实授权时可以停止；一旦 open 已派发，必须把它实际排空。
+        // 尚未进入真实授权时可以停止；一旦 open 已派发，必须把它实际排空。 / Stopping is allowed before actual authorization begins; once open is dispatched, it must actually drain.
         active()?;
         let secret = self.vault.open(view.account.secret_ref(), envelope).await?;
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let (_, current) = current_account(
+            self.network.cc58_prefix,
             self.profiles.as_ref(),
             view.account.account_id(),
             Some((view.generation, view.account.secret_ref().owner())),
@@ -408,11 +419,12 @@ impl WalletService {
                 "设备密文与钱包 AccountId 不一致",
             ));
         }
-        // 借用仅在同步内部显示调用期间有效；无秘密返回值，结束后 SecretBuffer 析构清零。
+        // 借用仅在同步内部显示调用期间有效；无秘密返回值，结束后 SecretBuffer 析构清零。 / Borrowing is only valid during the synchronous internal display call; there is no secret return value, and after that, the SecretBuffer is deconstructed to zero.
         secret.with_secret(display)
     }
 
     pub fn new(
+        network:Arc<crate::chain::assets::ChainConfig>,
         vault: Arc<dyn SecretVault>,
         profiles: Arc<dyn WalletProfileStore>,
         encrypted_secrets: Arc<dyn EncryptedSecretBlobStore>,
@@ -420,6 +432,9 @@ impl WalletService {
         clock: Arc<dyn WalletClock>,
     ) -> Self {
         Self {
+            scope:network.scope(),
+            operation_gate:wallet_operation_gate(&network.scope()),
+            network,
             vault,
             profiles,
             encrypted_secrets,
@@ -429,27 +444,27 @@ impl WalletService {
         }
     }
 
-    /// 返回当前可见公开 profile；在途追加账户只暴露提交前的稳定 profile。
+    /// 返回当前可见公开 profile；在途追加账户只暴露提交前的稳定 profile。 / Return the current visible public profile; the additional account on the way only exposes the stable profile before submission.
     pub async fn profile(&self) -> Result<Option<WalletProfile>, EngineError> {
-        // 仓储load给出一次原子目录修订；只读投影无需等待创建/认证事务门。
-        let state = self.profiles.load().await?;
+        // 仓储load给出一次原子目录修订；只读投影无需等待创建/认证事务门。 / Storage load returns one atomic directory revision; read-only views need not await the creation/authentication transaction gate.
+        let state = self.load_state().await?;
         Ok(stable_profile(&state))
     }
 
-    /// 返回稳定可见的钱包目录；在途热账户目标和内部 lifecycle 计划均不会进入公开投影。
+    /// 返回稳定可见的钱包目录；在途热账户目标和内部 lifecycle 计划均不会进入公开投影。 / Return to the stable and visible wallet catalog; the hot account target and the internal lifecycle plan will not enter the public projection.
     pub async fn state(&self) -> Result<WalletStateSnapshot, EngineError> {
-        // 仓储load给出一次原子目录修订；只读投影无需等待创建/认证事务门。
-        let state = self.profiles.load().await?;
+        // 仓储load给出一次原子目录修订；只读投影无需等待创建/认证事务门。 / Storage load returns one atomic directory revision; read-only views need not await the creation/authentication transaction gate.
+        let state = self.load_state().await?;
         WalletStateSnapshot::from_state(&state)
     }
 
-    /// 付款选择只修改同一公开目录的索引；不改默认账户/热当前账户，也不签名。
+    /// 付款选择只修改同一公开目录的索引；不改默认账户/热当前账户，也不签名。 / The payment option only modifies the index of the same public directory; does not change the default account/hot current account, and does not sign.
     pub async fn set_active_wallet(
         &self,
         expected_revision: u64,
         wallet_index: u32,
     ) -> Result<WalletState, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.catalog_mutation_state().await?;
         require_wallet_revision(&state, expected_revision)?;
         if state.diagnostic(wallet_index).is_some() {
@@ -477,15 +492,15 @@ impl WalletService {
         self.commit_candidate(&state, candidate).await
     }
 
-    /// 热钱包名称独立保存；冷钱包只有一个公开账户，沿用该记录名称而不重复存值。
-    /// 校验、修订和CAS均在同一操作门内完成，返回本次提交，不二次查询其它修订。
+    /// 热钱包名称独立保存；冷钱包只有一个公开账户，沿用该记录名称而不重复存值。 / The name of the hot wallet is kept independently; the cold wallet has only one public account, and the record name is used without repeating the value.
+    /// 校验、修订和CAS均在同一操作门内完成，返回本次提交，不二次查询其它修订。 / Verification, revision and CAS are all completed in the same operation door. Return to this submission without querying other revisions for the second time.
     pub async fn rename_wallet(
         &self,
         expected_revision: u64,
         wallet_index: u32,
         name: &str,
     ) -> Result<WalletState, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.catalog_mutation_state().await?;
         require_wallet_revision(&state, expected_revision)?;
         if let Some(profile) = state
@@ -533,13 +548,13 @@ impl WalletService {
         Ok(state)
     }
 
-    /// 只修复非法模式；记录字段、真实设备签名及回验三者都通过才写入同一CAS。
+    /// 只修复非法模式；记录字段、真实设备签名及回验三者都通过才写入同一CAS。 / Only repair the illegal mode; record field, real device signature and re-check are all written into the same CAS.
     pub async fn repair_hot_wallet(
         &self,
         expected_revision: u64,
         expected: &WalletRecord,
     ) -> Result<WalletState, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.inspected_state(expected_revision, expected).await?;
         if !expected.mode_is_invalid() {
             return Err(error(
@@ -561,7 +576,7 @@ impl WalletService {
         require_secure_device(self.vault.as_ref()).await?;
         let mut challenge = Zeroizing::new([0u8; 32]);
         self.entropy.fill(&mut challenge[..])?;
-        let message = Zeroizing::new(hot_mode_payload(profile.master_account_id(), &challenge)?);
+        let message = Zeroizing::new(hot_mode_payload(self.network.identity.genesis_hash(),profile.master_account_id(), &challenge)?);
         {
             let stored = self.encrypted_secrets.load(account.secret_ref()).await?;
             let envelope = stored
@@ -569,10 +584,12 @@ impl WalletService {
                 .cloned()
                 .ok_or_else(|| error(ContractErrorCode::NotFound, "本机账户私钥不存在"))?;
             let secret = self.vault.open(account.secret_ref(), envelope).await?;
-            if self.profiles.load().await? != state {
+            if self.load_state().await? != state {
                 return Err(conflict("钱包事实已变化，请重试"));
             }
             let signing = SigningService::new(
+                Arc::clone(&self.network),
+                &self.scope,
                 self.vault.clone(),
                 self.profiles.clone(),
                 self.encrypted_secrets.clone(),
@@ -588,8 +605,8 @@ impl WalletService {
             if !crate::sign::verify(profile.master_account_id(), message.as_slice(), signature)? {
                 return Err(error(ContractErrorCode::Integrity, "热钱包控制权验证失败"));
             }
-        } // 真实解锁秘密到此归还并清零，不进入目录CAS/返回数据。
-        if self.profiles.load().await? != state {
+        } // 真实解锁秘密到此归还并清零，不进入目录CAS/返回数据。 / The real unlock secret is returned and cleared here, and does not enter the directory CAS/return data.
+        if self.load_state().await? != state {
             return Err(conflict("钱包事实已变化，请重试"));
         }
         let diagnostics = state
@@ -614,7 +631,7 @@ impl WalletService {
         expected: &WalletRecord,
         name: &str,
     ) -> Result<WalletState, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.inspected_state(expected_revision, expected).await?;
         let renamed = expected.try_with_wallet_name(name)?;
         if &renamed == expected {
@@ -641,13 +658,13 @@ impl WalletService {
         .await
     }
 
-    /// 只删除真实快照绑定的异常槽；清理仍走原唯一计划/墓碑实现，不临时重标成热钱包。
+    /// 只删除真实快照绑定的异常槽；清理仍走原唯一计划/墓碑实现，不临时重标成热钱包。 / Only delete the abnormal slot bound by the real snapshot; clean up the original only plan/tombstone realization, and do not temporarily re-mark it as a hot wallet.
     pub async fn delete_diagnostic_wallet(
         &self,
         expected_revision: u64,
         expected: &WalletRecord,
     ) -> Result<WalletStateSnapshot, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.inspected_state(expected_revision, expected).await?;
         let committed = self.stage_record_delete(&state, expected).await?;
         self.delete_receipt(committed, expected.account_ids()).await
@@ -671,7 +688,7 @@ impl WalletService {
                 )?)
             }
             WalletRecord::Account { .. } => {
-                // 地址/账户不一致时一并检查可证明的标识；不能选择较方便的那个来证明没有秘密。
+                // 地址/账户不一致时一并检查可证明的标识；不能选择较方便的那个来证明没有秘密。 / When the address/account is inconsistent, check the certifiable identification together; you can't choose the more convenient one to prove that there is no secret.
                 for account_id in record.account_ids() {
                     if self
                         .encrypted_secrets
@@ -701,7 +718,7 @@ impl WalletService {
         record: &WalletRecord,
     ) -> Result<WalletState, EngineError> {
         let cleanup = self.record_cleanup(record).await?;
-        if self.profiles.load().await? != *state {
+        if self.load_state().await? != *state {
             return Err(conflict("钱包事实已变化，请重试"));
         }
         let diagnostics = state
@@ -738,7 +755,7 @@ impl WalletService {
         committed: WalletState,
         ids: impl IntoIterator<Item = AccountId32>,
     ) -> Result<WalletStateSnapshot, EngineError> {
-        // CAS 已确认删除；清理失败仍报告实际提交及待清理事实，重试沿原队列。
+        // CAS 已确认删除；清理失败仍报告实际提交及待清理事实，重试沿原队列。 / CAS has confirmed the deletion; the failure to clean up still reports the actual submission and pending facts, and try again along the original queue.
         let state = self
             .finish_delete(committed.clone())
             .await
@@ -746,7 +763,7 @@ impl WalletService {
         WalletStateSnapshot::deletion(&state, ids)
     }
 
-    /// 各记录动作只构造下一份事实；真实持久化、写后异常回读仍只有commit_candidate。
+    /// 各记录动作只构造下一份事实；真实持久化、写后异常回读仍只有commit_candidate。 / Each record action only constructs the next fact; there is still only commit_candidate for real persistence and abnormal readback after writing.
     async fn commit_record_change(
         &self,
         current: &WalletState,
@@ -755,7 +772,7 @@ impl WalletService {
         diagnostics: Vec<WalletRecord>,
         cleanup: Option<WalletCleanupPlan>,
     ) -> Result<WalletState, EngineError> {
-        require_no_private_key_view(current)?;
+        require_no_private_key_view(&self.scope,current)?;
         let ordered = order_after_catalog_change(current, profile.as_ref(), &cold_accounts);
         let candidate = WalletState::try_from_catalog_parts(
             next_wallet_revision(current)?,
@@ -803,7 +820,7 @@ impl WalletService {
                 "钱包数据异常，不能重标为冷钱包",
             ));
         }
-        if self.profiles.load().await? != *state {
+        if self.load_state().await? != *state {
             return Err(conflict("钱包事实已变化，请重试"));
         }
         let mut cold = state.cold_accounts().to_vec();
@@ -820,37 +837,37 @@ impl WalletService {
         Ok(account)
     }
 
-    /// 普通冷导入只读写公开状态；匹配异常记录的显式重导须完成只读秘密存在性证明。
+    /// 普通冷导入只读写公开状态；匹配异常记录的显式重导须完成只读秘密存在性证明。 / Ordinary cold import read-write-only public state; the explicit redirecting of matching abnormal records must complete the read-only secret existence proof.
     pub async fn import_cold_account(
         &self,
         account_id: AccountId32,
         name: &str,
     ) -> Result<ColdWalletAccount, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         self.import_cold_account_locked(account_id, name).await
     }
 
-    /// CC58 导入先在合同层严格还原 AccountId，再进入与 AccountId 导入相同的唯一写路径。
+    /// CC58 导入先在合同层严格还原 AccountId，再进入与 AccountId 导入相同的唯一写路径。 / CC58 Import first strictly restores AccountId at the contract layer, and then enters the same unique write path as AccountId import.
     pub async fn import_cold_cc58_account(
         &self,
         cc58_address: &str,
         name: &str,
     ) -> Result<ColdWalletAccount, EngineError> {
-        let account_id = parse_citizen_cc58_address(cc58_address)?;
-        let _guard = wallet_operation_gate().lock().await;
+        let account_id = parse_citizen_cc58_address(cc58_address,self.network.cc58_prefix)?;
+        let _guard = self.operation_gate.lock().await;
         self.import_cold_account_locked(account_id, name).await
     }
 
-    /// 公开重排入口：调用方必须基于同一 revision，且不得改变首项默认账户。
+    /// 公开重排入口：调用方必须基于同一 revision，且不得改变首项默认账户。 / Public rearranging entrance: The caller must be based on the same revision and must not change the first default account.
     ///
-    /// 默认账户变更必须走原默认账户签名授权；这里在同一把钱包操作锁内完成
-    /// revision 与首项检查，避免把普通排序伪装成默认账户切换。
+    /// 默认账户变更必须走原默认账户签名授权；这里在同一把钱包操作锁内完成 / The default account change must be authorized by the original default account signature; here it is completed in the same wallet operation lock.
+    /// revision 与首项检查，避免把普通排序伪装成默认账户切换。 / Revision and the first check to avoid disguising the ordinary order as the default account switch.
     pub async fn reorder_accounts_without_default_change(
         &self,
         expected_revision: u64,
         ordered_account_ids: Vec<AccountId32>,
     ) -> Result<WalletState, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.catalog_mutation_state().await?;
         if state.revision() != expected_revision {
             return Err(conflict("钱包目录 revision 已变化，请重新读取后重排"));
@@ -871,8 +888,8 @@ impl WalletService {
         .await
     }
 
-    /// 仅由 Engine 的同次自助换绑证明调用；不作为无授权的公开默认账户入口。
-    /// 保留完整目录 CAS，目标移到首项，其余账户相对顺序和付款选择不变。
+    /// 仅由 Engine 的同次自助换绑证明调用；不作为无授权的公开默认账户入口。 / It is only called by the same self-service binding certificate of Engine; it is not used as an unauthorized public default account entrance.
+    /// 保留完整目录 CAS，目标移到首项，其余账户相对顺序和付款选择不变。 / Keep the complete catalog CAS, move the target to the first item, and the relative order and payment selection of the remaining accounts remain unchanged.
     #[cfg(feature = "chain")]
     pub(crate) async fn commit_finalized_rebind(
         &self,
@@ -880,7 +897,7 @@ impl WalletService {
         target: AccountId32,
         ensure_current: impl Fn() -> Result<(), EngineError>,
     ) -> Result<WalletState, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         ensure_current()?;
         let state = self.catalog_mutation_state().await?;
         if state.revision() != before.revision()
@@ -935,7 +952,7 @@ impl WalletService {
                 "默认账户授权期限必须位于 1..300 秒",
             ));
         }
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.catalog_mutation_state().await?;
         if state.revision() != expected_revision {
             return Err(conflict("钱包目录 revision 已变化，请重新发起默认账户变更"));
@@ -954,7 +971,7 @@ impl WalletService {
         let mut nonce = [0_u8; DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES];
         self.entropy.fill(&mut nonce)?;
         Ok(DefaultAccountChangeAuthorization::try_new(
-            CITIZENCHAIN_GENESIS_HASH,
+            self.network.identity.genesis_hash(),
             expected_revision,
             current_default,
             state.ordered_account_ids().to_vec(),
@@ -986,7 +1003,7 @@ impl WalletService {
             ));
         }
 
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         self.require_default_change_current(authorization)?;
         let state = self.catalog_mutation_state().await?;
         if state.revision() != authorization.expected_revision()
@@ -1018,13 +1035,13 @@ impl WalletService {
         Ok(())
     }
 
-    /// 冷账户改名只变更公开展示事实，不生成或访问任何秘密。
+    /// 冷账户改名只变更公开展示事实，不生成或访问任何秘密。 / The name change of the cold account only changes the facts of public display, and does not generate or access any secrets.
     pub async fn rename_cold_account(
         &self,
         account_id: AccountId32,
         name: &str,
     ) -> Result<ColdWalletAccount, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.catalog_mutation_state().await?;
         let Some(position) = state
             .cold_accounts()
@@ -1047,9 +1064,9 @@ impl WalletService {
         Ok(renamed)
     }
 
-    /// 删除冷账户只移除公开事实和全局顺序项；已分配 wallet index 永不复用。
+    /// 删除冷账户只移除公开事实和全局顺序项；已分配 wallet index 永不复用。 / Deleting cold accounts only removes public facts and global sequence items; the allocated wallet index will never be reused.
     pub async fn delete_cold_account(&self, account_id: AccountId32) -> Result<(), EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.catalog_mutation_state().await?;
         self.delete_cold_locked(&state, account_id).await?;
         Ok(())
@@ -1085,13 +1102,13 @@ impl WalletService {
         .await
     }
 
-    /// 查询稳定账户的签名分流；未完成 provisioning 的热账户不会提前可见。
+    /// 查询稳定账户的签名分流；未完成 provisioning 的热账户不会提前可见。 / Check the signature diversion of the stable account; the hot account that has not completed provisioning will not be visible in advance.
     pub async fn account_sign_mode(
         &self,
         account_id: AccountId32,
     ) -> Result<Option<WalletSignMode>, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
-        let state = self.profiles.load().await?;
+        let _guard = self.operation_gate.lock().await;
+        let state = self.load_state().await?;
         if stable_profile(&state)
             .as_ref()
             .is_some_and(|profile| profile.account_by_id(account_id).is_some())
@@ -1104,19 +1121,19 @@ impl WalletService {
         }
     }
 
-    /// 完整验证硬件密钥、每个密文和 child 公钥后才返回可用 profile。
+    /// 完整验证硬件密钥、每个密文和 child 公钥后才返回可用 profile。 / After fully verifying the hardware key, each crypton and child public key, the available profile will be returned.
     pub async fn usable_profile(&self) -> Result<Option<WalletProfile>, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         self.usable_profile_locked().await
     }
 
-    /// 生成一次性助记词会话，但不持久化任何钱包事实。
+    /// 生成一次性助记词会话，但不持久化任何钱包事实。 / Generate a one-time mnemonic phrase session, but do not persist any wallet facts.
     pub async fn prepare_create(
         &self,
         word_count: WalletWordCount,
         password: Zeroizing<String>,
     ) -> Result<PreparedWalletCreation, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         require_secure_device(self.vault.as_ref()).await?;
         let state = self.reconcile_locked().await?;
         if state.has_hot_wallet_record() {
@@ -1130,15 +1147,15 @@ impl WalletService {
         Ok(PreparedWalletCreation { mnemonic, password })
     }
 
-    /// 用户已经确认备份后，消费一次性会话并提交钱包。
+    /// 用户已经确认备份后，消费一次性会话并提交钱包。 / After the user has confirmed the backup, consume the one-time session and submit the wallet.
     ///
-    /// 此方法之前的崩溃不会留下持久钱包；进入本方法前用户已经取得恢复词，因此提交后的
-    /// 进程终止不会形成“设备有钱包但用户从未见过助记词”的不可恢复状态。
+    /// 此方法之前的崩溃不会留下持久钱包；进入本方法前用户已经取得恢复词，因此提交后的 / The previous crash of this method will not leave a persistent wallet; before entering this method, the user has obtained the recovery word, so after submission
+    /// 进程终止不会形成“设备有钱包但用户从未见过助记词”的不可恢复状态。 / Process termination will not form an irrecoverable state of "the device has a wallet but the user has never seen the mnemonic phrase".
     pub async fn commit_create_after_backup(
         &self,
         prepared: PreparedWalletCreation,
     ) -> Result<WalletProfile, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         require_secure_device(self.vault.as_ref()).await?;
         let state = self.reconcile_locked().await?;
         if state.has_hot_wallet_record() {
@@ -1177,7 +1194,7 @@ impl WalletService {
         mnemonic: &SecretBuffer,
         password: &str,
     ) -> Result<WalletProfile, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         require_secure_device(self.vault.as_ref()).await?;
         let state = self.reconcile_locked().await?;
         if state.has_hot_wallet_record() {
@@ -1210,7 +1227,7 @@ impl WalletService {
             .ok_or_else(|| error(ContractErrorCode::Integrity, "导入钱包完成后 profile 缺失"))
     }
 
-    /// 按显式签名算法追加指定账户序号。
+    /// 按显式签名算法追加指定账户序号。 / Add the specified account serial number according to the explicit signature algorithm.
     pub async fn add_accounts(
         &self,
         mnemonic: &SecretBuffer,
@@ -1218,21 +1235,21 @@ impl WalletService {
         indices: &[u32],
         algorithm: mldsa::AccountAlgorithm,
     ) -> Result<WalletProfile, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         require_secure_device(self.vault.as_ref()).await?;
         let state = self.reconcile_locked().await?;
         self.add_accounts_locked(mnemonic, password, Some(indices), algorithm, state)
             .await
     }
 
-    /// 在同一操作门内计算所选签名方式的下一个序号并提交。
+    /// 在同一操作门内计算所选签名方式的下一个序号并提交。 / Calculate the next serial number of the selected signature method in the same operation gate and submit it.
     pub async fn add_next_account(
         &self,
         mnemonic: &SecretBuffer,
         password: &str,
         algorithm: mldsa::AccountAlgorithm,
     ) -> Result<WalletProfile, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         require_secure_device(self.vault.as_ref()).await?;
         let state = self.reconcile_locked().await?;
         self.add_accounts_locked(mnemonic, password, None, algorithm, state)
@@ -1272,7 +1289,7 @@ impl WalletService {
         }
         self.require_existing_profile_secrets(&profile).await?;
 
-        // 一次派生同时核对钱包归属和序号；不保存算法标签，也不按显示名称判断算法。
+        // 一次派生同时核对钱包归属和序号；不保存算法标签，也不按显示名称判断算法。 / Check the wallet attribution and serial number at the same time; do not save the algorithm label, and do not judge the algorithm according to the display name.
         let check_indices: Vec<_> = std::iter::once(0)
             .chain(if indices.is_none() {
                 profile
@@ -1365,13 +1382,13 @@ impl WalletService {
             owners.push(SecretOwner::from_bytes(owner));
         }
         let operation_id = mint_owner(self.entropy.as_ref(), &forbidden)?;
-        // 一次认证覆盖本请求固定的完整序号集合；不打开已有账户秘密。
+        // 一次认证覆盖本请求固定的完整序号集合；不打开已有账户秘密。 / One authentication covers the fixed complete serial number set of this request; do not open the existing account secret.
         self.require_add_active()?;
         self.vault
             .authorize_add_accounts(operation_id, profile.wallet_index(), generation)
             .await?;
         self.require_add_active()?;
-        if self.profiles.load().await? != state {
+        if self.load_state().await? != state {
             return Err(conflict("追加认证期间钱包状态已变化"));
         }
         let created_at = self.clock.now_millis()?;
@@ -1386,7 +1403,7 @@ impl WalletService {
                 "量子"
             };
             let full_name = format!("{algorithm_label}账户{}", derived.index());
-            // 长编号仍保留完整数值；仅缩短本机标签前缀，不改变派生路径或编号上限。
+            // 长编号仍保留完整数值；仅缩短本机标签前缀，不改变派生路径或编号上限。 / The long number still retains the complete value; only shorten the local label prefix without changing the derived path or the upper limit of the number.
             let name = if full_name.chars().count() <= MAX_WALLET_ACCOUNT_NAME_SCALARS {
                 full_name
             } else {
@@ -1396,7 +1413,7 @@ impl WalletService {
                 derived.index(),
                 account_id,
                 secret_ref,
-                citizen_cc58_address(account_id),
+                citizen_cc58_address(account_id,self.network.cc58_prefix),
                 name,
                 created_at,
             )?;
@@ -1439,7 +1456,7 @@ impl WalletService {
             self.rollback_provisioning(&plan).await?;
             return Err(original);
         }
-        // 返回本次真实提交的profile，不在解锁后额外查询并把后续读取失败误报为未追加。
+        // 返回本次真实提交的profile，不在解锁后额外查询并把后续读取失败误报为未追加。 / Return to the profile of the real submission this time, do not make an additional query after unlocking, and misreport the subsequent reading failure as not added.
         Ok(target)
     }
 
@@ -1447,7 +1464,7 @@ impl WalletService {
         &self,
         account_id: AccountId32,
     ) -> Result<WalletProfile, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.reconcile_locked().await?;
         let profile = state
             .profile()
@@ -1473,9 +1490,9 @@ impl WalletService {
         account_id: AccountId32,
         name: &str,
     ) -> Result<WalletProfile, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
-        let state = self.profiles.load().await?;
-        require_no_private_key_view(&state)?;
+        let _guard = self.operation_gate.lock().await;
+        let state = self.load_state().await?;
+        require_no_private_key_view(&self.scope,&state)?;
         if state.provisioning().is_some()
             || state.cleanup().is_some()
             || !state.cleanup_queue().is_empty()
@@ -1499,7 +1516,7 @@ impl WalletService {
     }
 
     pub async fn delete_account(&self, account_id: AccountId32) -> Result<(), EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.reconcile_locked().await?;
         let committed = self.delete_hot_locked(&state, account_id).await?;
         self.finish_delete(committed).await?;
@@ -1511,14 +1528,14 @@ impl WalletService {
         account_id: AccountId32,
         hardware: Result<(), EngineError>,
     ) -> Result<WalletStateSnapshot, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
-        let state = self.profiles.load().await?;
+        let _guard = self.operation_gate.lock().await;
+        let state = self.load_state().await?;
         if state
             .cold_accounts()
             .iter()
             .any(|account| account.account_id() == account_id)
         {
-            require_stable_catalog(&state)?;
+            require_stable_catalog(&self.scope,&state)?;
             let committed = self.delete_cold_locked(&state, account_id).await?;
             return WalletStateSnapshot::deletion(&committed, [account_id]);
         }
@@ -1576,13 +1593,13 @@ impl WalletService {
         .await
     }
 
-    /// 擦除同一个目录和已确认的秘密，不建立另一份队列；空目录允许重试。
+    /// 擦除同一个目录和已确认的秘密，不建立另一份队列；空目录允许重试。 / Erase the same directory and confirmed secrets, and do not establish another queue; empty directories allow retry.
     pub(crate) async fn wipe_wallets(
         &self,
         hardware: Result<(), EngineError>,
     ) -> Result<WalletStateSnapshot, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
-        let current = self.profiles.load().await?;
+        let _guard = self.operation_gate.lock().await;
+        let current = self.load_state().await?;
         if current.profile().is_some()
             || current.provisioning().is_some()
             || current.cleanup().is_some()
@@ -1629,16 +1646,16 @@ impl WalletService {
         self.delete_receipt(committed, ids).await
     }
 
-    /// 原“签名并删除”的无UI原子动作；擦除继续使用delete_wallet，不新增认证。
+    /// 原“签名并删除”的无UI原子动作；擦除继续使用delete_wallet，不新增认证。 / The original "sign and delete" non-UI atomic action; erase to continue to use delete_wallet, no new authentication.
     pub async fn sign_and_delete_wallet(&self) -> Result<WalletStateSnapshot, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         let state = self.reconcile_locked().await?;
-        require_no_private_key_view(&state)?;
+        require_no_private_key_view(&self.scope,&state)?;
         let profile = state
             .profile()
             .cloned()
             .ok_or_else(|| error(ContractErrorCode::NotFound, "钱包不存在"))?;
-        // 仅本机使用的随机挑战，不构造链/QR协议，也不把签名或秘密交给宿主。
+        // 仅本机使用的随机挑战，不构造链/QR协议，也不把签名或秘密交给宿主。 / Random challenges used only by the machine do not construct the chain/QR protocol, and do not hand over the signature or secret to the host.
         let mut nonce = [0_u8; 32];
         self.entropy.fill(&mut nonce)?;
         let mut challenge = Vec::with_capacity(80);
@@ -1646,6 +1663,8 @@ impl WalletService {
         challenge.extend_from_slice(profile.master_account_id().as_bytes());
         challenge.extend_from_slice(profile.generation().as_bytes());
         let signing = SigningService::new(
+                Arc::clone(&self.network),
+                &self.scope,
             self.vault.clone(),
             self.profiles.clone(),
             self.encrypted_secrets.clone(),
@@ -1659,18 +1678,18 @@ impl WalletService {
                 "删除钱包授权签名验证失败",
             ));
         }
-        let current = self.profiles.load().await?;
+        let current = self.load_state().await?;
         if current != state {
             return Err(conflict("钱包在签名删除授权期间发生变化"));
         }
-        // 授权/删除共享操作门和代际，最终只调用既有CAS与清理恢复实现。
+        // 授权/删除共享操作门和代际，最终只调用既有CAS与清理恢复实现。 / Authorize/delete shared operation gate and intergenerational, and finally only call the existing CAS and clean-up recovery implementation.
         let record = WalletRecord::from_profile(&profile);
         let committed = self.stage_record_delete(&current, &record).await?;
         self.delete_receipt(committed, record.account_ids()).await
     }
 
     pub async fn reconcile_cleanup(&self) -> Result<(), EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         self.reconcile_locked().await?;
         Ok(())
     }
@@ -1709,18 +1728,18 @@ impl WalletService {
                     index,
                     account_id,
                     secret_ref,
-                    citizen_cc58_address(account_id),
+                    citizen_cc58_address(account_id,self.network.cc58_prefix),
                     format!("{kind}账户{index}"),
                     created_at,
                 )?);
-                // 金库密文按真实账户绑定；受控缓冲区只在封装期间持有秘密副本。
+                // 金库密文按真实账户绑定；受控缓冲区只在封装期间持有秘密副本。 / The vault secret text is bound to the real account; the controlled buffer only holds a secret copy during the encapsulation period.
                 pending.push(PendingSecret {
                     secret_ref,
                     secret: secret.with_secret(|bytes| SecretBuffer::try_new(bytes.to_vec()))?,
                 });
             }
         }
-        // 目录仍从当前构建的默认签名方式的账户0开始。
+        // 目录仍从当前构建的默认签名方式的账户0开始。 / The directory still starts from the account 0 of the default signature method currently built.
         let primary_id = accounts
             .first()
             .map(WalletAccount::account_id)
@@ -1756,9 +1775,9 @@ impl WalletService {
             .provisioning()
             .ok_or_else(|| error(ContractErrorCode::Integrity, "provisioning 计划缺失"))?;
         let operation_id = *plan.operation_id();
-        // 新钱包只初始化一次；追加计划保留 previous_profile，必须复用原硬件密钥。
+        // 新钱包只初始化一次；追加计划保留 previous_profile，必须复用原硬件密钥。 / The new wallet is only initialized once; the additional plan keeps the previous_profile, and the original hardware key must be reused.
         if plan.previous_profile().is_none() {
-            let latest = self.profiles.load().await?;
+            let latest = self.load_state().await?;
             if latest.provisioning() != Some(plan) || latest.profile() != claimed.profile() {
                 return Err(conflict("密钥初始化前 provisioning 所有权已变化"));
             }
@@ -1773,7 +1792,7 @@ impl WalletService {
                 self.require_add_active()?;
             }
             let secret_ref = pending_secret.secret_ref;
-            // 账户身份在加密前由真实派生秘密反证，不能只相信调用方的公开字段。
+            // 账户身份在加密前由真实派生秘密反证，不能只相信调用方的公开字段。 / The account identity is derived from the truth before encryption, and the public field of the caller cannot only be trusted.
             if !crate::sign::matches_account(&pending_secret.secret, secret_ref.account_id())? {
                 return Err(error(
                     ContractErrorCode::Integrity,
@@ -1792,7 +1811,7 @@ impl WalletService {
         if adding {
             self.require_add_active()?;
         }
-        let latest = self.profiles.load().await?;
+        let latest = self.load_state().await?;
         if latest.profile() != claimed.profile()
             || latest.provisioning() != claimed.provisioning()
             || latest.cleanup().is_some()
@@ -1818,7 +1837,7 @@ impl WalletService {
         operation_id: [u8; 16],
         pending: PendingSecret,
     ) -> Result<crate::wallet::vault::EncryptedSecretEnvelope, EngineError> {
-        // 封装前后都核对持久所有权；追加不能因复用硬件钥而绕过账户级操作隔离。
+        // 封装前后都核对持久所有权；追加不能因复用硬件钥而绕过账户级操作隔离。 / Check the persistent ownership before and after encapsulation; add that you can't bypass the account-level operation isolation due to the reuse of hardware keys.
         self.require_secret_write_ownership(operation_id, pending.secret_ref)
             .await?;
         let envelope = self
@@ -1871,14 +1890,14 @@ impl WalletService {
         }
     }
 
-    /// seal 可跨越其它进程的恢复动作；返回后必须重新核对公开所有权。
-    /// 最后的跨存储竞态仍由 blob tombstone 与 vault generation retirement 双重封死。
+    /// seal 可跨越其它进程的恢复动作；返回后必须重新核对公开所有权。 / Seal can cross the recovery action of other processes; after returning, the public ownership must be rechecked.
+    /// 最后的跨存储竞态仍由 blob tombstone 与 vault generation retirement 双重封死。 / The final cross-storage competition is still blocked by blob tombstone and vault generation retirement.
     async fn require_secret_write_ownership(
         &self,
         operation_id: [u8; 16],
         secret_ref: SecretRef,
     ) -> Result<(), EngineError> {
-        let state = self.profiles.load().await?;
+        let state = self.load_state().await?;
         let provisioning_owns = state.provisioning().is_some_and(|plan| {
             plan.operation_id() == &operation_id && plan.secret_refs().contains(&secret_ref)
         });
@@ -1901,7 +1920,7 @@ impl WalletService {
         expected: &WalletState,
         saved: &[(SecretRef, crate::wallet::vault::EncryptedSecretEnvelope)],
     ) -> Result<(), EngineError> {
-        let persisted = self.profiles.load().await?;
+        let persisted = self.load_state().await?;
         if persisted.profile() != expected.profile()
             || persisted.provisioning() != expected.provisioning()
             || persisted.cleanup() != expected.cleanup()
@@ -1946,8 +1965,8 @@ impl WalletService {
             }
         }
         if plan.previous_profile().is_none() {
-            // 所有账户已逐份核对派生归属、封装结果与持久字节；同代际硬件解封只验收主账户一次。
-            // 不按账户数量重复请求认证，也不缓存认证结果；追加继续沿用原整批认证。
+            // 所有账户已逐份核对派生归属、封装结果与持久字节；同代际硬件解封只验收主账户一次。 / All accounts have been checked for derivative attribution, encapsulation results and persistent bytes one; the inter-generation hardware unblocking only accepts the main account once.
+            // 不按账户数量重复请求认证，也不缓存认证结果；追加继续沿用原整批认证。 / Do not repeatedly request authentication according to the number of accounts, and do not cache the authentication results; continue to use the original batch of authentication.
             let profile = persisted
                 .profile()
                 .ok_or_else(|| conflict("新钱包验收缺少公开账户事实"))?;
@@ -1961,7 +1980,7 @@ impl WalletService {
     }
 
     async fn usable_profile_locked(&self) -> Result<Option<WalletProfile>, EngineError> {
-        let state = self.profiles.load().await?;
+        let state = self.load_state().await?;
         let profile = stable_profile(&state);
         let Some(profile) = profile else {
             return Ok(None);
@@ -1979,7 +1998,7 @@ impl WalletService {
                 return Ok(None);
             }
         }
-        if self.profiles.load().await? != state {
+        if self.load_state().await? != state {
             return Err(conflict("钱包完整核验期间公开事实发生变化"));
         }
         Ok(Some(profile))
@@ -2027,8 +2046,8 @@ impl WalletService {
         Ok(())
     }
 
-    /// `usable_profile` 只把“密文缺失/公钥错配”解释为不可用；仓储、认证和金库异常
-    /// 必须原样上抛，不能伪装成设备上没有钱包。
+    /// `usable_profile` 只把“密文缺失/公钥错配”解释为不可用；仓储、认证和金库异常 / `usable_profile` only interprets "missing cidtext/public key mismatch" as unavailable; warehousing, authentication and vault abnormalities
+    /// 必须原样上抛，不能伪装成设备上没有钱包。 / It must be thrown away as it is, and you can't pretend that there is no wallet on the device.
     async fn secret_is_usable(&self, secret_ref: SecretRef) -> Result<bool, EngineError> {
         let snapshot = self.encrypted_secrets.load(secret_ref).await?;
         let Some(envelope) = snapshot.envelope().cloned() else {
@@ -2058,11 +2077,11 @@ impl WalletService {
     }
 
     async fn reconcile_locked(&self) -> Result<WalletState, EngineError> {
-        let mut state = self.profiles.load().await?;
-        require_no_private_key_view(&state)?;
-        // 与已验证 Dart 实现保持相同恢复优先级：先清理补偿队列，再完成活动 cleanup，
-        // 最后才把崩溃遗留 provisioning 转成 cleanup。这样一个暂时失败的活动计划
-        // 不会无限阻塞此前已经取得所有权的独立孤儿清理。
+        let mut state = self.load_state().await?;
+        require_no_private_key_view(&self.scope,&state)?;
+        // 与已验证 Dart 实现保持相同恢复优先级：先清理补偿队列，再完成活动 cleanup， / Maintain the same recovery priority as the verified Dart implementation: clean up the compensation queue first, and then complete the activity cleanup,
+        // 最后才把崩溃遗留 provisioning 转成 cleanup。这样一个暂时失败的活动计划 / Finally, the provisioning left over from the crash was converted into cleanup. Such a temporarily failed activity plan
+        // 不会无限阻塞此前已经取得所有权的独立孤儿清理。 / It will not infinitely block the cleaning of independent orphans who have previously obtained ownership.
         for _ in 0..(MAX_CLEANUP_QUEUE + 3) {
             if let Some(next_cleanup) = state.cleanup_queue().first().cloned() {
                 state = self.finish_queued_cleanup(next_cleanup).await?;
@@ -2096,7 +2115,7 @@ impl WalletService {
     ) -> Result<(), EngineError> {
         let cleanup = cleanup_from_provisioning(expected)?;
         for _ in 0..MAX_CAS_ATTEMPTS {
-            let state = self.profiles.load().await?;
+            let state = self.load_state().await?;
             if state.cleanup() == Some(&cleanup) {
                 self.finish_active_cleanup(state).await?;
                 return Ok(());
@@ -2159,7 +2178,7 @@ impl WalletService {
             .cloned()
             .ok_or_else(|| conflict("没有活动 cleanup 计划"))?;
         for _ in 0..MAX_CAS_ATTEMPTS {
-            let latest = self.profiles.load().await?;
+            let latest = self.load_state().await?;
             if latest.cleanup().is_none() {
                 if latest.cleanup_queue().contains(&expected) {
                     return self.finish_queued_cleanup(expected).await;
@@ -2191,16 +2210,16 @@ impl WalletService {
         Err(conflict("cleanup 完成事实超过最大 CAS 重试次数"))
     }
 
-    /// 完成队列中的 exact cleanup 而不夺走当前活动 cleanup 的所有权。
+    /// 完成队列中的 exact cleanup 而不夺走当前活动 cleanup 的所有权。 / Complete the exact cleanup in the queue without taking away the ownership of the current activity cleanup.
     ///
-    /// 每次物理删除后只移除同一个计划；其它 profile/provisioning/cleanup 和队列顺序
-    /// 原样保留。写后冲突时重新回读并幂等重放，绝不靠“最后一次看到的 revision”猜成功。
+    /// 每次物理删除后只移除同一个计划；其它 profile/provisioning/cleanup 和队列顺序 / After each physical deletion, remove only that same plan; retain all other profile/provisioning/cleanup state and queue ordering
+    /// 原样保留。写后冲突时重新回读并幂等重放，绝不靠“最后一次看到的 revision”猜成功。 / unchanged. On a post-write conflict, reread and replay idempotently; never infer success from the last observed revision.
     async fn finish_queued_cleanup(
         &self,
         expected: WalletCleanupPlan,
     ) -> Result<WalletState, EngineError> {
         for _ in 0..MAX_CAS_ATTEMPTS {
-            let latest = self.profiles.load().await?;
+            let latest = self.load_state().await?;
             let Some(position) = latest
                 .cleanup_queue()
                 .iter()
@@ -2363,14 +2382,14 @@ impl WalletService {
         cleanup: Option<WalletCleanupPlan>,
         cleanup_queue: Vec<WalletCleanupPlan>,
     ) -> Result<WalletState, EngineError> {
-        require_no_private_key_view(current)?;
+        require_no_private_key_view(&self.scope,current)?;
         let next_revision = current
             .revision()
             .checked_add(1)
             .ok_or_else(|| error(ContractErrorCode::InvalidState, "钱包 revision 已耗尽"))?;
         let ordered_account_ids =
             order_after_catalog_change(current, profile.as_ref(), current.cold_accounts());
-        // 新热钱包只在provisioning真实提交后成为付款选择；准备/回滚不覆盖原选择。
+        // 新热钱包只在provisioning真实提交后成为付款选择；准备/回滚不覆盖原选择。 / A new hot wallet becomes the payment selection only after provisioning actually commits; preparation/rollback never overwrites the previous selection.
         let created = current
             .provisioning()
             .is_some_and(|plan| plan.previous_profile().is_none())
@@ -2432,7 +2451,7 @@ impl WalletService {
                 "冷账户 wallet index 已耗尽",
             )
         })?;
-        // 原冷导入页没有名称输入；默认标签由真实分配编号生成，不让App预读推算。
+        // 原冷导入页没有名称输入；默认标签由真实分配编号生成，不让App预读推算。 / There is no name input on the original cold import page; the default label is generated by the real allocation number, which does not allow the App to pre-read the calculation.
         let default_name = format!("钱包{wallet_index}");
         let default_name = if default_name.chars().count() <= MAX_WALLET_ACCOUNT_NAME_SCALARS {
             default_name
@@ -2447,7 +2466,7 @@ impl WalletService {
         let account = ColdWalletAccount::try_new(
             wallet_index,
             account_id,
-            citizen_cc58_address(account_id),
+            citizen_cc58_address(account_id,self.network.cc58_prefix),
             name,
             self.clock.now_millis()?,
         )?;
@@ -2466,10 +2485,10 @@ impl WalletService {
         Ok(account)
     }
 
-    /// 冷账户/顺序写入不得为方便而重放热钱包 cleanup，因为那会触发金库调用。
+    /// 冷账户/顺序写入不得为方便而重放热钱包 cleanup，因为那会触发金库调用。 / Cold account/sequential writing should not replay the hot wallet cleanup for convenience, because it will trigger the vault call.
     async fn catalog_mutation_state(&self) -> Result<WalletState, EngineError> {
-        let state = self.profiles.load().await?;
-        require_stable_catalog(&state)?;
+        let state = self.load_state().await?;
+        require_stable_catalog(&self.scope,&state)?;
         Ok(state)
     }
 
@@ -2481,7 +2500,7 @@ impl WalletService {
         next_cold_wallet_index: u32,
         active_wallet_index: Option<u32>,
     ) -> Result<WalletState, EngineError> {
-        require_no_private_key_view(current)?;
+        require_no_private_key_view(&self.scope,current)?;
         let next_revision = current
             .revision()
             .checked_add(1)
@@ -2529,7 +2548,7 @@ impl WalletService {
     }
 }
 
-/// 已选钱包仍在则保留；删除已选钱包时沿原交互取剩余最后一个，未选择不擅自选择。
+/// 已选钱包仍在则保留；删除已选钱包时沿原交互取剩余最后一个，未选择不擅自选择。 / If the selected wallet is still there, it will be kept; when deleting the selected wallet, take the remaining last one along the original interaction, and do not select it without authorization.
 fn retained_wallet_selection(selection: Option<u32>, state: &WalletState) -> Option<u32> {
     selection.and_then(|index| {
         if state.contains_wallet(index) {
@@ -2554,7 +2573,7 @@ fn next_wallet_revision(state: &WalletState) -> Result<u64, EngineError> {
         .ok_or_else(|| error(ContractErrorCode::InvalidState, "钱包 revision 已耗尽"))
 }
 
-/// 单一有效目录顺序投影：保留仍有效账户的顺序，新建或验证恢复的账户稳定追加到末尾。
+/// 单一有效目录顺序投影：保留仍有效账户的顺序，新建或验证恢复的账户稳定追加到末尾。 / Single valid directory sequence projection: keep the order of still valid accounts, and the newly created or verified restored accounts are stably added to the end.
 fn order_after_catalog_change(
     current: &WalletState,
     profile: Option<&WalletProfile>,
@@ -2615,10 +2634,10 @@ fn is_conflict(error: &EngineError) -> bool {
     )
 }
 
-/// 钱包模式证明的唯一载荷编码；固定创世、账户、SCALE hot及本次挑战。
-fn hot_mode_payload(account: AccountId32, challenge: &[u8; 32]) -> ContractResult<Vec<u8>> {
+/// 钱包模式证明的唯一载荷编码；固定创世、账户、SCALE hot及本次挑战。 / The unique payload code proved by the wallet mode; fixed creation, account, SCALE hot and this challenge.
+fn hot_mode_payload(genesis:crate::chain::Hash32,account: AccountId32, challenge: &[u8; 32]) -> ContractResult<Vec<u8>> {
     let mut payload = Zeroizing::new(Vec::with_capacity(100));
-    payload.extend_from_slice(CITIZENCHAIN_GENESIS_HASH.as_bytes());
+    payload.extend_from_slice(genesis.as_bytes());
     payload.extend_from_slice(account.as_bytes());
     payload.extend_from_slice(b"\x0chot");
     payload.extend_from_slice(challenge);

@@ -1,7 +1,7 @@
-//! 归并同功能ABI合同，保留原模块、测试函数及断言资源边界。
+//! 归并同功能ABI合同，保留原模块、测试函数及断言资源边界。 / The ABI contract is merged with the same function, and the original module, test function and assertions resource boundaries are retained.
 
 mod capability_boundary {
-//! 固定 light-base 的轻节点职责，并拒绝真实的跨产品源码依赖。
+//! 固定 light-base 的轻节点职责，并拒绝真实的跨产品源码依赖。 / Fix the light node responsibility of light-base and reject the real cross-product source code dependence.
 
 const MANIFEST: &str = include_str!("../../../smoldot/light-base/Cargo.toml");
 const LIB_SOURCE: &str = include_str!("../../../smoldot/light-base/src/lib.rs");
@@ -70,7 +70,7 @@ fn product_features_and_cross_product_paths_are_absent() {
 }
 
 mod light_client_boundary {
-//! 固定轻客户端共识能力，并阻止全节点密钥路径进入 CitizenSDK。
+//! 固定轻客户端共识能力，并阻止全节点密钥路径进入 CitizenSDK。 / Fix the light client consensus ability and prevent the full node key path from entering CitizenSDK.
 
 use std::path::Path;
 
@@ -157,7 +157,7 @@ fn product_features_are_absent_from_consensus_roots() {
 }
 
 mod network_sync_boundary {
-//! 固定完整轻节点的网络、同步、交易与内部 workspace 边界。
+//! 固定完整轻节点的网络、同步、交易与内部 workspace 边界。 / Fix the network, synchronization, transaction and internal workspace boundaries of complete light nodes.
 
 use std::path::Path;
 
@@ -271,7 +271,7 @@ fn product_features_and_cross_product_paths_are_absent() {
 }
 
 mod state_runtime_boundary {
-//! 固定轻节点状态、runtime 与 RPC 能力，并拒绝第二套私钥管理路径。
+//! 固定轻节点状态、runtime 与 RPC 能力，并拒绝第二套私钥管理路径。 / Fix the light node status, runtime and RPC capabilities, and reject the second set of private key management paths.
 
 use std::path::Path;
 

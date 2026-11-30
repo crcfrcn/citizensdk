@@ -1,4 +1,4 @@
-// 管理Android Flutter实例、受控资源和订阅，收敛关闭及安全诊断。
+// 管理Android Flutter实例、受控资源和订阅，收敛关闭及安全诊断。 / Manage Android Flutter instances, controlled resources and subscriptions, convergence shutdown and security diagnosis.
 
 package org.citizen.sdk
 
@@ -19,7 +19,7 @@ import java.util.UUID
 import org.citizen.sdk.internal.SensitiveBytes
 
 /** Owns public Flutter session identities without exposing Core ownership IDs. */
-/** 诊断只接受闭集事实；保留最新128条，不接收异常、账户或会话标识。 */
+/** 诊断只接受闭集事实；保留最新128条，不接收异常、账户或会话标识。 / Diagnostics accept only a closed set of facts and retain the latest 128 entries; exceptions, accounts, and session identifiers are not accepted. */
 internal class Diagnostics(private val emit: (String) -> Unit) {
     enum class Phase { BEGIN, ADMISSION, DECODE, COMPLETE }
     enum class Sync { UNKNOWN, SYNCING, USABLE, UNAVAILABLE }
@@ -31,16 +31,19 @@ internal class Diagnostics(private val emit: (String) -> Unit) {
     private val allowed = setOf("open", "start", "stop", "getSyncStatus", "getWalletState", "inspectWallets", "releaseWalletInspection", "cancelOperation")
     private val points = setOf("NONE", "ADMISSION", "LOCAL_READ", "RESULT_READY") + StartStep.entries.map { it.name }
 
-    /** 由SDK自己的平台上下文确定私有文件；从不接受宿主交付的任意路径。 */
+    /** 由SDK自己的平台上下文确定私有文件；从不接受宿主交付的任意路径。 / Resolve private files from the SDK-owned platform context; never accept arbitrary paths supplied by the host. */
     @Synchronized fun attachJournal(file: java.io.File, build: String = "unknown") {
         try {
             if (file.parentFile?.canonicalFile != file.parentFile?.absoluteFile ||
                 file.canonicalFile != file.absoluteFile) return
             if (build != "unknown" && !Regex("^[0-9]{1,19}:[0-9]{1,19}$").matches(build)) return
             buildIdentity = build
+            val pending = records.toList()
+            records.clear()
             journal = file
             readJournal(file)?.forEach { append(it) }
-        } catch (_: Throwable) { /* 诊断故障不影响SDK操作。 */ }
+            pending.forEach { append(it); persist(it) }
+        } catch (_: Throwable) { /* 诊断故障不影响SDK操作。 / The diagnosis of faults does not affect the operation of SDK. */ }
     }
     private fun valid(row: List<Any?>): Boolean = row.size == 6 && row[0] in allowed &&
         row[1] in Phase.entries.map { it.name } && row[2] is Int && (row[2] as Int) in 0..22 &&
@@ -72,7 +75,7 @@ internal class Diagnostics(private val emit: (String) -> Unit) {
         val millis = (elapsedNanos.coerceAtLeast(0) / 1_000_000).coerceAtMost(86_400_000)
         val fixedPoint = if (method == "start") startStep.name else point
         val row = listOf(method, phase.name, code.value, stage?.value ?: 0, fixedPoint, millis)
-        // 连续相同健康状态去重；新的失败永不因历史容量耗尽而丢弃。
+        // 连续相同健康状态去重；新的失败永不因历史容量耗尽而丢弃。 / The same health status is repeated in a row; new failures will never be discarded by the exhaustion of historical capacity.
         val key = "$method/${phase.name}"
         val signature = row.take(5) + listOf(lifecycle?.name ?: "UNKNOWN", sync.name)
         if (code == CitizenSdkErrorCode.OK && last[key] == signature) return
@@ -95,13 +98,20 @@ internal class Diagnostics(private val emit: (String) -> Unit) {
                 if (!temporary.renameTo(file)) { temporary.delete(); return }
                 file.setReadable(false, false); file.setWritable(false, false)
                 file.setReadable(true, true); file.setWritable(true, true)
-            } catch (_: Throwable) { /* 日志故障不改变原请求结果。 */ }
+            } catch (_: Throwable) { /* 日志故障不改变原请求结果。 / Log failure does not change the result of the original request. */ }
         }
     }
-    companion object { private val journalLock = Any() }
+    companion object {
+        private val journalLock = Any()
+        fun journalName(scope: String): String? = when {
+            scope.isEmpty() -> null
+            scope.startsWith("citizenchain-cn-") && scope.endsWith("/legacy") -> "citizensdk-diagnostics.log"
+            else -> "citizensdk-diagnostics-" + scope.replace('/', '_') + ".log"
+        }
+    }
 }
 
-/** 只认可Rust固定文案；异常原文、后缀、控制字符和其它方法一律映射为NONE。 */
+/** 只认可Rust固定文案；异常原文、后缀、控制字符和其它方法一律映射为NONE。 / Only Rust fixed copy is recognized; abnormal original text, suffix, control characters and other methods are all mapped to NONE. */
 internal fun decodeStartStep(code: CitizenSdkErrorCode, message: String?): Diagnostics.StartStep {
     if (code != CitizenSdkErrorCode.PANIC) return Diagnostics.StartStep.NONE
     val prefix = "CitizenSDK start panicked at "
@@ -158,7 +168,7 @@ internal fun closeLifecycle(
 private const val CITIZEN_SDK_OPEN_INVALID_STATE =
     "CitizenSDK operation is invalid in the current state"
 
-/** Open没有业务输入；只允许单行有界宿主不变量穿过Flutter边界，其他内容仍使用通用文案。 */
+/** Open没有业务输入；只允许单行有界宿主不变量穿过Flutter边界，其他内容仍使用通用文案。 / Open has no business input; only single-line bounded host invariants are allowed to cross the Flutter boundary, and other contents still use general copywriting. */
 internal fun openInvalidState(message: String?): String {
     val value = message ?: return CITIZEN_SDK_OPEN_INVALID_STATE
     if (value.toByteArray(Charsets.UTF_8).size !in 1..512 ||
@@ -167,7 +177,7 @@ internal fun openInvalidState(message: String?): String {
     return value
 }
 
-/** Open宿主错误同样没有业务输入；只暴露受限类型名与单行消息。 */
+/** Open宿主错误同样没有业务输入；只暴露受限类型名与单行消息。 / Open host errors also have no business input; only restricted type names and single-line messages are exposed. */
 internal fun openHostFailure(error: Throwable): String {
     val type = error.javaClass.simpleName.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9]{0,127}")) }
         ?: return "CitizenSDK host failure"
@@ -319,7 +329,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
 
         fun dispatchAccepted(action: () -> Unit): Boolean = synchronized(stateLock) {
             if (closing) return false
-            // 接纳已在参数解码前由Core执行；本锁仅防detach穿过原生调用及在途登记。
+            // 接纳已在参数解码前由Core执行；本锁仅防detach穿过原生调用及在途登记。 / Accepting has been executed by Core before parameter decoding; this lock only prevents detach from passing through native calls and in-tray registration.
             action()
             true
         }
@@ -399,7 +409,14 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
 
     fun dispatch(request: Codec.Request, result: MethodChannel.Result) {
         if (request is Codec.Request.Open) {
-            open(request.modules, result)
+            open(request, result)
+            return
+        }
+        if (request is Codec.Request.CheckNetwork) {
+            try {
+                val snapshot=CitizenSdk.prepareNetwork(applicationContext,request.countryCode,request.modules)
+                success(result,"",0,listOf(snapshot.bytes()))
+            } catch (error:Throwable) {fail(result,error,request)}
             return
         }
         val sessionRequest = request as Codec.Request.SessionRequest
@@ -467,20 +484,27 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
         subscriptions.close()
     }
 
-    private fun open(modules: Int, result: MethodChannel.Result) {
+    private fun open(request: Codec.Request.Open, result: MethodChannel.Result) {
+        val modules=request.modules
         val diagnostics = Diagnostics { android.util.Log.i("CitizenSDK", it) }
-        try {
-            val info = applicationContext.packageManager.getPackageInfo(applicationContext.packageName, 0)
-            @Suppress("DEPRECATION")
-            val version = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-            diagnostics.attachJournal(java.io.File(applicationContext.noBackupFilesDir.canonicalFile, "citizensdk-diagnostics.log"), "$version:${info.lastUpdateTime}")
-        } catch (_: Throwable) { /* 不明安装身份时只保留本实例内存诊断，不能冒充旧构建记录。 */ }
         val started = System.nanoTime()
         diagnostics.record("open", Diagnostics.Phase.BEGIN)
         var sdk: CitizenSdk? = null
         try {
-            val opened = CitizenSdk.open(applicationContext, null, modules)
+            val needsNetwork=modules and (CitizenSdkModules.CHAIN or CitizenSdkModules.WALLET or CitizenSdkModules.SIGNING)!=0
+            val network=if(needsNetwork) CitizenNetwork(request.countryCode,request.networkConfig,
+                org.citizen.sdk.internal.Bindings.nativeNetworkInfo(request.countryCode,request.networkConfig,modules)) else null
+            if(!needsNetwork && (request.countryCode.isNotEmpty()||request.networkConfig.isNotEmpty())) throw CitizenSdkException(CitizenSdkErrorCode.INVALID_ARGUMENT,"QR-only network input")
+            val opened = CitizenSdk.open(applicationContext, null, modules,network,request.storageRoot?.let({ value -> java.io.File(value) }))
             sdk = opened
+            Diagnostics.journalName(opened.storageScope)?.let { journalName ->
+                try {
+                    val info = applicationContext.packageManager.getPackageInfo(applicationContext.packageName, 0)
+                    @Suppress("DEPRECATION")
+                    val version = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+                    diagnostics.attachJournal(java.io.File(applicationContext.noBackupFilesDir.canonicalFile, journalName), "$version:${info.lastUpdateTime}")
+                } catch (_: Throwable) { /* 诊断故障不改变本实例实际结果。 */ }
+            }
             val session = Session(opened, diagnostics)
             diagnostics.record("open", Diagnostics.Phase.COMPLETE,
                 lifecycle = opened.lifecycle, elapsedNanos = System.nanoTime() - started)
@@ -522,7 +546,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
                 downstream.success(value)
             }
             override fun error(code: String, message: String?, details: Any?) {
-                // Throwable失败已由fail记录；直接错误同样只投影准确闭集错误码。
+                // Throwable失败已由fail记录；直接错误同样只投影准确闭集错误码。 / Throwable failures have already been recorded by fail; direct errors likewise expose only the exact error code from the closed set.
                 val began = session.diagnosticStarted.remove(request.requestSequence)
                 if (began != null) {
                     val stable = CitizenSdkErrorCode.entries.firstOrNull {
@@ -628,7 +652,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
     private fun supervisedClose(session: Session): CompletableFuture<Void> {
         val plan = session.beginClose()
         if (!plan.owner) return plan.completion
-        // SDK拥有已交付和仍在打开的资源，先请求全部关闭，再等待真实终态。
+        // SDK拥有已交付和仍在打开的资源，先请求全部关闭，再等待真实终态。 / The SDK owns both delivered resources and resources still opening. Request closure of all resources before awaiting their actual terminal states.
         val resourceClosures = try {
             session.sdk.closeResources()
         } catch (error: Throwable) {
@@ -684,7 +708,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
         future: CompletableFuture<T>,
         encode: (T) -> List<Any?>,
     ) {
-        // 异步完成只保留方法、会话和序号，不延长请求载荷的持有期。
+        // 异步完成只保留方法、会话和序号，不延长请求载荷的持有期。 / Asynchronous completion only retains the method, session and serial number, and does not extend the holding period of the request load.
         val context = Codec.Request.Empty(
             Codec.requestMethod(request), request.sessionId, request.requestSequence,
         )
@@ -782,7 +806,7 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
         ),
     )
 
-    /** 参数解码拒绝只记录闭集枚举，不保留输入或异常内容。 */
+    /** 参数解码拒绝只记录闭集枚举，不保留输入或异常内容。 / When argument decoding is rejected, record only the closed enumeration; retain neither input nor exception contents. */
     fun diagnoseRejected(request: Codec.Request.Empty?, code: CitizenSdkErrorCode,
                          stage: CitizenSdkFailureStage) {
         if (request == null) return

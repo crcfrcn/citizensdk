@@ -1,4 +1,4 @@
-// 验证 Linux TPM 错误层分类、OAEP-SHA256、加密 HMAC 会话和失败清零合同。
+// 验证 Linux TPM 错误层分类、OAEP-SHA256、加密 HMAC 会话和失败清零合同。 / Verify Linux TPM error layer classification, OAEP-SHA256, encrypted HMAC sessions and failed zeroing contracts.
 #include <algorithm>
 #include <array>
 #include <cassert>

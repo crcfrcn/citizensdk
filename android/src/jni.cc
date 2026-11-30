@@ -1,4 +1,4 @@
-// 实现Android JNI到Core的调用、参数转换及受控资源交付。
+// 实现Android JNI到Core的调用、参数转换及受控资源交付。 / Implement calls from Android JNI to Core, argument conversion, and controlled resource delivery.
 
 #include "jni.hpp"
 
@@ -19,7 +19,7 @@
 #include "citizensdk_internal.h"
 #include "../../include/citizensdk_qr.h"
 
-// Android 专用内部 Core 入口；Context 仅用于系统证书验证器初始化，不进入公开 C
+// Android 专用内部 Core 入口；Context 仅用于系统证书验证器初始化，不进入公开 C / Android dedicated internal Core entrance; Context is only used for system certificate verifier initialization, and does not enter public C
 // ABI。
 extern "C" int32_t citizensdk_android_init_tls(void *env, void *context);
 
@@ -29,7 +29,7 @@ namespace {
 constexpr int32_t kOk = CITIZENSDK_OK;
 constexpr jsize kMaxWalletSecretBytes = 1024;
 constexpr jsize kMaxWalletAccountIndices = 1989;
-// 热派生范围独立于批次和冷账户容量，按实际输入增长集合。
+// 热派生范围独立于批次和冷账户容量，按实际输入增长集合。 / The hot derivation range is independent of the batch and cold account capacity, and the growth set is set according to the actual input.
 constexpr uint32_t kMaxWalletAccountIndex = 19890604;
 constexpr uint32_t kMaxWalletAccounts = kMaxWalletAccountIndex + 1;
 constexpr uint32_t kMaxColdAccounts = 1990;
@@ -40,8 +40,8 @@ constexpr size_t kMaxQrImageBytes = 16U * 1024U * 1024U;
 std::mutex g_bridges_mutex;
 std::unordered_map<intptr_t, std::shared_ptr<Host>> g_bridges;
 
-// 私有显示 context 不进入公开头或普通结果编码；只在 Core
-// 全生命周期请求结束后释放。
+// 私有显示 context 不进入公开头或普通结果编码；只在 Core / Private display context does not enter the open header or ordinary result coding; only in Core
+// 全生命周期请求结束后释放。 / Release after the full lifecycle request is completed.
 struct PrivateKeyViewContext {
   JavaVM *vm;
   jobject owner;
@@ -79,8 +79,8 @@ int32_t private_key_display(void *raw, uint64_t view_id,
   PrivateKeyViewEnv scope(context->vm);
   if (scope.env == nullptr)
     return CITIZENSDK_ERROR_UNAVAILABLE;
-  // direct buffer 仅在同步调用期间借用 Rust 内存；JVM 立即转入 SDK
-  // 自有可擦字符数组。
+  // direct buffer 仅在同步调用期间借用 Rust 内存；JVM 立即转入 SDK / Direct buffer only borrows Rust memory during synchronous calls; JVM is immediately transferred to SDK
+  // 自有可擦字符数组。 / It has its own array of erasable characters.
   auto buffer =
       scope.env->NewDirectByteBuffer(const_cast<uint8_t *>(bytes.data), 32);
   if (buffer == nullptr) {
@@ -193,7 +193,7 @@ template <typename Info> Info info_value() {
   return value;
 }
 
-// 名称从同一Core结果有界复制，不能拿账户0标签替代钱包名称。
+// 名称从同一Core结果有界复制，不能拿账户0标签替代钱包名称。 / The name is copied from the same Core result with a boundary, and the account 0 tag cannot replace the wallet name.
 
 template <typename Call>
 jlong begin_request(JNIEnv *env,
@@ -262,23 +262,64 @@ bool accounts(JNIEnv *env, jbyteArray source, jint count,
 
 // JNI methods ----------------------------------------------------------------
 
+
+bool take_ascii(JNIEnv *env,jstring input,std::vector<uint8_t>*out,size_t limit) {
+  if(!input)return false;
+  const char *text=env->GetStringUTFChars(input,nullptr);
+  if(!text)return false;
+  const auto length=std::strlen(text);
+  bool valid=length<=limit;
+  if(valid)for(size_t i=0;i<length;++i)if(static_cast<unsigned char>(text[i])>=128){valid=false;break;}
+  if(valid)out->assign(text,text+length);
+  env->ReleaseStringUTFChars(input,text);
+  return valid;
+}
+citizensdk_bytes_view_t network_view(const std::vector<uint8_t>&bytes) {
+  return {bytes.empty()?nullptr:bytes.data(),static_cast<uint64_t>(bytes.size())};
+}
+template<class Copy> jbyteArray network_output(JNIEnv *env,Copy copy) {
+  uint64_t length=0;auto code=copy(nullptr,0,&length);
+  if(code!=CITIZENSDK_OK || length>16*1024*1024){throw_sdk(env,code?code:CITIZENSDK_ERROR_INTEGRITY,"SDK网络结果无效");return nullptr;}
+  std::vector<uint8_t> bytes(static_cast<size_t>(length));
+  code=copy(bytes.data(),length,&length);
+  if(code!=CITIZENSDK_OK){throw_sdk(env,code,"SDK网络结果复制失败");return nullptr;}
+  auto output=env->NewByteArray(static_cast<jsize>(length));
+  if(output&&length)env->SetByteArrayRegion(output,0,static_cast<jsize>(length),reinterpret_cast<const jbyte*>(bytes.data()));
+  return output;
+}
+jbyteArray native_network_info(JNIEnv*env,jobject,jstring country,jbyteArray data,jint modules) {
+  std::vector<uint8_t> c,b;if(!take_ascii(env,country,&c,2)||!take_bytes(env,data,&b)){throw_sdk(env,CITIZENSDK_ERROR_INVALID_ARGUMENT,"国家输入无效");return nullptr;}
+  return network_output(env,[&](uint8_t*out,uint64_t cap,uint64_t*n){return citizensdk_validate_network(network_view(c),network_view(b),static_cast<uint32_t>(modules),out,cap,n);});
+}
+jlong native_storage_open(JNIEnv*env,jobject,jstring country,jbyteArray data,jbyteArray root,jboolean isolated,jint modules) {
+  std::vector<uint8_t> c,b,r;if(!take_ascii(env,country,&c,2)||!take_bytes(env,data,&b)||!take_bytes(env,root,&r)){throw_sdk(env,CITIZENSDK_ERROR_INVALID_ARGUMENT,"空间输入无效");return 0;}
+  uint64_t handle=0;auto code=citizensdk_storage_open(network_view(c),network_view(b),network_view(r),isolated?1:0,static_cast<uint32_t>(modules),&handle);
+  if(code!=CITIZENSDK_OK){throw_sdk(env,code,"SDK空间认领失败");return 0;}return static_cast<jlong>(handle);
+}
+jbyteArray native_storage_info(JNIEnv*env,jobject,jlong handle) {
+  return network_output(env,[&](uint8_t*out,uint64_t cap,uint64_t*n){return citizensdk_storage_info(static_cast<uint64_t>(handle),out,cap,n);});
+}
+void native_storage_close(JNIEnv*env,jobject,jlong handle) {
+  auto code=citizensdk_storage_close(static_cast<uint64_t>(handle));if(code!=CITIZENSDK_OK)throw_sdk(env,code,"SDK空间关闭失败");
+}
+
 jlong native_create(JNIEnv *env, jobject, jobject context,
-                    jobject host_services, jbyteArray manifest,
-                    jbyteArray chain_spec, jbyteArray sync_state,
+                    jobject host_services, jstring country,
+                    jbyteArray network, jstring scope,
                     jint modules) {
-  std::vector<uint8_t> manifest_bytes;
-  std::vector<uint8_t> chain_bytes;
-  std::vector<uint8_t> sync_bytes;
+  std::vector<uint8_t> country_bytes;
+  std::vector<uint8_t> network_bytes;
+  std::vector<uint8_t> scope_bytes;
   if (context == nullptr || host_services == nullptr ||
-      !take_bytes(env, manifest, &manifest_bytes) ||
-      !take_bytes(env, chain_spec, &chain_bytes) ||
-      !take_bytes(env, sync_state, &sync_bytes)) {
+      !take_ascii(env, country, &country_bytes,2) ||
+      !take_bytes(env, network, &network_bytes) ||
+      !take_ascii(env, scope, &scope_bytes,256)) {
     throw_sdk(env, CITIZENSDK_ERROR_INVALID_ARGUMENT,
               "CitizenSDK assets or host services are invalid");
     return 0;
   }
-  // 链实例创建前完成 Android 系统证书验证器初始化；异常统一封闭成固定 SDK
-  // 错误。
+  // 链实例创建前完成 Android 系统证书验证器初始化；异常统一封闭成固定 SDK / Complete the initialization of the Android system certificate verifier before the chain instance is created; the exception is unifiedly closed into a fixed SDK
+  // 错误。 / Wrong.
   if ((static_cast<uint32_t>(modules) & CITIZENSDK_MODULE_CHAIN) != 0) {
     jclass verifier =
         env->FindClass("org/rustls/platformverifier/CertificateVerifier");
@@ -308,7 +349,7 @@ jlong native_create(JNIEnv *env, jobject, jobject context,
               "CitizenSDK JNI allocation failed");
     return 0;
   }
-  if (!bridge->create(env, manifest_bytes, chain_bytes, sync_bytes,
+  if (!bridge->create(env, country_bytes, network_bytes, scope_bytes,
                       static_cast<uint32_t>(modules))) {
     return 0;
   }
@@ -382,7 +423,7 @@ jlong native_refresh_capabilities(JNIEnv *env, jobject, jlong raw) {
 
 void native_accept_request_sequence(JNIEnv *env, jobject, jlong raw,
                                     jlong sequence) {
-  // 通道序号与原生请求ID独立，唯一顺序判断归Core；不复制接纳算法。
+  // 通道序号与原生请求ID独立，唯一顺序判断归Core；不复制接纳算法。 / The channel serial number is independent of the native request ID, and the unique sequence judgment belongs to Core; the acceptance algorithm is not copied.
   auto bridge = bridge_from(env, raw);
   if (!bridge)
     return;
@@ -704,7 +745,7 @@ jlong native_balances(JNIEnv *env, jobject, jlong raw, jbyteArray account_bytes,
   std::vector<citizensdk_account_id_t> values;
   if (bridge == nullptr || !accounts(env, account_bytes, count, &values, true))
     return 0;
-  // 空列表也提交 Core，让模块与生命周期校验沿同一入口执行。
+  // 空列表也提交 Core，让模块与生命周期校验沿同一入口执行。 / The empty list is also submitted to Core, so that the module and the lifecycle check can be executed along the same entrance.
   return begin_request(env, bridge, [&values](auto handle, auto *out) {
     return citizensdk_get_finalized_account_balances(
         handle, values.data(), static_cast<uint32_t>(values.size()), out);
@@ -1027,7 +1068,7 @@ jlong native_delete_wallet(JNIEnv *env, jobject, jlong raw) {
                });
 }
 
-// 普通清除与用户主动“签名并删除”共用 Core 清理，仅后者要求真实授权签名。
+// 普通清除与用户主动“签名并删除”共用 Core 清理，仅后者要求真实授权签名。 / Ordinary cleaning and the user's active "signature and deletion" shared Core cleaning, and only the latter requires a real authorization signature.
 jlong native_sign_and_delete_wallet(JNIEnv *env, jobject, jlong raw) {
   auto bridge = bridge_from(env, raw);
   return bridge == nullptr
@@ -1177,7 +1218,7 @@ void native_validate_modules(JNIEnv *env, jclass, jint modules) {
     throw_sdk(env, code, "Invalid CitizenSDK modules");
 }
 
-// 验签无实例和金库依赖；JNI 只做有界公开输入复制与结果投影。
+// 验签无实例和金库依赖；JNI 只做有界公开输入复制与结果投影。 / Signature verification depends on neither an instance nor a vault; JNI only copies bounded public inputs and exposes results.
 jboolean native_verify(JNIEnv *env, jclass, jbyteArray account_bytes,
                        jbyteArray signature_bytes, jbyteArray message_bytes) {
   citizensdk_account_id_t value{};
@@ -1339,7 +1380,7 @@ jlong native_sync_transaction_history(JNIEnv *env, jobject, jlong raw) {
   });
 }
 
-// 输入检查无持久化副作用，错误消息来自 Core 固定模板，不回显秘密。
+// 输入检查无持久化副作用，错误消息来自 Core 固定模板，不回显秘密。 / The input check has no persistent side effects. The error message comes from the Core fixed template and does not reveal the secret.
 void wallet_input_error(JNIEnv *env, int32_t code) {
   if (code == kOk)
     return;
@@ -1560,7 +1601,7 @@ template <typename Call>
 jbyteArray
 qr_core_bytes(JNIEnv *env, const std::shared_ptr<Host> &bridge,
               Call call, size_t prefix = 0, size_t maximum = kMaxQrTextBytes) {
-  (void)bridge; // 保持 Host/Core 租约贯穿两次变长输出调用。
+  (void)bridge; // 保持 Host/Core 租约贯穿两次变长输出调用。 / Keep the Host/Core lease running through two variable-length output calls.
   uint64_t required = 0;
   int32_t code = call(nullptr, 0, &required);
   if (code != kOk || required == 0 || required > maximum || prefix > 32) {
@@ -1604,7 +1645,7 @@ jbyteArray native_encode_signing_payload(JNIEnv *env, jclass, jint kind,
   if (!take_bytes(env, fields_bytes, &fields) ||
       !take_bytes(env, payload_bytes, &payload))
     return nullptr;
-  // 复用同一变长结果复制路径；纯编码没有Host/Core实例租约。
+  // 复用同一变长结果复制路径；纯编码没有Host/Core实例租约。 / Reuse the same variable length result to copy the path; pure coding without Host/Core instance lease.
   return qr_core_bytes(
       env, nullptr,
       [&](uint8_t *out, uint64_t capacity, uint64_t *required) {
@@ -1659,7 +1700,7 @@ jbyteArray native_qr_prepare_account_authorization(JNIEnv *env, jobject,
       0, 65536);
 }
 
-// 公共文本传输会话，不读取Host/Core账户，不执行签名。
+// 公共文本传输会话，不读取Host/Core账户，不执行签名。 / Public text transmission session, do not read the Host/Core account, do not execute the signature.
 jlong native_qr_transport_open(JNIEnv *env, jobject, jint mode, jbyteArray input) {
   std::vector<uint8_t> bytes;
   if (!take_bytes(env, input, &bytes) || bytes.size() > 2U * 1024U * 1024U) return 0;
@@ -1761,7 +1802,7 @@ void native_release_qr_review(JNIEnv *env, jobject, jlong raw, jlong token) {
     bridge->release_qr_review(static_cast<uint64_t>(token));
 }
 
-// 非消费预检只调用同一Core验证，不把宿主布尔结果视为验签。
+// 非消费预检只调用同一Core验证，不把宿主布尔结果视为验签。 / Non-consumption pre-inspection only calls the same Core verification, and does not regard the host Boolean results as signature verification.
 void native_qr_validate_response(JNIEnv *env, jobject, jlong raw,
                                  jbyteArray session_bytes,
                                  jbyteArray text_bytes) {
@@ -1950,9 +1991,13 @@ const JNINativeMethod kMethods[] = {
     {const_cast<char *>("encodeSigningPayload"),
      const_cast<char *>("(I[B[B)[B"),
      reinterpret_cast<void *>(native_encode_signing_payload)},
+    {const_cast<char *>("nativeNetworkInfo"),const_cast<char *>("(Ljava/lang/String;[BI)[B"),reinterpret_cast<void *>(native_network_info)},
+    {const_cast<char *>("nativeStorageOpen"),const_cast<char *>("(Ljava/lang/String;[B[BZI)J"),reinterpret_cast<void *>(native_storage_open)},
+    {const_cast<char *>("nativeStorageInfo"),const_cast<char *>("(J)[B"),reinterpret_cast<void *>(native_storage_info)},
+    {const_cast<char *>("nativeStorageClose"),const_cast<char *>("(J)V"),reinterpret_cast<void *>(native_storage_close)},
     {const_cast<char *>("nativeCreate"),
      const_cast<char *>("(Landroid/content/Context;Lorg/citizen/sdk/internal/"
-                        "Host;[B[B[BI)J"),
+                        "Host;Ljava/lang/String;[BLjava/lang/String;I)J"),
      reinterpret_cast<void *>(native_create)},
     {const_cast<char *>("nativeBind"),
      const_cast<char *>("(JLorg/citizen/sdk/CitizenSdk;)V"),
@@ -2279,7 +2324,7 @@ jbyteArray to_byte_array(JNIEnv *env, const std::vector<uint8_t> &bytes) {
   return result;
 }
 
-// 单项与批量只共享公开余额结构的编码，不在 JNI 计算或查询链状态。
+// 单项与批量只共享公开余额结构的编码，不在 JNI 计算或查询链状态。 / Only the code of the public balance structure is shared between single items and batches, and the status of the JNI calculation or query chain is not.
 
 } // namespace citizen::sdk::jni
 

@@ -1,4 +1,4 @@
-// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。
+// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。 / Verify the SDK contract with the same function, and retain the original test class, method, assertions and clean-up boundaries.
 
 package org.citizen.sdk
 
@@ -16,7 +16,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 验证钱包准备消费、恢复词释放及私钥一次性交付所有权。
+// 验证钱包准备消费、恢复词释放及私钥一次性交付所有权。 / Verify consumption of wallet preparations, release of recovery words, and ownership of one-time private-key delivery.
 
 
 
@@ -175,7 +175,7 @@ class PreparedTest {
     }
 }
 
-// 验证取消等待Core真实终态，且早到或丢弃结果只释放一次引用。
+// 验证取消等待Core真实终态，且早到或丢弃结果只释放一次引用。 / Verify and cancel the waiting for the real final state of Core, and only release the reference once to arrive early or discard the result.
 
 class CancelTest {
  @Test fun cancellationWaitsForActualCoreTerminal(){

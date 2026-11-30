@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-gb",
+  "properties": {
+    "countryCode": "GB",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 3,
+    "tokenSymbol": "GBP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bankofengland.co.uk/"
+  },
+  "name": "CitizenChainGB",
+  "chainType": "Live",
+  "protocolId": "citizenchain-gb"
+}

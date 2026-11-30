@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-kz",
+  "properties": {
+    "countryCode": "KZ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 89,
+    "tokenSymbol": "KZT",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://nationalbank.kz/"
+  },
+  "name": "CitizenChainKZ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-kz"
+}

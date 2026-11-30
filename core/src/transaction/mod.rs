@@ -1,8 +1,8 @@
-//! 定义交易准备、执行和历史事实，提供交易功能模块入口。
+//! 定义交易准备、执行和历史事实，提供交易功能模块入口。 / Define transaction preparation, execution and historical facts, and provide the entrance to the transaction function module.
 
 #![forbid(unsafe_code)]
 
-// 统一交易提交、签名构建、准备身份及执行结果的类型化声明。
+// 统一交易提交、签名构建、准备身份及执行结果的类型化声明。 / Unified transaction submission, signature construction, preparation of identity and typified declaration of execution results.
 
 use crate::chain::AccountId32;
 use crate::chain::AccountNonce;
@@ -18,11 +18,11 @@ use crate::chain::RuntimeContext;
 use crate::chain::RuntimeVersion;
 use crate::chain::VerifiedBlockRef;
 use crate::sign::blake2_256;
-use crate::chain::require_citizenchain_identity;
+use crate::chain::require_registered_identity;
 
-// 产品无关的交易提交、观察和执行结论。
+// 产品无关的交易提交、观察和执行结论。 / Submission, observation and execution of product-related transactions.
 
-/// 已由 Engine 构造并签名的完整 SCALE extrinsic。
+/// 已由 Engine 构造并签名的完整 SCALE extrinsic。 / The complete SCALE extrinsic has been constructed and signed by Engine.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignedExtrinsic(Vec<u8>);
 
@@ -37,8 +37,8 @@ impl SignedExtrinsic {
         Ok(Self(bytes))
     }
 
-    /// 新广播只接受规范 SCALE 长度的 V5；历史字节值对象保持原样。
-    /// 此处只检查外层格式，认证和业务安全检查继续由 runtime 执行。
+    /// 新广播只接受规范 SCALE 长度的 V5；历史字节值对象保持原样。 / The new broadcast only accepts V5 with standardized SCALE length; the historical byte value object remains the same.
+    /// 此处只检查外层格式，认证和业务安全检查继续由 runtime 执行。 / Only the outer format is checked here, and authentication and business security checks continue to be performed by runtime.
     #[cfg(feature = "chain")]
     pub(crate) fn validate_v5_submission(&self) -> ContractResult<()> {
         use subxt_core::ext::codec::{Compact, Decode, Encode};
@@ -55,7 +55,7 @@ impl SignedExtrinsic {
             return Err(invalid());
         }
         match body {
-            // 保留 V5 固有交易及 General 外层；不接受 Signed/V4 外层。
+            // 保留 V5 固有交易及 General 外层；不接受 Signed/V4 外层。 / Retain V5 inherent transaction and General outer layer; Signed/V4 outer layer is not accepted.
             [0x05, _, _, ..] | [0x45, _, _, _, ..] => Ok(()),
             _ => Err(invalid()),
         }
@@ -70,7 +70,7 @@ impl SignedExtrinsic {
     }
 }
 
-/// 节点已经接收提交的事实；不是链上执行成功证明。
+/// 节点已经接收提交的事实；不是链上执行成功证明。 / The fact that the node has received the submission; it is not the certificate of success of execution on the chain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubmittedExtrinsic {
     hash: Hash32,
@@ -86,7 +86,7 @@ impl SubmittedExtrinsic {
     }
 }
 
-/// 轻节点对 extrinsic 生命周期的观察事实。
+/// 轻节点对 extrinsic 生命周期的观察事实。 / Observation facts of light nodes on extrinsic lifecycle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExtrinsicWatchEvent {
     Ready,
@@ -101,7 +101,7 @@ pub enum ExtrinsicWatchEvent {
     Usurped { replacement_hash: Hash32 },
 }
 
-/// `DispatchError::Module` 的可验证明细。
+/// `DispatchError::Module` 的可验证明细。 / The verifiable details of `DispatchError::Module`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModuleDispatchFailure {
     pallet_index: u8,
@@ -142,7 +142,7 @@ impl ModuleDispatchFailure {
     }
 }
 
-/// runtime `DispatchError`；variant 始终保留，Module 时再附带 pallet/error 身份。
+/// runtime `DispatchError`；variant 始终保留，Module 时再附带 pallet/error 身份。 / Runtime `DispatchError`; variant is always retained, and the pallet/error identity is attached when Module.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DispatchFailure {
     variant: u8,
@@ -163,7 +163,7 @@ impl DispatchFailure {
     }
 }
 
-/// 已入块但无法形成明确执行证明的稳定原因。
+/// 已入块但无法形成明确执行证明的稳定原因。 / It has been blocked but cannot form a stable reason for a clear execution certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnverifiedReason {
     TargetBlockUnavailable,
@@ -180,7 +180,7 @@ pub enum UnverifiedReason {
     ProviderFailure,
 }
 
-/// Engine 对准确目标块、extrinsic index 和同 index System event 的最终核验结论。
+/// Engine 对准确目标块、extrinsic index 和同 index System event 的最终核验结论。 / Engine's final verification conclusion for accurate target blocks, extrinsic index and the same index System event.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExecutionConclusion {
     Success {
@@ -205,15 +205,15 @@ impl ExecutionConclusion {
     }
 }
 
-// 定义不透明调用的不可变签名载荷及已编码交易值对象。
+// 定义不透明调用的不可变签名载荷及已编码交易值对象。 / Define the immutable signature load and the encoded transaction value object of the opaque call.
 
-/// 当前交易准备使用永久有效期。
+/// 当前交易准备使用永久有效期。 / The current transaction is ready to use the permanent validity period.
 pub const IMMORTAL_ERA: u8 = 0;
 
-/// 最终签名消息及其公开来源轨迹，账户标识与真实签名公钥分别记录。
+/// 最终签名消息及其公开来源轨迹，账户标识与真实签名公钥分别记录。 / The final signature message and its public source track, account identification and real signature public key are recorded separately.
 ///
-/// sr 公钥为 32 字节，PQ 公钥为完整 1952 字节；由 mldsa 核对公钥派生的 AccountId。
-/// `signing_message` 已应用对应算法的消息规则，消费端不得再次变换，也不接收私密材料。
+/// sr 公钥为 32 字节，PQ 公钥为完整 1952 字节；由 mldsa 核对公钥派生的 AccountId。 / The sr public key is 32 bytes, and the PQ public key is the complete 1952 bytes; the AccountId derived from the public key is checked by mldsa.
+/// `signing_message` 已应用对应算法的消息规则，消费端不得再次变换，也不接收私密材料。 / `signing_message` has applied the message rules of the corresponding algorithm, and the consumer side is not allowed to change again and does not receive private materials.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImmortalSigningPayload {
     block: VerifiedBlockRef,
@@ -237,7 +237,7 @@ impl ImmortalSigningPayload {
         call_data: Vec<u8>,
         signing_message: Vec<u8>,
     ) -> ContractResult<Self> {
-        require_citizenchain_identity(identity)?;
+        require_registered_identity(identity)?;
         let signer_public_key = signer_public_key.into();
         if runtime_context.block() != nonce.best_block() {
             return Err(ContractError::new(
@@ -304,9 +304,9 @@ impl ImmortalSigningPayload {
     }
 }
 
-/// 一笔已完成账户签名和 SCALE 交易编码的构造结果。
+/// 一笔已完成账户签名和 SCALE 交易编码的构造结果。 / A construction result of a completed account signature and SCALE transaction code.
 ///
-/// 仅封装已核验的公开结果；sr 沿用既有实现，PQ 复用 mldsa，类型合同不重复实现算法。
+/// 仅封装已核验的公开结果；sr 沿用既有实现，PQ 复用 mldsa，类型合同不重复实现算法。 / Only encapsulate the verified public results; sr follows the existing implementation, PQ reuses mldsa, and the type contract does not duplicate the implementation algorithm.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignedTransactionBuild {
     payload: ImmortalSigningPayload,
@@ -344,13 +344,13 @@ impl SignedTransactionBuild {
     }
 }
 
-// 定义交易准备身份、执行关联和公开摘要，限制调用字节及准备资源。
+// 定义交易准备身份、执行关联和公开摘要，限制调用字节及准备资源。 / Define transaction preparation identity, execute association and public summary, and limit call bytes and preparation resources.
 
 /// Maximum opaque RuntimeCall accepted by every CitizenSDK binding.
 pub const MAX_TRANSACTION_CALL_DATA_BYTES: usize = 1024 * 1024;
 /// Maximum live or in-flight preparations retained by one Engine instance.
 pub const MAX_PREPARED_TRANSACTIONS: usize = 256;
-/// V5 原生交易仅增加有界认证证明与交易扩展，不改变 callData。
+/// V5 原生交易仅增加有界认证证明与交易扩展，不改变 callData。 / V5 native transactions only add bounded authentication certificates and transaction extensions, and do not change callData.
 pub const MAX_TRANSACTION_SIGNED_EXTRINSIC_BYTES: usize = MAX_TRANSACTION_CALL_DATA_BYTES + 8192;
 
 /// Unpredictable, instance-bound identity for one non-persistent preparation.
@@ -377,7 +377,7 @@ impl TransactionPreparationId {
     }
 }
 
-/// 执行沿用其准备阶段生成的随机标识。持久历史和本次准备可精确关联。
+/// 执行沿用其准备阶段生成的随机标识。持久历史和本次准备可精确关联。 / Execute the random identification generated by its preparation stage. The lasting history and this preparation can be accurately related.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TransactionExecutionId([u8; 16]);
 
@@ -544,7 +544,7 @@ impl PreparedTransactionSummary {
     }
 }
 
-// 定义持久交易执行、公开历史分页及容量预算合同。
+// 定义持久交易执行、公开历史分页及容量预算合同。 / Define persistent transaction execution, public history paging and capacity budget contracts.
 
 use std::collections::BTreeSet;
 
@@ -552,9 +552,9 @@ pub const MAX_TRANSACTION_HISTORY_RECORDS: usize = 4096;
 pub const MAX_TRANSACTION_HISTORY_PAGE_SIZE: usize = 100;
 pub const MAX_TRANSACTION_HISTORY_SYNC_BATCH: usize = 32;
 pub const MAX_TRANSACTION_POOL_REASON_BYTES: usize = 512;
-/// 通用恢复材料与保守固定开销的总预算；低于 32 MiB host payload 并保留 1 MiB 余量。
+/// 通用恢复材料与保守固定开销的总预算；低于 32 MiB host payload 并保留 1 MiB 余量。 / The total budget of general recovery materials and conservative fixed expenses; less than 32 MiB host payload and keep 1 MiB margin.
 pub const MAX_TRANSACTION_HISTORY_DURABLE_WEIGHT_BYTES: usize = 31 * 1024 * 1024;
-/// 覆盖 execution 固定字段以及所有通用状态变体的保守逐条开销。
+/// 覆盖 execution 固定字段以及所有通用状态变体的保守逐条开销。 / Override the execution fixed field and the conservative one-by-line overhead of all general state variants.
 const TRANSACTION_HISTORY_RECORD_FIXED_WEIGHT_BYTES: usize = 1024;
 
 /// Durable state of an SDK-submitted transaction. Inclusion is not success.
@@ -792,16 +792,16 @@ impl TransactionExecutionRecord {
         self.updated_at_millis
     }
 
-    /// 用于持久化 admission 的通用资源权重；不包含任何 App 业务分类。
+    /// 用于持久化 admission 的通用资源权重；不包含任何 App 业务分类。 / General resource weight for persistent admission; does not include any App business classification.
     pub fn durable_weight_bytes(&self) -> usize {
-        // try_new 已把两段变长输入限制在固定上限；最大总和远低于 32 位
-        // usize，已构造记录的 getter 不再引入 panic 或重复的失败分支。
+        // try_new 已把两段变长输入限制在固定上限；最大总和远低于 32 位 / try_new has limited the two-segment variable-length input to a fixed upper limit; the maximum sum is far below 32 bits.
+        // usize，已构造记录的 getter 不再引入 panic 或重复的失败分支。 / Usize, the getter that has been constructed will no longer introduce panic or repeated failure branches.
         TRANSACTION_HISTORY_RECORD_FIXED_WEIGHT_BYTES
             + self.call_data.len()
             + self.signed_extrinsic.as_bytes().len()
     }
 
-    /// 在签名前用已经冻结的 extrinsic template 长度执行精确资源准入。
+    /// 在签名前用已经冻结的 extrinsic template 长度执行精确资源准入。 / Perform precise resource access with the frozen extrinsic template length before signing.
     pub fn try_durable_weight_for_lengths(
         call_data_bytes: usize,
         signed_extrinsic_bytes: usize,
@@ -1208,8 +1208,8 @@ impl TransactionHistoryMutation {
     }
 }
 
-/// 定向真机交易诊断只输出编译期阶段名与耗时，不接收账户、签名或错误描述。
-/// 默认关闭；诊断进程显式启用后，失败和取消也由作用域析构记录，避免漏掉慢阶段。
+/// 定向真机交易诊断只输出编译期阶段名与耗时，不接收账户、签名或错误描述。 / The directional real machine transaction diagnosis only outputs the stage name and time consumption of the compilation period, and does not receive accounts, signatures or error descriptions.
+/// 默认关闭；诊断进程显式启用后，失败和取消也由作用域析构记录，避免漏掉慢阶段。 / Closed by default; after the diagnostic process is explicitly enabled, failure and cancellation are also deconstructed and recorded by the scope to avoid missing the slow stage.
 pub(crate) mod diagnostic {
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -1236,7 +1236,7 @@ pub(crate) mod diagnostic {
             .map_or(0, |value| value.as_millis())
     }
 
-    /// 记录已有阶段的耗时，保持原记录格式。
+    /// 记录已有阶段的耗时，保持原记录格式。 / Record the time consumption of the existing stage and maintain the original record format.
     pub(crate) fn elapsed(stage: &'static str, elapsed: std::time::Duration) {
         if enabled() {
             let at_ms = timestamp();
@@ -1291,7 +1291,7 @@ pub mod outcome;
 
 #[cfg(test)]
 mod build_tests {
-    //! 验证永久交易签名载荷的账户、nonce、Runtime和链身份绑定。
+    //! 验证永久交易签名载荷的账户、nonce、Runtime和链身份绑定。 / Verify the account, nonce, Runtime and chain identity binding of the permanent transaction signature load.
 
     use crate::chain::AccountId32;
     use crate::chain::AccountNonce;
@@ -1312,7 +1312,7 @@ mod build_tests {
     }
 
     fn valid_payload() -> ImmortalSigningPayload {
-        let identity = ChainIdentity::citizenchain();
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let best = VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 51);
         let account_id = AccountId32::from_bytes([8; 32]);
         let runtime = value_or_panic(RuntimeContext::try_new(
@@ -1340,7 +1340,7 @@ mod build_tests {
         assert_eq!(payload.runtime_version().transaction_version(), 7);
         assert_eq!(
             payload.genesis_hash(),
-            ChainIdentity::citizenchain().genesis_hash()
+            crate::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash()
         );
         assert_eq!(
             payload.signer_account_id(),
@@ -1354,7 +1354,7 @@ mod build_tests {
 
     #[test]
     fn signing_payload_rejects_cross_block_cross_account_and_wrong_network() {
-        let identity = ChainIdentity::citizenchain();
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let best = VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 51);
         let other_best = VerifiedBlockRef::best(Hash32::from_bytes([9; 32]), 52);
         let account_id = AccountId32::from_bytes([8; 32]);
@@ -1388,8 +1388,8 @@ mod build_tests {
         .is_err());
 
         let wrong = value_or_panic(ChainIdentity::try_new(
-            "citizenchain-cn",
-            "citizenchain-cn",
+            "test-chain",
+            "test-chain",
             Hash32::from_bytes([0; 32]),
         ));
         let nonce = value_or_panic(AccountNonce::try_new(&identity, best, account_id, 0));
@@ -1419,7 +1419,7 @@ mod build_tests {
 
     #[test]
     fn pq_payload_keeps_account_id_and_real_public_key_separate() {
-        let identity = ChainIdentity::citizenchain();
+        let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let best = VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 51);
         let public = mldsa::public_key(&[7; 32]);
         let account_id = AccountId32::from_bytes(mldsa::account_id(&public));
@@ -1450,7 +1450,7 @@ mod build_tests {
             account_id.into_bytes()
         );
 
-        // 完整公钥必须派生到目标账户，不能用另一把 PQ 公钥代替。
+        // 完整公钥必须派生到目标账户，不能用另一把 PQ 公钥代替。 / The complete public key must be derived to the target account and cannot be replaced by another PQ public key.
         assert!(ImmortalSigningPayload::try_new(
             &identity,
             &runtime,
@@ -1466,7 +1466,7 @@ mod build_tests {
 
 #[cfg(test)]
 mod history_tests {
-    //! Transaction history 的条数与持久化资源预算合同。
+    //! Transaction history 的条数与持久化资源预算合同。 / The number of transactions history and the persistent resource budget contract.
 
     use crate::sign::blake2_256;
     use crate::chain::AccountId32;
@@ -1509,7 +1509,7 @@ mod history_tests {
             SignedExtrinsic::try_new(vec![0x84; signed_bytes]).expect("signed extrinsic"),
             VerifiedBlockRef::best(Hash32::from_bytes([0x41; 32]), 2),
             RuntimeVersion::new(1, 1),
-            ChainIdentity::citizenchain().genesis_hash(),
+            crate::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
             u64::try_from(index).expect("nonce"),
             HistoryTransactionStatus::Pending,
             u64::try_from(index + 1).expect("created timestamp"),
@@ -1551,7 +1551,7 @@ mod history_tests {
 
 #[cfg(test)]
 mod prepare_tests {
-    //! 验证不透明调用、公开准备摘要和持久执行的单调状态合同。
+    //! 验证不透明调用、公开准备摘要和持久执行的单调状态合同。 / Verify the monotonous state contracts of non-transparent calls, public preparation summaries and persistent execution.
 
     use crate::sign::blake2_256;
     use crate::chain::AccountId32;

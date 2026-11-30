@@ -3,5 +3,5 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
-    <!-- SDK仅声明系统底层权限，不声明钱包或扫码Activity。 -->
+    <!-- SDK仅声明系统底层权限，不声明钱包或扫码Activity。 / SDK only declares the underlying permissions of the system, not the wallet or scanning Activity. -->
 </manifest>

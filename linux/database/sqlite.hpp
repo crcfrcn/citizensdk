@@ -1,4 +1,4 @@
-// 声明Linux SQLite连接、文件安全及同步资源回调接口。
+// 声明Linux SQLite连接、文件安全及同步资源回调接口。 / Declare the Linux SQLite connection, file security and synchronous resource callback interface.
 
 #ifndef LINUX_SQLITE_HPP
 #define LINUX_SQLITE_HPP
@@ -45,7 +45,7 @@ class SQLiteStore {
   virtual ~SQLiteStore();
 
   void close() noexcept;
-  // 同步资源入口复用既有VFS、权限检查及连接锁。
+  // 同步资源入口复用既有VFS、权限检查及连接锁。 / Synchronized resource entrance reuses the existing VFS, permission check and connection lock.
   template<class F> auto run(F f)->decltype(f(static_cast<sqlite3*>(nullptr))){return read(f);}
   void check(){enforce_file_permissions();}
 

@@ -1,4 +1,4 @@
-// 表示钱包公开身份、硬件密封对象及可清零的敏感缓冲区。
+// 表示钱包公开身份、硬件密封对象及可清零的敏感缓冲区。 / Indicates the public identity of the wallet, the hardware sealed object and the sensitive buffer that can be cleared.
 
 #ifndef SECRET_HPP
 #define SECRET_HPP
@@ -19,7 +19,7 @@
 #endif
 
 namespace citizen_sdk {
-// 仅保存身份、公开材料及硬件密封对象；不承载明文账户秘密。
+// 仅保存身份、公开材料及硬件密封对象；不承载明文账户秘密。 / Only keep identity, public materials and hardware sealed objects; do not carry clear account secrets.
 struct WalletKey final {
   uint32_t wallet_index{};
   std::array<uint8_t, 16> generation{};

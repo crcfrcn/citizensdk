@@ -1,4 +1,4 @@
-/* 纯 C 安装消费者：只包含已安装 Host/Core 公开头，不借用 Host 内部 helper。 */
+/* 纯 C 安装消费者：只包含已安装 Host/Core 公开头，不借用 Host 内部 helper。 / Pure C installation consumer: only contains the installed Host/Core public header, and does not borrow Host internal helper. */
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -12,7 +12,7 @@
 
 #include <citizensdk_host.h>
 
-/* 仅从已安装公开头核对四项新增查询 ABI，不扩大 Host 门面职责。 */
+/* 仅从已安装公开头核对四项新增查询 ABI，不扩大 Host 门面职责。 / Only check the four new queries ABI from the installed public header, and do not expand the responsibilities of the Host facade. */
 _Static_assert(_Generic(&citizensdk_get_genesis_hash,
     citizensdk_error_code_t (*)(citizensdk_handle_t, uint8_t *): 1, default: 0),
     "genesis query signature");
@@ -44,7 +44,7 @@ _Static_assert(CITIZENSDK_RESULT_ACCOUNT_BALANCES == 18, "batch balance result k
 #error "CitizenSDK consumer checks must remain enabled in Release"
 #endif
 
-/* 不依赖 assert：即使更换调用器，验收判断也不能被优化为空。 */
+/* 不依赖 assert：即使更换调用器，验收判断也不能被优化为空。 / Do not rely on assert: even if the caller is replaced, the acceptance judgment cannot be optimized to empty. */
 #define CHECK(condition) do { if (!(condition)) { \
   fprintf(stderr, "CitizenSDK C consumer failed at line %d\n", __LINE__); \
   abort(); \
@@ -84,7 +84,7 @@ static void check_root(const char *path, const char *application_id) {
   struct stat status;
   CHECK(fstat(current, &status) == 0 && S_ISDIR(status.st_mode));
   CHECK(status.st_uid == geteuid() && (status.st_mode & 07777) == 0700);
-  /* 独占空数据空间防止误读真实账户；不删除任何已有目录。 */
+  /* 独占空数据空间防止误读真实账户；不删除任何已有目录。 / Exclusive empty data space to prevent misreading of real accounts; do not delete any existing directories. */
   CHECK(fstatat(current, application_id, &status, AT_SYMLINK_NOFOLLOW) == -1);
   CHECK(errno == ENOENT);
   CHECK(close(current) == 0);
@@ -104,8 +104,8 @@ static void receive(void *context, const citizensdk_event_t *event) {
     completion->info.abi_version = CITIZENSDK_ABI_VERSION;
     CHECK(citizensdk_result_get_info(event->result, &completion->info) == CITIZENSDK_OK);
     completion->request = event->request_id;
-    /* C 回调拥有结果；保留至主线程验证 BUSY，再由主线程恰好释放一次。
-     * 不保存借用 event 指针，也不在回调中同步操作 Host/Core 生命周期。 */
+    /* C 回调拥有结果；保留至主线程验证 BUSY，再由主线程恰好释放一次。 / C callback has the result; keep it until the main thread verifies BUSY, and then the main thread releases it just once.
+     * 不保存借用 event 指针，也不在回调中同步操作 Host/Core 生命周期。 / Do not save the borrowed event pointer, and do not synchronously operate Host/Core lifecycle in the callback. */
     completion->result = event->result;
     ++completion->count;
     CHECK(pthread_cond_broadcast(&completion->changed) == 0);
@@ -154,13 +154,26 @@ int main(int argc, char **argv) {
   CHECK(host == 0);
   uint64_t error_size = 0;
   CHECK(citizensdk_host_last_error_copy(NULL, 0, &error_size) == CITIZENSDK_OK);
-  CHECK(error_size > 0);  /* 只校验诊断长度，不输出错误正文或持久化机密。 */
+  CHECK(error_size > 0);  /* 只校验诊断长度，不输出错误正文或持久化机密。 / Only check the length of the diagnosis, do not output the wrong text or persistent confidentiality. */
 
   citizensdk_host_config_v1_t config = {0};
   config.struct_size = sizeof(config);
   config.abi_version = CITIZENSDK_HOST_ABI_VERSION;
   config.storage_root_utf8 = view(argv[1]);
-  config.asset_root_utf8 = view(argv[2]);
+  const size_t network_path_size = strlen(argv[2]) + sizeof("/citizenchain-cn.json");
+  char *network_path = malloc(network_path_size);
+  CHECK(network_path != NULL);
+  CHECK(snprintf(network_path,network_path_size,"%s/citizenchain-cn.json",argv[2]) > 0);
+  FILE *network_file = fopen(network_path,"rb");
+  free(network_path);
+  CHECK(network_file != NULL && fseek(network_file,0,SEEK_END) == 0);
+  const long network_size = ftell(network_file);
+  CHECK(network_size > 0 && network_size <= 16777216 && fseek(network_file,0,SEEK_SET) == 0);
+  uint8_t *network = malloc((size_t)network_size);
+  CHECK(network != NULL && fread(network,1,(size_t)network_size,network_file) == (size_t)network_size);
+  CHECK(fclose(network_file) == 0);
+  config.country_code = view("CN");
+  config.network_config = (citizensdk_bytes_view_t){network,(uint64_t)network_size};
   config.application_id_utf8 = view(application_id);
   config.abi_version = CITIZENSDK_HOST_ABI_VERSION + 1;
   CHECK(citizensdk_host_create(&config, CITIZENSDK_MODULE_CHAIN | CITIZENSDK_MODULE_TRANSACTIONS | CITIZENSDK_MODULE_HISTORY, &host) == CITIZENSDK_ERROR_INVALID_ARGUMENT);
@@ -176,7 +189,7 @@ int main(int argc, char **argv) {
   citizensdk_handle_t borrowed = 0;
   CHECK(citizensdk_host_sdk(host, &borrowed) == CITIZENSDK_OK && borrowed == sdk);
   citizensdk_lifecycle_t lifecycle = 0;
-  /* Created 即可读取固定创世身份；前后哨兵验证输出恰为 32 字节。 */
+  /* Created 即可读取固定创世身份；前后哨兵验证输出恰为 32 字节。 / Created can read the fixed Genesis identity; the front and rear sentry verification output is exactly 32 bytes. */
   uint8_t genesis_hash[34] = {0};
   genesis_hash[0] = genesis_hash[33] = UINT8_C(0x5a);
   CHECK(citizensdk_get_genesis_hash(sdk, genesis_hash + 1) == CITIZENSDK_OK);
@@ -197,7 +210,7 @@ int main(int argc, char **argv) {
   CHECK(pthread_condattr_destroy(&attributes) == 0);
   CHECK(citizensdk_host_set_event_callback(host, receive, &completion) == CITIZENSDK_OK);
   citizensdk_request_id_t request = 0;
-  /* 先安置拥有回调的状态，再接受请求，允许 completion 早于 request 返回。 */
+  /* 先安置拥有回调的状态，再接受请求，允许 completion 早于 request 返回。 / Place the state with a callback first, and then accept the request, allowing completion to be returned earlier than the request. */
   CHECK(citizensdk_refresh_capabilities(sdk, &request) == CITIZENSDK_OK && request != 0);
   struct timespec deadline;
   CHECK(clock_gettime(CLOCK_MONOTONIC, &deadline) == 0);
@@ -213,8 +226,8 @@ int main(int argc, char **argv) {
   CHECK(pthread_mutex_unlock(&completion.lock) == 0);
 
   CHECK(citizensdk_host_destroy(host) == CITIZENSDK_ERROR_BUSY);
-  /* 首次 close 可能已开始单调收口；此后只释放结果并重试 destroy，
-   * 不再注册 callback、发请求或把 teardown-only 句柄当可用会话。 */
+  /* 首次 close 可能已开始单调收口；此后只释放结果并重试 destroy， / The first close may have begun to close monotonously; after that, only release the results and try to destroy again.
+   * 不再注册 callback、发请求或把 teardown-only 句柄当可用会话。 / No longer register callback, send requests or treat teardown-only handles as available sessions. */
   CHECK(citizensdk_result_release(result) == CITIZENSDK_OK);
   CHECK(citizensdk_result_release(result) == CITIZENSDK_ERROR_INVALID_HANDLE);
   citizensdk_error_code_t closed = CITIZENSDK_ERROR_BUSY;
@@ -230,5 +243,6 @@ int main(int argc, char **argv) {
   CHECK(pthread_cond_destroy(&completion.changed) == 0);
   CHECK(pthread_mutex_destroy(&completion.lock) == 0);
   puts("CitizenSDK C consumer passed");
+  free(network);
   return 0;
 }

@@ -35,7 +35,7 @@ lto = true
 # https://doc.rust-lang.org/rustc/codegen-options/index.html#codegen-units
 codegen-units = 1
 incremental = false
-# 与 ../ffi/Cargo.toml 同策:磁盘产物保留符号+行号供崩溃反解;release APK 由 AGP 剥离。
+# 与 ../ffi/Cargo.toml 同策:磁盘产物保留符号+行号供崩溃反解;release APK 由 AGP 剥离。 / Same as ../ffi/Cargo.toml: Disk artifacts retain symbol + line number for crash anti-solving; release APK is stripped by AGP.
 strip = false
 debug = 1
 

@@ -1,6 +1,6 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 实现Apple数据库资源和系统文件锁，将记录及事务策略交由Rust。
+// 实现Apple数据库资源和系统文件锁，将记录及事务策略交由Rust。 / Implement Apple database resources and system file locks, leaving record and transaction policies to Rust.
 
 import Foundation
 import SQLite3
@@ -23,7 +23,7 @@ private final class VaultLockRegistry: @unchecked Sendable {
 
 
 
-/// SQLite资源与系统文件锁；schema、SQL、记录解释和事务策略归Rust。
+/// SQLite资源与系统文件锁；schema、SQL、记录解释和事务策略归Rust。 / SQLite resources and system file locks; Rust owns schema, SQL, record interpretation, and transaction policy.
 internal final class Database: @unchecked Sendable {
     private static let vaultLockRegistry=VaultLockRegistry()
     private let secure: Bool
@@ -205,10 +205,10 @@ private func databaseWal(_ context: UnsafeMutableRawPointer?) -> Int32 {
     }
 }
 
-// 提供Apple SQLite连接及文件保护，将耐久和CAS规则交由Rust。
+// 提供Apple SQLite连接及文件保护，将耐久和CAS规则交由Rust。 / Provide Apple SQLite connection and file protection, and hand over durability and CAS rules to Rust.
 
 
-/// SQLite连接和Apple文件保护；耐久策略与CAS由Rust Store执行。
+/// SQLite连接和Apple文件保护；耐久策略与CAS由Rust Store执行。 / SQLite connection and Apple file protection; durability policy and CAS are executed by Rust Store.
 internal class SQLite {
     static func wal(_ active:OpaquePointer) throws {
         let setting=try SQLite.prepare(active,"PRAGMA busy_timeout")

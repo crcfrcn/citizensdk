@@ -1,4 +1,4 @@
-// 以纯C安装消费者验证Windows宿主和Core公开生命周期。
+// 以纯C安装消费者验证Windows宿主和Core公开生命周期。 / Install consumers to verify the Windows host and Core public lifecycle with pure C.
 
 #include <windows.h>
 #include <strsafe.h>
@@ -11,7 +11,7 @@
 
 #include <citizensdk_host.h>
 
-/* 仅从已安装公开头核对四项新增查询 ABI，不扩大 Host 门面职责。 */
+/* 仅从已安装公开头核对四项新增查询 ABI，不扩大 Host 门面职责。 / Only check the four new queries ABI from the installed public header, and do not expand the responsibilities of the Host facade. */
 _Static_assert(_Generic(&citizensdk_get_genesis_hash,
     citizensdk_error_code_t (*)(citizensdk_handle_t, uint8_t *): 1, default: 0),
     "genesis query signature");
@@ -43,7 +43,7 @@ _Static_assert(CITIZENSDK_RESULT_ACCOUNT_BALANCES == 18, "batch balance result k
 #error "CitizenSDK consumer checks must remain enabled in Release"
 #endif
 
-/* 不依赖 assert，Release 验收不能被预处理器静默删掉。 */
+/* 不依赖 assert，Release 验收不能被预处理器静默删掉。 / Without relying on assert, Release acceptance cannot be silently deleted by the preprocessor. */
 #define CHECK(condition) do { if (!(condition)) { \
   fprintf(stderr, "CitizenSDK C consumer failed at line %d\n", __LINE__); \
   abort(); \
@@ -96,7 +96,7 @@ static void check_fresh_namespace(const wchar_t *root,
   const DWORD missing = GetLastError();
   CHECK(missing == ERROR_FILE_NOT_FOUND || missing == ERROR_PATH_NOT_FOUND);
   free(path);
-  /* 真正的目录创建、SID、DACL、FileId 与 no-reparse 验证仍完全由公开 Host 完成。 */
+  /* 真正的目录创建、SID、DACL、FileId 与 no-reparse 验证仍完全由公开 Host 完成。 / Real directory creation, SID, DACL, FileId and no-reparse verification are still completely completed by the public Host. */
 }
 
 static void full_path(const wchar_t *input, wchar_t *output, DWORD capacity) {
@@ -132,7 +132,7 @@ static void receive(void *context, const citizensdk_event_t *event) {
     completion->info.abi_version = CITIZENSDK_ABI_VERSION;
     CHECK(citizensdk_result_get_info(event->result, &completion->info) == CITIZENSDK_OK);
     completion->request = event->request_id;
-    /* C 回调把结果所有权交给主线程；不保存借用 event，也不读取错误正文。 */
+    /* C 回调把结果所有权交给主线程；不保存借用 event，也不读取错误正文。 / C callback gives the ownership of the result to the main thread; does not save the borrowed event, and does not read the wrong text. */
     completion->result = event->result;
     ++completion->count;
     WakeAllConditionVariable(&completion->changed);
@@ -163,7 +163,7 @@ static citizensdk_request_id_t accept_request(
       CHECK(request != 0);
       return request;
     }
-    /* 上一个回调已通知但尚未返回时，独占请求可短暂 BUSY；失败不得分配 ID。 */
+    /* 上一个回调已通知但尚未返回时，独占请求可短暂 BUSY；失败不得分配 ID。 / When the last callback has been notified but has not returned, the exclusive request can be briefly BUSY; failure must not be assigned ID. */
     CHECK(code == CITIZENSDK_ERROR_BUSY && request == 0 && GetTickCount64() < deadline);
     Sleep(1);
   }
@@ -250,13 +250,26 @@ int wmain(int argc, wchar_t **argv) {
   CHECK(host == 0);
   uint64_t diagnostic_size = 0;
   CHECK(citizensdk_host_last_error_copy(NULL, 0, &diagnostic_size) == CITIZENSDK_OK);
-  CHECK(diagnostic_size > 0);  /* 只看长度，不记录可能包含环境信息的诊断正文。 */
+  CHECK(diagnostic_size > 0);  /* 只看长度，不记录可能包含环境信息的诊断正文。 / Only look at the length and do not record the diagnostic text that may contain environmental information. */
 
   citizensdk_host_config_v1_t config = {0};
   config.struct_size = sizeof(config);
   config.abi_version = CITIZENSDK_HOST_ABI_VERSION;
   config.storage_root_utf8 = view(storage);
-  config.asset_root_utf8 = view(assets);
+  const size_t network_path_size = wcslen(argv[2]) + sizeof(L"/citizenchain-cn.json") / sizeof(wchar_t);
+  wchar_t *network_path = malloc(network_path_size * sizeof(wchar_t));
+  CHECK(network_path != NULL && swprintf_s(network_path,network_path_size,L"%ls/citizenchain-cn.json",argv[2]) > 0);
+  FILE *network_file = NULL;
+  CHECK(_wfopen_s(&network_file,network_path,L"rb") == 0 && network_file != NULL);
+  free(network_path);
+  CHECK(fseek(network_file,0,SEEK_END) == 0);
+  const long network_size = ftell(network_file);
+  CHECK(network_size > 0 && network_size <= 16777216 && fseek(network_file,0,SEEK_SET) == 0);
+  uint8_t *network = malloc((size_t)network_size);
+  CHECK(network != NULL && fread(network,1,(size_t)network_size,network_file) == (size_t)network_size);
+  CHECK(fclose(network_file) == 0);
+  config.country_code = view("CN");
+  config.network_config.data = network;config.network_config.len = (uint64_t)network_size;
   config.application_id_utf8 = view(application);
   config.parent = NULL;
   config.abi_version = CITIZENSDK_HOST_ABI_VERSION + 1;
@@ -273,7 +286,7 @@ int wmain(int argc, wchar_t **argv) {
   citizensdk_handle_t borrowed = 0;
   CHECK(citizensdk_host_sdk(host, &borrowed) == CITIZENSDK_OK && borrowed == sdk);
   citizensdk_lifecycle_t lifecycle = 0;
-  /* Created 即可读取固定创世身份；前后哨兵验证输出恰为 32 字节。 */
+  /* Created 即可读取固定创世身份；前后哨兵验证输出恰为 32 字节。 / Created can read the fixed Genesis identity; the front and rear sentry verification output is exactly 32 bytes. */
   uint8_t genesis_hash[34] = {0};
   genesis_hash[0] = genesis_hash[33] = UINT8_C(0x5a);
   CHECK(citizensdk_get_genesis_hash(sdk, genesis_hash + 1) == CITIZENSDK_OK);
@@ -307,7 +320,7 @@ int wmain(int argc, wchar_t **argv) {
   result = await_result(&completion, request, CITIZENSDK_OK);
   CHECK(citizensdk_get_lifecycle(sdk, &lifecycle) == CITIZENSDK_OK);
   CHECK(lifecycle == CITIZENSDK_LIFECYCLE_STOPPED);
-  /* Host-backed stop 的成功结果就是公开合同中的 durable checkpoint 完成点。 */
+  /* Host-backed stop 的成功结果就是公开合同中的 durable checkpoint 完成点。 / The successful result of Host-backed stop is the durable checkpoint completion point in the public contract. */
   CHECK(citizensdk_host_destroy(host) == CITIZENSDK_ERROR_BUSY);
   release_result(result);
   CHECK(close_with_retry(host) == CITIZENSDK_OK);
@@ -317,5 +330,6 @@ int wmain(int argc, wchar_t **argv) {
   free(assets);
   free(storage);
   puts("CitizenSDK C consumer passed");
+  free(network);
   return 0;
 }

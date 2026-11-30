@@ -63,8 +63,8 @@ pub(super) struct SerializedChainInformationV2 {
         deserialize_with = "deserialize_bytes"
     )]
     finalized_block_header: Vec<u8>,
-    /// 共识类型必须显式落盘。仅凭 Aura/BABE 可选字段无法区分 PoW、Unknown
-    /// 与字段残缺的 BABE 数据，会导致有效的 PoW finalized database 无法恢复。
+    /// 共识类型必须显式落盘。仅凭 Aura/BABE 可选字段无法区分 PoW、Unknown / The consensus type must be explicitly settled. PoW and Unknown cannot be distinguished by the Aura/BABE optional fields alone.
+    /// 与字段残缺的 BABE 数据，会导致有效的 PoW finalized database 无法恢复。 / The BABE data with incomplete fields will cause the valid PoW finalized database to be unable to recover.
     consensus: SerializedConsensusV2,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aura_slot_duration: Option<NonZero<u64>>,

@@ -1,10 +1,10 @@
-// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。
+// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。 / Mergent the same functional platform services according to the original link goal, and maintain the original namespace, interface and resource semantics.
 
 #ifndef WINDOWS_HOST_HPP
 #define WINDOWS_HOST_HPP
 
 
-// 声明Windows链信任资产的持有和安全读取接口。
+// 声明Windows链信任资产的持有和安全读取接口。 / Declare the holding and secure reading interface of Windows chain trust assets.
 
 
 #include <filesystem>
@@ -13,17 +13,15 @@
 namespace citizen_sdk::windows {
 
 struct Assets final {
-  Bytes manifest;
-  Bytes chain_spec;
-  Bytes light_sync_state;
+  Bytes network_config;
 
-  static Assets load(const std::filesystem::path &root);
+  static Assets load(const std::filesystem::path &root,const std::string &country);
 };
 
 }  // namespace citizen_sdk::windows
 
 
-// 声明Windows安全目录、句柄持有及有效身份辅助接口。
+// 声明Windows安全目录、句柄持有及有效身份辅助接口。 / Declare the Windows security directory, handle holding and valid identity auxiliary interface.
 
 
 #ifndef NOMINMAX
@@ -38,7 +36,7 @@ struct Assets final {
 
 namespace citizen_sdk::windows {
 
-// 当前有效线程 SID（无 impersonation token 才回退进程）；仅供系统适配复用。
+// 当前有效线程 SID（无 impersonation token 才回退进程）；仅供系统适配复用。 / The current valid thread SID (reverts the process without impersonation token); only for system adaptation and reuse.
 Bytes current_user_sid();
 
 class UniqueHandle final {
@@ -66,7 +64,7 @@ class UniqueHandle final {
   HANDLE value_;
 };
 
-// 私有系统适配：不向公共 C/C++ API 暴露 HANDLE、SID 或文件系统路径操作。
+// 私有系统适配：不向公共 C/C++ API 暴露 HANDLE、SID 或文件系统路径操作。 / Private system adaptation: Do not expose HANDLE, SID or file system path operations to the public C/C++ API.
 class Directory final {
  public:
   explicit Directory(const std::filesystem::path &path, bool private_state = true);
@@ -77,7 +75,7 @@ class Directory final {
   static Directory assets(const std::filesystem::path &path) { return Directory(path, false); }
 
   HANDLE handle() const noexcept { return handles_.back().get(); }
-  // disposition 使用 NtCreateFile 官方值：FILE_OPEN=1、FILE_CREATE=2、FILE_OPEN_IF=3。
+  // disposition 使用 NtCreateFile 官方值：FILE_OPEN=1、FILE_CREATE=2、FILE_OPEN_IF=3。 / Disposition uses the official value of NtCreateFile: FILE_OPEN=1, FILE_CREATE=2, FILE_OPEN_IF=3.
   UniqueHandle open(const std::wstring &name, DWORD access = GENERIC_READ,
                     ULONG disposition = 1) const;
   std::optional<UniqueHandle> find(const std::wstring &name,
@@ -101,7 +99,7 @@ class Directory final {
 
 }  // namespace citizen_sdk::windows
 
-// 声明窗口状态租约、生命周期观察及始终排队的UI调用接口。
+// 声明窗口状态租约、生命周期观察及始终排队的UI调用接口。 / Declaring window status lease, lifecycle observation and always queuing UI call interface.
 
 
 #include <functional>
@@ -114,8 +112,8 @@ namespace citizen_sdk::windows {
 struct WindowState;
 struct WindowParent;
 
-// 租约保活 SDK 调度状态，不保活 HWND。valid() 将主动 rootless 与已销毁
-// 的 owner 区分；invoke() 总是排队，即使 owner 消失仍可完成 UI 线程上的秘密清理。
+// 租约保活 SDK 调度状态，不保活 HWND。valid() 将主动 rootless 与已销毁 / The lease is guaranteed to live SDK scheduling status, not guaranteed to live HWND. Valid() will actively rootless and destroyed
+// 的 owner 区分；invoke() 总是排队，即使 owner 消失仍可完成 UI 线程上的秘密清理。 / The owner distinction; invoke() is always queued up, and even if the owner disappears, it can still complete the secret cleaning on the UI thread.
 class WindowLease final {
  public:
   WindowLease() = default;
@@ -148,8 +146,8 @@ class WindowRef final {
   bool on_ui_thread() const noexcept;
   bool available() const noexcept;
   bool invoke(std::function<void()> action) const noexcept;
-  // worker 首次请求返回 BUSY；UI 确认注销 subclass 和 dispatcher 后返回 OK。
-  // Host 必须在丢弃最后一个所有者前完成此握手，不能在后台销毁 HWND。
+  // worker 首次请求返回 BUSY；UI 确认注销 subclass 和 dispatcher 后返回 OK。 / Worker returns BUSY for the first request; UI returns OK after confirming the logout of subclass and dispatcher.
+  // Host 必须在丢弃最后一个所有者前完成此握手，不能在后台销毁 HWND。 / Host must complete this handshake before discarding the last owner, and cannot destroy HWND in the background.
   citizensdk_error_code_t retire() noexcept;
 
  private:

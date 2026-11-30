@@ -1,4 +1,4 @@
-//! 核验交易证据与原签名交易摘要，生成可信执行结论。
+//! 核验交易证据与原签名交易摘要，生成可信执行结论。 / Verify the transaction evidence and the original signed transaction summary to generate a credible execution conclusion.
 
 use crate::chain::blake2b;
 use crate::transaction::DispatchFailure;

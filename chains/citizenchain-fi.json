@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-fi",
+  "properties": {
+    "countryCode": "FI",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 61,
+    "tokenSymbol": "FIM",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.suomenpankki.fi/"
+  },
+  "name": "CitizenChainFI",
+  "chainType": "Live",
+  "protocolId": "citizenchain-fi"
+}

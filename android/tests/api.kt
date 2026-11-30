@@ -1,4 +1,4 @@
-// 验证同功能SDK合同，保留原测试方法、断言和清理边界。
+// 验证同功能SDK合同，保留原测试方法、断言和清理边界。 / Verify the SDK contract with the same function, and retain the original test method, assertions and clean the boundary.
 
 package org.citizen.sdk
 
@@ -13,7 +13,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 验证公开Android生命周期、二维码和私钥资源的签名及所有权合同。
+// 验证公开Android生命周期、二维码和私钥资源的签名及所有权合同。 / Verify the signature and ownership contract of public Android lifecycle, QR code and private key resources.
 
 
 
@@ -41,7 +41,7 @@ class ApiTest {
 
     @Test
     fun lifecycleEntriesKeepTheSameZeroArgumentVoidFutureContract() {
-        // 统一调用路径只删内部屏障，不改变Java/Kotlin公开签名或增加第二入口。
+        // 统一调用路径只删内部屏障，不改变Java/Kotlin公开签名或增加第二入口。 / The unified call path only deletes the internal barrier and does not change the Java/Kotlin public signature or add the second entrance.
         val type = Class.forName("org.citizen.sdk.CitizenSdk", false, javaClass.classLoader)
         for (name in listOf("start", "stop")) {
             val methods = type.methods.filter { it.name == name }
@@ -79,7 +79,7 @@ class ApiTest {
 
     @Test
     fun `native creation passes application context to Android TLS verifier`() {
-        // 反射真实 JVM 签名，防止 Kotlin 与 RegisterNatives 的 Context 参数再次漂移。
+        // 反射真实 JVM 签名，防止 Kotlin 与 RegisterNatives 的 Context 参数再次漂移。 / Reflect the real JVM signature to prevent the Context parameters of Kotlin and RegisterNatives from drifting again.
         assertNotNull(Class.forName(
             "org.rustls.platformverifier.CertificateVerifier", false, javaClass.classLoader,
         ))
@@ -87,7 +87,7 @@ class ApiTest {
             "nativeCreate",
             android.content.Context::class.java,
             org.citizen.sdk.internal.Host::class.java,
-            ByteArray::class.java, ByteArray::class.java, ByteArray::class.java,
+            String::class.java, ByteArray::class.java, String::class.java,
             Int::class.javaPrimitiveType,
         )
         assertTrue(Modifier.isNative(create.modifiers))
@@ -264,14 +264,14 @@ class ApiTest {
         assertTrue(names.none { it.contains("handle", ignoreCase = true) })
         assertNotNull(CitizenSdkOperation::class.java.getMethod("cancel"))
     }
-    // 验证JVM公开API准确保留u128无符号十进制值。
+    // 验证JVM公开API准确保留u128无符号十进制值。 / Verify that the JVM public API accurately retains the unsigned decimal value of u128.
     @Test
     fun u128KeepsExactUnsignedDecimal() {
         val value = CitizenU128("340282366920938463463374607431768211455")
         assertEquals("340282366920938463463374607431768211455", value.decimal)
     }
 
-    // 验证JVM操作的关联、取消及秘密入口边界。
+    // 验证JVM操作的关联、取消及秘密入口边界。 / Verify the association, cancellation and secret entrance boundaries of JVM operations.
     @Test
     @Throws(Exception::class)
     fun operationExposesCorrelationAndCancelButNoCoreHandle() {
@@ -287,7 +287,7 @@ class ApiTest {
     @Test
     @Throws(Exception::class)
     fun secretAndHandleEntrypointsAreNotJavaSourceApi() {
-        // 显式创建/导入接收有界输入是公开合同，不要求由SDK窗口收集。
+        // 显式创建/导入接收有界输入是公开合同，不要求由SDK窗口收集。 / The explicit creation/import receiving bounded input is a public contract and does not require collection by the SDK window.
         assertNotNull(CitizenSdk::class.java.getMethod("importWallet", ByteArray::class.java, ByteArray::class.java))
         assertNotNull(CitizenSdk::class.java.getMethod("prepareWalletCreation", Int::class.javaPrimitiveType, ByteArray::class.java))
         assertNotNull(CitizenWalletInspection::class.java.getMethod("release"))

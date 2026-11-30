@@ -1,85 +1,85 @@
-// 定义签名载荷、转换、意图和冷热签完成结果。
+// 定义签名载荷、转换、意图和冷热签完成结果。 / Define the signature load, conversion, intention and hot and cold signature completion results.
 
 part of '../citizen_sdk.dart';
 
-/// 公民身份上链确认(对齐 OP_SIGN_CITIZEN_IDENTITY)。
+/// 公民身份上链确认(对齐 OP_SIGN_CITIZEN_IDENTITY)。 / CITIZENSHIP ON-CHAIN CONFIRMATION (ALIGN OP_SIGN_CITIZEN_IDENTITY).
 const int kOpSignCitizenIdentity = 0x10;
 
-/// 匿名 CID 自助换绑：当前绑定账户对含创世、当前绑定、目标账户、绑定 revision 与
-/// expires_at 的 `CidRebindAuthorization` 授权签名。
+/// 匿名 CID 自助换绑：当前绑定账户对含创世、当前绑定、目标账户、绑定 revision 与 / Anonymous CID self-service binding: the current binding account includes Genesis, current binding, target account, binding revision and
+/// expires_at 的 `CidRebindAuthorization` 授权签名。 / The `CidRebindAuthorization` authorization signature of expires_at.
 const int kOpSignCidRebind = 0x11;
 
-/// 注册局代办首次占号：公民钱包对含创世、CID、目标账户、revision=0 与 expires_at
-/// 的 `CidOccupyAuthorization` 授权签名。
+/// 注册局代办首次占号：公民钱包对含创世、CID、目标账户、revision=0 与 expires_at / The first account on behalf of the Registry Bureau: CitizenWallet includes Genesis, CID, target account, revision=0 and expires_at
+/// 的 `CidOccupyAuthorization` 授权签名。 / The authorization signature of `CidOccupyAuthorization`.
 const int kOpSignCidOccupy = 0x12;
 
-/// 机构登记(对齐 OP_SIGN_INST)。
+/// 机构登记(对齐 OP_SIGN_INST)。 / Institution registration (align OP_SIGN_INST).
 const int kOpSignInst = 0x13;
 
-/// 机构/账户注销凭证(对齐 OP_SIGN_DEREGISTER)。
+/// 机构/账户注销凭证(对齐 OP_SIGN_DEREGISTER)。 / Agency/account cancellation voucher (aligned with OP_SIGN_DEREGISTER).
 const int kOpSignDeregister = 0x14;
 
-/// L3 支付(对齐 OP_SIGN_L3_PAY)。
+/// L3 支付(对齐 OP_SIGN_L3_PAY)。 / L3 payment (align OP_SIGN_L3_PAY).
 const int kOpSignL3Pay = 0x15;
 
-/// 链下批次结算(对齐 OP_SIGN_OFFCHAIN_BATCH)。
+/// 链下批次结算(对齐 OP_SIGN_OFFCHAIN_BATCH)。 / Off-chain batch settlement (align OP_SIGN_OFFCHAIN_BATCH).
 const int kOpSignOffchainBatch = 0x16;
 
-/// L2 确认(对齐 OP_SIGN_L2_ACK)。
+/// L2 确认(对齐 OP_SIGN_L2_ACK)。 / L2 Confirm (align OP_SIGN_L2_ACK).
 const int kOpSignL2Ack = 0x17;
 
-/// 岗位访问授权（对齐 OP_SIGN_ROLE_ACCESS）。
+/// 岗位访问授权（对齐 OP_SIGN_ROLE_ACCESS）。 / Post access authorization (align OP_SIGN_ROLE_ACCESS).
 const int kOpSignRoleAccess = 0x18;
 
-/// 清算解密授权（对齐 OP_SIGN_CLEARING_DECRYPT）。
+/// 清算解密授权（对齐 OP_SIGN_CLEARING_DECRYPT）。 / Liquidation decryption authorization (align OP_SIGN_CLEARING_DECRYPT).
 const int kOpSignClearingDecrypt = 0x19;
 
-/// 同一MLS公钥登记；当前CID绑定账户授权，签名域与OP_SIGN_MLS_DEVICE_BIND一致。
+/// 同一MLS公钥登记；当前CID绑定账户授权，签名域与OP_SIGN_MLS_DEVICE_BIND一致。 / The same MLS public key registration; the current CID binding account is authorized, and the signature domain is consistent with OP_SIGN_MLS_DEVICE_BIND.
 const int kOpSignMlsDeviceBind = 0x1C;
 
-/// 广场 BFF 账户敏感动作：注销/退订(对齐 OP_SIGN_SQUARE_ACTION；链下 Worker 验签，
-/// 由当前 `account_id` 对应的 sr25519 账户密钥签名)。
+/// 广场 BFF 账户敏感动作：注销/退订(对齐 OP_SIGN_SQUARE_ACTION；链下 Worker 验签， / Square BFF account sensitive action: logout/unsubscribe (align OP_SIGN_SQUARE_ACTION; off-chain Worker signature verification,
+/// 由当前 `account_id` 对应的 sr25519 账户密钥签名)。 / Signed by the sr25519 account key corresponding to the current `account_id`).
 const int kOpSignSquareAction = 0x1D;
 
-/// 本机默认账户切换：由变化前的原默认账户签署完整目标账户顺序。
-/// 只作本机动权校验，不包含 CID/绑定版本，也不提交链。
+/// 本机默认账户切换：由变化前的原默认账户签署完整目标账户顺序。 / Local default account switching: sign the complete target account order from the original default account before the change.
+/// 只作本机动权校验，不包含 CID/绑定版本，也不提交链。 / It is only for this mobile right verification, does not include CID/binding version, and does not submit the chain.
 const int kOpSignSwitchDefaultAccount = 0x21;
 
-/// 钱包账户签名模式确认：本机私钥签署目标账户、`hot` 模式与一次性挑战。
-/// 只用于钱包本机重标验证，不提交链。
+/// 钱包账户签名模式确认：本机私钥签署目标账户、`hot` 模式与一次性挑战。 / Wallet account signature mode confirmation: local private key to sign the target account, `hot` mode and one-time challenge.
+/// 只用于钱包本机重标验证，不提交链。 / It is only used for wallet local re-standard verification, not for submission chain.
 const int kOpSignWalletMode = 0x23;
 
-/// 产品正式发布授权；调用方按自己的授权业务选择，不按宿主产品分支。
+/// 产品正式发布授权；调用方按自己的授权业务选择，不按宿主产品分支。 / The product is officially released and authorized; the caller chooses according to its own authorized business, not according to the host product branch.
 const int kOpSignPublish = 0x24;
 
-/// 注册局代办换绑：新钱包对完整 `CidRebindAuthorization` 的授权签名；载荷与自助
-/// 换绑相同，签名域与自助换绑 0x11、首次占号 0x12 分离。
+/// 注册局代办换绑：新钱包对完整 `CidRebindAuthorization` 的授权签名；载荷与自助 / Registration Agency Change Binding: The New Wallet'S Authorization Signature For The Complete `CidRebindAuthorization`; Load And Self-Service
+/// 换绑相同，签名域与自助换绑 0x11、首次占号 0x12 分离。 / The binding is the same, and the signature domain is separated from the self-service binding 0x11 and the first account 0x12.
 const int kOpSignCidAdminRebind = 0x1F;
 
-// ── 二进制前缀域(0x18/0x19)──
+// ── 二进制前缀域(0x18/0x19)── / ── Binary prefix domain (0x18/0x19)──
 //
-// ROLE_ACCESS / CLEARING_DECRYPT 不经 message 原语 做 blake2 hash:冷钱包对整段
-// 原始可解析 payload 直接 sr25519 签名,node 按字节偏移解析。其 op_tag
-// (kOpSignRoleAccess/kOpSignClearingDecrypt)仅作 payload **前 4 字节**
-// GMB(3B) || op_tag(1B) 二进制前缀。单源对齐 primitives::sign::
-// binary_domain_prefix / BINARY_PREFIX_LEN。金标布局见
+// ROLE_ACCESS / CLEARING_DECRYPT 不经 message 原语 做 blake2 hash:冷钱包对整段 / ROLE_ACCESS / CLEARING_DECRYPT without message original language do blake2 hash: cold wallet to the whole paragraph
+// 原始可解析 payload 直接 sr25519 签名,node 按字节偏移解析。其 op_tag / The original can be parsed payload directly sr25519 signature, and the node is parsed by byte offset. Its op_tag
+// (kOpSignRoleAccess/kOpSignClearingDecrypt)仅作 payload **前 4 字节** / (kOpSignRoleAccess/kOpSignClearingDecrypt) Only for payload **the first 4 bytes**
+// GMB(3B) || op_tag(1B) 二进制前缀。单源对齐 primitives::sign:: / GMB(3B) || op_tag(1B) binary prefix. Single source alignment primitives::sign::
+// binary_domain_prefix / BINARY_PREFIX_LEN。金标布局见 / binary_domain_prefix / BINARY_PREFIX_LEN. Golden fixtures layout see
 // citizenchain/runtime/primitives/tests/fixtures/binary.json。
 
-/// 二进制前缀域统一前缀长度 = GMB(3B) + op_tag(1B) = 4(对齐 BINARY_PREFIX_LEN)。
+/// 二进制前缀域统一前缀长度 = GMB(3B) + op_tag(1B) = 4(对齐 BINARY_PREFIX_LEN)。 / Binary prefix domain unified prefix length = GMB(3B) + op_tag(1B) = 4 (align BINARY_PREFIX_LEN).
 const int kBinaryPrefixLen = 4;
 
-/// 岗位访问和清算解密载荷中的机构 CID 固定槽长度。
-/// 与 runtime `CID_NUMBER_MAX_BYTES`/`ROLE_ACCESS_CID_LEN` 唯一对齐。
+/// 岗位访问和清算解密载荷中的机构 CID 固定槽长度。 / The length of the institutional CID fixed slot in the post access and liquidation decryption payload.
+/// 与 runtime `CID_NUMBER_MAX_BYTES`/`ROLE_ACCESS_CID_LEN` 唯一对齐。 / Unique alignment with runtime `CID_NUMBER_MAX_BYTES`/`ROLE_ACCESS_CID_LEN`.
 const int kBinaryCidSlotLength = 32;
 
-/// 原始二进制授权载荷中的固定字段长度。
+/// 原始二进制授权载荷中的固定字段长度。 / The fixed field length in the original binary authorization load.
 const int kSignerPublicKeyLength = 32;
 const int kBinaryNonceLength = 16;
 
-/// 签名域分隔符 GMB(3 字节 ASCII),单源对齐 core_const::GMB。
+/// 签名域分隔符 GMB(3 字节 ASCII),单源对齐 core_const::GMB。 / Signature domain separator GMB (3-byte ASCII), single-source alignment core_const::GMB.
 const List<int> kGmbSignDomain = [0x47, 0x4D, 0x42]; // "GMB"
 
-/// 原有签名载荷原语的封闭输入；这里仅投影字段，不实现哈希或SCALE算法。
+/// 原有签名载荷原语的封闭输入；这里仅投影字段，不实现哈希或SCALE算法。 / The closed input of the original signature load; only the field is projected here, and the hash or SCALE algorithm is not implemented.
 final class CitizenSigningPayload {
   CitizenSigningPayload._(
     this.kind,

@@ -10,14 +10,14 @@
 /darwin/.swiftpm/
 /darwin/Pods/
 /darwin/DerivedData/
-# Linux运行库仅由同版SDK产物注入交付视图；
-# 源码树永远不能保存 Core/Host ELF、CMake cache 或安装投影。
+# Linux运行库仅由同版SDK产物注入交付视图； / Inject Linux runtime libraries into the delivery view only from the matching SDK version;
+# 源码树永远不能保存 Core/Host ELF、CMake cache 或安装投影。 / The source code tree can never save Core/Host ELF, CMake cache or install projection.
 /linux/lib/
 /linux/.cache/
 /linux/CMakeCache.txt
 /linux/CMakeFiles/
 /linux/cmake_install.cmake
-# Windows运行件仅注入交付视图；源码树不保存DLL/LIB/CMake/MSVC状态。
+# Windows运行件仅注入交付视图；源码树不保存DLL/LIB/CMake/MSVC状态。 / Inject Windows runtime binaries only into the delivery view; do not keep DLL/LIB/CMake/MSVC state in the source tree.
 /windows/bin/
 /windows/lib/
 /windows/.vs/
@@ -80,16 +80,16 @@ target/
 **/android/.gradle/
 **/android/local.properties
 
-# Android 系统错误报告可能包含设备与网络诊断信息，禁止进入仓库。
+# Android 系统错误报告可能包含设备与网络诊断信息，禁止进入仓库。 / Android system error reports may contain device and network diagnostics and must not enter the repository.
 /bugreport-*.zip
 
 # Flutter IDE user state
 **/ios/Runner.xcworkspace/xcuserdata/
 **/ios/Runner.xcodeproj/xcuserdata/
 
-# Android Kotlin工具生成状态
+# Android Kotlin工具生成状态 / Android Kotlin tool generation status
 **/android/.kotlin/
 
-# 本机 AI 入口直接解析唯一规则；产品源码不跟踪本机链接。
+# 本机 AI 入口直接解析唯一规则；产品源码不跟踪本机链接。 / Local AI entry points resolve the sole rule source directly; product sources do not track local links.
 /CODEX.md
 /CLAUDE.md

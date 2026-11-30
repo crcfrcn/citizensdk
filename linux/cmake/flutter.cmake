@@ -1,4 +1,4 @@
-# 将Linux Flutter目标接入同版已安装Host和Core。
+# 将Linux Flutter目标接入同版已安装Host和Core。 / Connect the Linux Flutter target to the same version of Host and Core.
 
 if(NOT TARGET flutter)
   message(FATAL_ERROR "CitizenSDK Flutter adapter requires the official flutter target")
@@ -15,8 +15,8 @@ endif()
 set(CITIZENSDK_PLATFORM "${_citizensdk_flutter_platform}")
 
 get_filename_component(_citizensdk_linux_root "${CMAKE_CURRENT_LIST_DIR}/.." REALPATH)
-# 正式插件与消费者都只消费同一个包内的安装投影，不接受宿主覆盖前缀，
-# 也不从系统路径、环境变量或其它仓库取得另一份 Core/Host。
+# 正式插件与消费者都只消费同一个包内的安装投影，不接受宿主覆盖前缀， / Both the official plug-in and the consumer only consume the installation projection in the same package, and do not accept the host to overwrite the prefix.
+# 也不从系统路径、环境变量或其它仓库取得另一份 Core/Host。 / Nor do you get another Core/Host from the system path, environment variable or other repository.
 set(_citizensdk_host_prefix "${_citizensdk_linux_root}")
 set(_citizensdk_package_dir
   "${_citizensdk_host_prefix}/lib/${CITIZENSDK_PLATFORM}/cmake/CitizenSDK")
@@ -29,8 +29,8 @@ set(CitizenSDK_DIR "${_citizensdk_package_dir}")
 find_package(CitizenSDK ${PROJECT_VERSION} EXACT CONFIG REQUIRED
   PATHS "${_citizensdk_package_dir}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 
-# 导入目标也必须指向这次安装中的精确双库。禁止父图中同名的源码 target、
-# 不同版本库或另一平台被 CMake 的已有 target 静默复用。
+# 导入目标也必须指向这次安装中的精确双库。禁止父图中同名的源码 target、 / The import target must also point to the exact dual library in this installation. It is forbidden to target the source code of the same name in the parent map,
+# 不同版本库或另一平台被 CMake 的已有 target 静默复用。 / Different versions or another platform are silently reused by CMake's existing target.
 foreach(_kind Core Host)
   if(NOT TARGET CitizenSDK::${_kind})
     message(FATAL_ERROR "CitizenSDK installation does not define CitizenSDK::${_kind}")
@@ -83,19 +83,19 @@ if(COMMAND apply_standard_settings)
 endif()
 target_compile_features(citizen_sdk_plugin PRIVATE cxx_std_17)
 target_compile_definitions(citizen_sdk_plugin PRIVATE FLUTTER_PLUGIN_IMPL)
-# 插件声明从唯一源码投影到构建目录，公共安装头仍由同版导入目标提供。
+# 插件声明从唯一源码投影到构建目录，公共安装头仍由同版导入目标提供。 / The plug-in declaration is projected from the unique source code to the build directory, and the public installation header is still provided by the same version import target.
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/public/citizen_sdk")
 configure_file("${_citizensdk_linux_root}/flutter/citizen_sdk_plugin.h"
   "${CMAKE_CURRENT_BINARY_DIR}/public/citizen_sdk/citizen_sdk_plugin.h" COPYONLY)
 target_include_directories(citizen_sdk_plugin
-  # Flutter generated registrant 编译时也包含插件声明，必须传播构建目录中的唯一投影。
+  # Flutter generated registrant 编译时也包含插件声明，必须传播构建目录中的唯一投影。 / Flutter generated registrant also contains plug-in declarations when compiling, and the unique projection in the construction directory must be spread.
   PUBLIC "${_citizensdk_linux_root}" "${CMAKE_CURRENT_BINARY_DIR}/public"
   PRIVATE "${_citizensdk_linux_root}" "${_citizensdk_linux_root}/../core/cpp"
 )
 target_link_libraries(citizen_sdk_plugin PRIVATE
   flutter CitizenSDK::Host Threads::Threads)
-# 只把官方注册入口交给 Flutter；编译可见性不足以约束静态运行库带入的动态导出。
-# 版本脚本只生成在本轮构建目录，内容变化时必须重新链接插件。
+# 只把官方注册入口交给 Flutter；编译可见性不足以约束静态运行库带入的动态导出。 / Only hand over the official registration entrance to Flutter; the compilation visibility is not enough to constrain the dynamic export brought into the static runtime library.
+# 版本脚本只生成在本轮构建目录，内容变化时必须重新链接插件。 / The version script is only generated in this round of the construction directory, and the plug-in must be relinked when the content changes.
 set(_citizensdk_plugin_export_map "${CMAKE_CURRENT_BINARY_DIR}/citizen_sdk_plugin.map")
 file(GENERATE OUTPUT "${_citizensdk_plugin_export_map}"
   CONTENT "{\n  global:\n    citizen_sdk_plugin_register_with_registrar;\n  local:\n    *;\n};\n")
@@ -107,8 +107,8 @@ set_target_properties(citizen_sdk_plugin PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   C_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES
-  # Flutter 用 install(FILES) 复制插件，不会重写其 build-tree RUNPATH。
-  # 因此插件自身在链接时就使用最终路径，不能由测试 runner 额外补配置。
+  # Flutter 用 install(FILES) 复制插件，不会重写其 build-tree RUNPATH。 / Flutter copies plug-ins with install(FILES) and will not rewrite its build-tree RUNPATH.
+  # 因此插件自身在链接时就使用最终路径，不能由测试 runner 额外补配置。 / Therefore, the plug-in itself uses the final path when linking, and cannot be additionally configured by the test runner.
   BUILD_WITH_INSTALL_RPATH TRUE
   INSTALL_RPATH "$ORIGIN"
 )
@@ -120,7 +120,7 @@ target_link_options(citizen_sdk_plugin PRIVATE
   "LINKER:--version-script=${_citizensdk_plugin_export_map}"
   "LINKER:-z,defs" "LINKER:-z,relro" "LINKER:-z,now")
 
-# Flutter 自己把 plugin target 加入 bundle；这里只交付其同版依赖双库。
+# Flutter 自己把 plugin target 加入 bundle；这里只交付其同版依赖双库。 / Flutter adds the plugin target to the bundle by itself; here it only delivers its same version of dependent dual libraries.
 set(citizen_sdk_bundled_libraries
   "${_citizensdk_host_prefix}/lib/${CITIZENSDK_PLATFORM}/libcitizensdk.so"
   "${_citizensdk_host_prefix}/lib/${CITIZENSDK_PLATFORM}/libcitizensdk_host.so"

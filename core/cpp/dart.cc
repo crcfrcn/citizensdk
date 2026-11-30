@@ -1,4 +1,4 @@
-// 将Core按值事件复制到官方Dart端口，保持原参数和整数顺序。
+// 将Core按值事件复制到官方Dart端口，保持原参数和整数顺序。 / Copy the Core value event to the official Dart port to maintain the original parameters and integer order.
 
 #include "citizensdk_dart.h"
 #include <stddef.h>

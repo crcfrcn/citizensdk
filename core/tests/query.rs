@@ -1,20 +1,20 @@
-//! 验证本地钱包修改与链监视的接纳、暂停所有权及停止状态。
+//! 验证本地钱包修改与链监视的接纳、暂停所有权及停止状态。 / Verify the acceptance, suspension of ownership and suspension status of local wallet modification and chain monitoring.
 
 use super::*;
 
 #[cfg(not(feature = "chain"))]
 #[test]
 fn static_genesis_does_not_enable_an_uncompiled_chain_module() {
-    let engine = CitizenEngine::new(None, None, None, None, None, None, None);
+    let engine = CitizenEngine::new(Some(crate::chain::assets::network("CN").unwrap().config), None, None, None, None, None, None, None);
     assert!(
         matches!(engine.genesis_hash(), Err(EngineError::Contract(error))
             if error.code() == ContractErrorCode::Unsupported)
     );
 }
 
-// 用原状态协调入口验证所有权，不触碰实际钱包、存储或硬件认证。
+// 用原状态协调入口验证所有权，不触碰实际钱包、存储或硬件认证。 / Use the original state to coordinate the entrance to verify ownership, and do not touch the actual wallet, storage or hardware authentication.
 fn local_engine(lifecycle: EngineLifecycle) -> CitizenEngine {
-    let engine = CitizenEngine::new(None, None, None, None, None, None, None);
+    let engine = CitizenEngine::new(Some(crate::chain::assets::network("CN").unwrap().config), None, None, None, None, None, None, None);
     engine
         .state
         .lock()
@@ -127,7 +127,7 @@ fn disposed_engine_does_not_enter_local_wallet_mutation() {
 #[test]
 fn monitor_can_start_while_syncing_but_not_when_stopped_or_disabled() {
     let engine = local_engine(EngineLifecycle::Running);
-    // 此用例只隔离监控状态机；公开组件/模块过滤由chain_access回归验证。
+    // 此用例只隔离监控状态机；公开组件/模块过滤由chain_access回归验证。 / This use case only isolates the monitoring state machine; public component/module filtering is verified by chain_access regression testing.
     let mut probes = CapabilityName::ALL
         .into_iter()
         .map(CapabilityProbe::ready)
@@ -206,7 +206,7 @@ fn monitor_can_start_while_syncing_but_not_when_stopped_or_disabled() {
 
 #[test]
 fn chain_only_refresh_preserves_every_other_raw_probe() {
-    let engine = CitizenEngine::new(None, None, None, None, None, None, None);
+    let engine = CitizenEngine::new(Some(crate::chain::assets::network("CN").unwrap().config), None, None, None, None, None, None, None);
     engine
         .update_capabilities(
             CapabilityName::ALL

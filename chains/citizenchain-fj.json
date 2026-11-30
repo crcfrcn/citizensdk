@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-fj",
+  "properties": {
+    "countryCode": "FJ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 62,
+    "tokenSymbol": "FJD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.rbf.gov.fj/"
+  },
+  "name": "CitizenChainFJ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-fj"
+}

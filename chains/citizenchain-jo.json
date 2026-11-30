@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-jo",
+  "properties": {
+    "countryCode": "JO",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 82,
+    "tokenSymbol": "JOD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbj.gov.jo/"
+  },
+  "name": "CitizenChainJO",
+  "chainType": "Live",
+  "protocolId": "citizenchain-jo"
+}

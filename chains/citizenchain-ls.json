@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ls",
+  "properties": {
+    "countryCode": "LS",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 94,
+    "tokenSymbol": "LSL",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://centralbank.org.ls/"
+  },
+  "name": "CitizenChainLS",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ls"
+}

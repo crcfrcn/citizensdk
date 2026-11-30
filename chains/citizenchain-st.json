@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-st",
+  "properties": {
+    "countryCode": "ST",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 143,
+    "tokenSymbol": "STN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcstp.st/"
+  },
+  "name": "CitizenChainST",
+  "chainType": "Live",
+  "protocolId": "citizenchain-st"
+}

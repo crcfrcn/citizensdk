@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-bn",
+  "properties": {
+    "countryCode": "BN",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 37,
+    "tokenSymbol": "BND",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bdcb.gov.bn/"
+  },
+  "name": "CitizenChainBN",
+  "chainType": "Live",
+  "protocolId": "citizenchain-bn"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ni",
+  "properties": {
+    "countryCode": "NI",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 115,
+    "tokenSymbol": "NIO",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcn.gob.ni/"
+  },
+  "name": "CitizenChainNI",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ni"
+}

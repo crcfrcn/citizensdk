@@ -1,4 +1,4 @@
-// 提供Windows Flutter测试的有限调度、句柄及安全临时目录。
+// 提供Windows Flutter测试的有限调度、句柄及安全临时目录。 / Provide limited scheduling, handle and secure temporary directory for Windows Flutter testing.
 
 #ifndef WINDOWS_FLUTTER_HPP
 #define WINDOWS_FLUTTER_HPP
@@ -37,7 +37,7 @@
 namespace citizen_sdk::flutter::test {
 namespace csf = citizen_sdk::flutter;
 
-// 只复用生产 codec；不在测试中另写元组协议或返回伪造的硬件验收结果。
+// 只复用生产 codec；不在测试中另写元组协议或返回伪造的硬件验收结果。 / Only reuse production codec; do not write another tuple protocol or return the forged hardware acceptance results in the test.
 inline Value list(std::initializer_list<Value> values) {
   return Value::list(Value::List(values));
 }
@@ -111,8 +111,8 @@ class TestHandle final {
   HANDLE value_;
 };
 
-// adapter 测试只使用 Windows 官方 API，不能 include Host 私有 Directory/SQLite。
-// 显式中央根必须已经存在；逐级 no-reparse 并保活祖先，随机夹具及清理均相对已开句柄。
+// adapter 测试只使用 Windows 官方 API，不能 include Host 私有 Directory/SQLite。 / The adapter test only uses the official API of Windows, and cannot include Host's private Directory/SQLite.
+// 显式中央根必须已经存在；逐级 no-reparse 并保活祖先，随机夹具及清理均相对已开句柄。 / The explicit central root must already exist; no-reparse level by step and keep the ancestors alive, random fixtures and cleaning are relatively open handles.
 class TempDirectory final {
  public:
   explicit TempDirectory(const std::string &label) {
@@ -176,11 +176,11 @@ class TempDirectory final {
       identity_ = identity(created.get());
       created.reset();
       directory_ = open_directory(path_);
-      // DELETE 句柄与 no-share-delete pin 不能同时存在；重开后必须确认仍是原夹具。
+      // DELETE 句柄与 no-share-delete pin 不能同时存在；重开后必须确认仍是原夹具。 / The DELETE handle and no-share-delete pin cannot exist at the same time; after reopening, it must be confirmed that it is still the original fixtures.
       if (!same_identity(identity_, identity(directory_.get())))
         throw std::runtime_error("CitizenSDK test directory identity changed");
     } catch (...) {
-      // 构造未完成也只清理刚创建的精确空目录；重新打开时必须比较 FileId。
+      // 构造未完成也只清理刚创建的精确空目录；重新打开时必须比较 FileId。 / If the construction is not completed, only the exact empty directory that has just been created will be cleaned up; FileId must be compared when reopened.
       try {
         if (!created) {
           created = relative(ancestors_.back().get(), name_, true, 1);
@@ -321,7 +321,7 @@ class TempDirectory final {
   FILE_ID_INFO identity_{};
 };
 
-// 替身仅生成有界回调，不实现链、密钥、存储或 Host；被测试的是生产 session 路由。
+// 替身仅生成有界回调，不实现链、密钥、存储或 Host；被测试的是生产 session 路由。 / The alia only generates bounded callbacks, not the chain, key, storage or Host; what is tested is the production session route.
 inline const csf::Value::List &items(const csf::Value &value) {
   return std::get<csf::Value::List>(value.data);
 }

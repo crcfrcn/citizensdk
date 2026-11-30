@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-il",
+  "properties": {
+    "countryCode": "IL",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 77,
+    "tokenSymbol": "ILS",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.boi.org.il/"
+  },
+  "name": "CitizenChainIL",
+  "chainType": "Live",
+  "protocolId": "citizenchain-il"
+}

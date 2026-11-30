@@ -1,4 +1,4 @@
-// 验证Linux Flutter资源的早到完成、身份绑定和关闭排空。
+// 验证Linux Flutter资源的早到完成、身份绑定和关闭排空。 / Verify early completion, identity binding, and close-time draining of Linux Flutter resources.
 
 #include <cassert>
 #include <functional>
@@ -48,7 +48,7 @@ struct CaptureBindingFixture final {
         assert(host == 55 && purpose == 1 && value->struct_size == sizeof(*value) && value->abi_version == CITIZENSDK_HOST_ABI_VERSION);
         if (admission != CITIZENSDK_OK) return admission;
         callbacks = *value; callbacks.retain(callbacks.context);
-        // 特意在接纳函数返回编号前回调；生产对象必须在UI派发后关联正确ID。
+        // 特意在接纳函数返回编号前回调；生产对象必须在UI派发后关联正确ID。 / It is deliberately called before the acceptance function returns the number; the production object must be associated with the correct ID after UI distribution.
         callbacks.opened(callbacks.context, 9, opening_code,
             opening_code == CITIZENSDK_OK ? 2 : 0, opening_code == CITIZENSDK_OK ? 2 : 0, 0);
         *id = 9; return CITIZENSDK_OK;
@@ -113,7 +113,7 @@ void capture_binding_contract() {
     assert(p.tasks.size() == 1);
     p.command(csf::Method::pause_qr_capture);
     p.callbacks.control(p.callbacks.context, 9, 2, CITIZENSDK_OK); p.pump();
-    assert(p.events.empty()); // 暂停前排队的识别结果不得在下一轮重现。
+    assert(p.events.empty()); // 暂停前排队的识别结果不得在下一轮重现。 / The identification results of the queue before the suspension shall not be reproduced in the next round.
     p.command(csf::Method::resume_qr_capture);
     p.callbacks.control(p.callbacks.context, 9, 3, CITIZENSDK_OK); p.pump();
     p.document(); p.pump(); assert(p.events == std::vector<std::string>{"qrCaptureResult"});
@@ -127,17 +127,17 @@ void capture_binding_contract() {
   {
     CaptureBindingFixture p; p.open(); p.publish(); p.close();
     p.texture->drained(); p.pump();
-    assert(!p.resource->is_closed() && p.closings.empty()); // 纹理先结束也不能代替相机终态。
+    assert(!p.resource->is_closed() && p.closings.empty()); // 纹理先结束也不能代替相机终态。 / The end of the texture first cannot replace the final state of the camera.
     p.native_finished(); p.pump();
     assert(p.resource->is_closed() && p.finished == 1 && p.closings.size() == 1);
   }
   {
     CaptureBindingFixture p; p.open(); p.close(); p.native_finished(); p.pump();
     assert(p.factories == 0 && !p.granted && p.finished == 1 && p.openings.size() == 1);
-    fails(p.openings.front(), CITIZENSDK_ERROR_CANCELLED); // 迟到打开不再注册纹理。
+    fails(p.openings.front(), CITIZENSDK_ERROR_CANCELLED); // 迟到打开不再注册纹理。 / Open it late and no longer register the texture.
   }
   {
-    CaptureBindingFixture p; p.open(); p.pump(); // 已注册，但打开回应尚未被平台领取。
+    CaptureBindingFixture p; p.open(); p.pump(); // 已注册，但打开回应尚未被平台领取。 / It has been registered, but the open response has not been received by the platform.
     p.close(); p.native_finished(); p.pump(); p.texture->drained(); p.pump();
     fails(p.openings.front(), CITIZENSDK_ERROR_CANCELLED);
     assert(!p.granted && p.finished == 1);
@@ -166,7 +166,7 @@ void capture_binding_contract() {
     assert(rejected && !p.resource->is_closed());
     p.texture->fail_close = false; p.close(); p.native_finished(); p.pump();
     p.texture->drained(); p.pump();
-    assert(p.finished == 1 && p.closings.size() == 1); // 注销失败可重试，不提前释放。
+    assert(p.finished == 1 && p.closings.size() == 1); // 注销失败可重试，不提前释放。 / If the logout fails, you can try again without releasing it in advance.
   }
   {
     CaptureBindingFixture p; p.open(); p.publish();
@@ -184,7 +184,7 @@ int main(){
  capture_binding_contract();
 
   {
-    // 运行生产receiver状态，只把三个Core控制调用换成有限执行器；不伪造设备认证证明。
+    // 运行生产receiver状态，只把三个Core控制调用换成有限执行器；不伪造设备认证证明。 / Run the production receiver state, and only replace the three Core control calls with limited actuators; do not forge the device authentication certificate.
     std::vector<std::function<csf::Value()>> opened, revealed, closed;
     int reveal_calls = 0, cancel_calls = 0, finish_calls = 0, terminal_calls = 0;
     csf::PrivateKeyControls controls{
@@ -200,7 +200,7 @@ int main(){
     std::vector<uint8_t> synthetic(32, 7);
     assert(receiver.receive(receiver.context, 9, {synthetic.data(), 32}) == CITIZENSDK_ERROR_INTEGRITY);
     assert(receiver.authorizing(receiver.context, 9, 100) == CITIZENSDK_ERROR_INTEGRITY);
-    // 准备通知允许早于open返回的bind，之后必须绑定同一实际编号。
+    // 准备通知允许早于open返回的bind，之后必须绑定同一实际编号。 / Prepare to notify that the bind returned earlier than open is allowed, and then the same actual number must be bound.
     receiver.settled(receiver.context, 9, CITIZENSDK_OK);
     resource->bind(9);
     assert(opened.size() == 1 && !resource->is_closed());
@@ -234,7 +234,7 @@ int main(){
     assert(finish_calls == 1);
   }
   {
-    // 已排队但尚未交付的秘密在close之后必须拒绝；不是靠mounted或延时隐藏竞态。
+    // 已排队但尚未交付的秘密在close之后必须拒绝；不是靠mounted或延时隐藏竞态。 / Secrets that have been queued up but have not been delivered must be rejected after close; not by mounted or delayed to hide the competition.
     std::function<csf::Value()> opened, revealed;
     bool ended = false;
     csf::PrivateKeyControls controls{
@@ -261,7 +261,7 @@ int main(){
     assert(ended);
   }
   {
-    // finish拒绝时保留真实所有权；重试后终态只成功交付仍等待的close，不反复返回认证错误。
+    // finish拒绝时保留真实所有权；重试后终态只成功交付仍等待的close，不反复返回认证错误。 / Retain the real ownership when the finish is rejected; after retrying, the final state only successfully delivers the waiting close, and does not repeatedly return the authentication error.
     std::function<csf::Value()> opened;
     std::vector<std::function<csf::Value()>> first_close, second_close;
     bool reject_finish = true;
@@ -286,7 +286,7 @@ int main(){
     assert(first_close.size() == 1 && second_close.size() == 1 && items(second_close[0]()).empty());
   }
   {
-    // 打开失败/退出早于领取时不得向宿主发放可用资源。
+    // 打开失败/退出早于领取时不得向宿主发放可用资源。 / Available resources shall not be issued to the host when the opening fails/exit is received earlier than the collection.
     std::function<csf::Value()> opened;
     bool closed = false;
     csf::PrivateKeyControls controls{

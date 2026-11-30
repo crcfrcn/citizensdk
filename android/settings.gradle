@@ -1,4 +1,4 @@
-// 配置独立AAR原生模块和任务工程，统一Gradle插件解析。
+// 配置独立AAR原生模块和任务工程，统一Gradle插件解析。 / Configure independent AAR native modules and task engineering, and unify Gradle plug-in analysis.
 
 def sourcePath = System.getenv('CITIZENSDK_SOURCE_DIR')
 def workPath = System.getenv('CITIZENSDK_WORK_DIR')
@@ -16,7 +16,7 @@ def versions = [agp: '9.0.1', kotlin: '2.2.20', gradle: '9.1.0']
 if (gradle.gradleVersion != versions.gradle) {
     throw new GradleException("CitizenSDK独立Android要求Gradle ${versions.gradle}")
 }
-// 在根脚本解析前选择同一组classpath；子模块不重复申请插件版本。
+// 在根脚本解析前选择同一组classpath；子模块不重复申请插件版本。 / Select the same group of classpath before parsing the root script; the submodule does not repeatedly apply for the plug-in version.
 gradle.beforeProject { project ->
     sourceProperties.each { key, value -> project.extensions.extraProperties.set(key.toString(), value) }
     if (project.path == ':') {
@@ -32,5 +32,5 @@ gradle.beforeProject { project ->
 
 rootProject.name = 'citizen_sdk'
 include ':native'
-// apply-from 脚本的 file('native') 会按源码脚本目录解析；显式绑定任务工程，避免 Gradle 写源码树。
+// apply-from 脚本的 file('native') 会按源码脚本目录解析；显式绑定任务工程，避免 Gradle 写源码树。 / The file('native') of the apply-from script will be parsed according to the source code script directory; explicitly bind the task project to avoid Gradle writing the source code tree.
 project(':native').projectDir = new File(taskProject, 'native')

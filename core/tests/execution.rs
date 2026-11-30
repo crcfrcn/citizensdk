@@ -1,4 +1,4 @@
-//! 验证取消信号唤醒正在等待provider的交易执行。
+//! 验证取消信号唤醒正在等待provider的交易执行。 / Verify that the cancellation signal wakes up and is waiting for the provider's transaction to be executed.
 
 use std::future::Future;
 use std::task::Context;

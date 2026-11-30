@@ -1,7 +1,7 @@
-//! 归并同功能ABI合同，保留原模块、测试函数及断言资源边界。
+//! 归并同功能ABI合同，保留原模块、测试函数及断言资源边界。 / The ABI contract is merged with the same function, and the original module, test function and assertions resource boundaries are retained.
 
 mod abi_layout {
-//! 验证公开C接口及宿主、SQLite和结果结构的固定布局与常量。
+//! 验证公开C接口及宿主、SQLite和结果结构的固定布局与常量。 / Verify the fixed layout and constants of the public C interface and host, SQLite and result structure.
 
 use std::mem::align_of;
 use std::mem::offset_of;
@@ -75,7 +75,7 @@ macro_rules! assert_layout {
 
 #[test]
 fn original_public_layout_remains_frozen() {
-    assert_eq!(CITIZENSDK_ABI_VERSION, 3);
+    assert_eq!(CITIZENSDK_ABI_VERSION, 4);
     assert_eq!(CITIZENSDK_CAPABILITY_COUNT, 10);
     assert_eq!(CitizenSdkFailureStage::Admission as u32, 1);
     assert_eq!(CitizenSdkFailureStage::Validation as u32, 2);
@@ -91,14 +91,13 @@ fn original_public_layout_remains_frozen() {
     assert_layout!(CitizenSdkBytesView, 16, 8, { data: 0, len: 8 });
     assert_layout!(CitizenSdkU128, 16, 8, { low: 0, high: 8 });
     assert_layout!(CitizenSdkAccountId, 32, 1, { bytes: 0 });
-    assert_layout!(CitizenSdkCreateOptions, 88, 8, {
+    assert_layout!(CitizenSdkCreateOptions, 72, 8, {
         struct_size: 0,
         abi_version: 4,
-        asset_manifest: 8,
-        chain_spec: 24,
-        light_sync_state: 40,
-        system_name: 56,
-        system_version: 72,
+        country_code: 8,
+        network_config: 24,
+        system_name: 40,
+        system_version: 56,
     });
     assert_layout!(CitizenSdkBlockRef, 56, 8, {
         struct_size: 0,
@@ -504,19 +503,26 @@ fn sqlite_resource_layout_is_separate_from_existing_host_tables() {
 
 #[test]
 fn stores_resource_group_layout_is_fixed() {
-    assert_layout!(citizensdk::abi::value::CitizenSdkStoresV1,32,8,{struct_size:0,abi_version:4,public:8,secure:16,vault:24});
+    assert_layout!(citizensdk::abi::value::CitizenSdkStoresV1,48,8,{struct_size:0,abi_version:4,public:8,secure:16,vault:24,scope:32});
 }
 
 }
 
 mod symbol_contract {
-//! 逐项核对Rust导出和C头声明，拒绝未授权RPC、私钥及旧符号。
+//! 逐项核对Rust导出和C头声明，拒绝未授权RPC、私钥及旧符号。 / Check the Rust export and C header declaration item by item, and reject unauthorized RPC, private key and old symbols.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-// 独立显式清单固定163项；各函数与公开头逐项一致，不从生产头生成预期。
-const EXPECTED_EXPORTS: [&str; 163] = [
+// 独立显式清单固定170项；各函数与公开头逐项一致，不从生产头生成预期。 / The independent explicit list is fixed to 170 items; each function is consistent with the public header item by item, and does not generate expectations from the production header.
+const EXPECTED_EXPORTS: [&str; 170] = [
+    "citizensdk_storage_open",
+    "citizensdk_storage_info",
+    "citizensdk_storage_field",
+    "citizensdk_storage_close",
+    "citizensdk_networks",
+    "citizensdk_validate_network",
+    "citizensdk_instance_scope",
     "citizensdk_add_next_wallet_account_with_algorithm",
     "citizensdk_add_wallet_accounts_with_algorithm",
     "citizensdk_default_account_algorithm",
@@ -699,7 +705,7 @@ fn rust_exports(source: &str) -> BTreeSet<String> {
             .nth(1)
             .and_then(|value| value.split(['(', '<']).next())
             .unwrap_or_else(|| panic!("cannot parse exported declaration: {declaration}"));
-        // 宏模板不计作公开符号；禁用分支的实际名称由宏调用单独核对。
+        // 宏模板不计作公开符号；禁用分支的实际名称由宏调用单独核对。 / The macro template is not counted as a public symbol; the actual name of the disabled branch is checked separately by the macro call.
         if function == "$name" {
             continue;
         }
@@ -784,7 +790,7 @@ fn header_declarations(header: &str) -> BTreeMap<String, String> {
     exports
 }
 
-// 传输入口在qr特性之外，宏调用只提供实际导出名，预期仍由独立显式清单定义。
+// 传输入口在qr特性之外，宏调用只提供实际导出名，预期仍由独立显式清单定义。 / In addition to the qr feature, the transmission entrance only provides the actual export name, and it is expected that it will still be defined by an independent explicit list.
 pub(super) fn transport_exports(source: &str) -> BTreeSet<String> {
     let common = source.split_once("#[cfg(feature = \"qr\")]")
         .expect("QR enabled branch must exist").0;
@@ -875,7 +881,7 @@ fn rust_and_c_publish_exactly_the_reviewed_product_symbols() {
         .collect();
     let source = include_str!("../../src/abi/mod.rs");
     let mut rust = rust_exports(source);
-    // Android 专用系统证书初始化只供 JNI 内部调用，不扩大跨平台公开 C ABI。
+    // Android 专用系统证书初始化只供 JNI 内部调用，不扩大跨平台公开 C ABI。 / Android private system certificate initialization is only for JNI internal calls, and does not expand cross-platform public C ABI.
     assert!(source.contains("#[cfg(target_os = \"android\")]\n#[no_mangle]\npub unsafe extern \"C\" fn citizensdk_android_init_tls"));
     assert!(rust.remove("citizensdk_android_init_tls"));
     let wallet = rust_exports(include_str!("../../src/abi/wallet.rs"));
@@ -910,7 +916,7 @@ fn rust_and_c_publish_exactly_the_reviewed_product_symbols() {
         .into_keys()
         .collect();
 
-    assert_eq!(header.len(), 163, "C declaration count changed");
+    assert_eq!(header.len(), 170, "C declaration count changed");
     assert_eq!(rust, expected, "Rust export set changed");
     assert_eq!(header, expected, "C declaration set changed");
     assert!(!rust.contains("citizensdk_set_default_wallet_account"));
@@ -957,7 +963,7 @@ fn product_header_has_only_the_reviewed_mnemonic_crossings() {
     assert!(release.contains("citizensdk_handle_t handle"));
     assert!(release.contains("citizensdk_prepared_wallet_handle_t prepared_wallet"));
 
-    // 同时冻结Rust的准备资源owner；三种导入/追加都使用原受控输入与Core校验。
+    // 同时冻结Rust的准备资源owner；三种导入/追加都使用原受控输入与Core校验。 / At the same time, freeze the reserve resource owner of Rust; all three imports/additions use the original controlled input and Core verification.
     let wallet_source = include_str!("../../src/abi/wallet.rs")
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -983,7 +989,7 @@ fn product_header_has_only_the_reviewed_mnemonic_crossings() {
 fn product_exports_have_no_provider_rpc_or_secret_escape_hatch() {
     let header = include_str!("../../../include/citizensdk.h");
     let declarations = header_declarations(header);
-    // 只允许绑定实例与receiver的既定四签名；同名改参数也必须失败。
+    // 只允许绑定实例与receiver的既定四签名；同名改参数也必须失败。 / Only the established four signatures of the binding instance and the receiver are allowed; the parameter of the same name must also fail.
     assert_eq!(declarations["citizensdk_private_key_open"],
         "CITIZENSDK_API citizensdk_error_code_t citizensdk_private_key_open( citizensdk_handle_t handle, const citizensdk_account_id_t *account_id, const citizensdk_private_key_receiver_v1_t *receiver, uint64_t *out_secret_id, citizensdk_request_id_t *out_request_id)");
     for name in [
@@ -996,7 +1002,7 @@ fn product_exports_have_no_provider_rpc_or_secret_escape_hatch() {
     }
     let exported_surface = declarations
         .iter()
-        // 仅既定四项receiver允许私钥词项，下面独立核对完整签名，不能按前缀放行。
+        // 仅既定四项receiver允许私钥词项，下面独立核对完整签名，不能按前缀放行。 / Only the established four receivers allow private key terms, and the complete signature is checked independently below, and cannot be released by prefix.
         .filter(|(name, _)| {
             ![
                 "citizensdk_private_key_open",
@@ -1096,7 +1102,7 @@ fn compiled_c_assertions_cover_the_independent_public_function_set() {
 }
 
 mod wallet_abi_contract {
-//! 验证钱包二维码公开符号、数据布局及秘密跨界限制。
+//! 验证钱包二维码公开符号、数据布局及秘密跨界限制。 / Verify the wallet QR code public symbol, data layout and secret cross-border restrictions.
 
 use std::collections::BTreeSet;
 use std::mem::align_of;
@@ -1142,7 +1148,7 @@ fn rust_exports(source: &str) -> BTreeSet<String> {
             .and_then(|value| value.split(['(', '<']).next())
             .unwrap_or_else(|| panic!("cannot parse export: {declaration}"));
         if name == "$name" {
-            continue; // 裁剪构建的宏模板不是额外公开符号。
+            continue; // 裁剪构建的宏模板不是额外公开符号。 / The macro template constructed by cropping is not an additional public symbol.
         }
         assert!(exports.insert(name.to_owned()), "duplicate export {name}");
     }
@@ -1176,7 +1182,7 @@ fn header_functions(header: &str) -> BTreeSet<String> {
 fn base_wallet_and_qr_exports_are_exact_and_disjoint() {
     let source = include_str!("../../src/abi/mod.rs");
     let mut base = rust_exports(source);
-    // Android 系统证书初始化仅是 JNI 内部符号，不能混入钱包/QR 的公开 ABI 计数。
+    // Android 系统证书初始化仅是 JNI 内部符号，不能混入钱包/QR 的公开 ABI 计数。 / Android system certificate initialization is only an internal symbol of JNI and cannot be mixed into the public ABI count of the wallet/QR.
     assert!(source.contains("#[cfg(target_os = \"android\")]\n#[no_mangle]\npub unsafe extern \"C\" fn citizensdk_android_init_tls"));
     assert!(base.remove("citizensdk_android_init_tls"));
     let wallet = rust_exports(include_str!("../../src/abi/wallet.rs"));
@@ -1192,8 +1198,8 @@ fn base_wallet_and_qr_exports_are_exact_and_disjoint() {
         }
     }
     assert_eq!(qr, unavailable, "enabled and disabled QR exports differ");
-    // 钱包、账户编解码和交易事件工具按同一 163 项公开 C 符号集合核对。
-    assert_eq!(base.len(), 62);
+    // 钱包、账户编解码和交易事件工具按同一 170 项公开 C 符号集合核对。 / Wallets, account encoding and decoding and transaction event tools are checked according to the same 170 public C symbol collections.
+    assert_eq!(base.len(), 69);
     for symbol in [
         "citizensdk_account_id_decode",
         "citizensdk_account_id_encode",
@@ -1348,7 +1354,7 @@ fn new_exports_allow_only_the_reviewed_receiver_not_raw_rpc_or_secret_getters() 
         ]
         .contains(&symbol.as_str())
         {
-            continue; // 四入口的精确签名和receiver布局由C/符号合同另行冻结。
+            continue; // 四入口的精确签名和receiver布局由C/符号合同另行冻结。 / The precise signature and receiver layout of the fourth entrance are separately frozen by the C/symbol contract.
         }
         for forbidden in [
             "rpc",
@@ -1376,7 +1382,7 @@ fn appended_result_values_and_portable_product_layouts_are_frozen() {
     assert_eq!(CitizenSdkResultKind::QrReview as u32, 19);
     assert_eq!(CitizenSdkResultKind::QrSigned as u32, 20);
     assert_eq!(CitizenSdkResultKind::WalletState as u32, 21);
-    // 复合准备仅追加31，既有结果编号保持不变。
+    // 复合准备仅追加31，既有结果编号保持不变。 / Only 31 will be added to the compound preparation, and the existing result number will remain unchanged.
     assert!(include_str!("../../../include/citizensdk_types.h")
         .contains("#define CITIZENSDK_RESULT_ACCOUNT_BALANCES 18U"));
 
@@ -1562,7 +1568,7 @@ fn pure_signature_verification_needs_no_wallet_vault_or_chain_instance() {
             len: value.len() as u64,
         }
     }
-    // 只读取既有公开交易金标的公钥、消息和签名，不导入或生成私钥。
+    // 只读取既有公开交易金标的公钥、消息和签名，不导入或生成私钥。 / Only read the public key, message and signature of the existing public transaction golden fixtures, and do not import or generate private key.
     let vector: serde_json::Value =
         serde_json::from_str(include_str!("../transfer.json"))
             .expect("公开金标JSON");
@@ -1577,7 +1583,7 @@ fn pure_signature_verification_needs_no_wallet_vault_or_chain_instance() {
     );
     let mut message = bytes(vector["expected"]["signing_message"].as_str().unwrap());
     let mut valid = 0;
-    // SAFETY: 公开夹具字节与输出在每次同步调用期间存续；短签名仍必须由生产入口拒绝。
+    // SAFETY: 公开夹具字节与输出在每次同步调用期间存续；短签名仍必须由生产入口拒绝。 / SAFETY: Public fixtures bytes and outputs survive during each synchronous call; short signatures must still be rejected by the production entrance.
     unsafe {
         assert_eq!(
             citizensdk_verify_signature(&account, view(&signature), view(&message), &mut valid),
@@ -1621,14 +1627,13 @@ fn local_signing_create_rejects_absent_or_partial_secure_resources() {
     let options = CitizenSdkCreateOptions {
         struct_size: size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: citizensdk::abi::value::CITIZENSDK_ABI_VERSION,
-        asset_manifest: empty,
-        chain_spec: empty,
-        light_sync_state: empty,
+        country_code: citizensdk::abi::value::CitizenSdkBytesView {data:b"CN".as_ptr(),len:2},
+        network_config: citizensdk::abi::value::CitizenSdkBytesView {data:include_bytes!("../../../chains/citizenchain-cn.json").as_ptr(),len:include_bytes!("../../../chains/citizenchain-cn.json").len() as u64},
         system_name: empty,
         system_version: empty,
     };
     let mut handle = 0;
-    // SAFETY: options和输出指针有效；空宿主表明确表示未提供资源，必须拒绝。
+    // SAFETY: options和输出指针有效；空宿主表明确表示未提供资源，必须拒绝。 / SAFETY: options and output pointers are valid; the empty host table clearly indicates that no resources are provided and must be rejected.
     unsafe {
         assert_eq!(
             citizensdk_create(&options, Modules::SIGNING, std::ptr::null(), &mut handle),
@@ -1653,8 +1658,9 @@ fn local_signing_create_rejects_absent_or_partial_secure_resources() {
         public: std::ptr::null(),
         secure: &secure,
         vault: std::ptr::null(),
+            scope: citizensdk::abi::value::CitizenSdkBytesView {data:b"citizenchain-cn-18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd/legacy".as_ptr(),len:87},
     };
-    // SAFETY: 非空表在调用期间可读；缺失回调必须在接纳前拒绝，绝不执行。
+    // SAFETY: 非空表在调用期间可读；缺失回调必须在接纳前拒绝，绝不执行。 / SAFETY: The non-empty table can be read during the call; the missing callback must be rejected before acceptance and will never be executed.
     unsafe {
         assert_eq!(
             citizensdk_create(&options, Modules::SIGNING, &stores, &mut handle),

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-sv",
+  "properties": {
+    "countryCode": "SV",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 144,
+    "tokenSymbol": "SVC",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcr.gob.sv/"
+  },
+  "name": "CitizenChainSV",
+  "chainType": "Live",
+  "protocolId": "citizenchain-sv"
+}

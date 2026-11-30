@@ -1,4 +1,4 @@
-// 以C11编译并核对SDK公开头文件及ABI声明。
+// 以C11编译并核对SDK公开头文件及ABI声明。 / Compile and check the SDK public header file and ABI statement with C11.
 
 #include "citizensdk.h"
 #include "citizensdk_qr.h"
@@ -51,14 +51,13 @@ ABI_SIZE(citizensdk_bytes_view_t, 16);
 ABI_OFFSET(citizensdk_bytes_view_t, data, 0);
 ABI_OFFSET(citizensdk_bytes_view_t, len, 8);
 
-ABI_SIZE(citizensdk_create_options_t, 88);
+ABI_SIZE(citizensdk_create_options_t, 72);
 ABI_OFFSET(citizensdk_create_options_t, struct_size, 0);
 ABI_OFFSET(citizensdk_create_options_t, abi_version, 4);
-ABI_OFFSET(citizensdk_create_options_t, asset_manifest, 8);
-ABI_OFFSET(citizensdk_create_options_t, chain_spec, 24);
-ABI_OFFSET(citizensdk_create_options_t, light_sync_state, 40);
-ABI_OFFSET(citizensdk_create_options_t, system_name, 56);
-ABI_OFFSET(citizensdk_create_options_t, system_version, 72);
+ABI_OFFSET(citizensdk_create_options_t, country_code, 8);
+ABI_OFFSET(citizensdk_create_options_t, network_config, 24);
+ABI_OFFSET(citizensdk_create_options_t, system_name, 40);
+ABI_OFFSET(citizensdk_create_options_t, system_version, 56);
 
 ABI_SIZE(citizensdk_block_ref_t, 56);
 ABI_OFFSET(citizensdk_block_ref_t, struct_size, 0);
@@ -511,14 +510,21 @@ _Static_assert(CITIZENSDK_TRANSACTION_HISTORY_FINALIZED_FAILED == 5,
                "transaction history status ABI");
 
 ABI_FUNCTION(citizensdk_abi_version, uint32_t, void);
-ABI_FUNCTION(citizensdk_cc58_prefix, uint16_t, void);
+ABI_FUNCTION(citizensdk_storage_open,citizensdk_error_code_t,citizensdk_bytes_view_t,citizensdk_bytes_view_t,citizensdk_bytes_view_t,uint8_t,uint32_t,uint64_t*);
+ABI_FUNCTION(citizensdk_storage_field,citizensdk_error_code_t,uint64_t,uint32_t,uint8_t*,uint64_t,uint64_t*);
+ABI_FUNCTION(citizensdk_storage_info,citizensdk_error_code_t,uint64_t,uint8_t*,uint64_t,uint64_t*);
+ABI_FUNCTION(citizensdk_storage_close,citizensdk_error_code_t,uint64_t);
+ABI_FUNCTION(citizensdk_networks,citizensdk_error_code_t,uint8_t*,uint64_t,uint64_t*);
+ABI_FUNCTION(citizensdk_validate_network,citizensdk_error_code_t,citizensdk_bytes_view_t,citizensdk_bytes_view_t,uint32_t,uint8_t*,uint64_t,uint64_t*);
+ABI_FUNCTION(citizensdk_instance_scope,citizensdk_error_code_t,citizensdk_handle_t,uint8_t*,uint64_t,uint64_t*);
+ABI_FUNCTION(citizensdk_cc58_prefix, citizensdk_error_code_t, citizensdk_bytes_view_t, citizensdk_bytes_view_t, uint16_t *);
 ABI_FUNCTION(citizensdk_account_id_decode, citizensdk_error_code_t,
              citizensdk_bytes_view_t, citizensdk_account_id_t *);
 ABI_FUNCTION(citizensdk_account_id_encode, citizensdk_error_code_t,
              const citizensdk_account_id_t *, uint8_t *, uint64_t, uint64_t *);
-ABI_FUNCTION(citizensdk_cc58_decode, citizensdk_error_code_t,
+ABI_FUNCTION(citizensdk_cc58_decode, citizensdk_error_code_t, citizensdk_bytes_view_t, citizensdk_bytes_view_t,
              citizensdk_bytes_view_t, citizensdk_account_id_t *);
-ABI_FUNCTION(citizensdk_cc58_encode, citizensdk_error_code_t,
+ABI_FUNCTION(citizensdk_cc58_encode, citizensdk_error_code_t, citizensdk_bytes_view_t, citizensdk_bytes_view_t,
              const citizensdk_account_id_t *, uint8_t *, uint64_t, uint64_t *);
 ABI_FUNCTION(citizensdk_create_options_size, uint32_t, void);
 ABI_FUNCTION(citizensdk_validate_modules, citizensdk_error_code_t, uint32_t);
@@ -638,7 +644,7 @@ ABI_FUNCTION(citizensdk_rename_account, citizensdk_error_code_t,
 ABI_FUNCTION(citizensdk_delete_account, citizensdk_error_code_t,
              citizensdk_handle_t, const citizensdk_account_id_t *,
              citizensdk_request_id_t *);
-/* 无UI输入及资源合同：冻结准确布局和签名，不再接受旧二入口。 */
+/* 无UI输入及资源合同：冻结准确布局和签名，不再接受旧二入口。 / No UI input and resource contract: freeze the accurate layout and signature, and no longer accept the old second entrance. */
 ABI_SIZE(citizensdk_wallet_input_validation_v1_t, 16);
 ABI_ALIGN(citizensdk_wallet_input_validation_v1_t, 4);
 ABI_OFFSET(citizensdk_wallet_input_validation_v1_t, struct_size, 0);
@@ -875,11 +881,12 @@ int main(void) {
   return citizensdk_abi_version() == CITIZENSDK_ABI_VERSION ? 0 : 1;
 }
 
-ABI_SIZE(citizensdk_stores_v1_t, 32);
+ABI_SIZE(citizensdk_stores_v1_t, 48);
 ABI_ALIGN(citizensdk_stores_v1_t, 8);
 ABI_OFFSET(citizensdk_stores_v1_t, public_store, 8);
 ABI_OFFSET(citizensdk_stores_v1_t, secure_store, 16);
 ABI_OFFSET(citizensdk_stores_v1_t, secret_vault, 24);
+ABI_OFFSET(citizensdk_stores_v1_t, scope, 32);
 
 ABI_FUNCTION(citizensdk_attach, citizensdk_error_code_t, citizensdk_handle_t,
              citizensdk_value_callback_t, citizensdk_post_t, int64_t);
@@ -888,7 +895,7 @@ ABI_FUNCTION(citizensdk_invoke, citizensdk_error_code_t, citizensdk_handle_t,
 
 ABI_FUNCTION(citizensdk_detach, citizensdk_error_code_t, citizensdk_handle_t);
 
-/* 独立签名金标：链查询和结果投影必须全部由C11/C++17编译器核对。 */
+/* 独立签名金标：链查询和结果投影必须全部由C11/C++17编译器核对。 / Independent signature golden fixtures: Chain queries and result projections must all be checked by the C11/C++17 compiler. */
 ABI_FUNCTION(citizensdk_get_sync_status, citizensdk_error_code_t,
              citizensdk_handle_t, citizensdk_request_id_t *);
 ABI_FUNCTION(citizensdk_get_finalized_block_at, citizensdk_error_code_t,
@@ -928,9 +935,9 @@ ABI_FUNCTION(citizensdk_result_get_block_body_info, citizensdk_error_code_t,
 ABI_FUNCTION(citizensdk_result_copy_block_body_extrinsic,
              citizensdk_error_code_t, citizensdk_result_handle_t, uint32_t,
              uint8_t *, uint64_t, uint64_t *);
-_Static_assert(CITIZENSDK_ABI_VERSION == 3, "Core ABI3");
+_Static_assert(CITIZENSDK_ABI_VERSION == 4, "Core ABI4");
 
-/* 按签名方式追加账户及有界长签名接口，固定真实C函数类型。 */
+/* 按签名方式追加账户及有界长签名接口，固定真实C函数类型。 / Add accounts and boundary signature interfaces according to the signature method, and fix the real C function type. */
 ABI_FUNCTION(citizensdk_default_account_algorithm, uint32_t, void);
 ABI_FUNCTION(citizensdk_add_wallet_accounts_with_algorithm, citizensdk_error_code_t,
              citizensdk_handle_t, citizensdk_bytes_view_t, citizensdk_bytes_view_t,
@@ -946,7 +953,7 @@ ABI_FUNCTION(citizensdk_qr_consume_sign_response_bytes, citizensdk_error_code_t,
 ABI_FUNCTION(citizensdk_dart_api_major, int32_t, void);
 ABI_FUNCTION(citizensdk_dart_emit, int8_t, citizensdk_post_t, int64_t, uint32_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
-/* 图像四项与Dart两项独立于163项Core集合，但共用C11/C++17签名编译检查。 */
+/* 图像四项与Dart两项独立于163项Core集合，但共用C11/C++17签名编译检查。 / The four images and the two Dart are independent of the 163 Core collections, but share the C11/C++17 signature compilation check. */
 ABI_FUNCTION(citizensdk_qr_image_decode_luminance, citizensdk_qr_image_status_t,
              const uint8_t *, size_t, uint32_t, uint32_t, uint32_t, uint8_t *, size_t, size_t *);
 ABI_FUNCTION(citizensdk_qr_image_decode_luminance_all, citizensdk_qr_image_status_t,

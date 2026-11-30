@@ -1,4 +1,4 @@
-// 提供Windows测试的安全临时目录和金库夹具。
+// 提供Windows测试的安全临时目录和金库夹具。 / Provide secure temporary catalogs and vault fixtures for Windows testing.
 
 #ifndef WINDOWS_SUPPORT_HPP
 #define WINDOWS_SUPPORT_HPP
@@ -21,8 +21,8 @@
 
 namespace citizen_sdk::windows::test {
 
-// 测试只在调用方给定的中央任务根下创建随机子目录。清理通过同一个
-// 已打开目录句柄逐级进行，不递归跟随路径、链接或 reparse point。
+// 测试只在调用方给定的中央任务根下创建随机子目录。清理通过同一个 / The test only creates random subdirectories under the central task root given by the caller. Clean up through the same
+// 已打开目录句柄逐级进行，不递归跟随路径、链接或 reparse point。 / The open directory handle is carried out step by step, without recursively following the path, link or reparse point.
 class TempDirectory final {
  public:
   explicit TempDirectory(const std::string &label) {
@@ -79,8 +79,8 @@ class TempDirectory final {
     catch (...) { LocalFree(security); throw; }
     LocalFree(security);
     identity_ = Directory::identity(created.get());
-    // 正常生命周期不持 DELETE access，否则生产目录的 no-share-delete 合同
-    // 会产生 Windows sharing violation。清理前才重新取得删除句柄并比对身份。
+    // 正常生命周期不持 DELETE access，否则生产目录的 no-share-delete 合同 / Normal lifecycle does not hold DELETE access, otherwise the no-share-delete contract of the production catalog
+    // 会产生 Windows sharing violation。清理前才重新取得删除句柄并比对身份。 / It will cause Windows sharing violation. Before cleaning up, the deleted handle was re-obtained and the identity was compared.
     directory_ = std::make_unique<Directory>(path_);
     if (!Directory::same_identity(identity_, Directory::identity(directory_->handle())))
       throw std::runtime_error("CitizenSDK test directory identity changed");
@@ -128,7 +128,7 @@ class TempDirectory final {
   }
   static void cleanup(HANDLE directory) {
     alignas(FILE_ID_BOTH_DIR_INFO) std::array<unsigned char, 65536> buffer{};
-    // 每轮只删除一项再从目录句柄重启枚举，不依赖删除后的不稳定枚举游标。
+    // 每轮只删除一项再从目录句柄重启枚举，不依赖删除后的不稳定枚举游标。 / Only one item is deleted in each round and then the enumeration is restarted from the directory handle, without relying on the deleted unstable enumeration cursor.
     for (;;) {
       if (!GetFileInformationByHandleEx(directory, FileIdBothDirectoryRestartInfo,
                                        buffer.data(), static_cast<DWORD>(buffer.size()))) {
@@ -165,7 +165,7 @@ class TempDirectory final {
   std::filesystem::path path_;
 };
 }  // namespace citizen_sdk::windows::test
-// 测试只组装实际SQLite资源与Rust客户端，不重建私有仓储规则。
+// 测试只组装实际SQLite资源与Rust客户端，不重建私有仓储规则。 / The test only assembles the actual SQLite resources and Rust client, and does not rebuild the private warehousing rules.
 namespace citizen_sdk::windows::test {
 class VaultFixture final : public citizen_sdk::VaultStore {
   using Resource = citizen_sdk::Database<SQLiteStore,HostError>;

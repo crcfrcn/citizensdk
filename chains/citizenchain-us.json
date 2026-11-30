@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-us",
+  "properties": {
+    "countryCode": "US",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 1,
+    "tokenSymbol": "USD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.federalreserve.gov/"
+  },
+  "name": "CitizenChainUS",
+  "chainType": "Live",
+  "protocolId": "citizenchain-us"
+}

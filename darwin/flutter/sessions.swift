@@ -1,4 +1,4 @@
-// 管理Apple Flutter资源会话、事件订阅和纹理，以及卸载时的关闭协调。
+// 管理Apple Flutter资源会话、事件订阅和纹理，以及卸载时的关闭协调。 / Manage Apple Flutter resource sessions, event subscriptions and textures, and shutdown coordination when uninstalling.
 
 @_spi(CitizenSDKFlutter) import CitizenSDK
 import CoreFoundation
@@ -11,7 +11,7 @@ import Flutter
 import FlutterMacOS
 #endif
 
-/// 仅登记真实系统资源会话；Dart借用同一Core句柄，普通业务不经过本路由。
+/// 仅登记真实系统资源会话；Dart借用同一Core句柄，普通业务不经过本路由。 / Only register real system resource sessions; Dart borrows the same Core handle, and ordinary services do not go through this route.
 @MainActor
 internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
     @MainActor fileprivate final class Session {
@@ -36,7 +36,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
     private var textures: FlutterTextureRegistry?
     func setTextureRegistry(_ textures: FlutterTextureRegistry) { self.textures = textures }
 
-    // iOS 引擎从 0 分配纹理编号；macOS 注册器则以 0 表示失败。
+    // iOS 引擎从 0 分配纹理编号；macOS 注册器则以 0 表示失败。 / The iOS engine assigns the texture number from 0; the macOS registrar uses 0 to indicate failure.
     static func isCaptureTextureIDValid(_ id: Int64) -> Bool {
         #if os(iOS)
         return id >= 0
@@ -45,7 +45,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         #endif
     }
 
-    /// 纹理只借SDK持有的CF帧，不创建UIView/NSView或相机预览窗口。
+    /// 纹理只借SDK持有的CF帧，不创建UIView/NSView或相机预览窗口。 / The texture only borrows the CF frame held by the SDK, and does not create UIView/NSView or camera preview windows.
     fileprivate final class CaptureTexture: NSObject, FlutterTexture, @unchecked Sendable {
         private let gate = NSLock()
         private var capture: CitizenSDKQrCapture?
@@ -73,7 +73,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
 
     override init() {super.init()}
 
-    /// 必须在参数解码之前调用；关闭检查留在宿主，序号判断只调用同一Core。
+    /// 必须在参数解码之前调用；关闭检查留在宿主，序号判断只调用同一Core。 / It must be called before parameter decoding; turn off the check and stay on the host, and the serial number judgment only calls the same Core.
     func acceptRequestSequence(_ request: Codec.Request) throws {
         guard !detached, !subscriptionEpoch.isInvalidated,
               let id = request.sessionID, let sequence = request.sequence,
@@ -89,7 +89,12 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
             fail(result, .unavailable, "CitizenSDK Flutter engine is detached", request)
             return
         }
-        if case let .open(modules) = request { open(modules, result); return }
+        if case let .open(modules,country,data,root) = request { open(modules,country,data,root,result); return }
+        if case let .checkNetwork(country,modules) = request {
+            do {let network=try CitizenSdk.prepareNetwork(countryCode:country,modules:modules);success(result,session:"",sequence:0,value:[FlutterStandardTypedData(bytes:network.configurationData)])}
+            catch {fail(result,error,request)}
+            return
+        }
         guard let sessionID = request.sessionID, let session = sessions[sessionID] else {
             fail(result, .notFound, "CitizenSDK session was not found", request)
             return
@@ -117,7 +122,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
             close: { try await self.finishSupervisedClose($0.session) },
             recover: { preparation in
                 // Plugin detach must not abandon a live callback/host context.
-                // SDK保有未终结资源，完成检查点停止及Core销毁后才归还所有权。
+                // SDK保有未终结资源，完成检查点停止及Core销毁后才归还所有权。 / SDK retains unfinished resources, and the ownership is returned after the checkpoint is stopped and the Core is destroyed.
                 let session = preparation.session
                 session.sdk.enqueueForSupervisedClose()
                 sessions.removeValue(forKey: session.sdk.sessionID)
@@ -185,9 +190,12 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         return nil
     }
 
-    private func open(_ modules: CitizenSDKModules, _ result: @escaping FlutterResult) {
+    private func open(_ modules: CitizenSDKModules,_ country:String,_ data:Data,_ root:String?, _ result: @escaping FlutterResult) {
         do {
-            let sdk = try CitizenSdk.open(modules: modules)
+            let needsNetwork=modules.contains(.chain)||modules.contains(.wallet)||modules.contains(.signing)
+            let network=needsNetwork ? try CitizenNetwork(countryCode:country,data:data,modules:modules):nil
+            if !needsNetwork && (!country.isEmpty || !data.isEmpty) {throw CitizenSDKError(.invalidArgument,"QR-only network input")}
+            let sdk = try CitizenSdk.open(modules: modules,network:network,storageRoot:root.map{URL(fileURLWithPath:$0,isDirectory:true)})
             let session = Session(sdk)
             attachDiagnostics(session)
             sessions[sdk.sessionID] = session
@@ -195,7 +203,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
                     value: [Codec.lifecycle(sdk.lifecycle), Int64(1), String(try sdk.ffiHandle())])
 
         } catch {
-            fail(result, error, .open(modules: modules))
+            fail(result, error, .open(modules: modules,countryCode:country,data:data,storageRoot:root))
         }
     }
 
@@ -213,9 +221,15 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
             stage.doubleValue == Double(stage.intValue) && (0...8).contains(stage.intValue) &&
             elapsed.doubleValue == Double(elapsed.int64Value) && (0...86400000).contains(elapsed.int64Value)
     }
+    nonisolated static func diagnosticName(_ scope: String) -> String? {
+        guard !scope.isEmpty else {return nil}
+        if scope.hasPrefix("citizenchain-cn-") && scope.hasSuffix("/legacy") {return "diagnostics.json"}
+        return "diagnostics-" + scope.replacingOccurrences(of:"/",with:"_") + ".json"
+    }
     private func attachDiagnostics(_ session: Session) {
         do {
-            guard let identity = Bundle.main.bundleIdentifier,
+            guard let name = Self.diagnosticName(session.sdk.storageScope),
+                  let identity = Bundle.main.bundleIdentifier,
                   identity.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil else { return }
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                 appropriateFor: nil, create: true)
@@ -223,16 +237,16 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
             guard directory.resolvingSymlinksInPath().standardizedFileURL == directory.standardizedFileURL else { return }
-            let file = directory.appendingPathComponent("diagnostics.json")
+            let file = directory.appendingPathComponent(name)
             guard file.resolvingSymlinksInPath().standardizedFileURL == file.standardizedFileURL else { return }
             session.diagnosticFile = file
             if let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 65536,
                let data = try? Data(contentsOf: file), let rows = try? JSONSerialization.jsonObject(with: data) as? [[Any]],
                rows.count <= 128, rows.allSatisfy(validDiagnostic) { session.diagnostics = rows }
-        } catch { /* 诊断失效不能阻止SDK打开。 */ }
+        } catch { /* 诊断失效不能阻止SDK打开。 / The diagnosis failure cannot prevent the SDK from opening. */ }
     }
 
-    /// 诊断仅使用固定事实，不保存错误message、session或请求内容。
+    /// 诊断仅使用固定事实，不保存错误message、session或请求内容。 / Diagnosis only uses fixed facts and does not save the wrong message, session or request content.
     private func diagnose(_ session: Session, _ method: String, _ phase: String,
                           _ error: CitizenSDKError? = nil) {
         guard Self.diagnosticMethods.contains(method) else { return }
@@ -255,14 +269,14 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
                 var location = file; var values = URLResourceValues(); values.isExcludedFromBackup = true
                 try location.setResourceValues(values)
-            } catch { /* 只写固定事实，不转发原始文件或异常。 */ }
+            } catch { /* 只写固定事实，不转发原始文件或异常。 / Only write fixed facts, do not forward the original file or abnormality. */ }
         }
     }
 
     private func acceptDiagnostic(_ session:Session,_ row:[Any])throws{
       guard validDiagnostic(row)else{throw CitizenSDKError(.invalidArgument,"Invalid diagnostic row")}
       session.diagnostics.append(row);if session.diagnostics.count>128{session.diagnostics.removeFirst()}
-      if let file=session.diagnosticFile{do{guard file.resolvingSymlinksInPath().standardizedFileURL==file.standardizedFileURL else{return};let data=try JSONSerialization.data(withJSONObject:session.diagnostics);guard data.count<=65536 else{return};try data.write(to:file,options:.atomic);try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)}catch{/* 诊断故障不改变原请求结果。 */}}
+      if let file=session.diagnosticFile{do{guard file.resolvingSymlinksInPath().standardizedFileURL==file.standardizedFileURL else{return};let data=try JSONSerialization.data(withJSONObject:session.diagnostics);guard data.count<=65536 else{return};try data.write(to:file,options:.atomic);try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:file.path)}catch{/* 诊断故障不改变原请求结果。 / Diagnosing the fault does not change the result of the original request. */}}
     }
     private func route(_ session:Session,request:Codec.Request,result:@escaping FlutterResult){
       switch request {
@@ -280,7 +294,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         else if method=="setQrCaptureTorch"{run(session,request,result){guard let value=session.captures[fields[0] as! String]else{throw CitizenSDKError(.notFound,"capture unavailable")};try await value.capture.setTorch(fields[1] as! Bool);return[]}}
         else{run(session,request,result){[try session.sdk.decodeImage(fields[0] as! Data,purpose:CitizenQRScanPurpose(rawValue:UInt8(fields[1] as! Int64))!).map{$0.document.coreJSON}]}}
        case let .diagnostic(_,row):do{try acceptDiagnostic(session,row);success(result,session:session.sdk.sessionID,sequence:0,value:[])}catch{fail(result,error,request)}
-       case .open:fail(result,.invalidState,"Invalid resource route",request)
+       case .open,.checkNetwork:fail(result,.invalidState,"Invalid resource route",request)
       }
     }
 
@@ -288,10 +302,10 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
                              _ result: @escaping FlutterResult, purpose: CitizenQRScanPurpose) {
         guard let textures else { fail(result, .unavailable, "texture registry is unavailable", request); return }
         let id = UUID().uuidString
-        // 接纳中的请求保有session；长期采集监听只弱引用session/self。
+        // 接纳中的请求保有session；长期采集监听只弱引用session/self。 / The request in acceptance retains session; long-term collection and monitoring only weakly refers to session/self.
         run(session, request, result) { [weak self, session] in
             guard let self else { throw CitizenSDKError(.cancelled, "engine is detached") }
-            // run已通过接纳检查后才注册；尚未开始便取消的请求不遗留空纹理。
+            // run已通过接纳检查后才注册；尚未开始便取消的请求不遗留空纹理。 / Run has been registered after passing the acceptance check; requests that have not been canceled before they have started leave blank textures.
             let texture = CaptureTexture()
             let textureID = textures.register(texture)
             guard Self.isCaptureTextureIDValid(textureID) else {
@@ -386,7 +400,7 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         } catch { fail(result, error, request) }
     }
 
-    // Flutter 编码值只在 MainActor 内传递；异步操作不把 Any 结果跨执行器发送。
+    // Flutter 编码值只在 MainActor 内传递；异步操作不把 Any 结果跨执行器发送。 / Flutter encoded values are only passed within MainActor; asynchronous operations do not send Any results across the actuator.
     private func run(_ session: Session, _ request: Codec.Request,
                      _ result: @escaping FlutterResult,
                      accepted: Bool = false, operation: @escaping @MainActor () async throws -> [Any?]) {
@@ -458,8 +472,8 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
     }
 
     private func finishSupervisedClose(_ session: Session) async throws {
-        // SDK缓存事件不能代替Core真实生命周期；关闭读取实际状态，
-        // 运行中的Core先保存检查点，部分销毁继续沿原拥有者完成。
+        // SDK缓存事件不能代替Core真实生命周期；关闭读取实际状态， / SDK cache events cannot replace Core real lifecycle; turn off reading the actual state,
+        // 运行中的Core先保存检查点，部分销毁继续沿原拥有者完成。 / The running Core saves the checkpoint first, and the partial destruction continues to be completed by the original owner.
         try await session.sdk.supervisedClose()
         for id in Array(session.captures.keys) { releaseCapture(session, id: id) }
         session.privateKeys.removeAll()
@@ -612,7 +626,7 @@ internal func finalizeOpen<Value>(
     catch { cleanup(value); throw error }
 }
 
-/// 监听器安装失败仍保有真实ABI回调与Host；同步关闭未完成时交后台继续排空。
+/// 监听器安装失败仍保有真实ABI回调与Host；同步关闭未完成时交后台继续排空。 / Listener-installation failure still retains the actual ABI callback and Host; if synchronous closure cannot finish, continue draining in the background.
 @MainActor
 internal func closeOrSupervise(
     close: () throws -> Void,
@@ -622,7 +636,7 @@ internal func closeOrSupervise(
     catch { supervise() }
 }
 
-// 唯一平台session容器；锁只保护容器，绝不持锁调用Core或等待认证。
+// 唯一平台session容器；锁只保护容器，绝不持锁调用Core或等待认证。 / The only platform session container; the lock only protects the container, and never holds the lock to call Core or wait for authentication.
 private final class Registry:@unchecked Sendable {
  private let lock=NSLock();private var records:[String:Sessions.Session]=[:]
  subscript(id:String)->Sessions.Session?{get{lock.lock();defer{lock.unlock()};return records[id]}set{lock.lock();defer{lock.unlock()};records[id]=newValue}}

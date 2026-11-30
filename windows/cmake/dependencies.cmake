@@ -1,4 +1,4 @@
-# 核对Windows安装中的Core与Host双库及导入库闭包。
+# 核对Windows安装中的Core与Host双库及导入库闭包。 / Check the Core and Host dual libraries and import library closures in Windows installation.
 
 set(CitizenSDK_FOUND TRUE)
 foreach(_runtime citizensdk.dll citizensdk_host.dll)

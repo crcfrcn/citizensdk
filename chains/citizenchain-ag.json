@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ag",
+  "properties": {
+    "countryCode": "AG",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 166,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.eccb-centralbank.org/"
+  },
+  "name": "CitizenChainAG",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ag"
+}

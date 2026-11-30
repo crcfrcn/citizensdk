@@ -1,8 +1,8 @@
-//! 集中签名值、载荷编码、算法及受控账户签名服务。
+//! 集中签名值、载荷编码、算法及受控账户签名服务。 / Centralized signature value, load coding, algorithm and controlled account signature services.
 
 #![forbid(unsafe_code)]
 
-// sr 同步算法与账户签名适配；PQ 算法及账户派生关系复用 mldsa。
+// sr 同步算法与账户签名适配；PQ 算法及账户派生关系复用 mldsa。 / Sr synchronization algorithm and account signature adaptation; PQ algorithm and account derivative relationship reuse mldsa.
 
 use crate::{
     error::{ContractError, ContractErrorCode, ContractResult},
@@ -77,7 +77,7 @@ pub fn verify_sr25519(
         .is_ok())
 }
 
-/// 按 AccountId 验签；sr 公钥可经既有转换传入，PQ 从签名信封取得真实公钥。
+/// 按 AccountId 验签；sr 公钥可经既有转换传入，PQ 从签名信封取得真实公钥。 / According to AccountId signature verification; sr public key can be transmitted through existing conversion, and PQ obtains the real public key from the signature envelope.
 pub fn verify(
     account: impl Into<crate::chain::AccountId32>,
     message: impl AsRef<[u8]>,
@@ -145,7 +145,7 @@ pub fn sign_account(
     })
 }
 
-// 定义不透明签名意图和账户修改授权，提供共用载荷编码及摘要。
+// 定义不透明签名意图和账户修改授权，提供共用载荷编码及摘要。 / Define the non-transparent signature intention and account modification authorization, and provide the shared payload code and summary.
 
 use std::collections::BTreeSet;
 
@@ -175,7 +175,7 @@ pub const MAX_DEFAULT_ACCOUNT_CHANGE_ACCOUNTS: usize = 256;
 pub enum SigningTransform {
     /// Sign the opaque payload byte-for-byte.
     Raw,
-    /// 原生交易审阅材料；两种算法均签署账户绑定的 V5 摘要。
+    /// 原生交易审阅材料；两种算法均签署账户绑定的 V5 摘要。 / Native transaction review materials; both algorithms sign the V5 summary of account binding.
     SubstrateSigningPayload,
     /// Sign `blake2_256(domain || payload)` without assigning meaning to the domain bytes.
     Blake2Domain(Vec<u8>),
@@ -299,7 +299,7 @@ impl SigningCompletion {
     }
 }
 
-/// 由原宿主移入的有界载荷原语；只有数据转换，没有账户选择、认证或签名副作用。
+/// 由原宿主移入的有界载荷原语；只有数据转换，没有账户选择、认证或签名副作用。 / The bounded load original language transferred from the original host; only data conversion, no side effects of account selection, authentication or signature.
 pub enum SigningPayload<'a> {
     Message {
         op_tag: u8,
@@ -326,7 +326,7 @@ pub enum SigningPayload<'a> {
     U64Le(u64),
 }
 
-/// 六种原语共用现有Rust哈希/SCALE实现，绑定层不保留第二份算法。
+/// 六种原语共用现有Rust哈希/SCALE实现，绑定层不保留第二份算法。 / Six original languages share the existing Rust hash/SCALE implementation, and the binding layer does not retain the second algorithm.
 pub fn encode_signing_payload(input: SigningPayload<'_>) -> ContractResult<Vec<u8>> {
     fn prefix(tag: u8) -> Vec<u8> {
         vec![b'G', b'M', b'B', tag]
@@ -360,7 +360,7 @@ pub fn encode_signing_payload(input: SigningPayload<'_>) -> ContractResult<Vec<u
             }
             let mut bytes = prefix(op_tag);
             bytes.extend_from_slice(scale_payload);
-            // 与普通SigningTransform共用唯一blake2_256；空SCALE载荷仍是有效的原语输入。
+            // 与普通SigningTransform共用唯一blake2_256；空SCALE载荷仍是有效的原语输入。 / Share the unique blake2_256 with ordinary SigningTransform; the empty SCALE load is still a valid original input.
             Ok(blake2_256(&bytes)?.to_vec())
         }
         SigningPayload::BinaryPrefix { op_tag } => Ok(prefix(op_tag)),
@@ -543,7 +543,7 @@ fn payload_failure(message: &'static str) -> ContractError {
 }
 #[cfg(test)]
 mod tests {
-    //! 验证签名载荷原语、域隔离、账户绑定及非法载荷拒绝。
+    //! 验证签名载荷原语、域隔离、账户绑定及非法载荷拒绝。 / Verify the signature load original language, domain isolation, account binding and illegal load rejection.
 
     use super::*;
 
@@ -742,7 +742,7 @@ mod tests {
 
     #[test]
     fn u32_year_cid_uses_the_original_fixed_binary_slots() {
-        // 规范 u32 最大年份 CID 恰好占满既有 32 字节；旧短 CID 金标仍保留在原测试中。
+        // 规范 u32 最大年份 CID 恰好占满既有 32 字节；旧短 CID 金标仍保留在原测试中。 / The maximum year CID of the specification u32 happens to occupy the existing 32 bytes; the old short CID golden fixtures are still retained in the original test.
         let cid = "GD001-CGOVU-000000001-4294967295";
         assert_eq!(cid.len(), 32);
         let role_access = encode_signing_payload(SigningPayload::RoleAccess {
@@ -803,12 +803,12 @@ mod tests {
     }
 }
 
-// 密码学公开值类型与签名原语归同一实现，不保留签名器接口。
+// 密码学公开值类型与签名原语归同一实现，不保留签名器接口。 / The cryptographic public value type and the signature original language belong to the same implementation, and the signer interface is not retained.
 
-/// 与当前 CitizenChain/Substrate 已验证实现逐字节一致的签名上下文。
+/// 与当前 CitizenChain/Substrate 已验证实现逐字节一致的签名上下文。 / The signature context that has been verified to achieve byte-by-byte consistency with the current CitizenChain/Substrate.
 pub const SR25519_SIGNING_CONTEXT: &[u8] = b"substrate";
 
-/// Substrate 硬派生 junction 的 32 字节 chain code。
+/// Substrate 硬派生 junction 的 32 字节 chain code。 / Substrate the 32-byte chain code of hard-derived junction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DerivationJunction([u8; 32]);
 
@@ -841,7 +841,7 @@ impl From<Sr25519PublicKey> for mldsa::AccountPublicKey {
     }
 }
 
-/// sr 公钥的32字节原值就是该算法的AccountId；转换后进入同一验签实现。
+/// sr 公钥的32字节原值就是该算法的AccountId；转换后进入同一验签实现。 / The original value of 32 bytes of sr public key is the AccountId of the algorithm; after conversion, enter the same signature verification implementation.
 impl From<Sr25519PublicKey> for AccountId32 {
     fn from(public: Sr25519PublicKey) -> Self {
         Self::from_bytes(*public.as_bytes())
@@ -861,7 +861,7 @@ impl Sr25519Signature {
     }
 }
 
-/// 公开签名结果携带首次认证或冷签传输所需的 PQ 公钥，不携带私密材料。
+/// 公开签名结果携带首次认证或冷签传输所需的 PQ 公钥，不携带私密材料。 / The public signature result carries the PQ public key required for the first authentication or cold signature transmission, and does not carry private materials.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AccountSignature {
     Sr25519(Sr25519Signature),
@@ -951,10 +951,12 @@ use crate::wallet::wallet_operation_gate;
 use crate::wallet::vault::require_secure_device;
 use crate::wallet::model::current_account;
 
-/// 独立签名服务只读取 SDK 安全账户归属资料，不创建钱包、不执行备份或账户管理。
-/// 与钱包共用操作门和 exact generation/owner 复核，秘密仅由金库解锁至可清零缓冲区。
+/// 独立签名服务只读取 SDK 安全账户归属资料，不创建钱包、不执行备份或账户管理。 / The independent signature service only reads the SDK security account ownership information, and does not create a wallet, backup or account management.
+/// 与钱包共用操作门和 exact generation/owner 复核，秘密仅由金库解锁至可清零缓冲区。 / Share the wallet operation gate and exact generation/owner checks; only the vault unlocks secrets into zeroable buffers.
 #[derive(Clone)]
 pub(crate) struct SigningService {
+    network:Arc<crate::chain::assets::ChainConfig>,
+    operation_gate:Arc<futures::lock::Mutex<()>>,
     vault: Arc<dyn SecretVault>,
     profiles: Arc<dyn WalletProfileStore>,
     encrypted_secrets: Arc<dyn EncryptedSecretBlobStore>,
@@ -962,18 +964,22 @@ pub(crate) struct SigningService {
 
 impl SigningService {
     pub(crate) fn new(
+        network:Arc<crate::chain::assets::ChainConfig>,
+        scope:&str,
         vault: Arc<dyn SecretVault>,
         profiles: Arc<dyn WalletProfileStore>,
         encrypted_secrets: Arc<dyn EncryptedSecretBlobStore>,
     ) -> Self {
         Self {
+            network,
+            operation_gate:wallet_operation_gate(scope),
             vault,
             profiles,
             encrypted_secrets,
         }
     }
 
-    /// 使用指定本机账户进行 sr25519 签名；不存在任何私钥导出旁路。
+    /// 使用指定本机账户进行 sr25519 签名；不存在任何私钥导出旁路。 / Use the designated local account to sign sr25519; there is no private key export bypass.
     pub async fn sign(
         &self,
         account_id: AccountId32,
@@ -982,7 +988,7 @@ impl SigningService {
         self.sign_guarded(account_id, message, &|| Ok(())).await
     }
 
-    /// QR 在认证前后复查有效期与取消；已经派发的金库 future 必须实际排空。
+    /// QR 在认证前后复查有效期与取消；已经派发的金库 future 必须实际排空。 / QR operations recheck expiry and cancellation before and after authentication; an already-dispatched vault future must actually drain.
     pub(crate) async fn sign_guarded(
         &self,
         account_id: AccountId32,
@@ -990,7 +996,7 @@ impl SigningService {
         ensure_current: &(dyn Fn() -> Result<(), EngineError> + Send + Sync),
     ) -> Result<AccountSignature, EngineError> {
         let gate_span = crate::transaction::diagnostic::Span::start("wallet_lock");
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         gate_span.finish();
         self.sign_locked(account_id, message, ensure_current).await
     }
@@ -1000,7 +1006,7 @@ impl SigningService {
         intent: &crate::sign::SigningIntent,
         ensure_current: &(dyn Fn() -> Result<(), EngineError> + Send + Sync),
     ) -> Result<AccountSignature, EngineError> {
-        let _guard = wallet_operation_gate().lock().await;
+        let _guard = self.operation_gate.lock().await;
         self.sign_locked_transformed(
             intent.account_id(),
             intent.payload().to_vec(),
@@ -1020,7 +1026,7 @@ impl SigningService {
             .await
     }
 
-    /// 调用方已持有钱包操作锁，一次金库解封覆盖消息选择与签名。
+    /// 调用方已持有钱包操作锁，一次金库解封覆盖消息选择与签名。 / The caller already holds the wallet operation lock; one vault unseal covers message selection and signing.
     async fn sign_locked_transformed(
         &self,
         account_id: AccountId32,
@@ -1030,7 +1036,7 @@ impl SigningService {
     ) -> Result<AccountSignature, EngineError> {
         ensure_current()?;
         require_secure_device(self.vault.as_ref()).await?;
-        let (profile, account) = current_account(self.profiles.as_ref(), account_id, None).await?;
+        let (profile, account) = current_account(self.network.cc58_prefix,self.profiles.as_ref(), account_id, None).await?;
         let snapshot = self.encrypted_secrets.load(account.secret_ref()).await?;
         let envelope = snapshot.envelope().cloned().ok_or_else(|| {
             EngineError::contract(
@@ -1044,8 +1050,9 @@ impl SigningService {
         vault_span.finish();
         ensure_current()?;
 
-        // 用户认证可能阻塞；解锁后再次核对 exact generation/owner，删除或重建不得越过签名。
+        // 用户认证可能阻塞；解锁后再次核对 exact generation/owner，删除或重建不得越过签名。 / User authentication may be blocked; check exact generation/owner again after unlocking, and delete or rebuild must not cross the signature.
         let (_, current) = current_account(
+            self.network.cc58_prefix,
             self.profiles.as_ref(),
             account_id,
             Some((profile.generation(), account.secret_ref().owner())),
@@ -1069,7 +1076,7 @@ impl SigningService {
             .await
     }
 
-    /// 普通签名与账户校验共用此入口，按账户派生来源调用对应的同步签名实现。
+    /// 普通签名与账户校验共用此入口，按账户派生来源调用对应的同步签名实现。 / Ordinary signatures and account verification share this entrance, and the corresponding synchronous signature is called according to the derived source of the account.
     pub(crate) async fn sign_verified_secret(
         &self,
         account_id: AccountId32,

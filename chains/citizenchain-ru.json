@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ru",
+  "properties": {
+    "countryCode": "RU",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 131,
+    "tokenSymbol": "RUB",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbr.ru/"
+  },
+  "name": "CitizenChainRU",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ru"
+}

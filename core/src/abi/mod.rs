@@ -1,4 +1,4 @@
-//! 实现统一产品C ABI，协调模块接纳、生命周期和类型化链操作。
+//! 实现统一产品C ABI，协调模块接纳、生命周期和类型化链操作。 / Realize unified product C ABI and coordinate module acceptance, lifecycle and typified chain operation.
 
 #[cfg(feature = "chain")]
 use std::cell::Cell;
@@ -8,7 +8,6 @@ use std::ptr;
 
 use crate::chain::AccountId32;
 use crate::chain::BlockFinality;
-use crate::chain::ChainIdentity;
 use crate::transaction::ExecutionConclusion;
 use crate::chain::ExportedChainState;
 use crate::transaction::ExtrinsicWatchEvent;
@@ -27,10 +26,10 @@ use futures_util::StreamExt;
 
 pub mod value;
 
-// 同一产品内直接接入原smoldot；这些模块不提供第二套公开门面。
+// 同一产品内直接接入原smoldot；这些模块不提供第二套公开门面。 / Directly connected to the original smoldot in the same product; these modules do not provide a second set of public facades.
 #[cfg(all(test, feature = "chain"))]
 pub(crate) mod account_nonce_contract {
-//! 验证类型化账户nonce读取的生命周期和准确best锚点要求。
+//! 验证类型化账户nonce读取的生命周期和准确best锚点要求。 / Verify the lifecycle and accurate best anchor requirements read by the typed account nonce.
 
 use crate::chain::client::SmoldotProviderConfig;
 use crate::chain::client::SmoldotVerifiedChainClient;
@@ -41,7 +40,7 @@ use crate::chain::FinalizedBlockRef;
 use crate::chain::Hash32;
 use crate::chain::VerifiedBlockRef;
 
-const CHAIN_SPEC: &str = include_str!("../../../chain/chainspec.json");
+const CHAIN_SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
 
 fn require_ok<T, E>(result: Result<T, E>, context: &str) -> T {
     match result {
@@ -63,7 +62,7 @@ fn assert_nonce_source<T: AccountNonceSource>() {}
 fn concrete_provider_and_arc_projection_implement_nonce_contract() {
     assert_nonce_source::<SmoldotVerifiedChainClient>();
     let config = require_ok(
-        SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK nonce test", "1.0.0"),
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config, CHAIN_SPEC, "CitizenSDK nonce test", "1.0.0"),
         "bundled chainspec must be valid",
     );
     let provider = require_ok(
@@ -76,7 +75,7 @@ fn concrete_provider_and_arc_projection_implement_nonce_contract() {
 #[test]
 fn nonce_reads_require_running_lifecycle_and_a_best_anchor() {
     let config = require_ok(
-        SmoldotProviderConfig::try_new(CHAIN_SPEC, "CitizenSDK nonce test", "1.0.0"),
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config, CHAIN_SPEC, "CitizenSDK nonce test", "1.0.0"),
         "bundled chainspec must be valid",
     );
     let provider = require_ok(
@@ -102,7 +101,7 @@ fn nonce_reads_require_running_lifecycle_and_a_best_anchor() {
 }
 #[cfg(all(test, feature = "chain"))]
 pub(crate) mod lifecycle {
-//! 通过真实smoldot验证离线启动、恢复、导出和停止的生命周期基线。
+//! 通过真实smoldot验证离线启动、恢复、导出和停止的生命周期基线。 / Verify the offline start, recovery, export and stop lifecycle baseline through real smoldot.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -110,29 +109,27 @@ use std::time::Instant;
 use crate::chain::client::ProviderLifecycle;
 use crate::chain::client::SmoldotProviderConfig;
 use crate::chain::client::SmoldotVerifiedChainClient;
-use crate::chain::ChainIdentity;
 use crate::chain::ExportedChainState;
 use crate::chain::FinalizedBlockRef;
 use crate::chain::Hash32;
 use crate::transaction::SignedExtrinsic;
 use crate::chain::VerifiedChainClient;
-use crate::chain::CITIZENCHAIN_GENESIS_HASH;
 use futures::StreamExt;
 
-const CHAIN_SPEC: &str = include_str!("../../../chain/chainspec.json");
-const LIGHT_SYNC_STATE: &str = include_str!("../../../chain/light_sync_state.json");
+const CHAIN_SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
+
 const SAMPLE_ROUNDS: usize = 20;
 
 fn offline_chain_spec() -> String {
     let mut spec: serde_json::Value = serde_json::from_str(CHAIN_SPEC).expect("baseline chainspec");
     spec["bootNodes"] = serde_json::json!([]);
-    spec["lightSyncState"] = serde_json::from_str(LIGHT_SYNC_STATE).expect("baseline light state");
+    // 同步状态已经内嵌在同一国家文件中。
     spec.to_string()
 }
 
 fn provider() -> Arc<SmoldotVerifiedChainClient> {
     SmoldotVerifiedChainClient::new(
-        SmoldotProviderConfig::try_new(
+        SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,
             offline_chain_spec(),
             "CitizenSDK offline baseline",
             "1.0.0",
@@ -175,7 +172,7 @@ fn offline_start_restore_export_stop_baseline() {
             .expect("baseline export executor")
             .expect("baseline export");
         export_sizes.push(state.database().len());
-        assert_eq!(state.identity(), &ChainIdentity::citizenchain());
+        assert_eq!(state.identity(), &crate::chain::assets::network("CN").unwrap().config.identity().clone());
 
         let started = Instant::now();
         provider.stop().expect("offline provider stop");
@@ -184,7 +181,7 @@ fn offline_start_restore_export_stop_baseline() {
             provider.lifecycle().expect("stopped lifecycle"),
             ProviderLifecycle::Stopped
         );
-        // 使用本轮真实导出的数据库恢复另一个真实smoldot实例，保持离线创世身份。
+        // 使用本轮真实导出的数据库恢复另一个真实smoldot实例，保持离线创世身份。 / Use the real exported database of this round to restore another real smoldot instance and maintain the offline creation identity.
         let restored = self::provider();
         let started = Instant::now();
         restored
@@ -213,9 +210,9 @@ fn offline_start_restore_export_stop_baseline() {
 #[test]
 fn import_and_prestart_watch_keep_existing_fail_closed_lifecycle() {
     let provider = provider();
-    let finalized = FinalizedBlockRef::from_parts(CITIZENCHAIN_GENESIS_HASH, 0);
+    let finalized = FinalizedBlockRef::from_parts(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash(), 0);
     let state = ExportedChainState::try_new(
-        ChainIdentity::citizenchain(),
+        crate::chain::assets::network("CN").unwrap().config.identity().clone(),
         1,
         finalized,
         br#"{"genesisHash":"citizenchain"}"#.to_vec(),
@@ -239,8 +236,8 @@ fn import_and_prestart_watch_keep_existing_fail_closed_lifecycle() {
         ProviderLifecycle::Created
     );
     assert_eq!(
-        ChainIdentity::citizenchain().genesis_hash(),
-        Hash32::from_bytes(CITIZENCHAIN_GENESIS_HASH.into_bytes())
+        crate::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
+        Hash32::from_bytes(crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash().into_bytes())
     );
 }
 
@@ -274,7 +271,7 @@ use ownership::ResultPayload;
 
 const MAX_ABI_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
-/// Android JNI 创建链实例前初始化系统证书验证器；失败封闭，不允许退回弱化验证。
+/// Android JNI 创建链实例前初始化系统证书验证器；失败封闭，不允许退回弱化验证。 / Android JNI initializes the system certificate validator before creating a chain instance; the failure is closed, and the weak verification is not allowed to be returned.
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_android_init_tls(
@@ -288,7 +285,7 @@ pub unsafe extern "C" fn citizensdk_android_init_tls(
                 "Android TLS verifier requires JNI environment and Context",
             ));
         }
-        // JNI 栈帧与 Context 局部引用只借用于此调用；库内部保存自己的全局引用。
+        // JNI 栈帧与 Context 局部引用只借用于此调用；库内部保存自己的全局引用。 / JNI stack frames and Context local references are only borrowed for this call; save your own global references inside the library.
         let mut env = unsafe { jni::EnvUnowned::from_raw(raw_env.cast()) };
         let outcome = env.with_env(|env| {
             let context = unsafe { jni::objects::JObject::from_raw(env, raw_context.cast()) };
@@ -304,7 +301,7 @@ pub unsafe extern "C" fn citizensdk_android_init_tls(
     })
 }
 
-/// 启动诊断只保留固定步骤，不读取 panic 内容、宿主数据或链状态。
+/// 启动诊断只保留固定步骤，不读取 panic 内容、宿主数据或链状态。 / Start the diagnosis only retains fixed steps and does not read panic content, host data or chain status.
 #[cfg(feature = "chain")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum StartStep {
@@ -334,7 +331,7 @@ impl StartStep {
     }
 }
 
-/// 在原有异步请求 worker 的隔离之内记录最近一步；普通错误原样返回。
+/// 在原有异步请求 worker 的隔离之内记录最近一步；普通错误原样返回。 / Record the latest step within the isolation of the original asynchronous request worker; return the normal error as it is.
 #[cfg(feature = "chain")]
 pub(crate) fn diagnose_start<T>(
     step: &Cell<StartStep>,
@@ -342,7 +339,7 @@ pub(crate) fn diagnose_start<T>(
     operation: impl FnOnce() -> FfiResult<T>,
 ) -> FfiResult<T> {
     catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|_| {
-        // provider 已可能产生副作用；先单向收敛，再把固定阶段送出 JNI。
+        // provider 已可能产生副作用；先单向收敛，再把固定阶段送出 JNI。 / The provider may have side effects; first converge in one direction, and then send JNI in the fixed stage.
         let _ = catch_unwind(AssertUnwindSafe(converge_panic));
         Err(FfiError::new(
             CitizenSdkErrorCode::Panic,
@@ -351,7 +348,7 @@ pub(crate) fn diagnose_start<T>(
     })
 }
 
-/// 平台通道在方法参数解码前接纳准确序号；无业务、设备或网络副作用。
+/// 平台通道在方法参数解码前接纳准确序号；无业务、设备或网络副作用。 / The platform channel accepts the accurate serial number before decoding the method parameters; there are no business, equipment or network side effects.
 #[no_mangle]
 pub extern "C" fn citizensdk_accept_request_sequence(
     handle: CitizenSdkHandle,
@@ -360,8 +357,8 @@ pub extern "C" fn citizensdk_accept_request_sequence(
     ffi_status(|| crate::abi::ownership::get_instance(handle)?.accept_request_sequence(request_sequence))
 }
 
-/// 有宿主仓储时先恢复稳定快照；失败先收敛，不进入begin或启动provider。
-/// 无宿主仓储时由同一策略直接启动，不执行存储动作。
+/// 有宿主仓储时先恢复稳定快照；失败先收敛，不进入begin或启动provider。 / When there is a host warehouse, restore the stable snapshot first; if it fails, it will converge first and do not enter begin or start provider.
+/// 无宿主仓储时由同一策略直接启动，不执行存储动作。 / When there is no host storage, it is directly started by the same policy and does not perform the storage action.
 pub(crate) fn run_start_lifecycle_policy<E>(
     uses_host_services: bool,
     restore: impl FnOnce() -> Result<(), E>,
@@ -381,8 +378,8 @@ pub(crate) fn run_start_lifecycle_policy<E>(
     provider_start()
 }
 
-/// 按实例已有装配选择持久化导出或provider直接导出。
-/// 只执行被选闭包；存储失败不切换路径，不改变公开构造接口的行为。
+/// 按实例已有装配选择持久化导出或provider直接导出。 / Select persistent export or provider direct export according to the existing assembly of the instance.
+/// 只执行被选闭包；存储失败不切换路径，不改变公开构造接口的行为。 / Execute only the selected closure; a storage failure must not switch paths or change the public constructor behavior.
 pub(crate) fn select_state_export<T, E>(
     uses_host_services: bool,
     provider_export: impl FnOnce() -> Result<T, E>,
@@ -395,8 +392,8 @@ pub(crate) fn select_state_export<T, E>(
     }
 }
 
-/// 按依赖顺序停止；有宿主仓储时先持久化，失败不退订或停止服务。
-/// 无宿主仓储时只省去持久化，之后使用同一停止顺序。
+/// 按依赖顺序停止；有宿主仓储时先持久化，失败不退订或停止服务。 / Stop in the order of dependency; when there is a host storage, it will be persistent first, and if it fails, it will not unsubscribe or stop the service.
+/// 无宿主仓储时只省去持久化，之后使用同一停止顺序。 / When there is no host storage, only persistence is omitted, and then the same stop order is used.
 pub(crate) fn run_stop_lifecycle_policy<E>(
     uses_host_services: bool,
     persist: impl FnOnce() -> Result<(), E>,
@@ -420,8 +417,8 @@ enum LifecycleAdmissionPolicy {
     Exclusive,
 }
 
-/// 有宿主仓储的生命周期请求使用独占准入；无宿主仓储实例保持共享准入。
-/// 两者均由实际装配决定，不因运行失败改变。
+/// 有宿主仓储的生命周期请求使用独占准入；无宿主仓储实例保持共享准入。 / Lifecycle with host storage requests to use exclusive access; non-host storage instances maintain shared access.
+/// 两者均由实际装配决定，不因运行失败改变。 / Both are determined by the actual assembly and do not change due to operation failure.
 const fn lifecycle_admission_policy(uses_host_services: bool) -> LifecycleAdmissionPolicy {
     if uses_host_services {
         LifecycleAdmissionPolicy::Exclusive
@@ -435,15 +432,46 @@ pub extern "C" fn citizensdk_abi_version() -> u32 {
     CITIZENSDK_ABI_VERSION
 }
 
+/// 国家枚举只读编入目录，不分配实例或设备资源。
 #[no_mangle]
-pub extern "C" fn citizensdk_cc58_prefix() -> u16 {
-    crate::wallet::model::CITIZEN_CC58_PREFIX
+pub unsafe extern "C" fn citizensdk_networks(buffer:*mut u8,capacity:u64,out_required:*mut u64)->i32 {
+    ffi_status(||copy_to_host(crate::chain::assets::countries()?.to_string(),buffer,capacity,out_required))
+}
+unsafe fn network_input(country:CitizenSdkBytesView,data:CitizenSdkBytesView)->FfiResult<crate::chain::assets::VerifiedAssets> {
+    let code=copy_view(country,"country_code",2)?;
+    let code=std::str::from_utf8(&code).map_err(|_|FfiError::invalid("国家代码非UTF8"))?;
+    let bytes=copy_view(data,"network_config",MAX_ABI_INPUT_BYTES)?;
+    crate::chain::assets::verify_network(code,&bytes)
+}
+/// 完整本地预检不创建provider、数据库、金库或请求句柄。
+#[no_mangle]
+pub unsafe extern "C" fn citizensdk_validate_network(country:CitizenSdkBytesView,data:CitizenSdkBytesView,modules:u32,
+    buffer:*mut u8,capacity:u64,out_required:*mut u64)->i32 {
+    ffi_status(||{
+        crate::capability::validate_modules(modules)?;
+        let code=copy_view(country,"country_code",2)?;
+        let code=std::str::from_utf8(&code).map_err(|_|FfiError::invalid("国家代码非UTF8"))?;
+        let bytes=copy_view(data,"network_config",MAX_ABI_INPUT_BYTES)?;
+        let network=crate::chain::assets::validate_network(code,&bytes,modules)?;
+        copy_to_host(network.config.info().to_string(),buffer,capacity,out_required)
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn citizensdk_cc58_prefix(country:CitizenSdkBytesView,data:CitizenSdkBytesView,out:*mut u16)->i32 {
+    ffi_status(||{require_output(out,"cc58 prefix")?;let n=network_input(country,data)?;ptr::write(out,n.config.cc58_prefix);Ok(())})
+}
+#[no_mangle]
+pub unsafe extern "C" fn citizensdk_instance_scope(handle:CitizenSdkHandle,buffer:*mut u8,capacity:u64,out_required:*mut u64)->i32 {
+    ffi_status(||{
+        let runtime=ownership::get_instance(handle)?;
+        copy_to_host(runtime.engine().storage_scope(),buffer,capacity,out_required)
+    })
 }
 
-/// 校验账户文本；输出为 NULL 时只校验。
+/// 校验账户文本；输出为 NULL 时只校验。 / Check the account text; only check when the output is NULL.
 ///
 /// # Safety
-/// 输入视图须可读，非空输出须可写。
+/// 输入视图须可读，非空输出须可写。 / The input view must be readable, and the non-empty output must be writeable.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_account_id_decode(
     input: CitizenSdkBytesView,
@@ -453,13 +481,20 @@ pub unsafe extern "C" fn citizensdk_account_id_decode(
 }
 
 /// # Safety
-/// 输入视图须可读，输出须可写。
+/// 输入视图须可读，输出须可写。 / The input view must be readable and the output must be written.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_cc58_decode(
-    input: CitizenSdkBytesView,
-    output: *mut CitizenSdkAccountId,
-) -> i32 {
-    decode_account(input, output, 64, crate::wallet::model::parse_citizen_cc58_address)
+    country: CitizenSdkBytesView, data: CitizenSdkBytesView,
+    input: CitizenSdkBytesView, output: *mut CitizenSdkAccountId,
+)->i32 {
+    ffi_status(||{
+        let network=network_input(country,data)?;
+        let bytes=copy_view(input,"address",64)?;
+        let text=std::str::from_utf8(&bytes).map_err(|_|FfiError::invalid("地址非UTF8"))?;
+        let id=crate::wallet::model::parse_citizen_cc58_address(text,network.config.cc58_prefix)?;
+        if !output.is_null(){ptr::write(output,CitizenSdkAccountId{bytes:id.into_bytes()});}
+        Ok(())
+    })
 }
 
 unsafe fn decode_account(
@@ -485,7 +520,7 @@ unsafe fn decode_account(
 }
 
 /// # Safety
-/// 账户须可读，输出缓冲及长度指针遵循公开 C 头的复制合同。
+/// 账户须可读，输出缓冲及长度指针遵循公开 C 头的复制合同。 / The account must be readable, and the output buffer and length pointer follow the copy contract of the public C header.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_account_id_encode(
     account: *const CitizenSdkAccountId,
@@ -499,21 +534,17 @@ pub unsafe extern "C" fn citizensdk_account_id_encode(
 }
 
 /// # Safety
-/// 账户须可读，输出缓冲及长度指针遵循公开 C 头的复制合同。
+/// 账户须可读，输出缓冲及长度指针遵循公开 C 头的复制合同。 / The account must be readable, and the output buffer and length pointer follow the copy contract of the public C header.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_cc58_encode(
-    account: *const CitizenSdkAccountId,
-    buffer: *mut u8,
-    capacity: u64,
-    out_required: *mut u64,
-) -> i32 {
-    encode_account(
-        account,
-        buffer,
-        capacity,
-        out_required,
-        crate::wallet::model::citizen_cc58_address,
-    )
+    country: CitizenSdkBytesView, data: CitizenSdkBytesView,
+    account:*const CitizenSdkAccountId, buffer:*mut u8,capacity:u64,out_required:*mut u64,
+)->i32 {
+    ffi_status(||{
+        let network=network_input(country,data)?;
+        let id=AccountId32::from_bytes(copy_fixed_32(account.cast(),"account_id")?);
+        copy_to_host(crate::wallet::model::citizen_cc58_address(id,network.config.cc58_prefix),buffer,capacity,out_required)
+    })
 }
 
 unsafe fn encode_account(
@@ -539,7 +570,7 @@ pub extern "C" fn citizensdk_create_options_size() -> u32 {
     std::mem::size_of::<CitizenSdkCreateOptions>() as u32
 }
 
-/// 模块校验是无状态操作，平台必须在读取链资产或创建安全资源之前调用。
+/// 模块校验是无状态操作，平台必须在读取链资产或创建安全资源之前调用。 / Module verification is a stateless operation, and the platform must be called before reading chain assets or creating security resources.
 #[no_mangle]
 pub extern "C" fn citizensdk_validate_modules(modules: u32) -> i32 {
     ffi_status(|| {
@@ -549,14 +580,14 @@ pub extern "C" fn citizensdk_validate_modules(modules: u32) -> i32 {
     })
 }
 
-/// 按固定模块集合创建实例；完整使用与按模块使用共用唯一装配实现。
+/// 按固定模块集合创建实例；完整使用与按模块使用共用唯一装配实现。 / Create instances by fixed module collection; complete use and share unique assembly implementation by module use.
 ///
 /// # Safety
 /// Options and every supplied host vtable must be readable; output must be
 /// writable. Copied host callbacks must live through successful destruction.
-/// Rust Store的唯一装配入口；资源调用留到已有请求工作线程。
+/// Rust Store的唯一装配入口；资源调用留到已有请求工作线程。 / The only assembly entrance of Rust Store; the resource call is left to the existing request working thread.
 /// # Safety
-/// 配置及其回调上下文必须存活到成功destroy；所有数据库回调同步完成。
+/// 配置及其回调上下文必须存活到成功destroy；所有数据库回调同步完成。 / The configuration and its callback context must survive to successful destroy; all database callbacks must be completed synchronously.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_create(
     options: *const CitizenSdkCreateOptions,
@@ -568,12 +599,24 @@ pub unsafe extern "C" fn citizensdk_create(
         let modules = crate::capability::validate_modules(modules)?;
         require_output(out_handle, "out_handle")?;
         let options = read_versioned(options, "create options")?;
+        let _ = prepare_network(&options,modules)?;
         let stores = crate::store::sqlite::Stores::new(config)?;
         create_instance(&options, modules, stores, out_handle)
     })
 }
 
-/// 构造阶段仅复制和校验输入，不调用需要主线程完成的金库或存储回调。
+unsafe fn prepare_network(options:&CitizenSdkCreateOptions,modules:Modules)->FfiResult<Option<crate::chain::assets::VerifiedAssets>> {
+    if modules.bits() & (Modules::CHAIN|Modules::WALLET|Modules::SIGNING)==0 {
+        if options.country_code.len!=0 || options.network_config.len!=0 {return Err(FfiError::invalid("纯QR不接收网络配置"));}
+        return Ok(None);
+    }
+    let code=copy_view(options.country_code,"country_code",2)?;
+    let code=std::str::from_utf8(&code).map_err(|_|FfiError::invalid("国家代码无效"))?;
+    let bytes=copy_view(options.network_config,"network_config",MAX_ABI_INPUT_BYTES)?;
+    Ok(Some(crate::chain::assets::validate_network(code,&bytes,modules.bits())?))
+}
+
+/// 构造阶段仅复制和校验输入，不调用需要主线程完成的金库或存储回调。 / Construction only copies and validates input; do not invoke vault or storage callbacks that require completion on the main thread.
 pub(crate) unsafe fn create_instance(
     options: &CitizenSdkCreateOptions,
     modules: Modules,
@@ -582,41 +625,16 @@ pub(crate) unsafe fn create_instance(
 ) -> FfiResult<()> {
     require_output(out_handle, "out_handle")?;
     crate::capability::validate_modules(modules.bits())?;
-    let combined_chain_spec = if modules.contains(Modules::CHAIN) {
-        let manifest = copy_view(
-            options.asset_manifest,
-            "asset_manifest",
-            MAX_ABI_INPUT_BYTES,
-        )?;
-        let chain_spec = copy_view(options.chain_spec, "chain_spec", MAX_ABI_INPUT_BYTES)?;
-        let light_state = copy_view(
-            options.light_sync_state,
-            "light_sync_state",
-            MAX_ABI_INPUT_BYTES,
-        )?;
-        Some(
-            crate::chain::assets::verify_assets(&manifest, &chain_spec, &light_state)?.combined_chain_spec,
-        )
-    } else {
-        for view in [
-            options.asset_manifest,
-            options.chain_spec,
-            options.light_sync_state,
-        ] {
-            if view.len != 0 {
-                return Err(FfiError::invalid(
-                    "chain assets must be empty when chain is disabled",
-                ));
-            }
-        }
-        None
-    };
+    let network=prepare_network(options,modules)?;
+    if let Some(network)=network.as_ref() {
+        crate::chain::assets::validate_scope(&network.config,&store.scope)?;
+    }
     let system_name = optional_utf8(options.system_name, "system_name", "CitizenSDK")?;
     let system_version = optional_utf8(options.system_version, "system_version", "1.0.0")?;
     let handle = crate::abi::ownership::reserve_instance()?;
     let runtime = Runtime::new_with_modules(
         handle,
-        combined_chain_spec,
+        network,
         system_name,
         system_version,
         modules,
@@ -627,7 +645,7 @@ pub(crate) unsafe fn create_instance(
     Ok(())
 }
 
-/// 纯验签复用既有 sr25519 实现，无实例、金库或链资源，也不开放原始签名密钥。
+/// 纯验签复用既有 sr25519 实现，无实例、金库或链资源，也不开放原始签名密钥。 / Pure signature verification reuses the existing sr25519 implementation without instance, vault, or chain resources, and exposes no raw signing key.
 ///
 /// # Safety
 /// Account and byte views must be readable; out_valid must be writable.
@@ -794,8 +812,8 @@ pub unsafe extern "C" fn citizensdk_start(
                     &step,
                     || runtime.converge_failed_start(),
                     || {
-                        // 有宿主仓储时必须先恢复，再开始provider启动；
-                        // 无宿主仓储实例不执行存储动作。
+                        // 有宿主仓储时必须先恢复，再开始provider启动； / When there is a host storage, it must be restored first, and then start the provider startup;
+                        // 无宿主仓储实例不执行存储动作。 / No host storage instance does not perform storage operations.
                         run_start_lifecycle_policy(
                             runtime.uses_host_services(),
                             || -> FfiResult<()> {
@@ -868,7 +886,7 @@ pub unsafe extern "C" fn citizensdk_start(
                             .publish_capabilities()
                             .and_then(|_| runtime.publish_lifecycle())
                         {
-                            // 自有 monitor 已启动；末尾事件入队失败也必须排空，不能留后台孤儿。
+                            // 自有 monitor 已启动；末尾事件入队失败也必须排空，不能留后台孤儿。 / The owned monitor has started; drain even if the final event cannot be queued, leaving no orphaned background task.
                             runtime.converge_failed_start();
                             return Err(error);
                         }
@@ -923,8 +941,8 @@ pub unsafe extern "C" fn citizensdk_stop(
                             runtime.stop_capability_subscription()
                         }
                     },
-                    // 任何已组合的产品 history/background 服务必须先 stop + drain；
-                    // provider 是依赖图中最后停止的一层。
+                    // 任何已组合的产品 history/background 服务必须先 stop + drain； / Any combined product history/background service must first stop + drain;
+                    // provider 是依赖图中最后停止的一层。 / Provider is the last stop layer in the dependent diagram.
                     || runtime.stop_product_services(),
                     || runtime.provider()?.stop().map_err(FfiError::from),
                     || {
@@ -1221,10 +1239,10 @@ pub unsafe extern "C" fn citizensdk_get_system_events_at(
 }
 
 #[no_mangle]
-/// 解码完整 System.Events 字节；轻节点已验证锚点由调用此纯编解码入口的 SDK 读取层核对。
+/// 解码完整 System.Events 字节；轻节点已验证锚点由调用此纯编解码入口的 SDK 读取层核对。 / Decode the complete System.Events byte; the light node has verified that the anchor point is checked by the SDK reading layer that calls this pure code and decoding entrance.
 ///
 /// # Safety
-/// 两个输入在本调用期间可读，out_required 和提供的输出缓冲区可写。
+/// 两个输入在本调用期间可读，out_required 和提供的输出缓冲区可写。 / Two inputs are readable during this call, out_required and the output buffer provided are writable.
 pub unsafe extern "C" fn citizensdk_decode_system_events(
     metadata: CitizenSdkBytesView,
     events: CitizenSdkBytesView,
@@ -1254,10 +1272,10 @@ pub unsafe extern "C" fn citizensdk_decode_system_events(
 }
 
 #[no_mangle]
-/// 对完整 SCALE extrinsic 字节计算公民链交易哈希。
+/// 对完整 SCALE extrinsic 字节计算公民链交易哈希。 / CitizenChain transaction hash calculation for the complete SCALE extrinsic byte.
 ///
 /// # Safety
-/// extrinsic 在本调用期间可读，out_hash_32 至少可写 32 字节。
+/// extrinsic 在本调用期间可读，out_hash_32 至少可写 32 字节。 / Extrinsic is readable during this call, and out_hash_32 can write at least 32 bytes.
 pub unsafe extern "C" fn citizensdk_hash_extrinsic(
     extrinsic: CitizenSdkBytesView,
     out_hash_32: *mut u8,
@@ -1734,7 +1752,7 @@ pub unsafe extern "C" fn citizensdk_import_state(
                 .require_finalized()?;
             let database = copy_view(database, "chain database", 256 * 1024)?;
             let state = ExportedChainState::try_new(
-                ChainIdentity::citizenchain(),
+                runtime.engine().network_identity()?,
                 format_version,
                 finalized,
                 database,
@@ -2632,9 +2650,9 @@ pub(crate) fn wrong_result(expected: &str) -> FfiError {
 #[path = "../../tests/abi/lifecycle.rs"]
 pub(crate) mod tests;
 
-/// 按值发送函数固定存活至detach或destroy完成；事件通过VM全局post复制，不借用栈指针。
+/// 按值发送函数固定存活至detach或destroy完成；事件通过VM全局post复制，不借用栈指针。 / Send functions by value and survive to detach or destroy to complete; events are copied through VM global post without borrowing stack pointers.
 /// # Safety
-/// callback和post必须是有效函数并存活至接收端真实卸载；port必须属于该VM。
+/// callback和post必须是有效函数并存活至接收端真实卸载；port必须属于该VM。 / Callback and post must be valid functions and survive to the real unloading of the receiver; port must belong to the VM.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_attach(
     handle: CitizenSdkHandle,
@@ -2644,9 +2662,9 @@ pub unsafe extern "C" fn citizensdk_attach(
 ) -> i32 {
     ffi_status(|| crate::abi::ownership::get_instance(handle)?.attach_value_callback(callback, post, port))
 }
-/// job只在当前调用线程同步执行；内部仍调用原有类型化C ABI，不另行解释业务。
+/// job只在当前调用线程同步执行；内部仍调用原有类型化C ABI，不另行解释业务。 / Job is only executed synchronously in the current call thread; the original typed C ABI is still called internally, and the business is not explained separately.
 /// # Safety
-/// job及context必须在本次同步调用期间有效，回调不能抛异常或保留借用输入。
+/// job及context必须在本次同步调用期间有效，回调不能抛异常或保留借用输入。 / Job and context must be valid during this synchronous call, and callbacks cannot throw exceptions or retain borrowed input.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_invoke(
     handle: CitizenSdkHandle,
@@ -2672,10 +2690,45 @@ pub unsafe extern "C" fn citizensdk_invoke(
     })
 }
 
-/// 撤销接收端并请求取消其真实在途操作；不提前释放认证借用，不触发回退。
+/// 撤销接收端并请求取消其真实在途操作；不提前释放认证借用，不触发回退。 / Revoke the receiving end and request to cancel its real in-way operation; do not release the authentication loan in advance, and do not trigger the return.
 /// # Safety
-/// 绑定须在此调用成功前保有登记的发送函数和VM，不得先卸载其代码。
+/// 绑定须在此调用成功前保有登记的发送函数和VM，不得先卸载其代码。 / Binding must retain the registered sending function and VM before this call is successful, and its code must not be uninstalled first.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_detach(handle: CitizenSdkHandle) -> i32 {
     ffi_status(|| crate::abi::ownership::get_instance(handle)?.detach_value_callback())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn citizensdk_storage_open(country:CitizenSdkBytesView,data:CitizenSdkBytesView,root:CitizenSdkBytesView,
+    isolated:u8,modules:u32,out_handle:*mut u64)->i32 {
+    ffi_status(||{
+        require_output(out_handle,"storage handle")?;
+        if isolated>1 {return Err(FfiError::invalid("存储隔离标记无效"));}
+        crate::capability::validate_modules(modules)?;
+        if modules & (Modules::CHAIN|Modules::WALLET|Modules::SIGNING)==0 {return Err(FfiError::invalid("纯QR不创建存储空间"));}
+        let code=copy_view(country,"country_code",2)?;
+        let code=std::str::from_utf8(&code).map_err(|_|FfiError::invalid("国家代码无效"))?;
+        let bytes=copy_view(data,"network_config",MAX_ABI_INPUT_BYTES)?;
+        let network=crate::chain::assets::validate_network(code,&bytes,modules)?;
+        let path=copy_view(root,"storage_root",16384)?;
+        let path=std::str::from_utf8(&path).map_err(|_|FfiError::invalid("存储路径非UTF8"))?;
+        let id=crate::store::sqlite::open_storage(&network.config,path,isolated!=0)?;
+        ptr::write(out_handle,id);Ok(())
+    })
+}
+#[no_mangle]
+pub unsafe extern "C" fn citizensdk_storage_info(handle:u64,buffer:*mut u8,capacity:u64,out_required:*mut u64)->i32 {
+    ffi_status(||copy_to_host(crate::store::sqlite::storage_info(handle)?.to_string(),buffer,capacity,out_required))
+}
+#[no_mangle]
+pub extern "C" fn citizensdk_storage_close(handle:u64)->i32 {ffi_status(||crate::store::sqlite::close_storage(handle))}
+
+#[no_mangle]
+pub unsafe extern "C" fn citizensdk_storage_field(handle:u64,field:u32,buffer:*mut u8,capacity:u64,out_required:*mut u64)->i32 {
+    ffi_status(||{let info=crate::store::sqlite::storage_info(handle)?;let value=match field {
+        1=>info["path"].as_str().unwrap_or("").to_owned(),
+        2=>info["scope"].as_str().unwrap_or("").to_owned(),
+        3=>if info["legacy"]==true {String::new()} else {info["scope"].as_str().unwrap_or("").replace('/',"_")},
+        _=>return Err(FfiError::invalid("空间字段无效")),
+    };copy_to_host(value,buffer,capacity,out_required)})
 }

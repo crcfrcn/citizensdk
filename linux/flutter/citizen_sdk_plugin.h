@@ -1,4 +1,4 @@
-// 声明Flutter官方注册器使用的Linux插件注册入口。
+// 声明Flutter官方注册器使用的Linux插件注册入口。 / Declare the Linux plug-in registration entrance used by the Flutter official registrar.
 
 #ifndef LINUX_PLUGIN_H
 #define LINUX_PLUGIN_H

@@ -1,6 +1,6 @@
-// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。
+// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。 / Mergent the same functional platform services according to the original link goal, and maintain the original namespace, interface and resource semantics.
 
-// 协调Linux安全存储、TPM和用户授权，按准确代际执行机密操作。
+// 协调Linux安全存储、TPM和用户授权，按准确代际执行机密操作。 / Coordinate Linux security storage, TPM and user authorization, and perform confidential operations according to accurate generation.
 
 #include "security.hpp"
 
@@ -25,7 +25,7 @@ citizensdk_host_vault_availability_t SecretVault::availability() const noexcept 
   return CITIZENSDK_HOST_VAULT_AVAILABLE;
 }
 
-// 不持有代际锁等待用户；认证前后重新核对同一代际，退休时绝不恢复钥。
+// 不持有代际锁等待用户；认证前后重新核对同一代际，退休时绝不恢复钥。 / Do not hold an intergenerational lock to wait for the user; recheck the same intergeneration before and after authentication, and never restore the key when retiring.
 void SecretVault::authorize_add_accounts(uint64_t host_operation_id, const WalletKey &key,
     const std::array<uint8_t, 16> &operation_id) {
   require(host_operation_id != 0 && std::any_of(operation_id.begin(), operation_id.end(),
@@ -96,7 +96,7 @@ Bytes SecretVault::wrap_dek(
   std::lock_guard<std::recursive_mutex> guard(generation_lock_);
   require(plaintext_dek != nullptr, CITIZENSDK_ERROR_INVALID_ARGUMENT,
           "wallet DEK must be an exact Rust-owned 32-byte view");
-  // 使用既有钥；缺失或退休时失败，不重新认证创建另一把钥。
+  // 使用既有钥；缺失或退休时失败，不重新认证创建另一把钥。 / Use the existing key; fail when missing or retired, and create another key without re-authentication.
   (void)host_operation_id;
   require(key.wallet_index == 0 &&
               std::any_of(operation_id.begin(), operation_id.end(), [](uint8_t value) { return value != 0; }),
@@ -145,8 +145,8 @@ void SecretVault::unwrap_dek(uint64_t host_operation_id, const WalletKey &key,
       throw HostError(authentication.code,
                       "CitizenSDK device-vault unlock was cancelled");
     }
-    // 宿主凭据等待期间可能发生退休或替换；取得字节后必须重新核对
-    // 持久墓碑及准确TPM对象身份，不能用已失效代际的凭据继续解密。
+    // 宿主凭据等待期间可能发生退休或替换；取得字节后必须重新核对 / Host credentials may be retired or replaced while waiting; must be rechecked after obtaining bytes.
+    // 持久墓碑及准确TPM对象身份，不能用已失效代际的凭据继续解密。 / Long-lasting tombstone and accurate TPM object identity cannot continue to decrypt with invalid intergenerational credentials.
     if (!secure_store_.vault_object_is_active(key, *object)) {
       throw HostError(CITIZENSDK_ERROR_KEY_INVALIDATED,
                       "wallet TPM object was retired while authenticating");
@@ -195,7 +195,7 @@ void SecretVault::cancel_credentials() {
 
 }  // namespace citizen_sdk::linux
 
-// 调用TPM2系统接口管理硬件密钥、加密会话及OAEP封装。
+// 调用TPM2系统接口管理硬件密钥、加密会话及OAEP封装。 / Call the TPM2 system interface to manage hardware keys, encryption sessions and OAEP packaging.
 
 
 #include <algorithm>
@@ -837,7 +837,7 @@ void Tpm2::decrypt_dek(const VaultObject &object, const Bytes &wrapped_dek,
 
 }  // namespace citizen_sdk::linux
 
-// 管理Linux设备凭据和生物认证回调，保持真实完成与取消所有权。
+// 管理Linux设备凭据和生物认证回调，保持真实完成与取消所有权。 / Manage Linux device credentials and bio-authentication callbacks to maintain true completion and cancel ownership.
 
 
 #include <chrono>
@@ -846,8 +846,8 @@ void Tpm2::decrypt_dek(const VaultObject &object, const Bytes &wrapped_dek,
 
 namespace citizen_sdk::linux {
 namespace {
-// 凭据是实际UTF-8字节，不是授权布尔值；拒绝截断、过长、代理项及非最短编码。
-// 此处只校验设备金库凭据边界，不复制Rust的BIP39派生密码规则。
+// 凭据是实际UTF-8字节，不是授权布尔值；拒绝截断、过长、代理项及非最短编码。 / Credentials is the actual UTF-8 bytes, not authorized Boolean values; reject truncation, overlon, proxy and non-shortest coding.
+// 此处只校验设备金库凭据边界，不复制Rust的BIP39派生密码规则。 / Only check the credentials boundary of the device vault here, and do not copy Rust's BIP39 derived password rules.
 bool valid_credential(citizensdk_bytes_view_t value) noexcept {
   if (value.data == nullptr || value.len < 12 ||
       value.len > input_limits::kMaximumUnlockPasswordBytes) return false;
@@ -888,7 +888,7 @@ citizensdk_error_code_t UserAuth::configure(const citizensdk_credential_provider
     previous = std::move(provider_);
     provider_ = std::move(next);
   }
-  // context的释放不在凭据锁下，且所有快照共同持有它至最后一个回调退出。
+  // context的释放不在凭据锁下，且所有快照共同持有它至最后一个回调退出。 / The release of context is not under the credentials lock, and all snapshots hold it together until the last callback exits.
   previous.reset();
   return CITIZENSDK_OK;
 }
@@ -905,13 +905,13 @@ bool UserAuth::idle() const noexcept {
       if ((!pending_.empty() || !biometric_.empty())) return false;
       provider = provider_;
     }
-    // 不能持有callback_lock_：request可能同步回Host回包，
-    // 而关闭线程正持Host锁查询idle；反向取锁会相互等待。
+    // 不能持有callback_lock_：request可能同步回Host回包， / Can't hold callback_lock_: request may be synchronized back to Host back package,
+    // 而关闭线程正持Host锁查询idle；反向取锁会相互等待。 / And the closed thread is holding the Host lock to query the idle; the reverse lock will wait for each other.
     return !provider || provider->value.idle(provider->value.context) == 1;
   } catch (...) { return false; }
 }
 
-// fprintd只验证当前登录用户的已登记指纹；不登记、不读取模板，也不使用密码代替。
+// fprintd只验证当前登录用户的已登记指纹；不登记、不读取模板，也不使用密码代替。 / Fprintd only verifies the registered fingerprints of the current logged-in user; it does not register, does not read the template, and does not use a password instead.
 citizensdk_error_code_t UserAuth::authorize_add_accounts(uint64_t host_operation_id) {
   if (host_operation_id == 0) return CITIZENSDK_ERROR_INVALID_ARGUMENT;
   auto cancelled = std::make_shared<std::atomic_bool>(false);
@@ -928,7 +928,7 @@ citizensdk_error_code_t UserAuth::authorize_add_accounts(uint64_t host_operation
   if (error) g_error_free(error);
   if (!address) return CITIZENSDK_ERROR_AUTHENTICATION_REQUIRED;
   error = nullptr;
-  // 独占连接确保异常退出后Claim随连接释放，不影响其他SDK请求或宿主总线。
+  // 独占连接确保异常退出后Claim随连接释放，不影响其他SDK请求或宿主总线。 / The exclusive connection ensures that the Claim is released with the connection after the abnormal exit, and does not affect other SDK requests or host bus.
   auto *connection = g_dbus_connection_new_for_address_sync(address,
       static_cast<GDBusConnectionFlags>(G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
                                        G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION),
@@ -978,7 +978,7 @@ citizensdk_error_code_t UserAuth::authorize_add_accounts(uint64_t host_operation
     if (!result.done) std::this_thread::sleep_for(std::chrono::milliseconds(25));
   }
   g_dbus_connection_signal_unsubscribe(connection, subscription);
-  // 停止及Release都要执行；认证成功从来不作为下一次请求的缓存。
+  // 停止及Release都要执行；认证成功从来不作为下一次请求的缓存。 / Stop and Release should be executed; successful authentication will never be used as a cache for the next request.
   if (accepted) { if (auto *stopped = call(path.c_str(), interface, "VerifyStop", nullptr)) g_variant_unref(stopped); }
   if (auto *released = call(path.c_str(), interface, "Release", nullptr)) g_variant_unref(released);
   while (g_main_context_iteration(context, FALSE)) {}
@@ -1012,7 +1012,7 @@ AuthenticationResult UserAuth::request(uint32_t key_purpose, uint64_t host_opera
         sizeof(citizensdk_credential_challenge_v1_t), CITIZENSDK_ABI_VERSION, host_operation_id, key_purpose, 0};
     try { provider->value.request(provider->value.context, &challenge); }
     catch (...) {
-      // 异常不能留下等待者或已经同步交付的凭据。
+      // 异常不能留下等待者或已经同步交付的凭据。 / The exception cannot leave the waiting person or the credentials that have been delivered synchronously.
       cancel(host_operation_id);
     }
   }
@@ -1057,7 +1057,7 @@ citizensdk_error_code_t UserAuth::cancel(uint64_t host_operation_id) {
     }
     const auto found = pending_.find(host_operation_id);
     if (found == pending_.end()) return CITIZENSDK_ERROR_INVALID_STATE;
-    // 撤销优先于尚未被工作线程领取的成功回包；迟到/重复回包不能恢复它。
+    // 撤销优先于尚未被工作线程领取的成功回包；迟到/重复回包不能恢复它。 / Revocation takes precedence over the successful return package that has not been received by the working thread; late/repeated return package cannot be restored.
     found->second->result.password.clear();
     found->second->result.code = CITIZENSDK_ERROR_AUTHENTICATION_CANCELLED;
     found->second->done = true;
@@ -1065,7 +1065,7 @@ citizensdk_error_code_t UserAuth::cancel(uint64_t host_operation_id) {
     provider = provider_;
   }
   try { if (provider) provider->value.cancel(provider->value.context, host_operation_id); }
-  catch (...) {}  // 宿主UI取消异常不得重新开放凭据交付。
+  catch (...) {}  // 宿主UI取消异常不得重新开放凭据交付。 / The host UI cancels the abnormality and must not reopen the credentials delivery.
   return CITIZENSDK_OK;
 }
 

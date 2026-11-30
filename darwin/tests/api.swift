@@ -1,6 +1,6 @@
-// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。
+// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。 / The SDK test is the same function, and the original XCTest class, assertions and lifecycle are retained.
 
-// 验证Apple公开接口、受控资源投影及私钥查看授权边界。
+// 验证Apple公开接口、受控资源投影及私钥查看授权边界。 / Verify Apple's public interface, controlled resource projection and private key to view the authorization boundary.
 
 import Foundation
 import XCTest
@@ -8,7 +8,7 @@ import XCTest
 
 final class ApiTests: XCTestCase {
     func testQrProjectionPreservesEveryReviewFieldAndRejectsMalformedCoreData() throws {
-        // 合成公开投影只测试 UI 文本完整性，不是链元数据或受保护签名向量。
+        // 合成公开投影只测试 UI 文本完整性，不是链元数据或受保护签名向量。 / Synthetic public projection only tests the integrity of UI text, not chain metadata or protected signature vectors.
         let account = "0x" + String(repeating: "11", count: 32)
         let arguments = "destination: 中文\\u0000\\n\namount: 123"
         let fields: [String: Any] = [
@@ -36,11 +36,13 @@ final class ApiTests: XCTestCase {
     }
 
     func testPrivateAuthorizationDoesNotTreatRegistrationAsActualDeviceAuthentication() throws {
-        let host = try Host(applicationID: "org.citizen.sdk.tests", modules: .wallet)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        let host = try Host(root: directory, applicationID: "org.citizen.sdk.tests", modules: .wallet, network: CitizenSdk.prepareNetwork(countryCode:"CN",modules:.wallet))
         XCTAssertFalse(host.isAuthenticationActive(19))
         XCTAssertEqual(host.registerPrivateKeyAuthentication(19), 0)
         XCTAssertEqual(host.registerPrivateKeyAuthentication(19), CitizenSDKErrorCode.integrity.rawValue)
-        // 尚无 LAContext，不能因为登记了 ID 就获得焦点豁免或探测/打开金库。
+        // 尚无 LAContext，不能因为登记了 ID 就获得焦点豁免或探测/打开金库。 / There is no LAContext yet, and you can't get a focus exemption or detect/open the vault just because you have registered the ID.
         XCTAssertFalse(host.isAuthenticationActive(19))
         XCTAssertFalse(host.isAuthenticationActive(20))
         host.cancelAuthentication(19)
@@ -108,7 +110,9 @@ final class ApiTests: XCTestCase {
     func testHostProjectsOnlySelectedResourceGroupsWithoutOpeningStores() throws {
         let combinations: [CitizenSDKModules] = [.wallet, .signing, .chain, [.chain, .history], .full]
         for modules in combinations {
-            let host = try Host(applicationID: "org.citizen.sdk.tests", modules: modules)
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at:directory) }
+            let host = try Host(root: directory, applicationID: "org.citizen.sdk.tests", modules: modules, network: CitizenSdk.prepareNetwork(countryCode:"CN",modules:modules))
             host.withStores { pointer in
                 let services = pointer.pointee
                 XCTAssertEqual(services.public_store != nil,modules.contains(.chain))
@@ -155,7 +159,7 @@ final class ApiTests: XCTestCase {
     }
 }
 
-// 调用真实Core和图像桥接，验证Apple原生资源及关闭边界。
+// 调用真实Core和图像桥接，验证Apple原生资源及关闭边界。 / Call real Core and image bridging to verify Apple native resources and close boundaries.
 
 
 final class AbiTests: XCTestCase {
@@ -166,7 +170,7 @@ final class AbiTests: XCTestCase {
         for _ in 0..<2 {
             var step="open"
             do {
-            let native=try Core.open(assets:nil,storageRoot:directory,applicationID:"org.example.rust-store",modules:.wallet)
+            let native=try Core.open(network:try CitizenSdk.prepareNetwork(countryCode:"CN",modules:.wallet),storageRoot:directory,applicationID:"org.example.rust-store",modules:.wallet)
             step="walletState"
             let state=try await native.walletState().value()
             XCTAssertEqual(state.revision,0);XCTAssertNil(state.hotProfile);XCTAssertTrue(state.accounts.isEmpty)
@@ -182,7 +186,7 @@ final class AbiTests: XCTestCase {
         }
     }
 
-    /// 真Core/ZXing桥接资源反复打开和关闭；性能数据只记录，不设机器特定门槛。
+    /// 真Core/ZXing桥接资源反复打开和关闭；性能数据只记录，不设机器特定门槛。 / True Core/ZXing bridge resources are repeatedly turned on and off; performance data is only recorded, and no machine-specific threshold is set.
     func testRepeatedQrBridgeBaseline() async throws {
         let performance = ProcessInfo.processInfo.environment["CITIZENSDK_PERFORMANCE"] == "true"
         let rounds = performance ? 20 : 2
@@ -215,7 +219,7 @@ final class AbiTests: XCTestCase {
         }
     }
 
-    /// 只重试原BUSY门禁，等待真实回调退出；其它错误和五秒上限保持失败。
+    /// 只重试原BUSY门禁，等待真实回调退出；其它错误和五秒上限保持失败。 / Only retry the original BUSY access control and wait for the real callback to exit; other errors and the five-second upper limit remain failed.
     private func closeAfterCallbacks(_ sdk: CitizenSdk) async throws {
         for _ in 0..<500 {
             do { try sdk.close(); return }
@@ -300,7 +304,7 @@ final class AbiTests: XCTestCase {
     }
 
     func testClosedCaptureRejectsLateStartWithoutRequestingCamera() async throws {
-        let native = try Core.open(assets: nil, modules: .qr)
+        let native = try Core.open(network: nil, modules: .qr)
         let closed = expectation(description: "采集关闭通知")
         let ended = expectation(description: "采集所有权结束")
         let camera = CitizenSDKQrCapture(core: native,
@@ -322,7 +326,7 @@ final class AbiTests: XCTestCase {
     }
 
     func testCreatedChainRejectsEmptyBatchWithNotReadyBeforeClosing() async throws {
-        // 逻辑XCTest也只写本轮临时根，不使用代理进程或其它应用的默认存储目录。
+        // 逻辑XCTest也只写本轮临时根，不使用代理进程或其它应用的默认存储目录。 / Logical XCTest also only writes the temporary root of this round, and does not use the default storage directory of proxy processes or other applications.
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let sdk = try CitizenSdk.open(storageRoot: directory, applicationID: "org.citizen.sdk.tests", modules: .chain)
@@ -334,7 +338,7 @@ final class AbiTests: XCTestCase {
             XCTAssertEqual((error as? CitizenSDKError)?.code, .notReady)
         }
         XCTAssertEqual(sdk.lifecycle, .created)
-        // value 返回前已释放 Core 结果；若回调派发还未退出，只重试 BUSY，不能强制销毁。
+        // value 返回前已释放 Core 结果；若回调派发还未退出，只重试 BUSY，不能强制销毁。 / The Core result has been released before the value return; if the callback distribution has not been exited, only BUSY can be tried again and cannot be forcibly destroyed.
         for _ in 0..<500 {
             do {
                 try sdk.close()
@@ -350,7 +354,7 @@ final class AbiTests: XCTestCase {
 
     func testImportedCoreAbiStructuresAreVersioned() {
         XCTAssertGreaterThan(MemoryLayout<citizensdk_create_options_t>.size, 0)
-        XCTAssertEqual(MemoryLayout<citizensdk_stores_v1_t>.size, 32)
+        XCTAssertEqual(MemoryLayout<citizensdk_stores_v1_t>.size, 48)
         XCTAssertEqual(MemoryLayout<citizensdk_host_secret_vault_v1_t>.size, 80)
         XCTAssertGreaterThan(MemoryLayout<citizensdk_event_t>.size, 0)
         XCTAssertEqual(CITIZENSDK_HOST_BYTES_WRAPPED_DEK, 1)
@@ -360,11 +364,11 @@ final class AbiTests: XCTestCase {
     }
 
     func testHeaderExportsExactUniqueCitizenSdkSymbolsIncludingModulesAndVerify() throws {
-        // 构建器将同一实际编译头逐字节装入测试Bundle；模拟器不读取宿主源码路径。
+        // 构建器将同一实际编译头逐字节装入测试Bundle；模拟器不读取宿主源码路径。 / The builder loads the same actual compilation header into the test Bundle byte; the simulator does not read the host source code path.
         let header = try XCTUnwrap(Bundle(for: AbiTests.self)
             .url(forResource: "citizensdk", withExtension: "h"))
         let source = try String(contentsOf: header, encoding: .utf8)
-        // 公开数值合同使用Clang可直接导入Swift的字面量宏，不维护第二份Swift常量。
+        // 公开数值合同使用Clang可直接导入Swift的字面量宏，不维护第二份Swift常量。 / Public numerical contracts use Clang to directly import Swift's literal macro without maintaining the second Swift constant.
         XCTAssertEqual(CITIZENSDK_RESULT_ACCOUNT_BALANCES, 18)
         let regex = try NSRegularExpression(pattern: #"\bcitizensdk_[a-z0-9_]+\s*\("#)
         let range = NSRange(source.startIndex..<source.endIndex, in: source)
@@ -381,7 +385,7 @@ final class AbiTests: XCTestCase {
             return name.hasPrefix("citizensdk_") && !name.hasPrefix("citizensdk_qr_image_") && !name.hasPrefix("citizensdk_dart_") ? name : nil
         })
         XCTAssertEqual(names,expected)
-        XCTAssertEqual(names.count, 163)
+        XCTAssertEqual(names.count, 170)
         XCTAssertTrue(names.isSuperset(of: [
             "citizensdk_qr_transport_open", "citizensdk_qr_transport_step", "citizensdk_qr_transport_close", "citizensdk_qr_reset_scan",
         ]))
@@ -405,10 +409,10 @@ final class AbiTests: XCTestCase {
     }
 }
 
-// 调用真实Core验证钱包纯输入校验、公开词表和派生序号。
+// 调用真实Core验证钱包纯输入校验、公开词表和派生序号。 / Call the real Core verification wallet pure input verification, public word list and derived serial number.
 
 
-/// 真实调用Core纯校验/词表，不打开SDK窗口，也不创建或读取用户钱包。
+/// 真实调用Core纯校验/词表，不打开SDK窗口，也不创建或读取用户钱包。 / Real call Core pure verification/word list, do not open the SDK window, and do not create or read the user wallet.
 final class InputTests: XCTestCase {
     func testOptionalPasswordAndTypedFailuresComeFromCore() throws {
         for value in ["", "六个中性汉字", "abcdef"] {
@@ -421,7 +425,7 @@ final class InputTests: XCTestCase {
     }
 
     func testThreeWordCountsChecksumAndUnknownWordAreCoreFacts() throws {
-        // BIP39公开全零熵向量，只校验，不导入或签名。
+        // BIP39公开全零熵向量，只校验，不导入或签名。 / BIP39 discloses all zero entropy vectors, only verification, no import or signature.
         for (count, checksum) in [(12, "about"), (18, "agent"), (24, "art")] {
             let phrase = (Array(repeating: "abandon", count: count - 1) + [checksum]).joined(separator: " ")
             XCTAssertEqual(try Core.validateWalletInput(phrase, kind: 2, wordCount: UInt32(count)).reason, .valid)

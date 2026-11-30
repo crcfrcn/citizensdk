@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-gm",
+  "properties": {
+    "countryCode": "GM",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 65,
+    "tokenSymbol": "GMD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbg.gm/"
+  },
+  "name": "CitizenChainGM",
+  "chainType": "Live",
+  "protocolId": "citizenchain-gm"
+}

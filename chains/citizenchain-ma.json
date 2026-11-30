@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ma",
+  "properties": {
+    "countryCode": "MA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 22,
+    "tokenSymbol": "MAD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bkam.ma/"
+  },
+  "name": "CitizenChainMA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ma"
+}

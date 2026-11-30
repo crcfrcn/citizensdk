@@ -1,10 +1,10 @@
-// 定义实例模块、能力名称、状态、原因和完整快照。
+// 定义实例模块、能力名称、状态、原因和完整快照。 / Define the instance module, capability name, status, reason and complete snapshot.
 
 part of '../citizen_sdk.dart';
 
-/// 实例启用的模块位集合；依赖关系由同一 Rust 核心校验。
+/// 实例启用的模块位集合；依赖关系由同一 Rust 核心校验。 / The module bit set enabled by the instance; the dependency is verified by the same Rust core.
 ///
-/// 钱包管理和签名分别选择。组合只改变装配，不改变算法或安全金库要求。
+/// 钱包管理和签名分别选择。组合只改变装配，不改变算法或安全金库要求。 / Wallet management and signature are selected separately. The combination only changes the assembly, not the algorithm or the security vault requirements.
 abstract final class CitizenSdkModules {
   static const int wallet = 1;
   static const int signing = 2;
@@ -16,7 +16,7 @@ abstract final class CitizenSdkModules {
       wallet | signing | chain | transactions | history | qr;
 }
 
-/// CitizenSDK Core 可以组合的固定能力。
+/// CitizenSDK Core 可以组合的固定能力。 / Fixed capabilities that CitizenSDK Core can be combined.
 enum CitizenCapabilityName {
   chainRead,
   transactionBuild,
@@ -30,7 +30,7 @@ enum CitizenCapabilityName {
   backgroundSync,
 }
 
-/// 能力当前不可用或未就绪的稳定原因。
+/// 能力当前不可用或未就绪的稳定原因。 / The stable reason why the ability is currently unavailable or unready.
 enum CitizenCapabilityReason {
   none,
   buildUnsupported,
@@ -45,7 +45,7 @@ enum CitizenCapabilityReason {
   storageUnavailable,
 }
 
-/// 一项能力的四层事实：构建支持、设备可用、宿主启用和当前就绪。
+/// 一项能力的四层事实：构建支持、设备可用、宿主启用和当前就绪。 / The four-layer facts of a capability: building support, device availability, host activation and current readiness.
 final class CitizenCapabilityStatus {
   const CitizenCapabilityStatus({
     required this.name,
@@ -64,7 +64,7 @@ final class CitizenCapabilityStatus {
   final CitizenCapabilityReason reason;
 }
 
-/// 同一 Engine 修订下的十项完整能力快照。
+/// 同一 Engine 修订下的十项完整能力快照。 / Ten complete capability snapshots under the same Engine revision.
 final class CitizenCapabilitySnapshot {
   CitizenCapabilitySnapshot({
     required this.revision,

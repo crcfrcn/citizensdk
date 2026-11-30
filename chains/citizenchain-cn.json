@@ -1,0 +1,44 @@
+{
+  "name": "CitizenChainCN",
+  "id": "citizenchain-cn",
+  "chainType": "Live",
+  "bootNodes": [
+    "/dns4/nrcgch.crcfrcn.com/tcp/30333/wss/p2p/12D3KooWHepcMGD3h9VC1XNWmrac3pXo63RimV5jhTU2nC2TLAyS",
+    "/dns4/prczss.crcfrcn.com/tcp/30333/wss/p2p/12D3KooWPjWNXvCzPv6PPuiGnF3J5uToW3ySfaB7rKkwUrN2CALv",
+    "/dns4/prcgzs.crcfrcn.com/tcp/30333/wss/p2p/12D3KooWC7t4V1Z2aQWS9HikBdXQgXEaTqeZ5YD78cnxtYBDn31M",
+    "/dns4/prches.crcfrcn.com/tcp/30333/wss/p2p/12D3KooWSkKBEJ2KZXckFhzLvrqqbhpq4PVKeFuWsxdTF7hfzoGc",
+    "/dns4/prchbs.crcfrcn.com/tcp/30333/wss/p2p/12D3KooWMXQoZ9F6nxMuoC2ZnzxEKAn4z2qPKAugP2CZFEcXDqkT"
+  ],
+  "telemetryEndpoints": null,
+  "protocolId": "citizenchain-cn",
+  "properties": {
+    "cc58Format": 2027,
+    "tokenDecimals": 2,
+    "tokenSymbol": "GMB",
+    "countryCode": "CN",
+    "enabled": true,
+    "status": "已配置",
+    "genesisHash": "0x18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd",
+    "sdkMinVersion": "2.0.0",
+    "apiUrl": "https://www.crcfrcn.com/api",
+    "mediaUrl": "https://media.crcfrcn.com",
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.crcfrcn.com"
+  },
+  "codeSubstitutes": {},
+  "genesis": {
+    "stateRootHash": "0x1f74a2ca094fc3ebb2143f504d807a6b4f4f9b0a3d13ac808ae84efc7cb12111"
+  },
+  "lightSyncState": {
+    "finalizedBlockHeader": "0x0000000000000000000000000000000000000000000000000000000000000000001f74a2ca094fc3ebb2143f504d807a6b4f4f9b0a3d13ac808ae84efc7cb1211103170a2e7597b7b7e3d84c05391d139a62b157e78786d8c082f29dcf4c11131400",
+    "grandpaAuthoritySet": "0x043719c39cf92462da2e22a7dfa760f463c801dd86a27a4151d24935e42692e5b50100000000000000000000000000000000000000"
+  }
+}

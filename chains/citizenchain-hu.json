@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-hu",
+  "properties": {
+    "countryCode": "HU",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 75,
+    "tokenSymbol": "HUF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://english.mnb.hu/"
+  },
+  "name": "CitizenChainHU",
+  "chainType": "Live",
+  "protocolId": "citizenchain-hu"
+}

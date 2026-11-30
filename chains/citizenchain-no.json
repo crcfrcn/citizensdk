@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-no",
+  "properties": {
+    "countryCode": "NO",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 117,
+    "tokenSymbol": "NOK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.norges-bank.no/"
+  },
+  "name": "CitizenChainNO",
+  "chainType": "Live",
+  "protocolId": "citizenchain-no"
+}

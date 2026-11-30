@@ -1,8 +1,8 @@
-//! 定义钱包公开状态及其校验、地址编解码和状态变换。
+//! 定义钱包公开状态及其校验、地址编解码和状态变换。 / Define the public status of the wallet and its verification, address codec and state transformation.
 
 #![forbid(unsafe_code)]
 
-// 不含助记词、母种子、mini-secret 或私钥的钱包公开状态模型。
+// 不含助记词、母种子、mini-secret 或私钥的钱包公开状态模型。 / The wallet public status model does not include mnemonic phrase, parent seed, mini-secret or private key.
 
 use std::collections::BTreeSet;
 use std::collections::HashSet;
@@ -17,19 +17,18 @@ use crate::error::ContractResult;
 use crate::wallet::vault::SecretRef;
 use crate::wallet::vault::VaultGeneration;
 
-/// 与当前已验证热钱包一致的最大硬派生账户 index。
+/// 与当前已验证热钱包一致的最大硬派生账户 index。 / The largest hard derivative account index consistent with the currently verified hot wallet.
 pub const MAX_WALLET_ACCOUNT_INDEX: u32 = 19_890_604;
-/// 含创建锚点0的热账户结构边界；只按实际账户数分配，不预生成整个序号范围。
+/// 含创建锚点0的热账户结构边界；只按实际账户数分配，不预生成整个序号范围。 / Including the hot account structure boundary of creating anchor point 0; only distributed according to the actual number of accounts, and the entire serial number range is not pre-generated.
 pub const MAX_WALLET_ACCOUNTS: usize = MAX_WALLET_ACCOUNT_INDEX as usize + 1;
-/// 当前已验证公民链热钱包只有一只无根钱包，固定使用 wallet index 0。
+/// 当前已验证公民链热钱包只有一只无根钱包，固定使用 wallet index 0。 / At present, it has been verified that there is only one rootless wallet in the CitizenChain hot wallet, and the wallet index 0 is fixed.
 pub const CITIZEN_WALLET_INDEX: u32 = 0;
-/// CitizenChain Runtime 使用的 CC58 前缀，经公开 ABI 交付给调用方。
-pub const CITIZEN_CC58_PREFIX: u16 = 2027;
-/// 本机钱包及账户名称最多包含 10 个 Unicode scalar，与现有 Dart `runes.length` 一致。
+/// CitizenChain Runtime 使用的 CC58 前缀，经公开 ABI 交付给调用方。 / The CC58 prefix used by CitizenChain Runtime is delivered to the caller by public ABI.
+/// 本机钱包及账户名称最多包含 10 个 Unicode scalar，与现有 Dart `runes.length` 一致。 / The local wallet and account name contain up to 10 Unicode scalars, which is consistent with the existing Dart `runes.length`.
 pub const MAX_WALLET_ACCOUNT_NAME_SCALARS: usize = 10;
-/// 冷账户是独立导入的公开身份；容量独立约束宿主持久化分配，wallet index 不受热派生序号上限限制。
+/// 冷账户是独立导入的公开身份；容量独立约束宿主持久化分配，wallet index 不受热派生序号上限限制。 / The cold account is an independently imported public identity; the capacity is independently constrained by the persistent allocation of the host, and the wallet index is not limited by the upper limit of the hot derived serial number.
 pub const MAX_COLD_WALLET_ACCOUNTS: usize = 1990;
-/// `0` 永久保留给唯一热钱包；冷账户使用单调且不复用的本机 wallet index。
+/// `0` 永久保留给唯一热钱包；冷账户使用单调且不复用的本机 wallet index。 / `0` is permanently reserved for the only hot wallet; the cold account uses the monotonous and non-reused local wallet index.
 pub const FIRST_COLD_WALLET_INDEX: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,7 +37,7 @@ pub enum WalletOrigin {
     Imported,
 }
 
-/// 一个账户由本机秘密直接签名，或由独立公民钱包通过二维码完成离线签名。
+/// 一个账户由本机秘密直接签名，或由独立公民钱包通过二维码完成离线签名。 / An account is signed directly by local secret, or offline signature by independent CitizenWallet through QR code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WalletSignMode {
     Hot,
@@ -66,7 +65,7 @@ impl WalletAccount {
     ) -> ContractResult<Self> {
         let cc58_address = cc58_address.into();
         let name = normalize_wallet_account_name(name.into())?;
-        if secret_ref.account_id() != account_id || cc58_address != citizen_cc58_address(account_id)
+        if secret_ref.account_id() != account_id || !canonical_cc58(&cc58_address,account_id)
         {
             return Err(ContractError::new(
                 ContractErrorCode::InvalidArgument,
@@ -107,7 +106,7 @@ impl WalletAccount {
         self.created_at_millis
     }
 
-    /// 重建只改变本机展示名称的账户事实；账户、秘密引用和创建时间保持逐字节不变。
+    /// 重建只改变本机展示名称的账户事实；账户、秘密引用和创建时间保持逐字节不变。 / Rebuilding only changes the account facts of the local display name; the account, secret reference and creation time remain unchanged by byte.
     pub fn try_with_name(&self, name: impl Into<String>) -> ContractResult<Self> {
         Self::try_new(
             self.index,
@@ -120,7 +119,7 @@ impl WalletAccount {
     }
 }
 
-/// 仅公钥冷账户。它没有派生账户、`SecretRef`、generation 或任何设备秘密生命周期。
+/// 仅公钥冷账户。它没有派生账户、`SecretRef`、generation 或任何设备秘密生命周期。 / Only public key cold account. It does not have a derived account, `SecretRef`, generation or any device secret lifecycle.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ColdWalletAccount {
     wallet_index: u32,
@@ -140,7 +139,7 @@ impl ColdWalletAccount {
     ) -> ContractResult<Self> {
         let cc58_address = cc58_address.into();
         if wallet_index < FIRST_COLD_WALLET_INDEX
-            || cc58_address != citizen_cc58_address(account_id)
+            || !canonical_cc58(&cc58_address,account_id)
         {
             return Err(ContractError::new(
                 ContractErrorCode::InvalidArgument,
@@ -187,10 +186,14 @@ impl ColdWalletAccount {
     }
 }
 
-/// 由 AccountId32 生成唯一规范的 CitizenChain CC58 展示地址。
-pub fn citizen_cc58_address(account_id: AccountId32) -> String {
+/// 由 AccountId32 生成唯一规范的 CitizenChain CC58 展示地址。 / The unique and standardized CitizenChain CC58 display address is generated by AccountId32.
+pub fn citizen_cc58_address(account_id: AccountId32, prefix:u16) -> String {
+    cc58_address_with_prefix(account_id, prefix)
+}
+
+pub(crate) fn cc58_address_with_prefix(account_id: AccountId32, prefix: u16) -> String {
     let mut payload = Vec::with_capacity(36);
-    payload.extend_from_slice(&cc58_prefix_bytes(CITIZEN_CC58_PREFIX));
+    payload.extend_from_slice(&cc58_prefix_bytes(prefix));
     payload.extend_from_slice(account_id.as_bytes());
 
     let mut hasher = Blake2b512::new();
@@ -201,30 +204,53 @@ pub fn citizen_cc58_address(account_id: AccountId32) -> String {
     bs58::encode(payload).into_string()
 }
 
-/// 严格解析 CitizenChain AccountId32 地址，并拒绝其它网络、坏校验和及非规范 Base58。
-pub fn parse_citizen_cc58_address(address: &str) -> ContractResult<AccountId32> {
-    // AccountId32 的双字节 prefix CC58 地址当前为 49 字符；先设小的硬上限再进入 Base58。
+/// 严格解析 CitizenChain AccountId32 地址，并拒绝其它网络、坏校验和及非规范 Base58。 / Strictly parse the CitizenChain AccountId32 address, and reject other networks, bad checksums and non-standard Base58.
+pub fn parse_citizen_cc58_address(address: &str, prefix:u16) -> ContractResult<AccountId32> {
+    parse_cc58_with_prefix(address, prefix)
+}
+
+fn parse_cc58_with_prefix(address: &str, prefix: u16) -> ContractResult<AccountId32> {
+    // 单字节与双字节前缀共用相同的AccountId32及校验和合同。 / Single-byte and double-byte prefixes share the same AccountId32 and checksum contract.
     if address.is_empty() || address.len() > 64 {
         return Err(invalid_cc58());
     }
     let decoded = bs58::decode(address)
         .into_vec()
         .map_err(|_| invalid_cc58())?;
-    if decoded.len() != 36 {
+    let prefix_len = cc58_prefix_bytes(prefix).len();
+    if decoded.len() != prefix_len + 34 {
         return Err(invalid_cc58());
     }
     let mut account_id = [0_u8; 32];
-    account_id.copy_from_slice(&decoded[2..34]);
+    account_id.copy_from_slice(&decoded[prefix_len..prefix_len + 32]);
     let account_id = AccountId32::from_bytes(account_id);
-    // 同一编码器复核网络前缀、校验和及 Base58 表达。
-    if citizen_cc58_address(account_id) != address {
+    // 同一编码器复核网络前缀、校验和及 Base58 表达。 / The same encoder reviews the network prefix, checksum and Base58 expression.
+    if cc58_address_with_prefix(account_id, prefix) != address {
         return Err(invalid_cc58());
     }
     Ok(account_id)
 }
 
-fn cc58_prefix_bytes(prefix: u16) -> [u8; 2] {
-    [
+pub(crate) fn cc58_network(address:&str)->ContractResult<(AccountId32,u16)> {
+    let data=bs58::decode(address).into_vec().map_err(|_|invalid_cc58())?;
+    let first=*data.first().ok_or_else(invalid_cc58)?;
+    let prefix=if first<64 {u16::from(first)} else if first<128 && data.len()>1 {
+        ((u16::from(first)&63)<<2) | (u16::from(data[1])>>6) | ((u16::from(data[1])&63)<<8)
+    } else {return Err(invalid_cc58());};
+    Ok((parse_cc58_with_prefix(address,prefix)?,prefix))
+}
+fn parse_registered_cc58(address:&str)->ContractResult<AccountId32> {
+    let (id,prefix)=cc58_network(address)?;
+    if !crate::chain::assets::registered_prefix(prefix) {return Err(invalid_cc58());}
+    Ok(id)
+}
+fn canonical_cc58(address:&str,id:AccountId32)->bool {parse_registered_cc58(address).is_ok_and(|actual|actual==id)}
+
+fn cc58_prefix_bytes(prefix: u16) -> Vec<u8> {
+    if prefix < 64 {
+        return vec![prefix as u8];
+    }
+    vec![
         ((prefix & 0b0000_0000_1111_1100) as u8) >> 2 | 0b0100_0000,
         ((prefix >> 8) as u8) | ((prefix & 0b11) as u8) << 6,
     ]
@@ -253,7 +279,7 @@ fn normalize_wallet_account_name(name: String) -> ContractResult<String> {
     Ok(normalized.to_owned())
 }
 
-/// 单只无根热钱包的公开资料。
+/// 单只无根热钱包的公开资料。 / The public information of a single rootless hot wallet.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WalletProfile {
     wallet_index: u32,
@@ -348,7 +374,7 @@ impl WalletProfile {
         self.wallet_index
     }
 
-    /// 钱包级本机名称独立于每个账户的name，不影响任何链上身份。
+    /// 钱包级本机名称独立于每个账户的name，不影响任何链上身份。 / The wallet-level local name is independent of the name of each account and does not affect any on-chain identity.
     pub fn wallet_name(&self) -> &str {
         &self.wallet_name
     }
@@ -389,14 +415,14 @@ impl WalletProfile {
             .find(|account| account.account_id() == account_id)
     }
 
-    /// 同序号并存时返回保存顺序中的首个账户；精确定位使用账户标识。
+    /// 同序号并存时返回保存顺序中的首个账户；精确定位使用账户标识。 / When the serial number coexists, return to the first account in the saving order; accurately locate and use the account identification.
     pub fn account_by_index(&self, index: u32) -> Option<&WalletAccount> {
         self.accounts
             .iter()
             .find(|account| account.index() == index)
     }
 
-    /// 只切换当前账户；其它 profile 字段和账户顺序保持不变。
+    /// 只切换当前账户；其它 profile 字段和账户顺序保持不变。 / Only switch the current account; other profile fields and account order remain unchanged.
     pub fn try_with_active_account(&self, active_account_id: AccountId32) -> ContractResult<Self> {
         Self::try_new(
             self.wallet_index,
@@ -410,7 +436,7 @@ impl WalletProfile {
         .try_with_wallet_name(self.wallet_name.clone())
     }
 
-    /// 只重命名一个已存在账户，不触碰任何秘密或链上身份。
+    /// 只重命名一个已存在账户，不触碰任何秘密或链上身份。 / Only rename an existing account and do not touch any secrets or on-chain identities.
     pub fn try_with_account_name(
         &self,
         account_id: AccountId32,
@@ -440,9 +466,9 @@ impl WalletProfile {
         .try_with_wallet_name(self.wallet_name.clone())
     }
 
-    /// 生成删除一个非锚点账户后的公开 profile，并返回被移除账户供 Engine 建立 exact cleanup。
+    /// 生成删除一个非锚点账户后的公开 profile，并返回被移除账户供 Engine 建立 exact cleanup。 / Generate a public profile after deleting a non-anchor account, and return the removed account for Engine to establish exact cleanup.
     ///
-    /// 账户0只能通过整钱包删除路径移除；若删除当前账户，active 自动回到账户0锚点。
+    /// 账户0只能通过整钱包删除路径移除；若删除当前账户，active 自动回到账户0锚点。 / Account 0 can only be removed through the whole wallet deletion path; if the current account is deleted, active will automatically return to the account 0 anchor point.
     pub fn try_without_child_account(
         &self,
         account_id: AccountId32,
@@ -484,7 +510,7 @@ impl WalletProfile {
     }
 }
 
-/// 秘密写入前必须先以 CAS 持久化的操作所有权。
+/// 秘密写入前必须先以 CAS 持久化的操作所有权。 / Before writing secretly, the operation ownership must be persisted with CAS.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WalletProvisioningPlan {
     operation_id: [u8; 16],
@@ -552,7 +578,7 @@ impl WalletProvisioningPlan {
     }
 }
 
-/// 已提交公开事实后仍需幂等完成的精确补偿计划。
+/// 已提交公开事实后仍需幂等完成的精确补偿计划。 / An exact compensation plan that must still complete idempotently after public facts have committed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WalletCleanupPlan {
     operation_id: [u8; 16],
@@ -562,7 +588,7 @@ pub struct WalletCleanupPlan {
     delete_wallet_key: bool,
 }
 
-/// 实际cleanup计划和只读目标投影共用这一条精确引用边界；不构造假operation_id。
+/// 实际cleanup计划和只读目标投影共用这一条精确引用边界；不构造假operation_id。 / The actual cleanup plan and the read-only target projection share this precise reference boundary; do not construct false operation_id.
 fn validate_cleanup_refs(
     wallet_index: u32,
     generation: VaultGeneration,
@@ -623,7 +649,7 @@ impl WalletCleanupPlan {
     }
 }
 
-/// 诊断只描述不合法事实，不新增第三种可签名模式。
+/// 诊断只描述不合法事实，不新增第三种可签名模式。 / The diagnosis only describes illegal facts, and does not add a third signatureable mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum WalletDiagnosticReason {
@@ -632,7 +658,7 @@ pub enum WalletDiagnosticReason {
     InvalidStructure = 3,
 }
 
-/// 持久槽中的原始公开账户。不能直接用于签名；有效性仍由WalletAccount唯一校验器裁决。
+/// 持久槽中的原始公开账户。不能直接用于签名；有效性仍由WalletAccount唯一校验器裁决。 / The original public account in the persistent slot. It cannot be used directly for signatures; the validity is still judged by the unique checker of WalletAccount.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WalletRecordAccount {
     pub index: u32,
@@ -675,8 +701,8 @@ impl WalletRecordAccount {
     }
 }
 
-/// Profile/Account只表示唯一v3的原持久槽形状，绝不依据形状猜测hot/cold授权。
-/// 异常原文只保存在原槽，正常投影仍使用既有严格模型，不建立另一份持久目录。
+/// Profile/Account只表示唯一v3的原持久槽形状，绝不依据形状猜测hot/cold授权。 / Profile/Account only represents the original persistent slot shape of the unique v3, and never guesses hot/cold authorization based on the shape.
+/// 异常原文只保存在原槽，正常投影仍使用既有严格模型，不建立另一份持久目录。 / The abnormal original text is only saved in the original slot, and the normal projection still uses the existing strict model and does not establish another persistent catalog.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WalletRecord {
     Profile {
@@ -788,7 +814,7 @@ impl WalletRecord {
     pub fn mode_is_invalid(&self) -> bool {
         !matches!(self.sign_mode(), "hot" | "cold")
     }
-    /// 仅投影原文的已知模式供宿主展示；异常记录仍不进入普通签名目录。
+    /// 仅投影原文的已知模式供宿主展示；异常记录仍不进入普通签名目录。 / Only the known mode of the original text is projected for display by the host; abnormal records are still not included in the ordinary signature directory.
     pub fn known_sign_mode(&self) -> Option<WalletSignMode> {
         match self.sign_mode() {
             "hot" => Some(WalletSignMode::Hot),
@@ -796,7 +822,7 @@ impl WalletRecord {
             _ => None,
         }
     }
-    /// 公开关联清理只投影精确拥有的账户，不携带秘密引用或把CC58别名扩大成目标。
+    /// 公开关联清理只投影精确拥有的账户，不携带秘密引用或把CC58别名扩大成目标。 / Public association cleanup only projects exactly owned accounts, and does not carry secret references or expand the CC58 alias into the target.
     pub fn cleanup_targets(&self) -> ContractResult<(Vec<AccountId32>, bool)> {
         self.validate_shape()?;
         match self {
@@ -824,7 +850,7 @@ impl WalletRecord {
         }
     }
 
-    /// 修复和普通解码共用原严格身份校验；本函数本身不授予合法模式或设备控制权。
+    /// 修复和普通解码共用原严格身份校验；本函数本身不授予合法模式或设备控制权。 / Repair and ordinary decoding share the original strict identity verification; this function itself does not grant legal mode or device control.
     pub fn validate_profile_identity(&self) -> ContractResult<WalletProfile> {
         self.validate_shape()?;
         let Self::Profile {
@@ -886,14 +912,14 @@ impl WalletRecord {
         }
         if self
             .cc58_address()
-            .is_some_and(|address| address != citizen_cc58_address(self.account_id()))
+            .is_some_and(|address| !canonical_cc58(address,self.account_id()))
         {
             return Some(WalletDiagnosticReason::InvalidIdentity);
         }
         if let Self::Profile { accounts, .. } = self {
             if accounts.iter().any(|account| {
                 account.account_id != account.secret_ref.account_id()
-                    || account.cc58_address != citizen_cc58_address(account.account_id)
+                    || !canonical_cc58(&account.cc58_address,account.account_id)
             }) {
                 return Some(WalletDiagnosticReason::InvalidIdentity);
             }
@@ -918,7 +944,7 @@ impl WalletRecord {
         Ok(next)
     }
 
-    /// 清理只接受同一完整wallet/generation的精确引用；展示地址损坏不允许改指其它秘密。
+    /// 清理只接受同一完整wallet/generation的精确引用；展示地址损坏不允许改指其它秘密。 / Cleanup only accepts precise references to the same complete wallet/generation; display address damage is not allowed to refer to other secrets.
     pub fn cleanup_refs(&self) -> ContractResult<Vec<SecretRef>> {
         self.validate_shape()?;
         let Self::Profile {
@@ -944,7 +970,7 @@ impl WalletRecord {
     pub fn account_ids(&self) -> BTreeSet<AccountId32> {
         let mut ids = BTreeSet::from([self.account_id()]);
         if let Some(address) = self.cc58_address() {
-            if let Ok(account_id) = parse_citizen_cc58_address(address) {
+            if let Ok(account_id) = parse_registered_cc58(address) {
                 ids.insert(account_id);
             }
         }
@@ -952,7 +978,7 @@ impl WalletRecord {
             for account in accounts {
                 ids.insert(account.account_id);
                 ids.insert(account.secret_ref.account_id());
-                if let Ok(account_id) = parse_citizen_cc58_address(&account.cc58_address) {
+                if let Ok(account_id) = parse_registered_cc58(&account.cc58_address) {
                     ids.insert(account_id);
                 }
             }
@@ -971,7 +997,7 @@ fn invalid_wallet_record() -> ContractError {
     )
 }
 
-/// 钱包公开事实、在途所有权和补偿队列的一次原子快照。
+/// 钱包公开事实、在途所有权和补偿队列的一次原子快照。 / An atomic snapshot of the wallet's public facts, in- transit ownership and compensation queue.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WalletState {
     revision: u64,
@@ -987,6 +1013,22 @@ pub struct WalletState {
 }
 
 impl WalletState {
+    /// 目录可以展示损坏槽；结构合法的外网地址不能进入当前实例。
+    pub(crate) fn require_network(&self,prefix:u16)->ContractResult<()> {
+        let check=|address:&str| {
+            if cc58_network(address).is_ok_and(|(_,p)|p!=prefix) {
+                Err(ContractError::new(ContractErrorCode::Integrity,"钱包记录属于其他网络"))
+            } else {Ok(())}
+        };
+        if let Some(p)=&self.profile {for a in p.accounts(){check(a.cc58_address())?;}}
+        for a in &self.cold_accounts {check(a.cc58_address())?;}
+        for r in &self.diagnostics {
+            if let Some(a)=r.cc58_address(){check(a)?;}
+            if let WalletRecord::Profile{accounts,..}=r {for a in accounts {check(&a.cc58_address)?;}}
+        }
+        if let Some(p)=self.provisioning.as_ref().and_then(|p|p.previous_profile()) {for a in p.accounts(){check(a.cc58_address())?;}}
+        Ok(())
+    }
     pub const fn empty() -> Self {
         Self {
             revision: 0,
@@ -1031,7 +1073,7 @@ impl WalletState {
         )
     }
 
-    /// 重建完整钱包事实。该入口是宿主持久化解码和 Engine CAS 的唯一完整状态构造器。
+    /// 重建完整钱包事实。该入口是宿主持久化解码和 Engine CAS 的唯一完整状态构造器。 / Rebuild the facts of the complete wallet. This entrance is the only complete state constructor for host persistent decoding and Engine CAS.
     #[allow(clippy::too_many_arguments)]
     pub fn try_from_catalog_parts(
         revision: u64,
@@ -1211,7 +1253,7 @@ impl WalletState {
         })
     }
 
-    /// 将原槽中的异常记录附着到同一快照；禁止把合法记录复制成第二目录。
+    /// 将原槽中的异常记录附着到同一快照；禁止把合法记录复制成第二目录。 / Attach the abnormal records in the original slot to the same snapshot; it is forbidden to copy legal records into the second directory.
     pub fn try_with_diagnostics(&self, mut diagnostics: Vec<WalletRecord>) -> ContractResult<Self> {
         if diagnostics.len() > MAX_COLD_WALLET_ACCOUNTS + 1 {
             return Err(invalid_wallet_record());
@@ -1260,7 +1302,7 @@ impl WalletState {
             }
             accounts.extend(record_accounts);
             if let Some(generation) = record.generation() {
-                // 异常热槽也不能与在途写入/清理争夺同一生命周期；这种状态无法局部修复。
+                // 异常热槽也不能与在途写入/清理争夺同一生命周期；这种状态无法局部修复。 / The abnormal hot slot cannot compete for the same lifecycle as the in-way write/cleanup; this state cannot be partially repaired.
                 if self.provisioning.is_some()
                     || self
                         .cleanup
@@ -1307,12 +1349,12 @@ impl WalletState {
                 .any(|record| matches!(record, WalletRecord::Profile { .. }))
     }
 
-    /// 付款钱包选择与全局默认账户、热钱包内部当前账户完全独立。
+    /// 付款钱包选择与全局默认账户、热钱包内部当前账户完全独立。 / The payment wallet selection is completely independent of the global default account and the internal current account of the hot wallet.
     pub const fn active_wallet_index(&self) -> Option<u32> {
         self.active_wallet_index
     }
 
-    /// 从完整目录恢复/改变已选钱包，只接受当前存在的索引，不修改修订或账户顺序。
+    /// 从完整目录恢复/改变已选钱包，只接受当前存在的索引，不修改修订或账户顺序。 / Restore/change the selected wallet from the complete directory, only accept the current index, and do not modify the revision or account order.
     pub fn try_with_active_wallet(&self, wallet_index: Option<u32>) -> ContractResult<Self> {
         if wallet_index.is_some_and(|index| !self.contains_wallet(index)) {
             return Err(ContractError::new(
@@ -1333,7 +1375,7 @@ impl WalletState {
             || self.diagnostic(wallet_index).is_some()
     }
 
-    /// 原删除交互选择剩余最后一个钱包，不按账户排序或冷热优先级重新定义。
+    /// 原删除交互选择剩余最后一个钱包，不按账户排序或冷热优先级重新定义。 / The original deletion interaction selects the remaining last wallet, which is not sorted by account or redefined by hot and cold priority.
     pub fn last_wallet_index(&self) -> Option<u32> {
         self.profile
             .iter()
@@ -1359,7 +1401,7 @@ impl WalletState {
         &self.cold_accounts
     }
 
-    /// 热、冷账户共享的稳定顺序；第一项是全局默认账户。
+    /// 热、冷账户共享的稳定顺序；第一项是全局默认账户。 / The stable order of hot and cold account sharing; the first is the global default account.
     pub fn ordered_account_ids(&self) -> &[AccountId32] {
         &self.ordered_account_ids
     }
@@ -1474,7 +1516,7 @@ fn validate_account_catalog(
     Ok(())
 }
 
-/// 与已验证 Dart 钱包一致：追加账户只能在列表尾部扩展，既有 profile 字段与账户逐项不变。
+/// 与已验证 Dart 钱包一致：追加账户只能在列表尾部扩展，既有 profile 字段与账户逐项不变。 / Consistent with the verified Dart wallet: additional accounts can only be expanded at the end of the list, and the existing profile fields and accounts remain unchanged one by one.
 fn profile_is_exact_subset(previous: &WalletProfile, target: &WalletProfile) -> bool {
     previous.wallet_index() == target.wallet_index()
         && previous.wallet_name() == target.wallet_name()
@@ -1521,8 +1563,8 @@ fn cleanup_plans_overlap(left: &WalletCleanupPlan, right: &WalletCleanupPlan) ->
         .any(|secret_ref| left_refs.contains(secret_ref))
 }
 
-/// Provisioning 期间只允许读取操作开始前已经提交的公开 profile。创建钱包的
-/// `previous_profile` 明确为 `None`；不能再回退到尚未完成密文写入与复核的目标 profile。
+/// Provisioning 期间只允许读取操作开始前已经提交的公开 profile。创建钱包的 / During the Provisioning period, only the public profile submitted before the start of the operation is allowed to be read. Create a wallet
+/// `previous_profile` 明确为 `None`；不能再回退到尚未完成密文写入与复核的目标 profile。 / `previous_profile` is clearly `None`; it can no longer be reverted to the target profile that has not completed the ciric writing and review.
 pub(crate) fn stable_profile(state: &WalletState) -> Option<WalletProfile> {
     match state.provisioning() {
         Some(plan) => plan.previous_profile().cloned(),
@@ -1530,12 +1572,12 @@ pub(crate) fn stable_profile(state: &WalletState) -> Option<WalletProfile> {
     }
 }
 
-// 钱包清理队列的业务容量同时约束持久编码与操作接纳。
+// 钱包清理队列的业务容量同时约束持久编码与操作接纳。 / The business capacity of the wallet cleaning queue constrains persistent coding and operation acceptance at the same time.
 pub(crate) const MAX_CLEANUP_QUEUE: usize = 64;
 
 #[cfg(test)]
 mod tests {
-    //! 验证公开账户、钱包目录、准确nonce及费用策略的强类型合同。
+    //! 验证公开账户、钱包目录、准确nonce及费用策略的强类型合同。 / Verify the strong type of contracts for public accounts, wallet catalogs, accurate nonce and cost strategies.
 
     use crate::wallet::model::citizen_cc58_address;
     use crate::chain::AccountId32;
@@ -1568,7 +1610,7 @@ mod tests {
                 SecretOwner::from_bytes([owner_byte; 16]),
                 account_id,
             ),
-            citizen_cc58_address(account_id),
+            citizen_cc58_address(account_id, crate::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             format!("账户 {index}"),
             100 + u64::from(index),
         ))
@@ -1641,11 +1683,13 @@ mod tests {
 }
 
 pub(crate) async fn current_account(
+    prefix:u16,
     profiles: &dyn crate::store::contract::WalletProfileStore,
     account_id: AccountId32,
     expected: Option<(VaultGeneration, crate::wallet::vault::SecretOwner)>,
 ) -> Result<(WalletProfile, WalletAccount), crate::error::EngineError> {
     let state = profiles.load().await?;
+    state.require_network(prefix)?;
     let profile =
         stable_profile(&state).ok_or_else(|| crate::error::EngineError::contract(ContractErrorCode::NotFound, "钱包不存在"))?;
     let account = profile
@@ -1658,4 +1702,33 @@ pub(crate) async fn current_account(
         }
     }
     Ok((profile, account))
+}
+
+
+#[cfg(test)]
+mod chain_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn bundled_country_address_uses_the_packaged_prefix() {
+        let account = AccountId32::from_bytes([7; 32]);
+        let prefix = crate::chain::assets::network("CN").unwrap().config.cc58_prefix;
+        let address = citizen_cc58_address(account, crate::chain::assets::network("CN").unwrap().config.cc58_prefix());
+        assert_eq!(address, cc58_address_with_prefix(account, prefix));
+        assert_eq!(parse_citizen_cc58_address(&address, crate::chain::assets::network("CN").unwrap().config.cc58_prefix()).unwrap(), account);
+        let other = cc58_address_with_prefix(account, if prefix == 1 { 2 } else { 1 });
+        assert!(parse_citizen_cc58_address(&other, crate::chain::assets::network("CN").unwrap().config.cc58_prefix()).is_err());
+    }
+
+    #[test]
+    fn country_prefixes_use_canonical_short_and_long_wire_forms() {
+        let account = AccountId32::from_bytes([7; 32]);
+        for prefix in [1, 42, 63, 64, 1000, 16383] {
+            let address = cc58_address_with_prefix(account, prefix);
+            assert_eq!(parse_cc58_with_prefix(&address, prefix).unwrap(), account);
+            assert!(parse_cc58_with_prefix(&address, if prefix == 1 { 2 } else { 1 }).is_err());
+            assert_eq!(bs58::decode(&address).into_vec().unwrap().len(), if prefix < 64 { 35 } else { 36 });
+        }
+        assert_eq!(cc58_prefix_bytes(42), vec![42]);
+    }
 }

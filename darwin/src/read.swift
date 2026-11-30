@@ -1,6 +1,6 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 复制并校验Core公开读取结果，构造Apple模型。
+// 复制并校验Core公开读取结果，构造Apple模型。 / Copy and verify the Core public reading results to construct the Apple model.
 
 import Foundation
 
@@ -209,7 +209,7 @@ internal enum Read {
         }
     }
 
-    /// 只校验跨边界的结果完整性；账户解码、同块查询与余额计算仍唯一归 Rust。
+    /// 只校验跨边界的结果完整性；账户解码、同块查询与余额计算仍唯一归 Rust。 / Only check the integrity of cross-border results; account decoding, same-block query and balance calculation are still unique to Rust.
     static func validateBalances(_ values: [CitizenAccountBalance], accountIDs: [Data]) throws -> [CitizenAccountBalance] {
         guard values.count == accountIDs.count, values.count <= 1_990,
               zip(values, accountIDs).allSatisfy({ $0.0.accountID == $0.1 }),
@@ -703,7 +703,7 @@ internal enum Read {
         return try text(copy(required) { citizensdk_result_copy_error_message(result, $0, $1, $2) })
     }
 
-    /// 名称必须来自同一结果，复制前按公开名称容量限定，不能二次读取当前目录。
+    /// 名称必须来自同一结果，复制前按公开名称容量限定，不能二次读取当前目录。 / The name must come from the same result. Before copying, it is limited by the capacity of the public name, and the current directory cannot be read twice.
     private static func walletName(_ result: UInt64) throws -> String {
         var required: UInt64 = 0
         try Checks.requireOK(citizensdk_wallet_profile_copy_name(result, nil, 0, &required), "wallet name size query failed")

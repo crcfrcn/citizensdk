@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-vu",
+  "properties": {
+    "countryCode": "VU",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 161,
+    "tokenSymbol": "VUV",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.rbv.gov.vu/"
+  },
+  "name": "CitizenChainVU",
+  "chainType": "Live",
+  "protocolId": "citizenchain-vu"
+}

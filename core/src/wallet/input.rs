@@ -1,4 +1,4 @@
-//! 校验钱包助记词和密码并提供词表补全，返回不含秘密的原因和位置。
+//! 校验钱包助记词和密码并提供词表补全，返回不含秘密的原因和位置。 / Check the wallet mnemonic phrase and password and provide the word list to complete, and return the reason and location without secrets.
 
 use crate::error::ContractErrorCode;
 use bip39::Language;
@@ -9,7 +9,7 @@ use crate::error::EngineError;
 const MAX_INPUT_BYTES: usize = 1024;
 const MAX_SUGGESTIONS: usize = 6;
 
-/// 跨语言输入校验原因；只携带功能事实，不提供界面文案或回显输入。
+/// 跨语言输入校验原因；只携带功能事实，不提供界面文案或回显输入。 / Cross-language input verification reason; only carry functional facts, do not provide interface copywriting or echo input.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WalletInputReason {
@@ -24,7 +24,7 @@ pub enum WalletInputReason {
     PasswordNormalization = 8,
 }
 
-/// position仅在UnknownWord时包含零起始词位置，所有其它原因均为None。
+/// position仅在UnknownWord时包含零起始词位置，所有其它原因均为None。 / Position only contains zero starting word position when unknownWord, and all other reasons are None.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WalletInputValidation {
     pub reason: WalletInputReason,
@@ -60,7 +60,7 @@ impl WalletInputValidation {
     }
 }
 
-/// 密码规范化与派生共用既有唯一规则；成功后立即释放规范化的可清零副本。
+/// 密码规范化与派生共用既有唯一规则；成功后立即释放规范化的可清零副本。 / There is a unique rule for password normalization and derived sharing; after success, the standardized zero-clearable copy will be released immediately.
 pub fn wallet_password_validation(password: &str) -> WalletInputValidation {
     let reason = if password.len() > MAX_INPUT_BYTES {
         WalletInputReason::InputTooLong
@@ -73,7 +73,7 @@ pub fn wallet_password_validation(password: &str) -> WalletInputValidation {
     WalletInputValidation::new(reason)
 }
 
-/// 返回无UI校验事实；与实际导入/派生走同一解析器，不在绑定层复制BIP-39。
+/// 返回无UI校验事实；与实际导入/派生走同一解析器，不在绑定层复制BIP-39。 / Return the fact that there is no UI verification; the same parser as the actual import/derivation, and do not copy BIP-39 at the binding layer.
 pub fn wallet_mnemonic_validation(
     sentence: &str,
     word_count: WalletWordCount,
@@ -84,7 +84,7 @@ pub fn wallet_mnemonic_validation(
     }
 }
 
-/// 校验所选词数和 English BIP-39 checksum；成功不返回助记词副本。
+/// 校验所选词数和 English BIP-39 checksum；成功不返回助记词副本。 / Check the number of selected words and English BIP-39 checksum; success does not return a copy of mnemonic phrase.
 pub fn validate_wallet_mnemonic(
     sentence: &str,
     word_count: WalletWordCount,
@@ -92,8 +92,8 @@ pub fn validate_wallet_mnemonic(
     parse_wallet_mnemonic(sentence, Some(word_count)).map(|_| ())
 }
 
-/// 只返回官方词表中的静态候选词，最多六项；不会返回调用方输入。
-/// 空前缀无建议。前缀仅接受小写 ASCII，不隐式改写用户正在输入的单词。
+/// 只返回官方词表中的静态候选词，最多六项；不会返回调用方输入。 / Only return static candidates in the official word list, up to six items; will not return the input of the caller.
+/// 空前缀无建议。前缀仅接受小写 ASCII，不隐式改写用户正在输入的单词。 / There is no suggestion for empty prefixes. The prefix only accepts lowercase ASCII, and does not implicitly rewrite the words that the user is typing.
 pub fn wallet_word_suggestions(prefix: &str) -> Result<Vec<&'static str>, EngineError> {
     if prefix.len() > MAX_INPUT_BYTES || !prefix.bytes().all(|byte| byte.is_ascii_lowercase()) {
         return Err(invalid("助记词前缀必须是小写英文字母"));
@@ -110,8 +110,8 @@ pub fn wallet_word_suggestions(prefix: &str) -> Result<Vec<&'static str>, Engine
         .collect())
 }
 
-/// `None`仅供核心派生从输入识别词数；公开校验必须传入显式选择值。
-/// Mnemonic 开启上游 zeroize 特性，验证和派生返回后其内部索引也会清零。
+/// `None`仅供核心派生从输入识别词数；公开校验必须传入显式选择值。 / `None` is only used for kernel derivation from the input to identify the number of words; public verification must enter the explicit selection value.
+/// Mnemonic 开启上游 zeroize 特性，验证和派生返回后其内部索引也会清零。 / Mnemonic turns on the upstream zeroize feature, and its internal index will also be cleared after verification and derivation return.
 pub(crate) fn parse_wallet_mnemonic(
     sentence: &str,
     selected: Option<WalletWordCount>,
@@ -147,7 +147,7 @@ fn invalid(message: impl Into<String>) -> EngineError {
     EngineError::contract(ContractErrorCode::InvalidArgument, message)
 }
 
-// 在受控秘密缓冲区中按BIP39密码及硬派生序号生成钱包账户。
+// 在受控秘密缓冲区中按BIP39密码及硬派生序号生成钱包账户。 / Generate a wallet account according to the BIP39 password and hard derivative serial number in the controlled secret buffer.
 
 
 use crate::error::ContractError;
@@ -170,7 +170,7 @@ const BIP39_SEED_BYTES: usize = 64;
 const MINI_SECRET_BYTES: usize = 32;
 const OWNER_BYTES: usize = 16;
 
-/// SDK 创建与恢复只接受 12、18、24 词，不接受 BIP-39 的其他词数。
+/// SDK 创建与恢复只接受 12、18、24 词，不接受 BIP-39 的其他词数。 / SDK creation and recovery only accepts 12, 18 and 24 words, and does not accept other words of BIP-39.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WalletWordCount {
     Words12,
@@ -196,12 +196,12 @@ impl WalletWordCount {
     }
 }
 
-/// 可注入的安全熵源。测试使用确定性实现，正式 Engine 使用操作系统 CSPRNG。
+/// 可注入的安全熵源。测试使用确定性实现，正式 Engine 使用操作系统 CSPRNG。 / A safe entropy source that can be injected. The test uses certainty implementation, and the official Engine uses the operating system CSPRNG.
 pub trait WalletEntropySource: Send + Sync {
     fn fill(&self, output: &mut [u8]) -> ContractResult<()>;
 }
 
-/// 操作系统安全随机数实现。
+/// 操作系统安全随机数实现。 / Operating system security random number realization.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemWalletEntropy;
 
@@ -213,7 +213,7 @@ impl WalletEntropySource for SystemWalletEntropy {
     }
 }
 
-/// 一个已验证派生账户。`secret` 不实现 Clone，并在析构时清零。
+/// 一个已验证派生账户。`secret` 不实现 Clone，并在析构时清零。 / A verified derived account. `secret` does not implement Clone, and it is cleared at the time of decomposition.
 pub struct DerivedWalletAccount {
     index: u32,
     public_key: Sr25519PublicKey,
@@ -249,7 +249,7 @@ impl core::fmt::Debug for DerivedWalletAccount {
     }
 }
 
-/// 生成 English BIP-39 助记词；返回值仍是不透明可清零缓冲区。
+/// 生成 English BIP-39 助记词；返回值仍是不透明可清零缓冲区。 / Generate English BIP-39 mnemonic phrase; the return value is still opaque and can be cleared to zero buffer.
 pub fn generate_mnemonic(
     entropy_source: &dyn WalletEntropySource,
     word_count: WalletWordCount,
@@ -269,7 +269,7 @@ pub fn generate_mnemonic(
     result
 }
 
-/// 从助记词派生多个 child mini-secret；输出顺序与输入 index 完全一致。
+/// 从助记词派生多个 child mini-secret；输出顺序与输入 index 完全一致。 / Multiple child mini-secrets are derived from mnemonic phrase; the output order is exactly the same as the input index.
 pub fn derive_wallet_accounts(
     mnemonic: &SecretBuffer,
     password: &str,
@@ -309,10 +309,10 @@ pub fn derive_wallet_accounts(
     Ok(accounts)
 }
 
-/// 验证并规范化当前产品允许的 BIP-39 password。
+/// 验证并规范化当前产品允许的 BIP-39 password。 / Verify and standardize the BIP-39 password allowed by the current product.
 ///
-/// 行为与 Dart `WalletPassword.parse` 一致：空值允许；非空原文和 NFKD 后都必须为
-/// 6–30 个 grapheme，且每个 grapheme 只能是单个 ASCII graphic 或 Han 字符。
+/// 行为与 Dart `WalletPassword.parse` 一致：空值允许；非空原文和 NFKD 后都必须为 / The behavior is consistent with Dart `WalletPassword.parse`: empty values are allowed; non-empty original text and NFKD must be
+/// 6–30 个 grapheme，且每个 grapheme 只能是单个 ASCII graphic 或 Han 字符。 / 6–30 grapheme, and each grapheme can only be a single ASCII graphic or Han character.
 pub fn validate_wallet_password(password: &str) -> Result<Zeroizing<String>, EngineError> {
     normalize_wallet_password_checked(password).map_err(|reason| {
         use crate::wallet::input::WalletInputReason;
@@ -325,7 +325,7 @@ pub fn validate_wallet_password(password: &str) -> Result<Zeroizing<String>, Eng
     })
 }
 
-/// 校验、规范化及错误原因共用此实现，供实际派生与无UI输入事实共同调用。
+/// 校验、规范化及错误原因共用此实现，供实际派生与无UI输入事实共同调用。 / Verification, normalization and error causes share this implementation for the actual derivation and no UI input facts to be called together.
 pub(crate) fn normalize_wallet_password_checked(
     password: &str,
 ) -> Result<Zeroizing<String>, crate::wallet::input::WalletInputReason> {
@@ -333,7 +333,7 @@ pub(crate) fn normalize_wallet_password_checked(
         return Ok(Zeroizing::new(String::new()));
     }
     validate_password_form(password)?;
-    // 先进入可清零容器再做第二次校验；NFKD 后失败也不能遗留普通 String。
+    // 先进入可清零容器再做第二次校验；NFKD 后失败也不能遗留普通 String。 / Enter the zero-clearable container first and then do the second verification; failure after NFKD cannot leave an ordinary String.
     let normalized = Zeroizing::new(password.nfkd().collect::<String>());
     validate_password_form(normalized.as_str())
         .map_err(|_| crate::wallet::input::WalletInputReason::PasswordNormalization)?;
@@ -359,9 +359,9 @@ fn validate_password_form(value: &str) -> Result<(), crate::wallet::input::Walle
 }
 
 fn is_han_character(character: char) -> bool {
-    // Unicode 16 `Script=Han` 的完整区间。不能用连续 CJK block 粗略代替：例如
-    // U+2E9A、U+FA6E 与扩展区间的保留空洞并不属于 Han，而 U+3005、U+3007、
-    // U+16FE2 又确实属于 Han。这里与 Dart `\p{Script=Han}` 的语义逐项对齐。
+    // Unicode 16 `Script=Han` 的完整区间。不能用连续 CJK block 粗略代替：例如 / The complete interval of Unicode 16 `Script=Han`. It cannot be roughly replaced by continuous CJK block: for example
+    // U+2E9A、U+FA6E 与扩展区间的保留空洞并不属于 Han，而 U+3005、U+3007、 / The reserved void of U+2E9A, U+FA6E and the extended interval does not belong to Han, while U+3005, U+3007,
+    // U+16FE2 又确实属于 Han。这里与 Dart `\p{Script=Han}` 的语义逐项对齐。 / U+16FE2 does belong to Han. Here is the semantic alignment of Dart `\p{Script=Han}` item by item.
     matches!(
         character as u32,
         0x2E80..=0x2E99
@@ -399,7 +399,7 @@ fn derive_master_mini_secret(
             "助记词必须是 UTF-8 English BIP-39 文本",
         )
     })?;
-    // UI 校验、导入、恢复和追加账户必须使用同一个词数与 checksum 入口。
+    // UI 校验、导入、恢复和追加账户必须使用同一个词数与 checksum 入口。 / UI verification, import, recovery and addition of accounts must use the same number of words and checksum entrance.
     let mnemonic = crate::wallet::input::parse_wallet_mnemonic(sentence, None)?;
 
     let mut entropy = Zeroizing::new(mnemonic.to_entropy());
@@ -418,7 +418,7 @@ fn derive_master_mini_secret(
     SecretBuffer::try_new(seed[..MINI_SECRET_BYTES].to_vec()).map_err(EngineError::from)
 }
 
-/// Substrate `DeriveJunction::fromStr('/index')` 的固定数字 junction 编码。
+/// Substrate `DeriveJunction::fromStr('/index')` 的固定数字 junction 编码。 / Substrate the fixed number junction code of `DeriveJunction::fromStr('/index')`.
 pub const fn hard_junction_chain_code(index: u32) -> [u8; 32] {
     let mut chain_code = [0_u8; 32];
     let encoded = (index as u64).to_le_bytes();
@@ -430,7 +430,7 @@ pub const fn hard_junction_chain_code(index: u32) -> [u8; 32] {
     chain_code
 }
 
-/// 从安全熵源铸造不可复用 128 位身份。
+/// 从安全熵源铸造不可复用 128 位身份。 / Cast a non-reusable 128-bit identity from a secure entropy source.
 pub fn mint_owner(
     entropy_source: &dyn WalletEntropySource,
     forbidden: &std::collections::BTreeSet<[u8; OWNER_BYTES]>,

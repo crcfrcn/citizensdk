@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-sk",
+  "properties": {
+    "countryCode": "SK",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 138,
+    "tokenSymbol": "SKK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nbs.sk/"
+  },
+  "name": "CitizenChainSK",
+  "chainType": "Live",
+  "protocolId": "citizenchain-sk"
+}

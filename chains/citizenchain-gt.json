@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-gt",
+  "properties": {
+    "countryCode": "GT",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 69,
+    "tokenSymbol": "GTQ",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.banguat.gob.gt/"
+  },
+  "name": "CitizenChainGT",
+  "chainType": "Live",
+  "protocolId": "citizenchain-gt"
+}

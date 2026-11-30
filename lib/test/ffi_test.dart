@@ -1,4 +1,4 @@
-// 通过真实FFI验证账户编解码、链事件、钱包操作及取消和持久化。
+// 通过真实FFI验证账户编解码、链事件、钱包操作及取消和持久化。 / Verify account coding and decoding, chain events, wallet operations, cancellation and persistence through real FFI.
 
 // ignore_for_file: depend_on_referenced_packages
 
@@ -18,8 +18,31 @@ import 'fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final fixture = CitizenSdkTestFixture();
+  // 独立冻结前缀42/43中选取与本发行链不同的一条，始终验收跨链拒绝。 / Choose a different one from this distribution chain from the independent freeze prefix 42/43, and always accept the cross-chain rejection.
+  final spec =
+      jsonDecode(File('chains/citizenchain-cn.json').readAsStringSync())
+          as Map<String, dynamic>;
+  final network = CitizenNetwork.fromConfiguration('CN', File('chains/citizenchain-cn.json').readAsBytesSync());
+  final foreignCc58 =
+      (spec['properties'] as Map<String, dynamic>)['cc58Format'] == 42
+      ? '5JpitKdEEXMJRRpMHvS5MGLxjfw3iiYJWU67iMSR2ABqDg25'
+      : '5D34dL5prEUaGNQtPPZ3yN5Y6BnkfXunKXXz6fo7ZJbLwRRH';
   setUp(fixture.install);
   tearDown(fixture.dispose);
+  test('195国枚举、禁用拒绝和不可变快照先于实例创建', () async {
+    final countries = CitizenSdk.networks();
+    expect(countries.length, 195);
+    expect(countries.map((value) => value.countryCode).toSet().length, 195);
+    expect(countries.where((value) => value.enabled).single.countryCode, 'CN');
+    final selected = await CitizenSdk.prepareNetwork('CN', modules: CitizenSdkModules.wallet);
+    expect(selected.cc58Prefix, 2027);
+    expect(() => selected.configurationData[0] = 0, throwsUnsupportedError);
+    final tampered = Uint8List.fromList(selected.configurationData)..[0] = 0;
+    expect(() => CitizenNetwork.fromConfiguration('CN', tampered), throwsA(isA<CitizenSdkException>()));
+    await expectLater(CitizenSdk.prepareNetwork('AD'), throwsA(isA<CitizenSdkException>().having((e) => e.code, '禁用国家', CitizenSdkErrorCode.unsupported)));
+    expect(fixture.handles, isEmpty);
+    expect(fixture.calls, everyElement('validateNetwork'));
+  });
   test('合法最大审阅载荷生成的完整请求不再受单码2331字节限制', () async {
     final sdk = await CitizenSdk.open(modules: CitizenSdkModules.qr);
     try {
@@ -166,7 +189,7 @@ void main() {
       await sdk.close();
     }
   });
-  // 编码及热签必须归真实 FFI 阶段，沿本轮原生库、SQLite 工作目录和系统边界夹具执行。
+  // 编码及热签必须归真实 FFI 阶段，沿本轮原生库、SQLite 工作目录和系统边界夹具执行。 / Coding and hot signatures must belong to the real FFI stage and be executed along the native library, SQLite working directory and system boundary fixtures in this round.
   test('岗位访问和清算解密沿用原动作数字、ABI种类和二进制字段', () async {
     expect(CitizenQrActions.onchinaConfirm, 3);
     expect(CitizenQrActions.roleAccess, 5);
@@ -325,7 +348,7 @@ void main() {
     }
   });
 
-  // 余额依赖真实账户编解码，统一在本阶段注册一次。
+  // 余额依赖真实账户编解码，统一在本阶段注册一次。 / The balance depends on real account coding and decoding, and it is unified to register once at this stage.
   _balances();
   Future<CitizenSdk> wallet() =>
       CitizenSdk.open(modules: CitizenSdkModules.wallet | CitizenSdkModules.qr);
@@ -562,11 +585,32 @@ void main() {
         final address = row['cc58'] as String?;
         if (address == null) continue;
         final id = row['account_id'] as String;
-        final bytes = citizenAccountIdBytesFromCc58(address);
+        // 冻结地址属于独立测试前缀；发行链编解码仍通过真实原生接口往返。 / The frozen address is an independent test prefix; the distribution chain coding and decoding is still going back and forth through the real native interface.
+        const alphabet =
+            '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+        var decoded = BigInt.zero;
+        for (final rune in address.runes) {
+          final digit = alphabet.indexOf(String.fromCharCode(rune));
+          expect(digit, isNonNegative);
+          decoded = decoded * BigInt.from(58) + BigInt.from(digit);
+        }
+        final octets = <int>[];
+        while (decoded > BigInt.zero) {
+          octets.insert(0, (decoded & BigInt.from(255)).toInt());
+          decoded >>= 8;
+        }
+        expect(octets.length, 35);
+        expect(octets.first, golden['cc58_prefix']);
+        final bytes = Uint8List.fromList(octets.sublist(1, 33));
+        final activeAddress = citizenCc58FromAccountId(network, id);
+        expect(
+          citizenAccountIdBytesFromCc58(network, activeAddress),
+          orderedEquals(bytes),
+        );
         expect(citizenAccountIdFromBytes(bytes), id);
         expect(citizenAccountIdBytes(id), orderedEquals(bytes));
-        expect(citizenCc58FromAccountIdBytes(bytes), address);
-        expect(citizenCc58FromAccountId(id), address);
+        expect(citizenCc58FromAccountIdBytes(network, bytes), activeAddress);
+        expect(citizenCc58FromAccountId(network, id), activeAddress);
         expect(isCitizenAccountId(id), isTrue);
       }
     }
@@ -605,19 +649,15 @@ void main() {
       List<int>.filled(32, 256),
     ]) {
       expect(() => citizenAccountIdFromBytes(invalid), throwsArgumentError);
-      expect(() => citizenCc58FromAccountIdBytes(invalid), throwsArgumentError);
+      expect(() => citizenCc58FromAccountIdBytes(network, invalid), throwsArgumentError);
     }
-    final address = citizenCc58FromAccountId(id);
+    final address = citizenCc58FromAccountId(network, id);
     final corrupt =
         address.substring(0, address.length - 1) +
         (address.endsWith('1') ? '2' : '1');
-    for (final invalid in [
-      '5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY',
-      '2',
-      corrupt,
-    ]) {
+    for (final invalid in [foreignCc58, '2', corrupt]) {
       expect(
-        () => citizenAccountIdBytesFromCc58(invalid),
+        () => citizenAccountIdBytesFromCc58(network, invalid),
         throwsFormatException,
       );
     }
@@ -747,6 +787,7 @@ void main() {
       await sdk.close();
     }
     expect(fixture.calls.where((method) => method != 'diagnose'), [
+      'validateNetwork',
       'open',
       'close',
     ]);
@@ -766,7 +807,7 @@ void main() {
     final sdk = await wallet();
     try {
       final id = account(4);
-      final address = citizenCc58FromAccountId(id);
+      final address = citizenCc58FromAccountId(network, id);
       final byId = await sdk.importColdAccount(id).result;
       expect(byId.accounts.single.accountId, id);
       expect(byId.accounts.single.cc58Address, address);
@@ -783,12 +824,7 @@ void main() {
       final corrupt =
           '${address.substring(0, address.length - 1)}'
           '${address.endsWith('1') ? '2' : '1'}';
-      for (final invalid in [
-        '',
-        '0x12',
-        '5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY',
-        corrupt,
-      ]) {
+      for (final invalid in ['', '0x12', foreignCc58, corrupt]) {
         await expectLater(
           Future.sync(() => sdk.importColdAccount(invalid).result),
           throwsA(
@@ -805,7 +841,7 @@ void main() {
       expect(afterRejections.accounts.single.accountId, id);
 
       final otherId = account(7);
-      final otherAddress = citizenCc58FromAccountId(otherId);
+      final otherAddress = citizenCc58FromAccountId(network, otherId);
       final byAddress = await sdk.importColdAccount(otherAddress).result;
       expect(byAddress.accounts.map((entry) => entry.accountId), [id, otherId]);
       expect(byAddress.accounts.last.cc58Address, otherAddress);
@@ -875,6 +911,7 @@ void main() {
     await sdk.close();
     await sdk.close();
     expect(fixture.calls.where((method) => method != 'diagnose'), [
+      'validateNetwork',
       'open',
       'close',
     ]);
@@ -973,6 +1010,7 @@ void main() {
     await expectLater(wallet(), throwsA(isA<CitizenSdkException>()));
     expect(fixture.handles, isEmpty);
     expect(fixture.calls.where((method) => method != 'diagnose'), [
+      'validateNetwork',
       'open',
       'close',
     ]);
@@ -1058,7 +1096,7 @@ void main() {
         onError: (Object error) => error,
       );
       await Future<void>.delayed(Duration.zero);
-      // Core将此写操作明确标为不可取消；诊断核对实际取消尝试，不能篡改成功终态。
+      // Core将此写操作明确标为不可取消；诊断核对实际取消尝试，不能篡改成功终态。 / Core clearly marks this write operation as non-cancellable; the diagnostic check actually cancels the attempt cannot tamper with the successful end state.
       expect(
         fixture.diagnosticRows.any(
           (row) =>
@@ -1236,8 +1274,11 @@ void main() {
   });
 }
 
-/// 共享余额批读、取消、前后台及持久化回归；原生库由同一FFI入口交付。
+/// 共享余额批读、取消、前后台及持久化回归；原生库由同一FFI入口交付。 / Shared balance approval, cancellation, front-end and persistent regression testing; the native library is delivered by the same FFI entrance.
 void _balances() {
+  final network = CitizenNetwork.fromConfiguration('CN', File('chains/citizenchain-cn.json').readAsBytesSync());
+  final scope = CitizenStorageScope(network, '${network.chainId}-${network.genesisHash.substring(2)}/legacy');
+
   String id(int n) => '0x${n.toRadixString(16).padLeft(64, '0')}';
   CitizenBlockRef block(int n) => CitizenBlockRef(
     hash: id(n),
@@ -1264,6 +1305,7 @@ void _balances() {
       var head = 104;
       final calls = <List<String>>[];
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(head),
         getAccountBalances: (ids) async {
           calls.add(ids);
@@ -1298,13 +1340,14 @@ void _balances() {
         },
       });
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(105),
         getAccountBalances: (ids) async => [
           for (final a in ids) value(a, 105, 1000000),
         ],
         storage: (
-          read: (_) async => raw,
-          write: (_, update) async {
+          read: (_, _) async => raw,
+          write: (_, _, update) async {
             writes++;
             raw = update(raw)!;
           },
@@ -1327,6 +1370,7 @@ void _balances() {
       final gate = Completer<void>();
       final calls = <int>[];
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(head),
         getAccountBalances: (ids) async {
           final anchor = head;
@@ -1356,13 +1400,14 @@ void _balances() {
       var head = 1, writes = 0, notifications = 0;
       String? raw;
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(head),
         getAccountBalances: (ids) async => [
           for (final a in ids) value(a, head),
         ],
         storage: (
-          read: (_) async => raw,
-          write: (_, update) async {
+          read: (_, _) async => raw,
+          write: (_, _, update) async {
             writes++;
             raw = update(raw);
           },
@@ -1392,6 +1437,7 @@ void _balances() {
     () async {
       var head = 1, calls = 0;
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(head),
         getAccountBalances: (ids) async {
           calls++;
@@ -1420,14 +1466,15 @@ void _balances() {
       final gate = Completer<void>();
       var writes = 0;
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(1),
         getAccountBalances: (ids) async {
           await gate.future;
           return [for (final a in ids) value(a, 1)];
         },
         storage: (
-          read: (_) async => null,
-          write: (_, update) async {
+          read: (_, _) async => null,
+          write: (_, _, update) async {
             if (update(null) != null) writes++;
           },
         ),
@@ -1450,6 +1497,7 @@ void _balances() {
     () async {
       var head = 1, calls = 0;
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(head),
         getAccountBalances: (ids) async {
           calls++;
@@ -1475,6 +1523,7 @@ void _balances() {
       var head = 1;
       var fail = false;
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(head),
         getAccountBalances: (ids) async {
           if (fail) throw StateError('read failed');
@@ -1497,14 +1546,15 @@ void _balances() {
     final gate = Completer<void>();
     var writes = 0;
     final store = CitizenBalances(
+        scope: scope,
       getFinalizedHead: () async => block(1),
       getAccountBalances: (ids) async {
         await gate.future;
         return [for (final a in ids) value(a, 1)];
       },
       storage: (
-        read: (_) async => null,
-        write: (_, update) async {
+        read: (_, _) async => null,
+        write: (_, _, update) async {
           if (update(null) != null) writes++;
         },
       ),
@@ -1523,6 +1573,7 @@ void _balances() {
   test('a cancelled watch does not initiate a head or balance read', () async {
     var heads = 0, reads = 0;
     final store = CitizenBalances(
+        scope: scope,
       getFinalizedHead: () async {
         heads++;
         return block(1);
@@ -1544,6 +1595,7 @@ void _balances() {
     () async {
       var fail = false, reads = 0;
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async {
           if (fail) throw StateError('head unavailable');
           return block(1);
@@ -1571,6 +1623,7 @@ void _balances() {
   test('an old watch release cannot cancel a new account generation', () async {
     var head = 1, reads = 0;
     final store = CitizenBalances(
+        scope: scope,
       getFinalizedHead: () async => block(head),
       getAccountBalances: (ids) async {
         reads++;
@@ -1607,14 +1660,15 @@ void _balances() {
         },
       });
       final store = CitizenBalances(
+        scope: scope,
         getFinalizedHead: () async => block(104),
         getAccountBalances: (ids) async {
           reads++;
           return [for (final a in ids) value(a, 104)];
         },
         storage: (
-          read: (_) async => raw,
-          write: (_, update) async {
+          read: (_, _) async => raw,
+          write: (_, _, update) async {
             update(raw);
           },
         ),
@@ -1633,6 +1687,7 @@ void _balances() {
   test('a newer proof returned by Core advances the scheduler head', () async {
     var reads = 0;
     final store = CitizenBalances(
+        scope: scope,
       getFinalizedHead: () async => block(103),
       getAccountBalances: (ids) async {
         reads++;
@@ -1647,4 +1702,25 @@ void _balances() {
     await store.getAccountBalance(id(1));
     expect(reads, 1);
   });
+  test('缓存空间不符拒绝读写，显式空间不认领未标注的中国缓存', () async {
+    final other = CitizenStorageScope(network, '${network.chainId}-${network.genesisHash.substring(2)}/${'b' * 32}');
+    var raw = jsonEncode({'scope': other.value});
+    var writes = 0;
+    final store = CitizenBalances(scope: scope, getAccountBalances: (ids) async => [for (final a in ids) value(a, 105)], storage: (
+      read: (owner, account) async { expect(owner.value, scope.value); return raw; },
+      write: (owner, account, update) async { writes++; raw = update(raw)!; },
+    ));
+    addTearDown(store.close);
+    final original = raw;
+    await expectLater(store.read(id(1)), throwsStateError);
+    await expectLater(store.getAccountBalance(id(1), forceRefresh: true), throwsStateError);
+    expect(raw, original);
+    expect(writes, 0);
+    final isolated = CitizenBalances(scope: other, getAccountBalances: (ids) async => [], storage: (
+      read: (_, _) async => '{}', write: (_, _, _) async => fail('不能写入其他空间'),
+    ));
+    addTearDown(isolated.close);
+    await expectLater(isolated.read(id(1)), throwsStateError);
+  });
+
 }

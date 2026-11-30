@@ -1,4 +1,4 @@
-// 声明宿主资源回调、异步操作和引用生命周期的C合同。
+// 声明宿主资源回调、异步操作和引用生命周期的C合同。 / Declare the C contract of host resource callback, asynchronous operation and reference lifecycle.
 
 #ifndef CITIZENSDK_HOST_H
 #define CITIZENSDK_HOST_H
@@ -20,13 +20,13 @@
 extern "C" {
 #endif
 
-#define CITIZENSDK_HOST_ABI_VERSION UINT32_C(2)
+#define CITIZENSDK_HOST_ABI_VERSION UINT32_C(3)
 
 typedef uint64_t citizensdk_host_handle_t;
 
-/* 无UI请求接纳桥：accept只投影已有Core函数；complete接管真实result并释放一次。
- * cancel只请求资源关闭，不完成请求。context由retain/release保有至终态与并发取消回调结束。
- * 所有回调不得抛异常；retain/release不得阻塞或反调Host。资源表仅使用当前ABI。
+/* 无UI请求接纳桥：accept只投影已有Core函数；complete接管真实result并释放一次。 / No UI request acceptance bridge: accept only projects the existing Core function; complete takes over the real result and releases it once.
+ * cancel只请求资源关闭，不完成请求。context由retain/release保有至终态与并发取消回调结束。 / Cancel only requests the resource to be closed and does not complete the request. The context is retained by retain/release until the end state and the end of the concurrent cancellation callback.
+ * 所有回调不得抛异常；retain/release不得阻塞或反调Host。资源表仅使用当前ABI。 / All callbacks must not throw anomalies; retain/release must not block or reverse Host. The resource table only uses the current ABI.
  */
 typedef struct citizensdk_host_request_v1 {
   uint32_t struct_size;
@@ -44,14 +44,14 @@ CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_submit_request(
     citizensdk_host_handle_t host, const citizensdk_host_request_v1_t *request,
     citizensdk_request_id_t *out_request_id);
 
-/* 非UI凭据绑定。request/cancel可在Host工作线程回调；宿主只派发UI，
- * 不阻塞回调。context保留至Host销毁；配置只允许在create_sdk之前登记。
- * 回包借用12..1024个UTF-8字节；NULL/0表示用户取消，不表示认证成功。 */
+/* 非UI凭据绑定。request/cancel可在Host工作线程回调；宿主只派发UI， / Non-UI credentials binding. Request/cancel can be called back in the host working thread; the host only sends UI,
+ * 不阻塞回调。context保留至Host销毁；配置只允许在create_sdk之前登记。 / Don't block the callback. The context is kept to Host destruction; the configuration is only allowed to register before create_sdk.
+ * 回包借用12..1024个UTF-8字节；NULL/0表示用户取消，不表示认证成功。 / The return package borrows 12..1024 UTF-8 bytes; NULL/0 means that the user cancels, which does not mean that the authentication is successful. */
 typedef struct citizensdk_credential_challenge_v1 {
   uint32_t struct_size;
   uint32_t abi_version;
   uint64_t host_operation_id;
-  uint32_t key_purpose; /* 1=create，2=unlock；不复用二维码purpose。 */
+  uint32_t key_purpose; /* 1=create，2=unlock；不复用二维码purpose。 / 1=create, 2=unlock; do not reuse the QR code purpose. */
   uint32_t reserved;
 } citizensdk_credential_challenge_v1_t;
 typedef struct citizensdk_credential_provider_v1 {
@@ -61,8 +61,8 @@ typedef struct citizensdk_credential_provider_v1 {
   void (*request)(void *context,
                   const citizensdk_credential_challenge_v1_t *challenge);
   void (*cancel)(void *context, uint64_t host_operation_id);
-  /* 生命周期回调不得等待UI或反调Host。retain/release成对保有context，
-   * idle只读报告提供者异步结果是否排空，取消通知不等于idle。 */
+  /* 生命周期回调不得等待UI或反调Host。retain/release成对保有context， / The lifecycle callback must not wait for UI or reverse Host. Retain/release in pairs to keep context,
+   * idle只读报告提供者异步结果是否排空，取消通知不等于idle。 / idle is a read-only report of whether provider asynchronous results have drained; cancellation notification does not imply idle. */
   void (*retain)(void *context);
   void (*release)(void *context);
   uint8_t (*idle)(void *context);
@@ -77,9 +77,9 @@ CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_respond_credential(
 CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_cancel_credential(
     citizensdk_host_handle_t host, uint64_t host_operation_id);
 
-/* 无UI采集资源接口：只有真实首帧才产生opened成功；新资源初始暂停。
- * 像素/文档只在回调期间借用；回调不得阻塞或抛异常，retain/release不得反调Host。
- * 最后release发生在设备/回调排空和Host服务租约归还之后，不代表取消请求即完成。
+/* 无UI采集资源接口：只有真实首帧才产生opened成功；新资源初始暂停。 / No UI collection resource interface: only the real first frame produces opened success; new resources are initially suspended.
+ * 像素/文档只在回调期间借用；回调不得阻塞或抛异常，retain/release不得反调Host。 / Pixels/documents can only be borrowed during callbacks; callbacks must not be blocked or abnormal, and retain/release must not reverse Host.
+ * 最后release发生在设备/回调排空和Host服务租约归还之后，不代表取消请求即完成。 / The final release occurs after devices/callbacks drain and the Host service lease returns; requesting cancellation alone does not complete it.
  */
 typedef struct citizensdk_qr_frame_v1 {
   uint32_t struct_size;
@@ -98,7 +98,7 @@ typedef struct citizensdk_qr_capture_callbacks_v1 {
   void *context;
   void (*opened)(void *, uint64_t, citizensdk_error_code_t, uint32_t, uint32_t,
                  uint32_t);
-  void (*frame)(void *, uint64_t, const citizensdk_qr_frame_v1_t *); /* 可空 */
+  void (*frame)(void *, uint64_t, const citizensdk_qr_frame_v1_t *); /* 可空 / Can be empty */
   void (*document)(void *, uint64_t, uint64_t, citizensdk_bytes_view_t);
   void (*error)(void *, uint64_t, citizensdk_error_code_t);
   void (*control)(void *, uint64_t, uint64_t, citizensdk_error_code_t);
@@ -110,14 +110,14 @@ CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_open_qr_capture(
     citizensdk_host_handle_t host, uint32_t purpose,
     const citizensdk_qr_capture_callbacks_v1_t *callbacks,
     uint64_t *out_resource_id);
-/* action: pause=1/resume=2/torch=3/close=4；operation_id非零严格递增。
- * enabled只用于torch且为0/1，其他action必须为0；接纳后由回调交付真实终态。 */
+/* action: pause=1/resume=2/torch=3/close=4；operation_id非零严格递增。 / Action: pause=1/resume=2/torch=3/close=4; operation_id non-zero strict increment.
+ * enabled只用于torch且为0/1，其他action必须为0；接纳后由回调交付真实终态。 / Enabled is only used for torch and is 0/1, and other actions must be 0; after acceptance, the real final state is delivered by the callback. */
 CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_control_qr_capture(
     citizensdk_host_handle_t host, uint64_t resource_id, uint64_t operation_id,
     uint32_t action, uint8_t enabled);
-/* 有界同步图像能力；调用方不得在UI线程进行重解码。
- * 输出为u32数量及逐项u32长度/Core文档UTF8，均小端；最多64项/每项64KiB。
- * NULL/0查询长度；失败不部分写输出；未知图像格式明确unsupported。 */
+/* 有界同步图像能力；调用方不得在UI线程进行重解码。 / Bounded synchronization image ability; the caller shall not recode in the UI thread.
+ * 输出为u32数量及逐项u32长度/Core文档UTF8，均小端；最多64项/每项64KiB。 / The output is u32 quantity and item-by-item u32 length/Core document UTF8, both of which are small; up to 64 items/64KiB per item.
+ * NULL/0查询长度；失败不部分写输出；未知图像格式明确unsupported。 / NULL/0 query length; failure does not partially write output; unknown image format is clearly unsupported. */
 CITIZENSDK_HOST_API citizensdk_error_code_t citizensdk_host_decode_qr_image(
     citizensdk_host_handle_t host, citizensdk_bytes_view_t encoded_image,
     uint32_t purpose, uint8_t *buffer, uint64_t capacity,
@@ -127,14 +127,16 @@ typedef struct citizensdk_host_config_v1 {
   uint32_t struct_size;
   uint32_t abi_version;
   citizensdk_bytes_view_t storage_root_utf8;
-  citizensdk_bytes_view_t asset_root_utf8;
+  citizensdk_bytes_view_t country_code;
+  citizensdk_bytes_view_t network_config;
+  uint32_t isolated_storage;
   citizensdk_bytes_view_t application_id_utf8;
   void *parent;
 } citizensdk_host_config_v1_t;
 
 CITIZENSDK_HOST_API uint32_t citizensdk_host_abi_version(void);
 CITIZENSDK_HOST_API uint32_t citizensdk_host_config_size(void);
-/* Host ABI2只按显式模块创建实际资源；模块依赖由同一Rust Core校验。 */
+/* Host ABI3只按显式模块创建实际资源；模块依赖由同一Rust Core校验。 / Host ABI3 only creates actual resources according to explicit modules; modules depend on verification by the same Rust Core. */
 CITIZENSDK_HOST_API citizensdk_error_code_t
 citizensdk_host_create(const citizensdk_host_config_v1_t *config,
                        uint32_t modules, citizensdk_host_handle_t *out_host);

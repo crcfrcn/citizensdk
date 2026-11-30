@@ -1,4 +1,4 @@
-# 构建并安装Windows Host和Core，链接系统CNG及Win32能力。
+# 构建并安装Windows Host和Core，链接系统CNG及Win32能力。 / Build and install Windows Host and Core, and link the system CNG and Win32 capabilities.
 
 cmake_minimum_required(VERSION 3.24)
 project(CitizenSDKHost VERSION 2.0.0 LANGUAGES C CXX)
@@ -22,14 +22,14 @@ set(CITIZENSDK_CORE_LIBRARY "" CACHE FILEPATH "Matching citizensdk.dll")
 set(CITIZENSDK_CORE_IMPORT_LIBRARY "" CACHE FILEPATH "Matching citizensdk.dll.lib")
 set(CITIZENSDK_CORE_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/../include" CACHE PATH "Core public headers")
 set(CITIZENSDK_INTERNAL_INCLUDE_DIR "" CACHE PATH "本轮构建生成的 SDK 私有声明目录；不安装")
-set(CITIZENSDK_ASSET_DIR "${CMAKE_CURRENT_LIST_DIR}/../chain" CACHE PATH "Canonical chain assets")
+set(CITIZENSDK_ASSET_DIR "${CMAKE_CURRENT_LIST_DIR}/../chains" CACHE PATH "Canonical chain assets")
 set(CITIZENSDK_SQLITE_INCLUDE_DIR "" CACHE PATH "Pinned SQLite headers")
 set(CITIZENSDK_SQLITE_ARCHIVE "" CACHE FILEPATH "Pinned MSVC SQLite static archive")
 set(CITIZENSDK_ZXING_SOURCE_DIR "" CACHE PATH "Official complete ZXing-C++ 3.1.1 source directory")
 option(CITIZENSDK_BUILD_TESTS "Build Windows Host contract tests" OFF)
 option(CITIZENSDK_WARNINGS_AS_ERRORS "Treat Windows Host warnings as errors" ON)
 
-# Flutter 只连接同版已安装 Host/Core，不能落入下方原生生产编译分支。
+# Flutter 只连接同版已安装 Host/Core，不能落入下方原生生产编译分支。 / Flutter is only connected to the same version that has installed Host/Core, and cannot fall into the native production compilation branch below.
 if(TARGET flutter)
   include(cmake/flutter.cmake)
   return()
@@ -59,7 +59,12 @@ if(NOT IS_ABSOLUTE "${CITIZENSDK_SQLITE_INCLUDE_DIR}" OR
    NOT EXISTS "${CITIZENSDK_SQLITE_INCLUDE_DIR}/sqlite3.h")
   message(FATAL_ERROR "Pinned SQLite include directory is required")
 endif()
-foreach(_asset manifest.json chainspec.json light_sync_state.json)
+file(GLOB _country_assets RELATIVE "${CITIZENSDK_ASSET_DIR}" "${CITIZENSDK_ASSET_DIR}/citizenchain-??.json")
+list(LENGTH _country_assets _country_count)
+if(NOT _country_count EQUAL 195)
+  message(FATAL_ERROR "SDK requires exactly 195 national files")
+endif()
+foreach(_asset IN LISTS _country_assets)
   if(NOT EXISTS "${CITIZENSDK_ASSET_DIR}/${_asset}")
     message(FATAL_ERROR "CitizenChain asset is missing: ${_asset}")
   endif()
@@ -72,7 +77,7 @@ set_target_properties(citizensdk_core PROPERTIES
   INTERFACE_INCLUDE_DIRECTORIES "${CITIZENSDK_CORE_INCLUDE_DIR}")
 add_library(CitizenSDK::Core ALIAS citizensdk_core)
 
-# Windows 与其它四端使用相同的 SDK 窄包装和完整官方 ZXing-C++ 源码输入。
+# Windows 与其它四端使用相同的 SDK 窄包装和完整官方 ZXing-C++ 源码输入。 / Windows uses the same SDK narrow packaging and complete official ZXing-C++ source code input as other four ends.
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../core/cpp"
                  "${CMAKE_CURRENT_BINARY_DIR}/qr")
 
@@ -89,7 +94,7 @@ add_library(citizensdk_host SHARED ${CITIZENSDK_HOST_SOURCES} cmake/host.def)
 add_library(CitizenSDK::Host ALIAS citizensdk_host)
 target_include_directories(citizensdk_host PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../core/cpp")
 
-# Flutter注册器的命名空间头只在生成目录提供；第一方实际插件源码归flutter。
+# Flutter注册器的命名空间头只在生成目录提供；第一方实际插件源码归flutter。 / The namespace header of the Flutter registrar is only provided in the generation directory; the first-party actual plug-in source code belongs to flutter.
 set(_citizensdk_headers "${CMAKE_CURRENT_BINARY_DIR}/public/citizen_sdk")
 file(MAKE_DIRECTORY "${_citizensdk_headers}")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/flutter/citizen_sdk_plugin.h" "${_citizensdk_headers}/citizen_sdk_plugin.h" COPYONLY)
@@ -112,7 +117,7 @@ target_compile_options(citizensdk_host PRIVATE /W4 /permissive- /utf-8 /EHsc
 target_link_options(citizensdk_host PRIVATE /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA)
 set_target_properties(citizensdk_host PROPERTIES EXPORT_NAME Host OUTPUT_NAME citizensdk_host)
 
-# 只导出 C ABI。C++ header-only 所有权包装不暴露 STL 或编译器专属符号。
+# 只导出 C ABI。C++ header-only 所有权包装不暴露 STL 或编译器专属符号。 / Only export C ABI. C++ header-only ownership packaging does not expose STL or compiler-specific symbols.
 install(TARGETS citizensdk_host EXPORT CitizenSDKTargets
   RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/Windows"
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}/Windows")
@@ -124,8 +129,11 @@ install(FILES "${CITIZENSDK_CORE_INCLUDE_DIR}/citizensdk.h"
   "${CMAKE_CURRENT_LIST_DIR}/../include/citizensdk_qr.h"
   "${CMAKE_CURRENT_LIST_DIR}/../include/citizensdk_dart.h"
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(FILES "${CITIZENSDK_ASSET_DIR}/manifest.json" "${CITIZENSDK_ASSET_DIR}/chainspec.json"
-  "${CITIZENSDK_ASSET_DIR}/light_sync_state.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/citizensdk/chain")
+set(_country_install)
+foreach(_asset IN LISTS _country_assets)
+  list(APPEND _country_install "${CITIZENSDK_ASSET_DIR}/${_asset}")
+endforeach()
+install(FILES ${_country_install} DESTINATION "${CMAKE_INSTALL_DATADIR}/citizensdk/chains")
 set(CITIZENSDK_PACKAGE_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/Windows/cmake/CitizenSDK")
 configure_package_config_file(cmake/config.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/CitizenSDKConfig.cmake"

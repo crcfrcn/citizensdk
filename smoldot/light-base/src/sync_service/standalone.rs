@@ -264,9 +264,9 @@ pub(super) async fn start_standalone_chain<TPlat: PlatformRef>(
                             duration = ?elapsed
                         );
                     }
-                    // StateReset 不是失败:本步骤排队后有新 finalized 块到达、warp 状态机
-                    // 被重置(本 fork warp_sync_minimum_gap = 0，每块都会发生)。放弃本轮
-                    // 即可，绝不记入 warp_last_failure，否则状态快照会把常态误报成故障。
+                    // StateReset 不是失败:本步骤排队后有新 finalized 块到达、warp 状态机 / StateReset is not a failure: after queuing in this step, a new finalized block arrives, warp state machine
+                    // 被重置(本 fork warp_sync_minimum_gap = 0，每块都会发生)。放弃本轮 / Reset (this fork warp_sync_minimum_gap = 0, each block will happen). Give up this round
+                    // 即可，绝不记入 warp_last_failure，否则状态快照会把常态误报成故障。 / That's fine. Never record warp_last_failure, otherwise the status snapshot will misreport the normal as a failure.
                     Err(all::WarpSyncBuildRuntimeError::StateReset) => {
                         log!(
                             &task.platform,
@@ -311,7 +311,7 @@ pub(super) async fn start_standalone_chain<TPlat: PlatformRef>(
                             "warp-sync-chain-information-build-success"
                         );
                     }
-                    // 同上:StateReset 是被新 finalized 块打断的良性重来，不计入失败。
+                    // 同上:StateReset 是被新 finalized 块打断的良性重来，不计入失败。 / Same as above: StateReset is a benign comeback interrupted by the new finalized block and does not count as failure.
                     Err(all::WarpSyncBuildChainInformationError::StateReset) => {
                         log!(
                             &task.platform,
@@ -1013,28 +1013,28 @@ pub(super) async fn start_standalone_chain<TPlat: PlatformRef>(
                     unreachable!()
                 };
 
-                // 中文注释：peer 选择策略——尽量宽松地放行 gossip-connected peer，
-                // 否则在以下场景会返回 0 个 peer 导致 "No node available for storage query"：
+                // 中文注释：peer 选择策略——尽量宽松地放行 gossip-connected peer， / Chinese annotation: peer selection strategy - try to release gossip-connected peer as loosely as possible,
+                // 否则在以下场景会返回 0 个 peer 导致 "No node available for storage query"： / Otherwise, 0 peers will be returned in the following scenarios, resulting in "No node available for storage query":
                 //
-                //   * POW + GRANDPA 链停止出块时，所有 peer 的 best == finalized，
-                //     原版 strict-greater 过滤失败
-                //   * POW 链在 GRANDPA 终局之前 best_hash 可能短暂不一致，
-                //     原版 hash equality 失败
-                //   * smoldot 刚 gossip-open 完，还没收到 peer 的 block-announce，
-                //     `knows_non_finalized_block` 还不知道这个 peer 拥有该块
+                //   * POW + GRANDPA 链停止出块时，所有 peer 的 best == finalized， / * When the POW + GRANDPA chain stops blocking, the best of all peers == finalized,
+                //     原版 strict-greater 过滤失败 / Original strict-greater filter failed
+                //   * POW 链在 GRANDPA 终局之前 best_hash 可能短暂不一致， / * The POW chain may be briefly inconsistent before the end of GRANDPA.
+                //     原版 hash equality 失败 / Original hash equality failed
+                //   * smoldot 刚 gossip-open 完，还没收到 peer 的 block-announce， / * smoldot just finished gossip-open, and hasn't received peer's block-announce yet,
+                //     `knows_non_finalized_block` 还不知道这个 peer 拥有该块 / `knows_non_finalized_block` I don't know that this peer owns the block yet.
                 //
-                // citizenapp 钱包查询时常用 best_block (#64) 而 finalized 是 #62，
-                // 走的是 non-finalized 分支；这里同样按 source_best.0 ≥ block_number
-                // 放行，足够覆盖"peer 已经在那个高度但还没来得及把 block-announce
-                // 推过来给 smoldot"的窗口。
+                // citizenapp 钱包查询时常用 best_block (#64) 而 finalized 是 #62， / Citizenapp wallet query often uses best_block (#64) and finalized is #62,
+                // 走的是 non-finalized 分支；这里同样按 source_best.0 ≥ block_number / Go to the non-finalized branch; here also according to source_best.0 ≥ block_number
+                // 放行，足够覆盖"peer 已经在那个高度但还没来得及把 block-announce / Release, enough to cover "peer is already at that height but has not had time to block-announce
+                // 推过来给 smoldot"的窗口。 / Push over to the window of "smoldot".
                 let outcome: Vec<_> = if block_number <= sync.finalized_block_number() {
-                    // finalized 区块是共识终局，任何 gossip-connected peer 都是合法 source。
+                    // finalized 区块是共识终局，任何 gossip-connected peer 都是合法 source。 / The finalized block is the consensus end, and any gossip-connected peer is a legitimate source.
                     let _ = block_hash;
                     sync.sources().map(|id| sync[id].0.clone()).collect()
                 } else {
-                    // 非 finalized 区块：先用 smoldot 内部已记录的 "knows_non_finalized_block"
-                    // 列表（最权威），如果为空则放宽到所有 best 高度 ≥ block_number 的
-                    // peer（覆盖 peer 已在该高度但还没推 block-announce 的窗口）。
+                    // 非 finalized 区块：先用 smoldot 内部已记录的 "knows_non_finalized_block" / Non-finalized block: first use the "knows_non_finalized_block" recorded inside smoldot
+                    // 列表（最权威），如果为空则放宽到所有 best 高度 ≥ block_number 的 / List (the most authoritative), if it is empty, it will be relaxed to all best height ≥ block_number
+                    // peer（覆盖 peer 已在该高度但还没推 block-announce 的窗口）。 / Peer (covering the window where peer is already at that height but has not pushed block-announce).
                     let primary: Vec<_> = sync
                         .knows_non_finalized_block(block_number, &block_hash)
                         .map(|id| sync[id].0.clone())
@@ -1052,7 +1052,7 @@ pub(super) async fn start_standalone_chain<TPlat: PlatformRef>(
                         if !relaxed.is_empty() {
                             relaxed
                         } else {
-                            // 终极兜底：所有已连接 source，让网络层自行尝试。
+                            // 终极兜底：所有已连接 source，让网络层自行尝试。 / Final fallback: let the network layer try all connected sources.
                             sync.sources().map(|id| sync[id].0.clone()).collect()
                         }
                     }
@@ -1081,8 +1081,8 @@ pub(super) async fn start_standalone_chain<TPlat: PlatformRef>(
 
             WakeUpReason::ForegroundMessage(ToBackground::SyncActivitySnapshot { send_back }) => {
                 let sync = task.sync.as_ref().unwrap_or_else(|| unreachable!());
-                // 完成判定只读取 warp 内核阶段和完整 chain information。fragment 暂时
-                // 指向的目标与已经完整验证的 finalized 必须分别输出，禁止再由高度猜测。
+                // 完成判定只读取 warp 内核阶段和完整 chain information。fragment 暂时 / Determine completion only from the warp core phase and complete chain information. The target temporarily referenced by fragment
+                // 指向的目标与已经完整验证的 finalized 必须分别输出，禁止再由高度猜测。 / and the fully verified finalized state must be reported separately, never inferred from height.
                 let (
                     current_verified_finalized_block_number,
                     current_verified_finalized_block_hash,
@@ -1182,8 +1182,8 @@ pub(super) async fn start_standalone_chain<TPlat: PlatformRef>(
                 send_back,
             }) => {
                 let sync = task.sync.as_ref().unwrap_or_else(|| unreachable!());
-                // warp 活跃时完整 chain information 仍停在 H；此时即使它本身有效，也
-                // 不能导出并贴成最新 F 的 database。只有 warp 回到 regular 后才开放。
+                // warp 活跃时完整 chain information 仍停在 H；此时即使它本身有效，也 / When warp is active, the complete chain information is still stopped at H; at this time, even if it is effective itself,
+                // 不能导出并贴成最新 F 的 database。只有 warp 回到 regular 后才开放。 / The database cannot be exported and pasted as the latest F. Warp will only be opened after returning to regular.
                 let chain_information = matches!(sync.status(), all::Status::Sync)
                     .then(|| sync.as_chain_information().into());
                 let _ = send_back.send(chain_information);
@@ -1196,8 +1196,8 @@ pub(super) async fn start_standalone_chain<TPlat: PlatformRef>(
             }
 
             WakeUpReason::RequestFinished(request_id, Err(_)) => {
-                // source 删除或请求过期时，状态机已经恢复对应请求状态；这里只清理
-                // 请求级诊断元数据，不能把取消误报为 peer 协议失败。
+                // source 删除或请求过期时，状态机已经恢复对应请求状态；这里只清理 / When the source is deleted or the request expires, the status machine has returned to the corresponding request state; only clean up here
+                // 请求级诊断元数据，不能把取消误报为 peer 协议失败。 / Request-level diagnostic metadata, and the cancellation cannot be misreported as a peer protocol failure.
                 task.active_warp_requests.remove(&request_id);
             }
 
@@ -1636,19 +1636,19 @@ struct Task<TPlat: PlatformRef> {
     /// Always `Some`, except for temporary extraction.
     sync: Option<all::AllSync<future::AbortHandle, (libp2p::PeerId, codec::Role), ()>>,
 
-    /// 本次状态机真实使用的可信 finalized 起点来源。
+    /// 本次状态机真实使用的可信 finalized 起点来源。 / The reliable finalized starting point source of the real use of this state machine.
     startup_finalized_source: StartupFinalizedSource,
-    /// 本次 addChain 实际采用的 finalized 起点，用于区分固定 checkpoint 与本机缓存恢复。
+    /// 本次 addChain 实际采用的 finalized 起点，用于区分固定 checkpoint 与本机缓存恢复。 / The finalized starting point actually adopted by this addChain is used to distinguish between fixed checkpoint and local cache recovery.
     startup_finalized_block_number: u64,
     startup_finalized_block_hash: [u8; 32],
-    /// peer 最近一次 GRANDPA neighbor packet 公布的 finalized 高度。
+    /// peer 最近一次 GRANDPA neighbor packet 公布的 finalized 高度。 / The finalized height of peer's latest GRANDPA neighbor packet.
     peer_finalized_block_numbers: HashMap<libp2p::PeerId, u64>,
     warp_request_count: u64,
     warp_received_fragment_count: u64,
     warp_verified_fragment_count: u64,
     warp_rejected_fragment_count: u64,
     warp_last_failure: Option<WarpFailure>,
-    /// GRANDPA 链在取得首个 peer finalized 声明前禁止普通区块请求抢跑。
+    /// GRANDPA 链在取得首个 peer finalized 声明前禁止普通区块请求抢跑。 / The GRANDPA chain prohibits ordinary block requests from rushing before obtaining the first peer finalized statement.
     waits_for_grandpa_neighbor: bool,
     received_grandpa_neighbor: bool,
 
@@ -1677,8 +1677,8 @@ struct Task<TPlat: PlatformRef> {
     pending_requests: stream::FuturesUnordered<
         future::BoxFuture<'static, (all::RequestId, Result<RequestOutcome, future::Aborted>)>,
     >,
-    /// 每个 warp 网络请求的真实类型、实际 peer 和启动时间。失败、取消或断连时
-    /// 只能处理命中的请求，禁止再用一个“最近 peer”代表整轮 warp。
+    /// 每个 warp 网络请求的真实类型、实际 peer 和启动时间。失败、取消或断连时 / The real type, actual peer and startup time of each warp network request. When failure, cancellation or disconnection
+    /// 只能处理命中的请求，禁止再用一个“最近 peer”代表整轮 warp。 / Only hit requests can be processed, and it is forbidden to use another "recent peer" to represent the whole round of warp.
     active_warp_requests:
         BTreeMap<all::RequestId, ActiveWarpRequest<libp2p::PeerId, TPlat::Instant>>,
 }
@@ -1719,8 +1719,8 @@ fn take_active_warp_request<TKey: Ord, TPeer, TInstant>(
     active
 }
 
-/// peer 公布的 `F` 是当前 warp 目标；fragment 尚未把 `F` 的 header 证明出来前，
-/// 内核 target 仍是起点 `H`，此时禁止把 `H` 的 hash 冒充 `F` 的 hash。
+/// peer 公布的 `F` 是当前 warp 目标；fragment 尚未把 `F` 的 header 证明出来前， / The `F` published by peer is the current warp target; before fragment proves the header of `F`,
+/// 内核 target 仍是起点 `H`，此时禁止把 `H` 的 hash 冒充 `F` 的 hash。 / The kernel target is still the starting point `H`. At this time, it is forbidden to impersonate the hash of `H` as the hash of `F`.
 fn warp_target_snapshot(
     highest_peer_finalized_block_number: Option<u64>,
     proof_target_finalized_block_number: u64,

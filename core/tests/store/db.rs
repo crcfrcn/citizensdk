@@ -1,4 +1,4 @@
-//! 为仓储测试提供同一真实SQLite连接及同步C资源回调。
+//! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
 
 #![allow(unsafe_code)]
 use super::store::error;
@@ -58,7 +58,7 @@ unsafe extern "C" {
 fn failure() -> super::error::ContractError {
     error(ContractErrorCode::Storage, "test SQLite failed")
 }
-// 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。
+// 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
 fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
     let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
         else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
@@ -81,12 +81,12 @@ pub struct Sqlite {
     pub commit_landed: bool,
 }
 
-/// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。
+/// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
 pub struct Resource {
     db: Db,
     current: std::cell::Cell<*mut Sqlite>,
 }
-// run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。
+// run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
 unsafe impl Send for Resource {}
 unsafe impl Sync for Resource {}
 impl Resource {
@@ -247,7 +247,7 @@ unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
         14
     }
 }
-// 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。
+// 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
 unsafe impl Send for Sqlite {}
 impl Drop for Sqlite {
     fn drop(&mut self) {
@@ -374,7 +374,7 @@ impl Connection for Sqlite {
             .map(|_| ())
     }
     fn wal(&mut self) -> ContractResult<()> {
-        // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。
+        // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
         if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
         let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
         let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
@@ -452,7 +452,7 @@ pub fn record(
         SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
         VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
         RuntimeVersion::new(100, 12),
-        ChainIdentity::citizenchain().genesis_hash(),
+        super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
         3,
         status,
         time,

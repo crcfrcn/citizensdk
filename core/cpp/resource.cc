@@ -1,6 +1,6 @@
-// 实现桌面平台受控资源创建、借用和生命周期释放。
+// 实现桌面平台受控资源创建、借用和生命周期释放。 / Realize the creation, borrowing and lifecycle release of controlled resources on the desktop platform.
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include "../../windows/camera/camera.hpp"
 #else
 #include "../../linux/camera/camera.hpp"
@@ -8,7 +8,7 @@
 #include "host.hpp"
 
 #include <algorithm>
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include <cstdio>
 #endif
 #include "input.hpp"
@@ -19,20 +19,20 @@
 #include <thread>
 #include <utility>
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 namespace citizen_sdk::windows {
 namespace {
-#else // 系统差异
+#else // 系统差异 / System differences
 #if CITIZENSDK_ENABLE_QR_CAPTURE
 #include <gtk/gtk.h>
 #endif
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 void test_create_diagnostic(const char *stage,
                             citizensdk_error_code_t code) noexcept {
 #if defined(CITIZENSDK_HOST_TEST_DIAGNOSTICS)
-  // 测试只报告固定阶段与公开错误码，不打印资产、路径或Core返回正文。
+  // 测试只报告固定阶段与公开错误码，不打印资产、路径或Core返回正文。 / Tests report only fixed stages and public error codes; do not print assets, paths, or Core response bodies.
   std::fprintf(stderr, "CitizenSDK Windows Host create stage=%s code=%u\n",
                stage, static_cast<unsigned>(code));
 #else
@@ -40,7 +40,7 @@ void test_create_diagnostic(const char *stage,
   (void)code;
 #endif
 }
-#else // 系统差异
+#else // 系统差异 / System differences
 namespace citizen_sdk::linux {
 
 struct GtkParentRef::Impl final {
@@ -83,7 +83,7 @@ void GtkParentLease::clear() noexcept {
   window_ = nullptr;
 #endif
 }
-#endif // 系统差异
+#endif // 系统差异 / System differences
 #if !defined(_WIN32)
 
 GtkParentRef::GtkParentRef(void *window, std::thread::id ui_thread)
@@ -206,7 +206,7 @@ citizensdk_error_code_t vault_availability(
   return CITIZENSDK_OK;
 }
 
-// 该入口只完成本次追加认证，持久事务和目标账户集合由Core唯一管理。
+// 该入口只完成本次追加认证，持久事务和目标账户集合由Core唯一管理。 / This entry point completes only the current append authentication; Core alone manages persistent transactions and the target-account set.
 citizensdk_error_code_t vault_authorize_add_accounts(
     void *context, uint64_t operation_id,
     citizensdk_host_wallet_key_ref_v1_t key,
@@ -347,47 +347,51 @@ vault_retire(void *context, uint64_t operation_id,
 
 } // namespace
 
-Host::Host(std::filesystem::path storage_root, std::filesystem::path asset_root,
-#if defined(_WIN32) // 系统差异
+Host::Host(std::filesystem::path storage_root, std::string country_code,
+           std::vector<uint8_t> network_config, bool isolated_storage,
+#if defined(_WIN32) // 系统差异 / System differences
            std::string application_id, void *hwnd,
-#else  // 系统差异
+#else  // 系统差异 / System differences
            std::string application_id, void *parent,
-#endif // 系统差异
+#endif // 系统差异 / System differences
            uint32_t modules)
     : ui_thread_(std::this_thread::get_id()),
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
       parent_window_(
           hwnd, ui_thread_,
           (modules & (CITIZENSDK_MODULE_WALLET | CITIZENSDK_MODULE_SIGNING |
                       CITIZENSDK_MODULE_QR)) != 0),
-#else  // 系统差异
+#else  // 系统差异 / System differences
       parent_window_(parent, ui_thread_),
-#endif // 系统差异
-      asset_root_(std::move(asset_root)), modules_(modules) {
-  // 未选链/历史时不创建公开数据库，钱包独立运行完全不触碰链资产和存储。
-  if ((modules & (CITIZENSDK_MODULE_CHAIN | CITIZENSDK_MODULE_HISTORY)) != 0) {
-    database_ = std::make_unique<citizen_sdk::Database<SQLiteStore, HostError>>(
-        storage_root / application_id / "citizensdk" / "v1" / "public");
-  }
-  const auto secure_root =
-      storage_root / application_id / "citizensdk" / "v1" / "secure";
-  if ((modules & (CITIZENSDK_MODULE_WALLET | CITIZENSDK_MODULE_SIGNING)) != 0) {
-    secure_database_ =
-        std::make_unique<citizen_sdk::Database<SQLiteStore, HostError>>(
-            secure_root, true);
-    metadata_ = std::make_unique<VaultStore>(secure_database_->config());
-#if defined(_WIN32) // 系统差异
-    vault_ = std::make_unique<SecretVault>(*metadata_, parent_window_);
-#else  // 系统差异
-    vault_ = std::make_unique<SecretVault>(*metadata_);
-#endif // 系统差异
+#endif // 系统差异 / System differences
+      country_code_(std::move(country_code)), network_config_(std::move(network_config)), modules_(modules) {
+  if ((modules & (CITIZENSDK_MODULE_CHAIN|CITIZENSDK_MODULE_WALLET|CITIZENSDK_MODULE_SIGNING)) != 0) {
+    const auto base=isolated_storage ? storage_root : storage_root/application_id/"citizensdk"/"v1";
+    const auto root=base.u8string();
+    uint64_t handle=0;
+    const auto storage_code = citizensdk_storage_open(bytes_view(country_code_), {network_config_.data(),network_config_.size()},bytes_view(root),isolated_storage?1:0,modules,&handle);
+    require(storage_code == CITIZENSDK_OK, storage_code,"SDK storage namespace is unavailable");
+    storage_lease_=std::shared_ptr<uint64_t>(new uint64_t(handle),[](uint64_t*p){citizensdk_storage_close(*p);delete p;});
+    auto field=[&](uint32_t key){uint64_t n=0;auto code=citizensdk_storage_field(handle,key,nullptr,0,&n);require(code==0,code,"storage field failed");std::string value(n,'\0');code=citizensdk_storage_field(handle,key,reinterpret_cast<uint8_t*>(value.data()),n,&n);require(code==0,code,"storage field failed");return value;};
+    const auto selected=std::filesystem::u8path(field(1));scope_=field(2);key_namespace_=field(3);
+    if ((modules & (CITIZENSDK_MODULE_CHAIN|CITIZENSDK_MODULE_HISTORY)) != 0)
+      database_=std::make_unique<citizen_sdk::Database<SQLiteStore,HostError>>(selected/"public");
+    if ((modules & (CITIZENSDK_MODULE_WALLET|CITIZENSDK_MODULE_SIGNING)) != 0) {
+      secure_database_=std::make_unique<citizen_sdk::Database<SQLiteStore,HostError>>(selected/"secure",true);
+      metadata_=std::make_unique<VaultStore>(secure_database_->config());
+#if defined(_WIN32)
+      vault_=std::make_unique<SecretVault>(*metadata_,parent_window_,key_namespace_);
+#else
+      vault_=std::make_unique<SecretVault>(*metadata_);
+#endif
+    }
   }
   configure_vtables();
 }
 
 Host::~Host() = default;
 
-// 采集与图像解码沿用同一服务租约；租约拥有Host，排空前Core/存储不能被释放。
+// 采集与图像解码沿用同一服务租约；租约拥有Host，排空前Core/存储不能被释放。 / Capture and image decoding share the same service lease; the lease owns Host, so Core/storage must not be released before draining.
 struct Host::CaptureOwner final {
   std::shared_ptr<Host> host;
   ServiceLease service;
@@ -425,7 +429,7 @@ Host::open_qr_capture(uint32_t purpose,
         sdk_, id, purpose, callbacks, owner, [weak](uint64_t resource) {
           const auto host = weak.lock();
           if (!host)
-            std::terminate(); // CaptureOwner在terminal返回前必须仍拥有Host。
+            std::terminate(); // CaptureOwner在terminal返回前必须仍拥有Host。 / CaptureOwner must still have Host before the terminal returns.
           std::lock_guard<std::recursive_mutex> guard(host->call_lock_);
           host->captures_.erase(resource);
         });
@@ -453,7 +457,7 @@ citizensdk_error_code_t Host::control_qr_capture(uint64_t resource,
       return CITIZENSDK_ERROR_NOT_FOUND;
     capture = found->second;
   }
-  // 不持Host锁进入资源门，避免回调重入控制时形成反向锁序。
+  // 不持Host锁进入资源门，避免回调重入控制时形成反向锁序。 / Enter the resource gate without holding the Host lock to avoid the formation of a reverse lock sequence when the callback re-enters the control.
   return capture->control(operation, action, enabled);
 }
 void Host::close_qr_captures() {
@@ -486,7 +490,7 @@ void Host::configure_vtables() noexcept {
   vault_vtable_ = {sizeof(vault_vtable_),
                    CITIZENSDK_ABI_VERSION,
                    this,
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
                    ::citizen_sdk::windows::vault_availability,
                    ::citizen_sdk::windows::vault_ensure,
                    ::citizen_sdk::windows::vault_has,
@@ -495,7 +499,7 @@ void Host::configure_vtables() noexcept {
                    ::citizen_sdk::windows::vault_retire,
                    ::citizen_sdk::windows::vault_authorize_add_accounts,
                    wallet_key_presence};
-#else  // 系统差异
+#else  // 系统差异 / System differences
                    ::citizen_sdk::linux::vault_availability,
                    ::citizen_sdk::linux::vault_ensure,
                    ::citizen_sdk::linux::vault_has,
@@ -504,14 +508,14 @@ void Host::configure_vtables() noexcept {
                    ::citizen_sdk::linux::vault_retire,
                    ::citizen_sdk::linux::vault_authorize_add_accounts,
                    wallet_key_presence};
-#endif // 系统差异
+#endif // 系统差异 / System differences
 }
 
 citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
   if (out_sdk == nullptr)
     return CITIZENSDK_ERROR_INVALID_ARGUMENT;
   *out_sdk = 0;
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   const char *stage = "assets";
 #endif
   {
@@ -523,21 +527,13 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
     create_in_progress_ = true;
   }
   try {
-    const Assets assets = (modules_ & CITIZENSDK_MODULE_CHAIN) != 0
-                              ? Assets::load(asset_root_)
-                              : Assets{};
     const std::string name = "CitizenSDK";
     const std::string version = CITIZENSDK_HOST_VERSION;
     citizensdk_create_options_t options{};
     options.struct_size = sizeof(options);
     options.abi_version = CITIZENSDK_ABI_VERSION;
-    options.asset_manifest = {assets.manifest.data(),
-                              static_cast<uint64_t>(assets.manifest.size())};
-    options.chain_spec = {assets.chain_spec.data(),
-                          static_cast<uint64_t>(assets.chain_spec.size())};
-    options.light_sync_state = {
-        assets.light_sync_state.data(),
-        static_cast<uint64_t>(assets.light_sync_state.size())};
+    options.country_code=bytes_view(country_code_);
+    options.network_config={network_config_.data(),static_cast<uint64_t>(network_config_.size())};
     options.system_name = {reinterpret_cast<const uint8_t *>(name.data()),
                            name.size()};
     options.system_version = {reinterpret_cast<const uint8_t *>(version.data()),
@@ -546,6 +542,7 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
     citizensdk_stores_v1_t stores{};
     stores.struct_size = sizeof(stores);
     stores.abi_version = CITIZENSDK_ABI_VERSION;
+    stores.scope=bytes_view(scope_);
     if (database_) {
       public_config = database_->config();
       stores.public_store = &public_config;
@@ -558,7 +555,7 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
     citizensdk_handle_t created = 0;
     auto code = citizensdk_create(&options, modules_, &stores, &created);
     if (code != CITIZENSDK_OK) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
       test_create_diagnostic(stage, code);
 #endif
       // A nonzero error handle is a destroy-only Core instance. Preserve it so
@@ -573,7 +570,7 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
       return code;
     }
     if (created == 0) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
       test_create_diagnostic(stage, CITIZENSDK_ERROR_INTEGRITY);
 #endif
       std::lock_guard<std::recursive_mutex> guard(call_lock_);
@@ -584,7 +581,7 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
       std::lock_guard<std::recursive_mutex> guard(call_lock_);
       sdk_ = created;
     }
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
     stage = "provider-setup";
 #endif
     if (code == CITIZENSDK_OK)
@@ -601,7 +598,7 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
       }
     }
     if (code != CITIZENSDK_OK) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
       test_create_diagnostic(stage, code);
 #endif
       bool callback_installed = false;
@@ -634,13 +631,13 @@ citizensdk_error_code_t Host::create_sdk(citizensdk_handle_t *out_sdk) {
   } catch (...) {
     std::lock_guard<std::recursive_mutex> guard(call_lock_);
     create_in_progress_ = false;
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
     const auto code = map_exception();
     test_create_diagnostic(stage, code);
     return code;
-#else  // 系统差异
+#else  // 系统差异 / System differences
     return map_exception();
-#endif // 系统差异
+#endif // 系统差异 / System differences
   }
 }
 
@@ -784,11 +781,11 @@ citizensdk_error_code_t Host::set_parent_window(void *window) noexcept {
   }
   return parent_window_.set(window);
 }
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 WindowLease Host::acquire_parent_window() const noexcept {
-#else  // 系统差异
+#else  // 系统差异 / System differences
 GtkParentLease Host::acquire_parent_window() const noexcept {
-#endif // 系统差异
+#endif // 系统差异 / System differences
   return parent_window_.acquire();
 }
 citizensdk_host_vault_availability_t Host::vault_availability() noexcept {
@@ -805,7 +802,7 @@ citizensdk_host_vault_availability_t Host::vault_availability() noexcept {
 citizensdk_error_code_t Host::set_credential_provider(
     const citizensdk_credential_provider_v1_t *provider) {
   std::lock_guard<std::recursive_mutex> guard(call_lock_);
-  // 创建Core后不替换凭据归属；避免请求过程中改宿主、悬空context或改变认证事实。
+  // 创建Core后不替换凭据归属；避免请求过程中改宿主、悬空context或改变认证事实。 / After creating Core, do not replace the credentials attribution; avoid changing the host, suspending context or changing the authentication fact during the request process.
   if (sdk_ != 0 || create_in_progress_ || close_in_progress_ ||
       services_retired_)
     return CITIZENSDK_ERROR_INVALID_STATE;
@@ -836,11 +833,11 @@ citizensdk_error_code_t Host::close() {
     return code;
   };
   try {
-    // 无UI资源自行结束Core租约；仅发取消请求，不清空真实终态路由。
+    // 无UI资源自行结束Core租约；仅发取消请求，不清空真实终态路由。 / End the Core lease by yourself without UI resources; only send cancellation requests and do not empty the real terminal route.
     close_qr_captures();
     private_requests_.cancel_all();
-    // 回调不持有Host锁；租约防止其他关闭线程在取消期间释放金库。
-    // 已进入单向拆卸的重试不重新接纳服务，也不妨碍原关闭状态机继续收敛。
+    // 回调不持有Host锁；租约防止其他关闭线程在取消期间释放金库。 / Callbacks do not hold the Host lock; the lease prevents another closing thread from releasing the vault during cancellation.
+    // 已进入单向拆卸的重试不重新接纳服务，也不妨碍原关闭状态机继续收敛。 / The retry that has entered the one-way disassembly does not re-endopt the service, nor does it prevent the original shutdown state machine from continuing to converge.
     std::unique_ptr<ServiceLease> credential_lease;
     {
       std::lock_guard<std::recursive_mutex> guard(call_lock_);
@@ -943,9 +940,9 @@ citizensdk_error_code_t Host::close() {
       sdk_ = 0;
     }
 
-#if defined(_WIN32) // 系统差异
-    // Core 已释放后仍必须等 Win32 所在线程确认 HWND 退休；BUSY 保留整个
-    // Host/store/vault 所有权供 supervisor 重试，禁止跨线程 DestroyWindow。
+#if defined(_WIN32) // 系统差异 / System differences
+    // Core 已释放后仍必须等 Win32 所在线程确认 HWND 退休；BUSY 保留整个 / After Core is released, it still has to wait for the thread where Win32 is located to confirm HWND retirement; BUSY keeps the whole
+    // Host/store/vault 所有权供 supervisor 重试，禁止跨线程 DestroyWindow。 / Host/store/vault ownership is for supervisor to retry, and cross-thread DestroyWindow is prohibited.
     const auto window_code = parent_window_.retire();
     if (window_code != CITIZENSDK_OK)
       return cancel_close(window_code);
@@ -1018,7 +1015,7 @@ citizensdk_error_code_t Host::submit_private(
   // non-allocating, so every accepted result—including a successful prepared
   // wallet hidden inside an error-returning acceptance—has a cleanup owner.
   private_requests_.bind(request);
-  // 发布屏障前写出真实编号，早到终态回调可安全观察已绑定请求。
+  // 发布屏障前写出真实编号，早到终态回调可安全观察已绑定请求。 / Write the real number before releasing the barrier, and you can safely observe the bound request when you arrive at the final callback early.
   *out_request = request;
   completion_admission_.publish_route();
   return code;
@@ -1079,19 +1076,19 @@ void Host::vault_retire(const WalletKey &key,
   });
 }
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 } // namespace citizen_sdk::windows
-#else  // 系统差异
+#else  // 系统差异 / System differences
 } // namespace citizen_sdk::linux
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
 
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 namespace citizen_sdk::windows {
-#else  // 系统差异
+#else  // 系统差异 / System differences
 namespace citizen_sdk::linux {
-#endif // 系统差异
+#endif // 系统差异 / System differences
 
 void Host::begin_service() {
   std::lock_guard<std::mutex> guard(service_lock_);
@@ -1140,8 +1137,8 @@ void Host::commit_service_closed() noexcept {
   service_state_ = ServiceState::kClosed;
 }
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 } // namespace citizen_sdk::windows
-#else  // 系统差异
+#else  // 系统差异 / System differences
 } // namespace citizen_sdk::linux
-#endif // 系统差异
+#endif // 系统差异 / System differences

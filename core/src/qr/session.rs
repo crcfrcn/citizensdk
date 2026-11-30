@@ -1,4 +1,4 @@
-//! 管理二维码签名会话，核对账户、期限及真实签名后原子消费响应。
+//! 管理二维码签名会话，核对账户、期限及真实签名后原子消费响应。 / Manage the QR code signature session, check the account, period and the atomic consumption response after the real signature.
 
 use std::collections::BTreeMap;
 use std::time::SystemTime;
@@ -169,10 +169,10 @@ impl<C: QrClock> QrSessionStore<C> {
         Ok(request)
     }
 
-    /// 核对关联、账户、期限和对应算法的实际签名后原子消费响应。
+    /// 核对关联、账户、期限和对应算法的实际签名后原子消费响应。 / Check the atomic consumption response after the actual signature of the association, account, term and corresponding algorithm.
     ///
-    /// 无效签名绝不改变会话状态；同一请求只有首次有效响应可以成功。
-    /// 只验证原会话，不消费；预检与最终消费共用同一账户、期限和transform校验。
+    /// 无效签名绝不改变会话状态；同一请求只有首次有效响应可以成功。 / An invalid signature will never change the session status; only the first valid response of the same request can be successful.
+    /// 只验证原会话，不消费；预检与最终消费共用同一账户、期限和transform校验。 / Only verify the original session, no consumption; pre-inspection and final consumption share the same account, period and transform verification.
     pub fn verify_response(
         &self,
 
@@ -233,7 +233,7 @@ impl<C: QrClock> QrSessionStore<C> {
         Ok((request, response.signature.clone()))
     }
 
-    /// 预检不是可复用授权：每次消费重新执行同一校验，再单次标记消费。
+    /// 预检不是可复用授权：每次消费重新执行同一校验，再单次标记消费。 / The pre-inspection is not a reusable authorization: the same verification is re-executed for each consumption, and then the consumption is marked once.
     pub fn verify_and_consume_response(
         &mut self,
 
@@ -244,7 +244,7 @@ impl<C: QrClock> QrSessionStore<C> {
         Ok(verified)
     }
 
-    /// 仅在持有所属会话锁并刚完成验签后使用。
+    /// 仅在持有所属会话锁并刚完成验签后使用。 / It is only used after holding the session lock and just completing the signature verification.
     pub(crate) fn consume_verified(&mut self, request_id: &str) -> Result<(), QrError> {
         let session = self
             .sessions
@@ -264,7 +264,7 @@ impl<C: QrClock> QrSessionStore<C> {
         self.sessions.remove(request_id).is_some()
     }
 
-    /// 重扫依据本地原请求期限，而不是错误回扫自己声明的期限；不在查询中消费。
+    /// 重扫依据本地原请求期限，而不是错误回扫自己声明的期限；不在查询中消费。 / Re-scan according to the local original request period, instead of mistakenly scanning the time limit declared by yourself; do not consume in the query.
     pub fn is_pending(&self, request_id: &str) -> Result<bool, QrError> {
         let now = self.clock.now_epoch_seconds();
         if now == 0 {

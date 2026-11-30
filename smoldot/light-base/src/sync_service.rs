@@ -49,35 +49,35 @@ mod standalone;
 
 pub use network_service::Role;
 
-/// 当前同步状态机所处的阶段。
+/// 当前同步状态机所处的阶段。 / The current stage of the synchronous state machine.
 ///
-/// 中文注释：该枚举直接来自 smoldot 同步状态机，不由 Dart 根据高度差猜测。
+/// 中文注释：该枚举直接来自 smoldot 同步状态机，不由 Dart 根据高度差猜测。 / Chinese note: This enumeration comes directly from the smoldot synchronous state machine, and is not guessed by Dart based on the height difference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncPhase {
-    /// 普通区块头同步，包含 warp 完成后的少量尾部追赶。
+    /// 普通区块头同步，包含 warp 完成后的少量尾部追赶。 / Ordinary block head synchronization, including a small number of tail catch-up after warp is completed.
     Regular,
-    /// 正在等待或下载 GRANDPA warp proof fragments。
+    /// 正在等待或下载 GRANDPA warp proof fragments。 / Waiting or downloading GRANDPA warp proof fragments.
     WarpDownloadingFragments,
-    /// 正在本地验证已经收到的 GRANDPA warp proof fragments。
+    /// 正在本地验证已经收到的 GRANDPA warp proof fragments。 / The received GRANDPA warp proof fragments are being verified locally.
     WarpVerifyingFragments,
-    /// fragments 已验证，正在下载目标状态、runtime proof 或 call proof。
+    /// fragments 已验证，正在下载目标状态、runtime proof 或 call proof。 / Fragments have been verified and are downloading the target status, runtime proof or call proof.
     WarpDownloadingTargetState,
-    /// 目标 runtime proof 已下载，正在本地构建 runtime。
+    /// 目标 runtime proof 已下载，正在本地构建 runtime。 / The target runtime proof has been downloaded and the runtime is being built locally.
     WarpBuildingRuntime,
-    /// runtime 与必要 proof 已完成，正在构建完整 chain information。
+    /// runtime 与必要 proof 已完成，正在构建完整 chain information。 / Runtime and necessary proof have been completed, and the complete chain information is being built.
     WarpBuildingChainInformation,
 }
 
-/// 本次同步状态机采用的可信 finalized 起点来源。
+/// 本次同步状态机采用的可信 finalized 起点来源。 / The trusted finalized starting source adopted by the synchronous state machine this time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupFinalizedSource {
-    /// 使用签名安装包内置的固定 checkpoint（CitizenApp 当前固定为创世块 `#0`）。
+    /// 使用签名安装包内置的固定 checkpoint（CitizenApp 当前固定为创世块 `#0`）。 / Use the fixed checkpoint built into the signature installation package (CitizenApp is currently fixed as Genesis block `#0`).
     BundledCheckpoint,
-    /// 使用通过 genesis 校验的本机 finalized database。
+    /// 使用通过 genesis 校验的本机 finalized database。 / Use the native finalized database that has passed the genesis verification.
     LocalDatabase,
 }
 
-/// 最近一次导致 warp 无法继续的稳定错误分类。
+/// 最近一次导致 warp 无法继续的稳定错误分类。 / The latest stable misclassification that caused warp to fail to continue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WarpFailure {
     EmptyProof,
@@ -94,39 +94,39 @@ pub enum WarpFailure {
     ChainInformationBuildFailed,
 }
 
-/// 同步过程的结构化可观测快照。
+/// 同步过程的结构化可观测快照。 / Structured and observable snapshots of the synchronous process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncActivitySnapshot {
     pub phase: SyncPhase,
-    /// 本次生命周期真实采用的 finalized 起点来源。
+    /// 本次生命周期真实采用的 finalized 起点来源。 / The finalized starting point source actually adopted by this lifecycle.
     pub startup_finalized_source: Option<StartupFinalizedSource>,
-    /// 本次 addChain 实际采用的 finalized 起点；新安装为内置 checkpoint，老用户可为本机缓存。
+    /// 本次 addChain 实际采用的 finalized 起点；新安装为内置 checkpoint，老用户可为本机缓存。 / The finalized starting point actually adopted by addChain this time; the new installation is a built-in checkpoint, and old users can cache it for the local machine.
     pub startup_finalized_block_number: Option<u64>,
-    /// 本次 addChain 实际采用的 finalized 起点 hash。
+    /// 本次 addChain 实际采用的 finalized 起点 hash。 / The finalized starting point hash actually adopted by this addChain.
     pub startup_finalized_block_hash: Option<[u8; 32]>,
-    /// 已连接 peer 公布的最高 GRANDPA finalized 高度。
+    /// 已连接 peer 公布的最高 GRANDPA finalized 高度。 / The highest GRANDPA finalized height published by the connected peer.
     pub highest_peer_finalized_block_number: Option<u64>,
-    /// 已经构建出完整 chain information 的可信 finalized 高度。
+    /// 已经构建出完整 chain information 的可信 finalized 高度。 / The reliable finalized height of the complete chain information has been built.
     pub current_verified_finalized_block_number: u64,
-    /// `current_verified_finalized_block_number` 对应的 hash。
+    /// `current_verified_finalized_block_number` 对应的 hash。 / The hash corresponding to `current_verified_finalized_block_number`.
     pub current_verified_finalized_block_hash: [u8; 32],
-    /// 当前 fragment proof 指向的 warp 目标高度；完成前不得用于持久化或可用性判断。
+    /// 当前 fragment proof 指向的 warp 目标高度；完成前不得用于持久化或可用性判断。 / The current warp target height pointed to by fragment proof; it shall not be used for persistence or usability judgment before completion.
     pub warp_target_finalized_block_number: Option<u64>,
-    /// `warp_target_finalized_block_number` 对应的 hash；下载 proof 前尚未知，验证 fragment
-    /// 后才填充。
+    /// `warp_target_finalized_block_number` 对应的 hash；下载 proof 前尚未知，验证 fragment / The hash corresponding to `warp_target_finalized_block_number`; not known before downloading proof, verify fragment
+    /// 后才填充。 / Only then can it be filled.
     pub warp_target_finalized_block_hash: Option<[u8; 32]>,
     pub warp_request_count: u64,
-    /// 当前仍在网络层执行的 fragment 请求数。
+    /// 当前仍在网络层执行的 fragment 请求数。 / The number of fragment requests that are still being executed at the network layer.
     pub active_warp_fragment_request_count: u64,
-    /// 当前仍在网络层执行的目标状态 proof 请求数。
+    /// 当前仍在网络层执行的目标状态 proof 请求数。 / The number of target state proof requests that are still being executed at the network layer.
     pub active_warp_storage_request_count: u64,
-    /// 当前仍在网络层执行的 runtime call proof 请求数。
+    /// 当前仍在网络层执行的 runtime call proof 请求数。 / The number of runtime call proof requests that are still being executed at the network layer.
     pub active_warp_call_proof_request_count: u64,
-    /// 已从网络成功解码的 fragment 数量，不代表已经验证。
+    /// 已从网络成功解码的 fragment 数量，不代表已经验证。 / The number of fragments successfully decoded from the network does not mean that they have been verified.
     pub warp_received_fragment_count: u64,
-    /// 已通过 GRANDPA justification 验证的 fragment 数量。
+    /// 已通过 GRANDPA justification 验证的 fragment 数量。 / The number of fragments that have been verified by GRANDPA justification.
     pub warp_verified_fragment_count: u64,
-    /// 被本地验证拒绝的 fragment 数量。
+    /// 被本地验证拒绝的 fragment 数量。 / The number of fragments rejected by local verification.
     pub warp_rejected_fragment_count: u64,
     pub warp_last_failure: Option<WarpFailure>,
 }
@@ -165,7 +165,7 @@ pub struct ConfigRelayChain {
     /// State of the finalized chain.
     pub chain_information: chain::chain_information::ValidChainInformation,
 
-    /// `chain_information` 是来自签名安装包还是本机 database。
+    /// `chain_information` 是来自签名安装包还是本机 database。 / Is `chain_information` from the signature installation package or the local database?
     pub startup_finalized_source: StartupFinalizedSource,
 
     /// Known valid Merkle value and storage value combination for the `:code` key.
@@ -361,9 +361,9 @@ impl<TPlat: PlatformRef> SyncService<TPlat> {
         rx.await.unwrap().into_iter()
     }
 
-    /// 返回同步阶段、启动锚点和 warp 进度。
+    /// 返回同步阶段、启动锚点和 warp 进度。 / Return to the synchronization stage, start anchor point and warp progress.
     ///
-    /// 中文注释：这里只用于诊断和 UI 展示，不得据此参与交易、权限或链上状态判断。
+    /// 中文注释：这里只用于诊断和 UI 展示，不得据此参与交易、权限或链上状态判断。 / Chinese annotation: This is only used for diagnosis and UI display, and cannot participate in transactions, permissions or on-chain status judgment based on it.
     pub async fn sync_activity_snapshot(&self) -> SyncActivitySnapshot {
         let (send_back, rx) = oneshot::channel();
 
@@ -760,7 +760,7 @@ impl<TPlat: PlatformRef> StorageQuery<TPlat> {
                 if let Some(t) = first {
                     t
                 } else {
-                    // peer 列表为空，等待 P2P 层发现/重连后重试（最多 3 次 × 2 秒）。
+                    // peer 列表为空，等待 P2P 层发现/重连后重试（最多 3 次 × 2 秒）。 / The peer list is empty. Wait for the P2P layer to find/reconnect and try again (up to 3 times × 2 seconds).
                     let mut found = None;
                     for _ in 0..3u8 {
                         self.sync_service

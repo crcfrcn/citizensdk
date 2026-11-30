@@ -1,5 +1,5 @@
-# CitizenSDK 的 Hosted Package 从已注入同版原生运行件的完整 Artifact生成。
-# 这里只过滤开发、审计和测试输入；运行时 Dart/Flutter、插件、链资产与原生运行件保留。
+# CitizenSDK 的 Hosted Package 从已注入同版原生运行件的完整 Artifact生成。 / The Hosted Package of CitizenSDK is generated from the complete Artifact that has been injected with the native runtime of the same version.
+# 这里只过滤开发、审计和测试输入；运行时 Dart/Flutter、插件、链资产与原生运行件保留。 / Only development, audit and test input are filtered here; Runtime Dart/Flutter, plug-ins, chain assets and native runtime are retained.
 /.gitignore
 /.pubignore
 /Cargo.lock
@@ -8,12 +8,12 @@
 /CitizenSDK.md
 /pubspec.lock
 
-# 完整源码、测试和技术文档归完整SDK包；Flutter运行包只保留实际接入输入。
-# Apple原生Swift已编入同包XCFramework，Flutter只编译darwin/flutter资源接入。
-# 桌面插件直接编译core/cpp；只排除Rust和所有者测试，不排除其真实共享源码。
+# 完整源码、测试和技术文档归完整SDK包；Flutter运行包只保留实际接入输入。 / The complete source code, test and technical documents belong to the complete SDK package; the Flutter running package only retains the actual access input.
+# Apple原生Swift已编入同包XCFramework，Flutter只编译darwin/flutter资源接入。 / Apple's native Swift has been compiled into the same package XCFramework, and Flutter only compiles darwin/flutter resource access.
+# 桌面插件直接编译core/cpp；只排除Rust和所有者测试，不排除其真实共享源码。 / Desktop plug-ins directly compile core/cpp; only Rust and owner tests are excluded, and their real shared source code is not excluded.
 /core/src/
 /core/tests/
-# 图像实现和构建只归完整源码包；运行接入保留统一公开头。
+# 图像实现和构建只归完整源码包；运行接入保留统一公开头。 / Image implementation and construction only belong to the complete source code package; the operation access retains a unified public header.
 /core/cpp/qr.cc
 /core/cpp/dart.cc
 /core/cpp/CMakeLists.txt
@@ -37,7 +37,7 @@
 !/linux/flutter/plugin.cc
 !/linux/flutter/citizen_sdk_plugin.h
 !/linux/flutter/environment.hpp
-# Windows Hosted只保留同版安装件及当前插件输入，不重编Host/Core。
+# Windows Hosted只保留同版安装件及当前插件输入，不重编Host/Core。 / Windows Hosted only retains the same version of the installer and the current plug-in input, and does not reorganize Host/Core.
 /windows/consumer/
 /windows/testing/
 /windows/host/
@@ -51,23 +51,23 @@
 /windows/cmake/*
 !/windows/cmake/flutter.cmake
 
-# Linux Hosted只保留同版安装件及当前插件输入，不重编Host/Core。
-# 父目录保持可遍历，只排除子项再逐文件恢复官方插件所需源码。
+# Linux Hosted只保留同版安装件及当前插件输入，不重编Host/Core。 / Linux Hosted only retains the same version of the installer and the current plug-in input, and does not reorganize Host/Core.
+# 父目录保持可遍历，只排除子项再逐文件恢复官方插件所需源码。 / The parent directory remains traversable, and only the source code required for the official plug-in is excluded from the sub-item and then restored one by one.
 /linux/cmake/*
 !/linux/cmake/flutter.cmake
 
-# CitizenSDK普通业务由Dart直接调用唯一C ABI；平台通道只承载系统资源、认证与UI。
-# lib/models/account.dart 只负责公开 AccountId/CC58 投影，不处理秘密。
+# CitizenSDK普通业务由Dart直接调用唯一C ABI；平台通道只承载系统资源、认证与UI。 / CitizenSDK general service is directly called by Dart to the unique C ABI; the platform channel only carries system resources, authentication and UI.
+# lib/models/account.dart 只负责公开 AccountId/CC58 投影，不处理秘密。 / Lib/models/account.dart is only responsible for disclosing AccountId/CC58 projection, not dealing with secrets.
 
-# Android Flutter直接编译唯一Kotlin门面；独立AAR构建描述、C++源码与测试只归审计包。
-# 共享JNI保留规则仍由正式Flutter Gradle入口消费，必须随包保留。
+# Android Flutter直接编译唯一Kotlin门面；独立AAR构建描述、C++源码与测试只归审计包。 / Android Flutter directly compiles the unique Kotlin facade; independent AAR construction description, C++ source code and test only belong to the audit package.
+# 共享JNI保留规则仍由正式Flutter Gradle入口消费，必须随包保留。 / The shared JNI retention rule is still consumed by the official Flutter Gradle entrance and must be retained with the package.
 /android/settings.gradle
 /android/src/*.cc
 /android/src/*.hpp
 /android/src/*.txt
 /android/citizensdk.aar
 
-# Dart/Flutter 与各平台工具即使在 dry-run 副本中生成状态，也绝不能进入 Hosted 包。
+# Dart/Flutter 与各平台工具即使在 dry-run 副本中生成状态，也绝不能进入 Hosted 包。 / Even if Dart/Flutter and various platform tools generate status in a dry-run copy, they must not enter the Hosted package.
 /.dart_tool/**
 /build/**
 /**/build/**

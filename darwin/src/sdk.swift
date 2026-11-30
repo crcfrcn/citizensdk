@@ -1,6 +1,6 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 提供Apple公开SDK接口，协调Core实例、请求、回调和销毁排空。
+// 提供Apple公开SDK接口，协调Core实例、请求、回调和销毁排空。 / Provide public Apple SDK interfaces, coordinating Core instances, requests, callbacks, destruction, and draining.
 
 import Foundation
 internal import CitizenSDKInternal
@@ -272,6 +272,8 @@ internal actor Supervisor {
 
 /// Sole owner of one Core handle, callback, result ownership and host context.
 internal final class Core: @unchecked Sendable {
+    private(set) var network:CitizenNetwork?
+    private(set) var storageScope:String=""
     fileprivate enum DeferredStateEvent: Sendable {
         case history(sequence: UInt64)
         case wallet(sequence: UInt64)
@@ -330,28 +332,30 @@ internal final class Core: @unchecked Sendable {
         selectedModules = modules
     }
 
-    static func open(assets: Assets?, storageRoot: URL? = nil,
+    static func open(network: CitizenNetwork?, storageRoot: URL? = nil,
                      applicationID: String? = Bundle.main.bundleIdentifier,
                      modules: CitizenSDKModules = .full) throws -> Core {
         try validateModules(modules)
-        // QR不依赖存储或金库；统一资源组允许该选择使用空资源，仍由Rust校验模块。
+        // QR不依赖存储或金库；统一资源组允许该选择使用空资源，仍由Rust校验模块。 / QR does not depend on storage or vault; the unified resource group allows the selection to use empty resources, and the module is still verified by Rust.
+        let requiresNetwork=modules.contains(.chain) || modules.usesSecrets
+        guard requiresNetwork == (network != nil) else {throw CitizenSDKError(.invalidArgument,"模块与国家快照不一致")}
+        if let network {_ = try CitizenNetwork(countryCode:network.countryCode,data:network.data,modules:modules)}
         let needsHost = modules.contains(.chain) || modules.contains(.history) || modules.usesSecrets
         let host = needsHost
-            ? try Host(root: storageRoot, applicationID: applicationID, modules: modules)
+            ? try Host(root: storageRoot, applicationID: applicationID, modules: modules,network:network!)
             : nil
         var handle: UInt64 = 0
         let name = Data("CitizenSDK".utf8)
         let version = Data("1.0.0".utf8)
         let create: (UnsafePointer<citizensdk_stores_v1_t>?) -> Int32 = { stores in
-            withViews([assets?.manifest ?? Data(), assets?.chainSpec ?? Data(), assets?.lightSyncState ?? Data(), name, version]) { views in
+            withViews([Data((network?.countryCode ?? "").utf8), network?.data ?? Data(), name, version]) { views in
                 var options = citizensdk_create_options_t()
                 options.struct_size = UInt32(MemoryLayout<citizensdk_create_options_t>.size)
                 options.abi_version = CITIZENSDK_ABI_VERSION
-                options.asset_manifest = views[0]
-                options.chain_spec = views[1]
-                options.light_sync_state = views[2]
-                options.system_name = views[3]
-                options.system_version = views[4]
+                options.country_code = views[0]
+                options.network_config = views[1]
+                options.system_name = views[2]
+                options.system_version = views[3]
                 return citizensdk_create(&options,modules.rawValue,stores,&handle)
             }
         }
@@ -365,6 +369,7 @@ internal final class Core: @unchecked Sendable {
         try Checks.requireOK(code, "CitizenSDK Core creation failed")
         guard handle != 0 else { throw CitizenSDKError(.integrity, "Core returned an empty instance handle") }
         let core = Core(handle: handle, modules: modules)
+        core.network=network;core.storageScope=host?.scope ?? ""
         // Arm before exposing this object or installing a passUnretained
         // callback context. The lease also keeps every Host context live.
         if let host {
@@ -423,7 +428,7 @@ internal final class Core: @unchecked Sendable {
     }
 
 
-    /// 只委托Core接纳外壳序号，不分配异步请求或复制计数状态。
+    /// 只委托Core接纳外壳序号，不分配异步请求或复制计数状态。 / Only entrust Core to accept the shell serial number, and do not assign asynchronous requests or copy count status.
     func acceptRequestSequence(_ sequence: Int64) throws {
         try callLock.withLock {
             try requireOpen()
@@ -481,7 +486,7 @@ internal final class Core: @unchecked Sendable {
     }
 
     func inspectWallets() throws -> CitizenSDKOperation<CitizenWalletInspection> {
-        // 使用同一真实结果及原完成所有权转交，不建立第二目录或额外查库。
+        // 使用同一真实结果及原完成所有权转交，不建立第二目录或额外查库。 / Use the same real result and the original transfer of ownership, and do not establish a second directory or check the library.
         try begin(accept: { citizensdk_get_wallet_state(handle, $0) }, decode: {
             CitizenWalletInspection(owner: self, result: $0, state: try Read.walletState($0))
         }, retainsResult: true)
@@ -534,7 +539,7 @@ internal final class Core: @unchecked Sendable {
 
 
 
-    /// 私有回调只借用受控显示缓冲；普通请求只解码 Empty，并持有 context 到真实终态。
+    /// 私有回调只借用受控显示缓冲；普通请求只解码 Empty，并持有 context 到真实终态。 / Private callbacks only borrow controlled display buffers; ordinary requests only decode Empty and hold context to the real end state.
     func openPrivateKeyView(accountID: Data, buffer: PrivateKeyReceiver)
         throws -> (UInt64, CitizenSDKOperation<Void>) {
         var account = try cAccount(accountID)
@@ -638,7 +643,7 @@ internal final class Core: @unchecked Sendable {
 
 
 
-    /// 同步借用受控输入，只返回Core校验事实，不带UI文案或规范化后的秘密。
+    /// 同步借用受控输入，只返回Core校验事实，不带UI文案或规范化后的秘密。 / Synchronously borrow controlled input, only return Core verification facts, without UI copywriting or standardized secrets.
     static func validateWalletInput(_ value: String, kind: UInt32, wordCount: UInt32) throws -> CitizenWalletInputValidation {
         guard (kind == 1 && wordCount == 0) || (kind == 2 && [12, 18, 24].contains(wordCount)) else {
             throw CitizenSDKError(.invalidArgument, "wallet input kind or word count is invalid")
@@ -689,12 +694,12 @@ internal final class Core: @unchecked Sendable {
         try begin(accept: { citizensdk_reconcile_wallet_cleanup(handle, $0) }, decode: Read.empty)
     }
 
-    /// 资源或资产创建前先由核心拒绝非法组合；平台不复制模块依赖规则。
+    /// 资源或资产创建前先由核心拒绝非法组合；平台不复制模块依赖规则。 / Before the creation of resources or assets, the core rejects illegal combination; the platform does not copy the module dependency rules.
     static func validateModules(_ modules: CitizenSDKModules) throws {
         try Checks.requireOK(citizensdk_validate_modules(modules.rawValue), "Invalid CitizenSDK modules")
     }
 
-    /// 无实例、无宿主资源的公开验签，只借用公开输入并调用同一 Rust 实现。
+    /// 无实例、无宿主资源的公开验签，只借用公开输入并调用同一 Rust 实现。 / Public signature verification without instance and host resources only borrows public input and calls the same Rust implementation.
     static func encodePayload(kind: UInt32, fieldsJSON: String, payload: Data) throws -> Data {
         let fields = Data(fieldsJSON.utf8)
         guard (1...6).contains(kind), fields.count <= 4096, payload.count <= 16 * 1024 * 1024 else {
@@ -774,7 +779,7 @@ internal final class Core: @unchecked Sendable {
                 return value
             })
         }
-        // Core已原子标记领取；显式release单独归还原引用，释放失败不能掩盖已接纳的签名操作。
+        // Core已原子标记领取；显式release单独归还原引用，释放失败不能掩盖已接纳的签名操作。 / Core has been atomically marked for collection; explicit release is returned to the return reference separately, and the failure of release cannot cover up the accepted signature operation.
         return operation
     }
 
@@ -851,7 +856,7 @@ internal final class Core: @unchecked Sendable {
         }
     }
 
-    /// 同一结果复制实现同时服务QR与无实例载荷编码，不复制算法或改变输出上限。
+    /// 同一结果复制实现同时服务QR与无实例载荷编码，不复制算法或改变输出上限。 / The same result replication realizes simultaneous service QR and no instance load coding, without copying the algorithm or changing the output upper limit.
     fileprivate static func coreOutput(maximum: UInt64,
                           _ call: (UnsafeMutablePointer<UInt8>?, UInt64,
                                    UnsafeMutablePointer<UInt64>) -> Int32) throws -> Data {
@@ -1336,7 +1341,7 @@ internal final class Core: @unchecked Sendable {
         do { outcome = .success(try pending.decode(result)) }
         catch { outcome = .failure(error) }
         if pending.retainsResult, case .success = outcome {
-            // 只有 QrReview 转移结果所有权，内部 owner 在确认接纳或取消后释放。
+            // 只有 QrReview 转移结果所有权，内部 owner 在确认接纳或取消后释放。 / Only QrReview transfers the ownership of the results, and the internal owner is released after confirming the acceptance or cancellation.
             pending.complete(outcome)
             return
         }
@@ -1438,7 +1443,7 @@ internal final class Core: @unchecked Sendable {
         } }
     }
 
-    fileprivate static func withViews<T>(_ values: [Data], body: ([citizensdk_bytes_view_t]) throws -> T) rethrows -> T {
+    internal static func withViews<T>(_ values: [Data], body: ([citizensdk_bytes_view_t]) throws -> T) rethrows -> T {
         func descend(_ index: Int, _ collected: [citizensdk_bytes_view_t]) throws -> T {
             if index == values.count { return try body(collected) }
             return try values[index].withUnsafeBytes { bytes in
@@ -1485,7 +1490,7 @@ private extension NSRecursiveLock {
 import CoreGraphics
 import ImageIO
 
-/// 同实例真实钱包快照的拥有者；释放与接纳共用锁，不暴露Core句柄。
+/// 同实例真实钱包快照的拥有者；释放与接纳共用锁，不暴露Core句柄。 / The owner of the real wallet snapshot of the same instance; release and accept shared locks without exposing the Core handle.
 public final class CitizenWalletInspection: @unchecked Sendable {
     public let state: CitizenWalletState
     private let owner: Core
@@ -1527,8 +1532,8 @@ public final class CitizenWalletInspection: @unchecked Sendable {
 
 /// Native Swift facade for one CitizenSDK Core instance.
 ///
-/// 不暴露Core裸句柄，不提供页面或窗口。显式钱包输入和受控备份资源可短时
-/// 携带敏感内容；普通签名只引用SDK金库，界面与展示文案由宿主负责。
+/// 不暴露Core裸句柄，不提供页面或窗口。显式钱包输入和受控备份资源可短时 / Do not expose Core bare handles, and do not provide pages or windows. Emplicit wallet input and controlled backup resources can be short-time
+/// 携带敏感内容；普通签名只引用SDK金库，界面与展示文案由宿主负责。 / Carry sensitive content; ordinary signatures only refer to the SDK vault, and the host is responsible for the interface and display copy.
 public final class CitizenSdk: @unchecked Sendable {
     @_spi(CitizenSDKFlutter) public func detachFfi() {
         let core=self.core
@@ -1556,23 +1561,24 @@ return try core.ffiHandle()}
         CloseGate.shared.registerOpen(self)
     }
 
-    /// 未选择链时不读取链资产；钱包、签名和链均由同一核心按模块装配。
-    public static func open(modules: CitizenSDKModules = .full) throws -> CitizenSdk {
+    /// 钱包、签名和链先校验国家快照；纯QR不读取国家文件。 / Wallet, signing and chain validate the national snapshot first; QR-only reads no national file.
+    public var network:CitizenNetwork? {core.network}
+    public var storageScope:String {core.storageScope}
+    public static func prepareNetwork(countryCode:String,modules:CitizenSDKModules = .full) throws -> CitizenNetwork {
         try Core.validateModules(modules)
-        let core = try Core.open(
-            assets: modules.contains(.chain) ? Assets.load() : nil, modules: modules
-        )
-        return try finishOpen(core)
+        return try CitizenNetwork(countryCode:countryCode,data:Assets.load(countryCode:countryCode),modules:modules)
     }
-
-    internal static func open(storageRoot: URL, applicationID: String? = Bundle.main.bundleIdentifier,
-                              assets: Assets? = nil, modules: CitizenSDKModules = .full) throws -> CitizenSdk {
+    public static func open(modules:CitizenSDKModules = .full,network:CitizenNetwork? = nil,storageRoot:URL? = nil) throws -> CitizenSdk {
         try Core.validateModules(modules)
-        let core = try Core.open(
-            assets: modules.contains(.chain) ? (assets ?? Assets.load()) : nil,
-            storageRoot: storageRoot, applicationID: applicationID, modules: modules
-        )
-        return try finishOpen(core)
+        let selected=modules.contains(.chain) || modules.usesSecrets
+            ? try network ?? prepareNetwork(countryCode:"CN",modules:modules):nil
+        if selected == nil && network != nil {throw CitizenSDKError(.invalidArgument,"纯QR不接收网络")}
+        return try finishOpen(Core.open(network:selected,storageRoot:storageRoot,modules:modules))
+    }
+    internal static func open(storageRoot:URL,applicationID:String?,network:CitizenNetwork? = nil,modules:CitizenSDKModules = .full) throws -> CitizenSdk {
+        let selected=modules.contains(.chain) || modules.usesSecrets
+            ? try network ?? prepareNetwork(countryCode:"CN",modules:modules):nil
+        return try finishOpen(Core.open(network:selected,storageRoot:storageRoot,applicationID:applicationID,modules:modules))
     }
 
     private static func finishOpen(_ core: Core) throws -> CitizenSdk {
@@ -1636,7 +1642,7 @@ return try core.ffiHandle()}
         try await (core.begin(accept: { citizensdk_start(core.handle, $0) }, decode: Read.empty)).value()
     }
 
-    /// Flutter资源通道在参数解码前调用；公共接纳算法只在Rust Core实现。
+    /// Flutter资源通道在参数解码前调用；公共接纳算法只在Rust Core实现。 / Flutter resource channels are called before parameter decoding; the public acceptance algorithm is only implemented in Rust Core.
     @_spi(CitizenSDKFlutter) public func acceptRequestSequence(_ sequence: Int64) throws {
         let core=self.core
 
@@ -1828,7 +1834,7 @@ var block = core.cBlock((state).finalized)
             }
         }).value() }
 
-    /// 返回 Core 固定链身份的创世哈希；只要求启用 chain，不要求启动或同步轻节点。
+    /// 返回 Core 发行包链身份的创世哈希；只要求启用 chain，不要求启动或同步轻节点。 / Return the creation hash of the Core distribution package chain identity; only the chain is required to be enabled, not required to start or synchronize the light node.
     public func genesisHash() throws -> Data {
         let core=self.core
  return try (core.callLock.withLock {
@@ -1851,7 +1857,7 @@ var account = try core.cAccount((InputLimits.accountID(accountID)))
         }).value()
     }
 
-    /// 同一已验证 finalized 块的批量余额；保持输入顺序和重复项，空列表仍交由 Core 校验状态。
+    /// 同一已验证 finalized 块的批量余额；保持输入顺序和重复项，空列表仍交由 Core 校验状态。 / The batch balance of the same verified finalized block; keep the input order and duplicate items, and the empty list is still checked by Core.
     public func accountBalances(accountIDs: [Data]) async throws -> [CitizenAccountBalance] {
         let core=self.core
 
@@ -1940,7 +1946,7 @@ let address = Data((cc58Address).utf8), nameBytes = Data((checkedName).utf8)
         })
     }
 
-    /// 默认顺序只经原默认账户授权的同一Core CAS提交，不在绑定层另建变更门。
+    /// 默认顺序只经原默认账户授权的同一Core CAS提交，不在绑定层另建变更门。 / The default order is only submitted through the same Core CAS authorized by the original default account, and no change door is built at the binding layer.
     public func beginDefaultAccountChange(expectedRevision: UInt64, accountIDs: [Data], ttlSeconds: UInt64 = 90) throws -> CitizenSDKOperation<CitizenDefaultAccountChangeOutcome> {
         let core=self.core
 
@@ -1966,7 +1972,7 @@ let address = Data((cc58Address).utf8), nameBytes = Data((checkedName).utf8)
         })
     }
 
-    /// 付款选择与钱包级改名不进入签名/默认账户变更；原子修订由Core验证。
+    /// 付款选择与钱包级改名不进入签名/默认账户变更；原子修订由Core验证。 / Payment selection and wallet-level name change do not enter the signature/default account change; atomic revision is verified by Core.
     public func setActiveWallet(expectedRevision: UInt64, walletIndex: UInt32) throws -> CitizenSDKOperation<CitizenWalletState> {
         let core=self.core
 
@@ -2018,7 +2024,7 @@ var account = try core.cAccount((InputLimits.accountID(accountID)))
         }
     }
 
-    /// 普通清除不追加授权；“签名并删除”在Core内先完成真实授权签名。
+    /// 普通清除不追加授权；“签名并删除”在Core内先完成真实授权签名。 / Ordinary clearing does not add authorization; "Sign and Delete" completes the real authorization signature in Core first.
     public func deleteWallet() throws -> CitizenSDKOperation<CitizenWalletState> {
         let core=self.core
  return try (core.begin(accept: { citizensdk_delete_wallet(core.handle, $0) }, decode: Read.walletState)) }
@@ -2042,7 +2048,7 @@ var account = try core.cAccount((InputLimits.accountID(accountID)))
         return result
     }
 
-    /// 签名是独立公开模块，不要求开启钱包管理或轻节点。
+    /// 签名是独立公开模块，不要求开启钱包管理或轻节点。 / The signature is an independent public module, which does not require opening wallet management or light nodes.
 
 
     public func qrParse(_ text: String) throws -> CitizenQRDocument {
@@ -2105,7 +2111,7 @@ var account = try core.cAccount((signerAccountID))
         return try (core.qrString(output))
     }
 
-    /// 同实例非消费验签；不会提交交易或改变目录。
+    /// 同实例非消费验签；不会提交交易或改变目录。 / The same instance does not consume signature verification; will not submit transactions or change the catalog.
     public func qrValidateSignResponse(sessionID: String, response: String) throws {
         let core=self.core
 
@@ -2204,7 +2210,7 @@ guard let first = try core.qrDecodeLuminanceAll(data, width: width, height: heig
         })
     }
 
-    /// ImageIO仅解编码图片像素，所有码识别、协议与用途判断复用SDK唯一链路。
+    /// ImageIO仅解编码图片像素，所有码识别、协议与用途判断复用SDK唯一链路。 / ImageIO only de-encodes picture pixels, and all code recognition, protocol and use judgment reuse SDK unique links.
     public func decodeImage(_ encodedImage: Data, purpose: CitizenQRScanPurpose) throws -> [CitizenQRScanResult] {
         let core=self.core
 
@@ -2297,7 +2303,7 @@ guard let first = try core.qrDecodeLuminanceAll(data, width: width, height: heig
         }
     }
 
-    /// 显式私钥查看只返回资源；警告、确认、显示与清屏仍由宿主原UI负责。
+    /// 显式私钥查看只返回资源；警告、确认、显示与清屏仍由宿主原UI负责。 / The explicit private key view only returns resources; the host's original UI is still responsible for warning, confirmation, display and clearing.
     @MainActor
     public func openPrivateKey(accountID: Data) async throws -> CitizenSDKPrivateKey {
         let ticket = try CloseGate.shared.reserve(self)
@@ -2614,7 +2620,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         }
     }
 
-    /// 下一编号由Core同一次身份校验和提交决定，宿主不能先读max+1再提交。
+    /// 下一编号由Core同一次身份校验和提交决定，宿主不能先读max+1再提交。 / The next number is decided by Core's identity checksum submission, and the host cannot read max+1 before submitting.
     public func addNextAccount(mnemonic: String, password: String = "", derivation: CitizenAccountDerivation = .automatic) throws -> CitizenSDKOperation<CitizenWalletProfile> {
         let core=self.core
 
@@ -2656,7 +2662,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         try inspections.forEach { try $0.release() }
     }
 
-    /// 接纳至资源登记之间持有短生命周期票据；不是UI窗口所有权，不禁止同实例其它资源。
+    /// 接纳至资源登记之间持有短生命周期票据；不是UI窗口所有权，不禁止同实例其它资源。 / Hold a short lifecycle bill between the acceptance and resource registration; it is not the ownership of the UI window, and other resources of the same instance are not prohibited.
     private func resourceOperation<T: Sendable>(_ create: () throws -> CitizenSDKOperation<T>) throws -> CitizenSDKOperation<T> {
         try requireResourceAdmission()
         let ticket = try CloseGate.shared.reserve(self)
@@ -2716,7 +2722,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         guard !closed && !resourcesClosing else { throw CitizenSDKError(.cancelled, "SDK is closing resources") }
     }
 
-    /// Flutter关闭先撤销已交付和仍在打开的资源，再等待其真实任务，避免权限等待死锁。
+    /// Flutter关闭先撤销已交付和仍在打开的资源，再等待其真实任务，避免权限等待死锁。 / Flutter closes the delivered and still open resources, and then waits for its real task to avoid permission waiting for deadlock.
     @_spi(CitizenSDKFlutter)
     public func requestResourceClose() {
         stateLock.lock()
@@ -2816,10 +2822,10 @@ var account = try core.cAccount((intent).accountID)
 
 }
 
-/// 本地签名始终经核心账户归属检查与设备金库授权；公开验签不创建钱包或访问金库。
+/// 本地签名始终经核心账户归属检查与设备金库授权；公开验签不创建钱包或访问金库。 / The local signature has always been authorized by the core account attribution check and the device vault; the public signature verification does not create a wallet or access the vault.
 
 
-/** 原关闭预约状态机的非UI部分：允许多个资源接纳票据，部分teardown失败保持只准关闭重试。 */
+/** 原关闭预约状态机的非UI部分：允许多个资源接纳票据，部分teardown失败保持只准关闭重试。 / The non-UI part of the original closed appointment status machine: multiple resources are allowed to accept bills, and some teardown failures are only allowed to close and try again. */
 internal final class CloseGate: @unchecked Sendable {
     enum Status { case open, owned, closing, closed }
     struct CloseReservation: Equatable, Sendable {

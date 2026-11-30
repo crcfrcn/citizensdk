@@ -1,4 +1,4 @@
-// 提供Linux Flutter测试的公开值和独占临时目录辅助工具。
+// 提供Linux Flutter测试的公开值和独占临时目录辅助工具。 / Provide public values and exclusive temporary directory auxiliary tools for Linux Flutter testing.
 
 #ifndef LINUX_FLUTTER_HPP
 #define LINUX_FLUTTER_HPP

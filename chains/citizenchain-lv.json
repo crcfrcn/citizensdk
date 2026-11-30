@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-lv",
+  "properties": {
+    "countryCode": "LV",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 97,
+    "tokenSymbol": "LVL",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bank.lv/"
+  },
+  "name": "CitizenChainLV",
+  "chainType": "Live",
+  "protocolId": "citizenchain-lv"
+}

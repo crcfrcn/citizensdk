@@ -1,6 +1,6 @@
-// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。
+// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。 / The SDK test is the same function, and the original XCTest class, assertions and lifecycle are retained.
 
-// 验证Apple钱包准备、恢复与异步操作的资源生命周期。
+// 验证Apple钱包准备、恢复与异步操作的资源生命周期。 / Verify the resource lifecycle of Apple wallet preparation, recovery and asynchronous operation.
 
 import XCTest
 @testable import CitizenSDK
@@ -138,7 +138,7 @@ final class WalletTests: XCTestCase {
     }
 }
 
-// 以合成字节验证敏感缓冲区借用、复制和清零。
+// 以合成字节验证敏感缓冲区借用、复制和清零。 / Verify the borrowing, copying and zeroing of sensitive buffers with synthetic bytes.
 
 import Foundation
 
@@ -163,9 +163,9 @@ final class BytesTests: XCTestCase {
     func testPrivateViewBufferHasBoundedHexRenderingAndRejectsLateDisplay() throws {
         let display = PrivateKeyReceiver()
         display.bind(7)
-        // 仅构造公开合成字节验证显示边界，不创建或读取钱包/真实密钥。
+        // 仅构造公开合成字节验证显示边界，不创建或读取钱包/真实密钥。 / Only construct the public composite byte verification display boundary, do not create or read the wallet/real key.
         let source = (0..<32).map(UInt8.init)
-        // XCTest断言所在借用闭包可抛错；经try传回测试运行器，不吞掉失败或延长指针寿命。
+        // XCTest断言所在借用闭包可抛错；经try传回测试运行器，不吞掉失败或延长指针寿命。 / The borrowed closure where XCTest assertions is located can throw errors; it is sent back to the test runner through try, which does not swallow failure or extend the pointer life.
         try source.withUnsafeBufferPointer { bytes in
             let borrowed = citizensdk_bytes_view_t(data: bytes.baseAddress, len: 32)
             XCTAssertEqual(display.receive(viewID: 8, bytes: borrowed), CitizenSDKErrorCode.cancelled.rawValue)
@@ -209,7 +209,7 @@ final class BytesTests: XCTestCase {
     }
 }
 
-// 恢复前的识别不能完成恢复验收；状态只在锁内读写。
+// 恢复前的识别不能完成恢复验收；状态只在锁内读写。 / The identification before recovery cannot complete the recovery acceptance; the status can only be read and written in the lock.
 private final class CapturePhase: @unchecked Sendable {
     private let lock=NSLock()
     private var resumed=false, preview=false, scanned=false
@@ -224,7 +224,7 @@ private final class CapturePhase: @unchecked Sendable {
     }
 }
 
-// 同一显式硬件组使用SDK实际采集管线；对端展示公开测试账户的二维码。
+// 同一显式硬件组使用SDK实际采集管线；对端展示公开测试账户的二维码。 / The same explicit hardware group uses the SDK to actually collect the pipeline; the QR code of the public test account is displayed at the other end.
 extension HardwareTests {
     func testPhysicalCameraPauseResumeScanAndDrain() async throws {
         XCTAssertEqual(ProcessInfo.processInfo.environment["CITIZENSDK_HARDWARE"],"true")

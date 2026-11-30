@@ -1,8 +1,8 @@
-//! 定义五类真实存储接口、CAS快照、密文状态和持久容量契约。
+//! 定义五类真实存储接口、CAS快照、密文状态和持久容量契约。 / Define five types of real storage interfaces, CAS snapshots, cidtext status and persistent capacity contracts.
 
 #![forbid(unsafe_code)]
 
-// 只接受系统金库密文信封、写入所有权与永久删除墓碑的专用仓储。
+// 只接受系统金库密文信封、写入所有权与永久删除墓碑的专用仓储。 / Dedicated storage accepts only system-vault ciphertext envelopes, write ownership, and permanent deletion tombstones.
 
 use crate::chain::AccountId32;
 use crate::error::ContractError;
@@ -12,10 +12,10 @@ use crate::error::ContractResult;
 use crate::wallet::vault::EncryptedSecretEnvelope;
 use crate::wallet::vault::SecretRef;
 
-/// 一个 SecretRef 的持久状态。
+/// 一个 SecretRef 的持久状态。 / A persistent state of SecretRef.
 ///
-/// `Tombstone` 必须永久保留：它是跨 Engine/跨进程阻止 provisioning late writer 在
-/// cleanup 完成后复活密文的唯一持久屏障。SecretRef 本身不可复用，因此墓碑不需要回收。
+/// `Tombstone` 必须永久保留：它是跨 Engine/跨进程阻止 provisioning late writer 在 / `Tombstone` must be kept permanently: it is a cross-Engine/cross-process blocking provisioning late writer in
+/// cleanup 完成后复活密文的唯一持久屏障。SecretRef 本身不可复用，因此墓碑不需要回收。 / After cleanup is completed, the only lasting barrier to revive the ciphertext. SecretRef itself cannot be reused, so the tombstone does not need to be recycled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EncryptedSecretBlobState {
     Vacant,
@@ -41,7 +41,7 @@ impl EncryptedSecretBlobState {
     }
 }
 
-/// 单个精确 SecretRef 的 CAS 快照。
+/// 单个精确 SecretRef 的 CAS 快照。 / A single accurate CAS snapshot of SecretRef.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EncryptedSecretBlobSnapshot {
     revision: u64,
@@ -97,7 +97,7 @@ impl EncryptedSecretBlobSnapshot {
         Ok(Self { revision, state })
     }
 
-    /// 生成唯一合法的下一 revision。墓碑是终态，任何 late writer 都不能复活该槽。
+    /// 生成唯一合法的下一 revision。墓碑是终态，任何 late writer 都不能复活该槽。 / Generate the only legal next revision. The tombstone is the final state, and no late writer can revive the slot.
     pub fn try_advance(
         &self,
         next: EncryptedSecretBlobState,
@@ -129,17 +129,17 @@ impl EncryptedSecretBlobSnapshot {
     }
 }
 
-/// 已加密秘密的精确身份仓储；API 在类型上拒绝 `SecretBuffer` 和普通明文字节。
+/// 已加密秘密的精确身份仓储；API 在类型上拒绝 `SecretBuffer` 和普通明文字节。 / Encrypted secret precise identity warehousing; API rejects `SecretBuffer` and ordinary clear text segage in terms of type.
 pub trait EncryptedSecretBlobStore: Send + Sync {
-    /// 只读检查该账户在当前仓储全部钱包/代际/owner下是否仍有sealed秘密。
-    /// Vacant/Tombstone不算秘密；失败、取消或不可证明完整范围必须报错，不能返回false。
+    /// 只读检查该账户在当前仓储全部钱包/代际/owner下是否仍有sealed秘密。 / Read-only check whether the account still has sealed secrets under all wallets/intergenerations/owners in the current storage.
+    /// Vacant/Tombstone不算秘密；失败、取消或不可证明完整范围必须报错，不能返回false。 / Vacant/Tombstone is not a secret; failure, cancellation or unproof of the complete range must report an error and cannot return false.
     fn has_account_secret(&self, account_id: AccountId32) -> ContractFuture<'_, bool>;
 
     fn load(&self, secret_ref: SecretRef) -> ContractFuture<'_, EncryptedSecretBlobSnapshot>;
 
-    /// 实现必须以 [`EncryptedSecretBlobSnapshot::try_advance`] 校验状态迁移；cleanup
-    /// 必须写永久 `Tombstone`，不能物理删除成可再次写入的空槽。调用返回前必须回读
-    /// 确认完整候选状态。
+    /// 实现必须以 [`EncryptedSecretBlobSnapshot::try_advance`] 校验状态迁移；cleanup / The implementation must be migrated with [`EncryptedSecretBlobSnapshot::try_advance`] verification status; cleanup
+    /// 必须写永久 `Tombstone`，不能物理删除成可再次写入的空槽。调用返回前必须回读 / Permanent `Tombstone` must be written, and cannot be physically deleted into an empty slot that can be written again. The call must be read back before returning.
+    /// 确认完整候选状态。 / Confirm the complete candidate status.
     fn compare_and_swap(
         &self,
         secret_ref: SecretRef,
@@ -148,7 +148,7 @@ pub trait EncryptedSecretBlobStore: Send + Sync {
     ) -> ContractFuture<'_, EncryptedSecretBlobSnapshot>;
 }
 
-/// 带 CAS revision 的轻节点数据库快照。
+/// 带 CAS revision 的轻节点数据库快照。 / A snapshot of the light node database with CAS revision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChainDatabaseSnapshot {
     revision: u64,
@@ -171,11 +171,11 @@ impl ChainDatabaseSnapshot {
 }
 
 
-/// 只保存公开轻节点数据库。钱包资料、历史、密文和明文秘密均不得进入本合同。
+/// 只保存公开轻节点数据库。钱包资料、历史、密文和明文秘密均不得进入本合同。 / Only save the public light node database. Wallet information, history, cytertext and plaintext secrets shall not be included in this contract.
 pub trait ChainDatabaseStore: Send + Sync {
     fn load(&self) -> ContractFuture<'_, ChainDatabaseSnapshot>;
 
-    /// 以 revision 原子提交；实现必须处理“写已落盘后抛错”的回读收敛。
+    /// 以 revision 原子提交；实现必须处理“写已落盘后抛错”的回读收敛。 / Commit atomically using revision; implementations must reread and reconcile a write that reached persistent storage before throwing.
     fn compare_and_swap(
         &self,
         expected_revision: u64,
@@ -184,41 +184,41 @@ pub trait ChainDatabaseStore: Send + Sync {
 }
 
 
-/// 跨平台宿主最多持久化 64 个准确块的 runtime context。
+/// 跨平台宿主最多持久化 64 个准确块的 runtime context。 / The cross-platform host can persist up to 64 accurate blocks of runtime context.
 ///
-/// 这是可重建性能缓存的资源上限，不限制 Core 当前内存可使用的 runtime metadata。
+/// 这是可重建性能缓存的资源上限，不限制 Core 当前内存可使用的 runtime metadata。 / This is the resource limit that can rebuild the performance cache, and does not limit the available runtime metadata of Core's current memory.
 pub const MAX_PERSISTED_RUNTIME_CONTEXTS: usize = 64;
 
 
-/// 单条持久 runtime cache 记录允许承载的 metadata 字节数。
+/// 单条持久 runtime cache 记录允许承载的 metadata 字节数。 / A single persistent runtime cache record allows the number of metadata bytes allowed to be carried.
 ///
-/// 四个平台把完整 host record 限制为 8 MiB；扣除 56-byte host envelope 与
-/// 55-byte typed runtime context 字段后，剩余字节才能用于 metadata。更大的、但仍符合
-/// [`crate::chain::MAX_RUNTIME_METADATA_BYTES`] 的 metadata 可以在 Core 内存中使用，不进入持久缓存。
+/// 四个平台把完整 host record 限制为 8 MiB；扣除 56-byte host envelope 与 / Four platforms limit the complete host record to 8 MiB; deduct 56-byte host envelope and
+/// 55-byte typed runtime context 字段后，剩余字节才能用于 metadata。更大的、但仍符合 / After the 55-byte typed runtime context field, the remaining bytes can be used for metadata. Bigger, but still in line with
+/// [`crate::chain::MAX_RUNTIME_METADATA_BYTES`] 的 metadata 可以在 Core 内存中使用，不进入持久缓存。 / The metadata of [`crate::chain::MAX_RUNTIME_METADATA_BYTES`] can be used in Core memory without entering the persistent cache.
 pub const MAX_PERSISTED_RUNTIME_METADATA_BYTES: usize = (8 * 1024 * 1024) - 56 - 55;
 
 
-/// Runtime cache 只能按准确块哈希命中，不能只按 specVersion 猜测块身份。
+/// Runtime cache 只能按准确块哈希命中，不能只按 specVersion 猜测块身份。 / Runtime cache can only hit according to the exact block hash, and cannot only guess the block identity according to specVersion.
 pub trait RuntimeCacheStore: Send + Sync {
     fn load(&self, block_hash: Hash32) -> ContractFuture<'_, Option<RuntimeContext>>;
 
-    /// 写入的 context 自带同块 runtime version、transaction version 与 metadata。
+    /// 写入的 context 自带同块 runtime version、transaction version 与 metadata。 / The written context has the same runtime version, transaction version and metadata.
     ///
-    /// 实现必须把插入/替换和 FIFO 淘汰放在同一事务中，提交后至多保留
-    /// [`MAX_PERSISTED_RUNTIME_CONTEXTS`] 条；相同 block hash 的替换只占一条。
+    /// 实现必须把插入/替换和 FIFO 淘汰放在同一事务中，提交后至多保留 / Implement insertion/replacement and FIFO eviction in the same transaction, retaining at most
+    /// [`MAX_PERSISTED_RUNTIME_CONTEXTS`] 条；相同 block hash 的替换只占一条。 / [`MAX_PERSISTED_RUNTIME_CONTEXTS`] entries; replacement for the same block hash occupies only one entry.
     fn store(&self, context: RuntimeContext) -> ContractFuture<'_, ()>;
 
     fn delete(&self, block_hash: Hash32) -> ContractFuture<'_, ()>;
 }
 
 
-/// 只保存 `WalletState`。冷账户没有秘密引用；助记词、母种子、mini-secret、私钥和签名
-/// 均不属于该类型。宿主必须把完整状态作为一个 CAS 单元，不能把账户顺序另存为影子真源。
+/// 只保存 `WalletState`。冷账户没有秘密引用；助记词、母种子、mini-secret、私钥和签名 / Only save `WalletState`. There is no secret reference in the cold account; mnemonic phrase, parent seed, mini-secret, private key and signature
+/// 均不属于该类型。宿主必须把完整状态作为一个 CAS 单元，不能把账户顺序另存为影子真源。 / All of them do not belong to this type. The host must take the complete state as a CAS unit, and cannot save the account order as a shadow source.
 pub trait WalletProfileStore: Send + Sync {
     fn load(&self) -> ContractFuture<'_, WalletState>;
 
-    /// `next.revision` 必须等于 `expected_revision + 1`，并以底层原子 CAS 提交。
-    /// 写后异常必须完整回读：等于候选状态才收敛为成功，否则报告冲突/存储错误。
+    /// `next.revision` 必须等于 `expected_revision + 1`，并以底层原子 CAS 提交。 / `next.revision` must be equal to `expected_revision + 1` and submitted with the bottom atom CAS.
+    /// 写后异常必须完整回读：等于候选状态才收敛为成功，否则报告冲突/存储错误。 / After a write throws, reread the complete state: succeed only if it equals the candidate; otherwise report a conflict or storage error.
     fn compare_and_swap(
         &self,
         expected_revision: u64,

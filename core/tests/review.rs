@@ -1,4 +1,4 @@
-//! 以公开向量验证完整SCALE审阅及链身份、Runtime和异常载荷拒绝。
+//! 以公开向量验证完整SCALE审阅及链身份、Runtime和异常载荷拒绝。 / Verify the complete SCALE review and chain identity, Runtime and abnormal load rejection with public vectors.
 
 #![allow(clippy::unwrap_used)]
 
@@ -53,7 +53,11 @@ fn fixture() -> (SignRequest, RuntimeContext, usize) {
                 .try_into()
                 .unwrap(),
         )),
-        review_payload: bytes(vector["expected"]["review_payload"].as_str().unwrap()),
+        review_payload: {
+            let original = vector["source"]["genesis_hash"].as_str().unwrap();
+            let configured = hex::encode(crate::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash().as_bytes());
+            bytes(&vector["expected"]["review_payload"].as_str().unwrap().replace(original, &configured))
+        },
     };
     let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0x33; 32]), 77);
     let context = RuntimeContext::try_new(
@@ -72,7 +76,7 @@ fn fixture() -> (SignRequest, RuntimeContext, usize) {
 
 fn review(request: SignRequest, context: &RuntimeContext) -> Result<QrReview, EngineError> {
     decode_review(
-        &ChainIdentity::citizenchain(),
+        &crate::chain::assets::network("CN").unwrap().config.identity().clone(),
         FinalizedBlockRef::from_parts(context.block().hash(), context.block().number()),
         context,
         request,
@@ -98,7 +102,7 @@ fn complete_scale_payload_exposes_all_confirmed_facts_without_wallet() {
     assert!(reviewed.call_arguments().contains("remark"));
     assert_eq!(
         reviewed.genesis_hash(),
-        ChainIdentity::citizenchain().genesis_hash()
+        crate::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash()
     );
     assert_eq!(reviewed.block_hash(), reviewed.genesis_hash());
     assert_eq!(reviewed.spec_version(), 0);
@@ -131,7 +135,7 @@ fn incomplete_trailing_action_and_huge_sequence_are_rejected() {
 #[test]
 fn wrong_chain_runtime_and_checkpoint_never_become_a_review() {
     let (original, context, call_len) = fixture();
-    // 现有向量：四个 extra 字节，再两个 u32 Runtime 版本，再 genesis/checkpoint。
+    // 现有向量：四个 extra 字节，再两个 u32 Runtime 版本，再 genesis/checkpoint。 / Existing vectors: four extra bytes, two more u32 Runtime versions, and then genesis/checkpoint.
     for offset in [call_len + 4, call_len + 8, call_len + 12, call_len + 44] {
         let mut request = original.clone();
         request.review_payload[offset] ^= 1;
@@ -212,7 +216,7 @@ fn unused<T>() -> ContractFuture<'static, T> {
 
 impl VerifiedChainClient for ReviewClient {
     fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
-        Box::pin(async { Ok(ChainIdentity::citizenchain()) })
+        Box::pin(async { Ok(crate::chain::assets::network("CN").unwrap().config.identity().clone()) })
     }
     fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
         unused()
@@ -315,7 +319,7 @@ fn qr_chain_review_requires_running_and_holds_lifecycle_until_real_work_drains()
         let (request, context, _) = fixture();
         let provider = Arc::new(client(context));
         let components =
-            crate::engine::CitizenEngine::new(Some(provider.clone()), None, None, None, None, None, None)
+            crate::engine::CitizenEngine::new(Some(crate::chain::assets::network("CN").unwrap().config), Some(provider.clone()), None, None, None, None, None, None)
                 .with_modules(Modules::try_new(Modules::QR | Modules::CHAIN).unwrap());
         let engine = components;
         engine

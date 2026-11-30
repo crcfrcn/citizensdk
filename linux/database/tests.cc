@@ -1,4 +1,4 @@
-// 生产SQLite VFS、文件权限及事务资源验收；公共业务测试归Rust Store。
+// 生产SQLite VFS、文件权限及事务资源验收；公共业务测试归Rust Store。 / Validate production SQLite VFS, file permissions, and transaction resources; Rust Store owns public business tests.
 #include <cassert>
 #include <functional>
 #include <algorithm>
@@ -22,7 +22,7 @@
 #endif
 
 namespace {
-// 直接调用生产C资源回调；锁由同平台VFS的另一真实连接持有。
+// 直接调用生产C资源回调；锁由同平台VFS的另一真实连接持有。 / Directly call the production C resource callback; the lock is held by another real connection of VFS on the same platform.
 void verify_wal(const std::filesystem::path &directory) {
   using Owner = citizen_sdk::linux::SQLiteStore;
   citizen_sdk::Database<Owner, citizen_sdk::HostError> database(directory);
@@ -155,7 +155,7 @@ class InspectableSQLiteStore final : public citizen_sdk::linux::SQLiteStore {
           "ON CONFLICT(identity) DO UPDATE SET value=excluded.value");
       statement.bind(1, citizen_sdk::Bytes{value});
       statement.step_done();
-      // 故意在 BEGIN IMMEDIATE 与 COMMIT 之间挂起真实 writer。
+      // 故意在 BEGIN IMMEDIATE 与 COMMIT 之间挂起真实 writer。 / Deliberately hang the real writer between BEGIN IMMEDIATE and COMMIT.
       if (ready != nullptr && proceed != nullptr) {
         ready->send();
         proceed->receive();
@@ -196,7 +196,7 @@ void verify_active_writer(const std::filesystem::path &directory, bool secure) {
   const auto before = citizen_sdk::linux::test::read_shm(shm);
   {
     InspectableSQLiteStore reader(directory, secure);
-    assert(reader.value() == 1);  // writer 未提交，reader 必须保留已有快照。
+    assert(reader.value() == 1);  // writer 未提交，reader 必须保留已有快照。 / Writer has not been submitted, and the reader must keep the existing snapshot.
     const auto after = citizen_sdk::linux::test::read_shm(shm);
     assert(before.size() == after.size());
     assert(std::equal(before.begin(), before.begin() + 96, after.begin()));
@@ -297,7 +297,7 @@ int main(){
 
 
  }
- // 生产VFS的第64页仅约2MiB，不能被任意页数上限拒绝；两连接真实共享字节。
+ // 生产VFS的第64页仅约2MiB，不能被任意页数上限拒绝；两连接真实共享字节。 / The 64th page of the production of VFS is only about 2MiB, which cannot be rejected by the upper limit of any number of pages; the two connections are real shared bytes.
  { InspectableSQLiteStore first(temporary.path()/"growth",false),second(temporary.path()/"growth",false);
    auto *left=first.borrowed_file_for_test(), *right=second.borrowed_file_for_test();
    void volatile *mapped=nullptr,*shared=nullptr;
@@ -309,10 +309,10 @@ int main(){
    assert(left->pMethods->xShmMap(left,65,0,1,&mapped)==SQLITE_IOERR_SHMMAP&&!mapped);
    assert(left->pMethods->xShmMap(left,std::numeric_limits<int>::max(),32768,0,&mapped)==SQLITE_OK&&!mapped);
  }
- // 真实事务跨越首个WAL-index页，不能只模拟内存映射调用。
+ // 真实事务跨越首个WAL-index页，不能只模拟内存映射调用。 / The actual transaction spans the first WAL-index page; mocking memory-mapping calls alone is insufficient.
  { InspectableSQLiteStore first(temporary.path()/"large",false),second(temporary.path()/"large",false);
    const citizen_sdk::Bytes large(20*1024*1024,31);first.write_blob(large);assert(second.blob()==large); }
- // 验证生产VFS继续绑定已打开的目录身份。
+ // 验证生产VFS继续绑定已打开的目录身份。 / Verify that the production VFS continues to bind the open directory identity.
  const auto bound=temporary.path()/"bound", original=temporary.path()/"original";
  { InspectableSQLiteStore store(bound,false);store.write_value(21);
  std::filesystem::rename(bound,original);std::filesystem::create_directory(bound);

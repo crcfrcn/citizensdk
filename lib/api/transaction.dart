@@ -1,4 +1,4 @@
-// 协调交易准备、冷热执行和持久历史查询，回收取消或失败的执行资源。
+// 协调交易准备、冷热执行和持久历史查询，回收取消或失败的执行资源。 / Coordinate transaction preparation, hot and cold execution and persistent history query, and recover canceled or failed execution resources.
 
 part of '../citizen_sdk.dart';
 
@@ -110,12 +110,12 @@ extension Transactions on CitizenSdk {
     );
   }
 
-  /// 查询与本次 SDK 准备绑定的持久记录，核对来源账户及调用摘要。
+  /// 查询与本次 SDK 准备绑定的持久记录，核对来源账户及调用摘要。 / Query the persistent record bound with this SDK, check the source account and call summary.
   Future<CitizenTransactionHistoryRecord?> getPreparedTransactionRecord(
     CitizenPreparedTransaction prepared,
   ) => _findPreparedTransactionRecord(prepared, getTransactionHistory);
 
-  /// 先订阅再读取已有状态，后续回读 SDK 原历史。终态从同一持久记录交付。
+  /// 先订阅再读取已有状态，后续回读 SDK 原历史。终态从同一持久记录交付。 / Subscribe first, then read the existing status, and then read the original history of the SDK. The final state is delivered from the same persistent record.
   Stream<CitizenTransactionHistoryRecord> watchPreparedTransaction(
     CitizenPreparedTransaction prepared,
   ) => watchCitizenPreparedTransaction(
@@ -142,7 +142,7 @@ extension Transactions on CitizenSdk {
   );
 }
 
-/// 热签已经交付终态。冷签的页面交互由调用者提供，执行资源在取消或异常时统一回收。
+/// 热签已经交付终态。冷签的页面交互由调用者提供，执行资源在取消或异常时统一回收。 / The hot sign has been delivered to the final state. The page interaction of the cold sign is provided by the caller, and the execution resources are recycled uniformly in case of cancellation or abnormality.
 Future<CitizenTransactionExecutionCompleted?> completeCitizenTransaction(
   CitizenTransactionExecution started, {
   required Future<String?> Function(CitizenTransactionExternalSigningPending)
@@ -157,7 +157,7 @@ Future<CitizenTransactionExecutionCompleted?> completeCitizenTransaction(
     try {
       await cancelExecution(pending.executionId);
     } on CitizenSdkException catch (error) {
-      // 已消费或 SDK 关闭时，原会话已经释放。
+      // 已消费或 SDK 关闭时，原会话已经释放。 / When it has been consumed or the SDK is closed, the original session has been released.
       if (error.code != CitizenSdkErrorCode.invalidHandle &&
           error.code != CitizenSdkErrorCode.invalidState) {
         rethrow;
@@ -174,7 +174,7 @@ Future<CitizenTransactionExecutionCompleted?> completeCitizenTransaction(
     try {
       await release();
     } catch (_) {
-      // 回收失败不能覆盖扫码或消费的原始错误。
+      // 回收失败不能覆盖扫码或消费的原始错误。 / Recovery failure cannot overwrite the original error of scanning or consumption.
     }
     Error.throwWithStackTrace(error, stack);
   }
@@ -213,7 +213,7 @@ Future<CitizenTransactionHistoryRecord?> _findPreparedTransactionRecord(
   return null;
 }
 
-/// 原 history 失效通知加一次初始读取。只向上游交付同一准备的实际状态变化。
+/// 原 history 失效通知加一次初始读取。只向上游交付同一准备的实际状态变化。 / The original history invalidation notification adds an initial reading. Only the actual status changes of the same preparation are delivered upstream.
 Stream<CitizenTransactionHistoryRecord> watchCitizenPreparedTransaction({
   required CitizenPreparedTransaction prepared,
   required Stream<CitizenSdkEvent> events,
@@ -445,7 +445,7 @@ bool _bytesEqual(Uint8List left, Uint8List right) {
   return difference == 0;
 }
 
-/// 将整枚代币的金额按给定精度精确换算为最小单位。
+/// 将整枚代币的金额按给定精度精确换算为最小单位。 / The amount of the whole token is accurately converted into the minimum unit according to the given precision.
 BigInt scaleTokenUnits(BigInt amount, int decimals) {
   if (amount.isNegative) throw ArgumentError('代币金额不能为负');
   RangeError.checkValueInInterval(decimals, 0, 255, 'decimals');
@@ -458,7 +458,7 @@ final _evmQuantity = RegExp(r'^0x(?:0|[1-9a-f][0-9a-f]*)$');
 final _evmAddressTopic = RegExp(r'^0x0{24}[0-9a-f]{40}$');
 final _maxEvmQuantity = BigInt.from(9007199254740991);
 
-/// 编码 ERC-20 transfer 的选择器与两个 ABI 字，随后原样附加调用方字节。
+/// 编码 ERC-20 transfer 的选择器与两个 ABI 字，随后原样附加调用方字节。 / Encode the selector of ERC-20 transfer and two ABI words, and then add the caller byte as it is.
 String encodeErc20Transfer(
   String recipient,
   BigInt amount, {
@@ -479,7 +479,7 @@ String encodeErc20Transfer(
   return '0xa9059cbb$toWord$amountWord${extra ?? ''}';
 }
 
-/// ERC-20 回执的已核验链上事实，时间均为 Unix 毫秒。
+/// ERC-20 回执的已核验链上事实，时间均为 Unix 毫秒。 / The verified chain facts of the ERC-20 receipt, the time is all Unix milliseconds.
 typedef Erc20TransferReceipt = ({
   String sender,
   String blockHash,
@@ -489,8 +489,8 @@ typedef Erc20TransferReceipt = ({
   int checkedAt,
 });
 
-/// 单轮核验同一 EVM 网络的交易、最终区块和唯一匹配的 Transfer 日志。
-/// 调用方交付 RPC、可选尾部字节和时间下限。成功一轮共六次请求。
+/// 单轮核验同一 EVM 网络的交易、最终区块和唯一匹配的 Transfer 日志。 / Single-round verification of transactions, final blocks and unique matching Transfer logs of the same EVM network.
+/// 调用方交付 RPC、可选尾部字节和时间下限。成功一轮共六次请求。 / The caller delivers RPC, optional tail byte and time limit. A total of six requests were successful in one round.
 Future<Erc20TransferReceipt> verifyErc20Transfer(
   Future<Object?> Function(String, List<Object?>) rpc, {
   required int chainId,

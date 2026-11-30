@@ -1,4 +1,4 @@
-//! 通过公开二维码接口验证模块禁用、预检和真实签名响应边界。
+//! 通过公开二维码接口验证模块禁用、预检和真实签名响应边界。 / Verify the module's disable, pre-check and real signature response boundaries through the public QR code interface.
 
 #![allow(unsafe_code)]
 
@@ -34,13 +34,13 @@ mod enabled {
             public: std::ptr::null(),
             secure: std::ptr::null(),
             vault: std::ptr::null(),
+            scope: citizensdk::abi::value::CitizenSdkBytesView {data:b"citizenchain-cn-18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd/legacy".as_ptr(),len:87},
         };
         let options = CitizenSdkCreateOptions {
             struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
             abi_version: CITIZENSDK_ABI_VERSION,
-            asset_manifest: view(&[]),
-            chain_spec: view(&[]),
-            light_sync_state: view(&[]),
+            country_code: view(&[]),
+            network_config: view(&[]),
             system_name: view(&[]),
             system_version: view(&[]),
         };
@@ -245,7 +245,7 @@ mod enabled {
             CitizenSdkErrorCode::Conflict.as_i32()
         );
         let encoded = response.encode().unwrap();
-        // 真实公开签名向量：多次预检不消费；错误实例/请求/签名不能放行。
+        // 真实公开签名向量：多次预检不消费；错误实例/请求/签名不能放行。 / Real public signature vector: multiple pre-inspections are not consumed; error instances/requests/signatures cannot be released.
         let another = instance();
         let session = view(response.request_id.as_bytes());
         for _ in 0..2 {

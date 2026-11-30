@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-sa",
+  "properties": {
+    "countryCode": "SA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 17,
+    "tokenSymbol": "SAR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.sama.gov.sa/en-US/Pages/default.aspx"
+  },
+  "name": "CitizenChainSA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-sa"
+}

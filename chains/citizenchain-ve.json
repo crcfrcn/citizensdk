@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ve",
+  "properties": {
+    "countryCode": "VE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 159,
+    "tokenSymbol": "VES",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcv.org.ve/"
+  },
+  "name": "CitizenChainVE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ve"
+}

@@ -1,4 +1,4 @@
-//! 捕获SDK边界panic并返回固定公开错误，管理线程内最后错误。
+//! 捕获SDK边界panic并返回固定公开错误，管理线程内最后错误。 / Capture the SDK boundary panic and return the fixed public error, and manage the last error in the thread.
 
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -20,15 +20,15 @@ impl Drop for SdkPanicScope {
     }
 }
 
-/// catch_unwind之前的默认hook也会打印载荷；SDK边界内必须抑制它，不能只清洗返回值。
-/// 非SDK线程及宿主自己的panic仍交还原hook，不改变其原始诊断行为。
+/// catch_unwind之前的默认hook也会打印载荷；SDK边界内必须抑制它，不能只清洗返回值。 / The default hook before catch_unwind will also print the load; it must be suppressed within the SDK boundary, and the return value cannot only be cleaned.
+/// 非SDK线程及宿主自己的panic仍交还原hook，不改变其原始诊断行为。 / The non-SDK thread and the host's own panic still return hook, without changing its original diagnostic behavior.
 pub(crate) fn catch_native_panic<T>(operation: impl FnOnce() -> T) -> std::thread::Result<T> {
     if !std::thread::panicking() {
         SAFE_PANIC_HOOK.call_once(|| {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
                 if IN_SDK_BOUNDARY.try_with(Cell::get).unwrap_or(false) {
-                    // 固定字节，不读取payload、source location或任何被捕获对象。
+                    // 固定字节，不读取payload、source location或任何被捕获对象。 / Fixed bytes, do not read payload, source location or any captured objects.
                     let _ = std::io::Write::write_all(
                         &mut std::io::stderr(),
                         b"CitizenSDK native panic captured\n",
@@ -189,7 +189,7 @@ const fn default_stage(code: CitizenSdkErrorCode) -> CitizenSdkFailureStage {
 
 #[cfg(test)]
 mod tests {
-//! 验证合同错误及失败阶段经过Engine和C接口后保持稳定。
+//! 验证合同错误及失败阶段经过Engine和C接口后保持稳定。 / The verification contract error and failure stage remains stable after passing through Engine and C interfaces.
 
 use crate::error::ContractError;
 use crate::error::ContractErrorCode;
@@ -328,7 +328,7 @@ fn all_twenty_two_public_failure_codes_have_one_closed_default_stage() {
 
 #[cfg(test)]
 mod safe_panic_tests {
-//! 验证SDK panic作用域嵌套及异常后的恢复。
+//! 验证SDK panic作用域嵌套及异常后的恢复。 / Verify SDK panic scope nesting and recovery after abnormality.
 
 #[test]
 fn sdk_scope_is_nested_and_restored_after_panic() {

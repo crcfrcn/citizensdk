@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-az",
+  "properties": {
+    "countryCode": "AZ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 29,
+    "tokenSymbol": "AZN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbar.az/"
+  },
+  "name": "CitizenChainAZ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-az"
+}

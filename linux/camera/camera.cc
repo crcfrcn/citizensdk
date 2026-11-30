@@ -1,4 +1,4 @@
-// 管理Linux相机采集、二维码识别及等待设备排空的停止流程。
+// 管理Linux相机采集、二维码识别及等待设备排空的停止流程。 / Manage Linux camera capture, QR recognition, and stop operations that await device draining.
 
 #include "camera.hpp"
 #include "../../core/cpp/input.hpp"
@@ -61,7 +61,7 @@ struct QrCamera::Impl final {
   std::thread worker;
   std::mutex control_lock;
 #if CITIZENSDK_ENABLE_QR_CAPTURE
-  GstElement *control_source{}; // 由采集线程持有；控制锁覆盖借用及退役。
+  GstElement *control_source{}; // 由采集线程持有；控制锁覆盖借用及退役。 / Held by the collection thread; the control lock covers borrowing and decommissioning.
 #endif
   Impl(Frame value, Failure error) : frame(std::move(value)), failure(std::move(error)) {}
   void run() noexcept {
@@ -248,7 +248,7 @@ std::vector<uint8_t> capture_document(citizensdk_handle_t sdk, const uint8_t *by
   code = citizensdk_qr_parse(sdk, {bytes, size}, purpose, result.data(), capacity, &required);
   require(code == CITIZENSDK_OK, code, "二维码解析失败");
   require(required == capacity, CITIZENSDK_ERROR_INTEGRITY, "二维码文档复制期间变化");
-  // 用途由同一次Core解析直接验证，平台不再解析JSON位图。
+  // 用途由同一次Core解析直接验证，平台不再解析JSON位图。 / The purpose is directly verified by the same Core parsing, and the platform no longer parses the JSON bitmap.
   return result;
 }
 void validate_capture_frame(const QrFrame &frame) {
@@ -305,7 +305,7 @@ struct QrCapture::Impl {
       if (code != CITIZENSDK_OK) notify([&] { callbacks.error(callbacks.context, id, code); });
     }
     torch_on = false;
-    // 后端stop的合同是noexcept且真正join；不能用Future完成标记代替设备排空。
+    // 后端stop的合同是noexcept且真正join；不能用Future完成标记代替设备排空。 / The backend stop contract is noexcept and actually joins; a completed Future cannot substitute for device draining.
     try { device.stop(); } catch (...) { std::terminate(); }
     device = {};
   }
@@ -328,7 +328,7 @@ void QrCapture::start() {
   std::lock_guard<std::mutex> guard(impl_->mutex);
   require(!impl_->started, CITIZENSDK_ERROR_INVALID_STATE, "采集资源已经启动");
   auto self = shared_from_this();
-  // 这是随采集结束的有限设备工作线程，不是第二个后台监督器。
+  // 这是随采集结束的有限设备工作线程，不是第二个后台监督器。 / This is the limited equipment work thread that ends with the collection, not the second background supervisor.
   std::thread worker([self] { self->run(); });
   impl_->started = true;
   worker.detach();
@@ -345,7 +345,7 @@ citizensdk_error_code_t QrCapture::control(uint64_t operation_id, uint32_t actio
   if (action == 4) { impl_->closing = true; impl_->paused = true; }
   else {
     impl_->commands.push_back({operation_id, action, enabled != 0});
-    if (action == 1) impl_->paused = true; // 接纳暂停后不再开始新的公开交付。
+    if (action == 1) impl_->paused = true; // 接纳暂停后不再开始新的公开交付。 / No new public delivery will be started after the acceptance suspension.
   }
   impl_->last_operation = operation_id;
   impl_->changed.notify_all();
@@ -490,7 +490,7 @@ void QrCapture::run() noexcept {
             std::lock_guard<std::mutex> guard(state.mutex);
             code = state.device_error == CITIZENSDK_OK ? CITIZENSDK_ERROR_CANCELLED : state.device_error;
           }
-          // 首帧由后续正常帧持续发布；不在worker内并行调用receive形成第二帧处理线程。
+          // 首帧由后续正常帧持续发布；不在worker内并行调用receive形成第二帧处理线程。 / The first frame is continuously released by the subsequent normal frame; the second frame processing thread is not called in parallel within the worker.
         }
       } else if (command.action == 3) {
         code = state.device.torch ? state.device.torch(command.enabled) : CITIZENSDK_ERROR_NOT_READY;
@@ -505,7 +505,7 @@ void QrCapture::run() noexcept {
     std::lock_guard<std::mutex> guard(state.mutex); state.device_error = CITIZENSDK_ERROR_INTERNAL; state.closing = true; state.paused = true;
   }
   state.stopped_device();
-  state.receiver.close(); // 物理采集排空后归还接收器，暂停期间保留已接收分片。
+  state.receiver.close(); // 物理采集排空后归还接收器，暂停期间保留已接收分片。 / Return the receiver after physical capture drains, retaining received fragments while paused.
   std::deque<Impl::Command> cancelled;
   std::optional<Impl::Command> interrupted;
   citizensdk_error_code_t terminal_code = CITIZENSDK_OK;
@@ -524,7 +524,7 @@ void QrCapture::run() noexcept {
     state.notify([&] { state.callbacks.control(state.callbacks.context, state.id, command.id, CITIZENSDK_ERROR_CANCELLED); });
   if (terminal_code != CITIZENSDK_OK) state.notify([&] { state.callbacks.error(state.callbacks.context, state.id, terminal_code); });
   state.notify([&] { state.callbacks.closed(state.callbacks.context, state.id, terminal_code); });
-  // 先移出Host表并归还服务租约，再执行最后context.release；此后不再访问Core/Host。
+  // 先移出Host表并归还服务租约，再执行最后context.release；此后不再访问Core/Host。 / First move out of the Host table and return the service lease, and then execute the final context.release; after that, Core/Host will no longer be accessed.
   try { state.terminal(state.id); } catch (...) { std::terminate(); }
   state.terminal = {}; state.owner.reset();
   if (state.retained) { state.retained = false; state.callbacks.release(state.callbacks.context); }
@@ -539,7 +539,7 @@ QrFrame decode_qr_image_pixels(citizensdk_bytes_view_t encoded) {
   const bool bmp = encoded.len >= 2 && encoded.data[0] == 'B' && encoded.data[1] == 'M';
   require(png || jpeg || bmp, CITIZENSDK_ERROR_UNSUPPORTED, "此平台不支持该图片格式");
   if (png) {
-    // 只排除动画容器，不实现PNG解码；像素/格式/尺寸仍交唯一系统解码器。
+    // 只排除动画容器，不实现PNG解码；像素/格式/尺寸仍交唯一系统解码器。 / Only the animation container is excluded, and PNG decoding is not realized; the pixel/format/size is still handed over to the unique system decoder.
     std::size_t offset = 8;
     while (encoded.len - offset >= 12) {
       const uint64_t length = (static_cast<uint64_t>(encoded.data[offset]) << 24) |
@@ -550,7 +550,7 @@ QrFrame decode_qr_image_pixels(citizensdk_bytes_view_t encoded) {
       offset += static_cast<std::size_t>(length) + 12;
     }
   }
-  // 匿名内存描述符供系统尺寸探测使用，不落盘、不创建产品或缓存目录；先封存再解码。
+  // 匿名内存描述符供系统尺寸探测使用，不落盘、不创建产品或缓存目录；先封存再解码。 / An anonymous memory descriptor is used for system size detection. It does not drop disks, does not create products or cache directories; it is sealed first and then decoded.
   struct Descriptor { int value{-1}; ~Descriptor() { if (value >= 0) ::close(value); } } descriptor;
   descriptor.value = memfd_create("citizensdk-image", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   require(descriptor.value >= 0, errno == ENOSYS ? CITIZENSDK_ERROR_UNSUPPORTED : CITIZENSDK_ERROR_UNAVAILABLE,
@@ -578,7 +578,7 @@ QrFrame decode_qr_image_pixels(citizensdk_bytes_view_t encoded) {
   GError *error = nullptr;
   pixels.value = gdk_pixbuf_new_from_file(path.c_str(), &error);
   const bool failed = error != nullptr;
-  if (error) g_error_free(error); // 不回传可能带原始输入/路径的系统错误文本。
+  if (error) g_error_free(error); // 不回传可能带原始输入/路径的系统错误文本。 / Do not return the system error text that may have the original input/path.
   require(pixels.value != nullptr && !failed, CITIZENSDK_ERROR_DECODE, "系统图片解码失败");
   require(gdk_pixbuf_get_width(pixels.value) == width && gdk_pixbuf_get_height(pixels.value) == height &&
       gdk_pixbuf_get_bits_per_sample(pixels.value) == 8 &&

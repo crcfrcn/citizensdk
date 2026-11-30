@@ -1,4 +1,4 @@
-// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
 @file:kotlin.jvm.JvmSynthetic
 
@@ -13,57 +13,44 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.citizen.sdk.CitizenSdkErrorCode
 import org.citizen.sdk.CitizenSdkModules
 
-// 定位Android安装包内的链资产和正式SDK资源。
+// 定位Android安装包内的链资产和正式SDK资源。 / Locate the chain assets and official SDK resources in the Android installation package.
 
 
 
-internal class Assets private constructor(
-    val manifest: ByteArray,
-    val chainSpec: ByteArray,
-    val lightSyncState: ByteArray,
-) {
-    companion object {
-        // 仅接收正式AAR与Flutter消费位置；源码目录唯一为chain，不读取旧包装路径。
-        private val PREFIXES = listOf(
-            "chain",
-            "flutter_assets/packages/citizen_sdk/chain",
-            "packages/citizen_sdk/chain",
-        )
-
-        fun load(context: Context): Assets = Assets(
-            manifest = read(context, "manifest.json", 64 * 1024),
-            chainSpec = read(context, "chainspec.json", 16 * 1024 * 1024),
-            lightSyncState = read(context, "light_sync_state.json", 16 * 1024 * 1024),
-        )
-
-        private fun read(context: Context, name: String, limit: Int): ByteArray {
-            for (prefix in PREFIXES) {
-                try {
-                    return context.assets.open("$prefix/$name").use { input ->
-                        input.readBytes().also {
-                            require(it.isNotEmpty() && it.size <= limit) { "$name has an invalid size" }
-                        }
-                    }
-                } catch (_: FileNotFoundException) {
-                    // Try the next official AAR/Flutter packaged location.
-                }
-            }
-            throw FileNotFoundException("CitizenSDK asset $name is missing")
+internal object Assets {
+    private val prefixes = listOf("chains", "flutter_assets/packages/citizen_sdk/chains", "packages/citizen_sdk/chains")
+    fun load(context: Context, countryCode: String): ByteArray {
+        require(Regex("[A-Z]{2}").matches(countryCode)) { "invalid country code" }
+        val name = "citizenchain-" + countryCode.lowercase(java.util.Locale.ROOT) + ".json"
+        for (prefix in prefixes) {
+            try { return context.assets.open("$prefix/$name").use { input -> input.readBytes().also {
+                require(it.isNotEmpty() && it.size <= 16 * 1024 * 1024) { "invalid country file size" }
+            } } } catch (_: FileNotFoundException) { }
         }
+        throw FileNotFoundException("CitizenSDK country file is missing: $countryCode")
     }
 }
 
-// 向Core提供Android存储和金库宿主服务，并维持请求线程边界。
+// 向Core提供Android存储和金库宿主服务，并维持请求线程边界。 / Provide Android storage and vault host services to Core while preserving request thread boundaries.
 
 
 
 
-/** JNI 私有宿主：按模块延迟创建类型化存储和 KEK/DEK 金库，关闭只释放已创建资源。 */
-internal class Host(context: Context, private val modules: Int = CitizenSdkModules.FULL, private val storageRoot: File? = null) : AutoCloseable {
+/** JNI 私有宿主：按模块延迟创建类型化存储和 KEK/DEK 金库，关闭只释放已创建资源。 / Private JNI host: lazily create typed storage and the KEK/DEK vault by module; closure releases only resources that were created. */
+internal class Host(context: Context, private val modules: Int = CitizenSdkModules.FULL, private val storageRoot: File? = null, network: org.citizen.sdk.CitizenNetwork? = null) : AutoCloseable {
     private val closed = AtomicBoolean(false)
-    // 回调首次使用时才创建资源，核心拒绝非法组合前不得产生数据库或金库副作用。
+    // 回调首次使用时才创建资源，核心拒绝非法组合前不得产生数据库或金库副作用。 / Create resources only when a callback first uses them; rejecting an invalid combination in Core must not first cause database or vault side effects.
     private val usesSecrets = modules and (CitizenSdkModules.WALLET or CitizenSdkModules.SIGNING) != 0
-    private val root by lazy { storageRoot ?: File(context.noBackupFilesDir, "citizensdk") }
+    private val needsNetwork = modules and (CitizenSdkModules.CHAIN or CitizenSdkModules.WALLET or CitizenSdkModules.SIGNING) != 0
+    private val storageLease: Long = if (needsNetwork) {
+        val selected = requireNotNull(network) { "network snapshot is required" }
+        val base = (storageRoot ?: File(context.noBackupFilesDir, "citizensdk")).canonicalFile
+        Bindings.nativeStorageOpen(selected.countryCode, selected.bytes(), base.path.toByteArray(Charsets.UTF_8), storageRoot != null, modules)
+    } else 0L
+    private val storageInfo by lazy { org.json.JSONObject(String(Bindings.nativeStorageInfo(storageLease), Charsets.UTF_8)) }
+    val scope: String get() = if (storageLease == 0L) "" else storageInfo.getString("scope")
+    val keyNamespace: String get() = if (storageLease == 0L || storageInfo.getBoolean("legacy")) "" else scope.replace('/', '_')
+    private val root by lazy { if (storageLease == 0L) storageRoot ?: File(context.noBackupFilesDir,"citizensdk") else File(storageInfo.getString("path")) }
     private val databaseDelegate = lazy {
         check(modules and (CitizenSdkModules.CHAIN or CitizenSdkModules.HISTORY) != 0) {
             "public store is not selected"
@@ -116,7 +103,7 @@ internal class Host(context: Context, private val modules: Int = CitizenSdkModul
         if (usesSecrets && (listener != null || vaultDelegate.isInitialized())) vault.setReadinessListener(listener)
     }
 
-    // JNI在已有Rust请求线程附着JVM并持有此锁，整次job不切换线程。
+    // JNI在已有Rust请求线程附着JVM并持有此锁，整次job不切换线程。 / JNI Attaches JVM To The Existing Rust Request Thread And Holds This Lock, And The Whole Job Does Not Switch Threads.
     private fun resource(secure: Boolean) = if (secure) secureDatabase else database
     fun databaseLock(secure: Boolean): Int = status { resource(secure).acquire() }
     fun databaseUnlock(secure: Boolean): Int = status { resource(secure).release() }
@@ -212,6 +199,7 @@ internal class Host(context: Context, private val modules: Int = CitizenSdkModul
         if (vaultDelegate.isInitialized()) vault.setReadinessListener(null)
         val publicFailure = runCatching { if (databaseDelegate.isInitialized()) database.close() }.exceptionOrNull()
         val secureFailure = runCatching { if (secureDatabaseDelegate.isInitialized()) secureDatabase.close() }.exceptionOrNull()
+        if (publicFailure == null && secureFailure == null && storageLease != 0L) Bindings.nativeStorageClose(storageLease)
         when {
             publicFailure != null -> {
                 if (secureFailure != null) publicFailure.addSuppressed(secureFailure)

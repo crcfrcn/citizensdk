@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ch",
+  "properties": {
+    "countryCode": "CH",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 45,
+    "tokenSymbol": "CHF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.snb.ch/"
+  },
+  "name": "CitizenChainCH",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ch"
+}

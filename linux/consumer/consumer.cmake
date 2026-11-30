@@ -1,4 +1,4 @@
-# 以安装后的公开库编译并运行Linux C和C++消费者。
+# 以安装后的公开库编译并运行Linux C和C++消费者。 / Compile and run Linux C and C++ consumers with the installed public library.
 
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -38,7 +38,7 @@ if(_build_in_source OR _state_in_source OR _install_in_source)
   message(FATAL_ERROR "CitizenSDK consumer artifacts and state must stay outside SDK sources")
 endif()
 
-# 不搜索系统包、环境前缀或源码 target；EXACT 拒绝同名但不同版本的包配置。
+# 不搜索系统包、环境前缀或源码 target；EXACT 拒绝同名但不同版本的包配置。 / Do not search for system packages, environment prefixes or source code targets; EXACT rejects package configurations with the same name but different versions.
 set(_package_dir "${CITIZENSDK_CONSUMER_PREFIX}/lib/${CITIZENSDK_PLATFORM}/cmake/CitizenSDK")
 set(CitizenSDK_DIR "${_package_dir}")
 find_package(CitizenSDK ${CITIZENSDK_CONSUMER_VERSION} EXACT CONFIG REQUIRED
@@ -97,10 +97,15 @@ if(NOT "${_host_links}" STREQUAL "CitizenSDK::Core")
     "CitizenSDK installed Host must expose only CitizenSDK::Core; actual=${_host_links}")
 endif()
 if(NOT CITIZENSDK_ASSET_DIR STREQUAL
-   "${CITIZENSDK_CONSUMER_PREFIX}/share/citizensdk/chain")
+   "${CITIZENSDK_CONSUMER_PREFIX}/share/citizensdk/chains")
   message(FATAL_ERROR "CitizenSDK consumer must use the installed chain assets")
 endif()
-foreach(_asset manifest.json chainspec.json light_sync_state.json)
+file(GLOB _country_assets RELATIVE "${CITIZENSDK_ASSET_DIR}" "${CITIZENSDK_ASSET_DIR}/citizenchain-??.json")
+list(LENGTH _country_assets _country_count)
+if(NOT _country_count EQUAL 195)
+  message(FATAL_ERROR "SDK requires exactly 195 national files")
+endif()
+foreach(_asset IN LISTS _country_assets)
   if(NOT EXISTS "${CITIZENSDK_ASSET_DIR}/${_asset}" OR
      IS_DIRECTORY "${CITIZENSDK_ASSET_DIR}/${_asset}" OR
      IS_SYMLINK "${CITIZENSDK_ASSET_DIR}/${_asset}")
@@ -119,7 +124,7 @@ foreach(_consumer citizensdk_c_consumer citizensdk_cpp_consumer)
   target_link_libraries(${_consumer} PRIVATE CitizenSDK::Host Threads::Threads)
   target_compile_options(${_consumer} PRIVATE
     -UNDEBUG -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
-  # 测试可执行文件直接定位本轮安装双库，不依赖 LD_LIBRARY_PATH 或源码树。
+  # 测试可执行文件直接定位本轮安装双库，不依赖 LD_LIBRARY_PATH 或源码树。 / THE TEST EXECUTABLE FILE DIRECTLY LOCATES THE INSTALLATION OF THE DUAL LIBRARY IN THIS ROUND, NOT DEPENDING ON LD_LIBRARY_PATH OR THE SOURCE TREE.
   set_target_properties(${_consumer} PROPERTIES
     BUILD_RPATH "${CITIZENSDK_CONSUMER_PREFIX}/lib/${CITIZENSDK_PLATFORM}")
 endforeach()

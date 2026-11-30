@@ -1,4 +1,4 @@
-// 验证公开账户、模型、金额及签名结果，保留原测试注册边界。
+// 验证公开账户、模型、金额及签名结果，保留原测试注册边界。 / Verify the public account, model, amount and signature results, and keep the original test registration boundary.
 
 // ignore_for_file: depend_on_referenced_packages
 
@@ -12,9 +12,9 @@ void main() {
   group('models', _registerModels);
 }
 
-// 验证正式Dart包入口公开稳定账户API和模型。
+// 验证正式Dart包入口公开稳定账户API和模型。 / Verify the official Dart package entrance public stable account API and model.
 
-// 主包测试位于lib/test，测试依赖沿用pubspec的dev_dependencies，不进入运行依赖。
+// 主包测试位于lib/test，测试依赖沿用pubspec的dev_dependencies，不进入运行依赖。 / The master packet test is located in lib/test, and the test dependency follows the dev_dependencies of pubspec, and does not enter the running dependency.
 
 
 
@@ -34,9 +34,9 @@ void _registerAccount() {
   });
 }
 
-// 验证公开金额、SCALE、钱包模型和签名字节的精度与所有权。
+// 验证公开金额、SCALE、钱包模型和签名字节的精度与所有权。 / Verify the accuracy and ownership of the public amount, SCALE, wallet model and signature byte.
 
-// 主包测试位于lib/test，测试依赖沿用pubspec的dev_dependencies，不进入运行依赖。
+// 主包测试位于lib/test，测试依赖沿用pubspec的dev_dependencies，不进入运行依赖。 / The master packet test is located in lib/test, and the test dependency follows the dev_dependencies of pubspec, and does not enter the running dependency.
 
 
 

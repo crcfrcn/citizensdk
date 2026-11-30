@@ -1,4 +1,4 @@
-// 定义Linux Flutter原生装配输入、资源路径和宿主环境接口。
+// 定义Linux Flutter原生装配输入、资源路径和宿主环境接口。 / Define Linux Flutter native assembly input, resource path and host environment interface.
 
 #ifndef LINUX_ENVIRONMENT_HPP
 #define LINUX_ENVIRONMENT_HPP

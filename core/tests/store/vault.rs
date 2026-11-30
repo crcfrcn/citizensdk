@@ -1,4 +1,4 @@
-//! 验证金库代际属主、硬件对象、永久退役及跨连接并发。
+//! 验证金库代际属主、硬件对象、永久退役及跨连接并发。 / Verify the intergenerational owner of the vault, hardware object, permanent retirement and cross-connection concurrency.
 
 use citizensdk::{abi, chain, error, sign, store, transaction};
 mod db;
@@ -16,7 +16,7 @@ fn key() -> Key {
 #[test]
 fn generation_owner_and_permanent_retirement_are_atomic() {
     let db = db::Db::open();
-    let store = SecureStore::new(db.clone());
+    let store = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db.clone());
     let key = key();
     assert!(!store.is_active(key).unwrap());
     assert!(store.ensure_generation(key, [1; 16]).unwrap());
@@ -28,14 +28,14 @@ fn generation_owner_and_permanent_retirement_are_atomic() {
     assert!(!store.is_active(key).unwrap());
     assert!(!store.ensure_generation(key, [1; 16]).unwrap());
     assert_eq!(store.generations().unwrap(), vec![key]);
-    assert!(!SecureStore::new(db)
+    assert!(!SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db)
         .ensure_generation(key, [4; 16])
         .unwrap());
 }
 #[test]
 fn hardware_objects_bind_to_the_exact_owner_and_survive_retirement_until_deleted() {
     for format in [Format::Tpm, Format::Cng] {
-        let store = SecureStore::with_format(db::Db::open(), format);
+        let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db::Db::open(), format);
         let key = key();
         let object = if format == Format::Tpm {
             Object {
@@ -71,7 +71,7 @@ fn hardware_objects_bind_to_the_exact_owner_and_survive_retirement_until_deleted
 #[test]
 fn uncertain_generation_and_object_commit_never_accept_a_different_object() {
     let db = db::Db::open();
-    let store = SecureStore::with_format(db.clone(), Format::Tpm);
+    let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db.clone(), Format::Tpm);
     let key = key();
     assert!(!store.is_active(key).unwrap());
     {
@@ -120,7 +120,7 @@ fn independent_connections_admit_one_owner_and_keep_tombstone_after_reopen() {
         let db = db::Db::named(&path);
         let barrier = barrier.clone();
         threads.push(std::thread::spawn(move || {
-            let store = SecureStore::with_format(db, Format::Tpm);
+            let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db, Format::Tpm);
             barrier.wait();
             store.ensure_generation(key(), operation).unwrap()
         }));
@@ -132,11 +132,11 @@ fn independent_connections_admit_one_owner_and_keep_tombstone_after_reopen() {
         .count();
     assert_eq!(admitted, 1);
     {
-        let store = SecureStore::with_format(db::Db::named(&path), Format::Tpm);
+        let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db::Db::named(&path), Format::Tpm);
         store.retire_generation(key(), [3; 16]).unwrap();
     }
     {
-        let store = SecureStore::with_format(db::Db::named(&path), Format::Tpm);
+        let store = SecureStore::with_format(citizensdk::chain::assets::network("CN").unwrap().config, db::Db::named(&path), Format::Tpm);
         assert!(!store.ensure_generation(key(), [1; 16]).unwrap());
         assert!(!store.ensure_generation(key(), [2; 16]).unwrap());
     }
@@ -145,7 +145,7 @@ fn independent_connections_admit_one_owner_and_keep_tombstone_after_reopen() {
 
 #[test]
 fn natural_generation_key_keeps_wallet_scope_and_retirement_independent() {
-    let store = SecureStore::new(db::Db::open());
+    let store = SecureStore::new(citizensdk::chain::assets::network("CN").unwrap().config, db::Db::open());
     let first = key();
     let second = Key {
         index: 1,

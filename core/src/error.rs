@@ -1,8 +1,8 @@
-//! 定义合同与Engine的真实错误类别、失败阶段及错误转换。
+//! 定义合同与Engine的真实错误类别、失败阶段及错误转换。 / Define the real error category, failure stage and error conversion of the contract and Engine.
 
 #![forbid(unsafe_code)]
 
-// 定义Engine公开错误类别及稳定失败阶段。
+// 定义Engine公开错误类别及稳定失败阶段。 / Define Engine public error categories and stable failure stages.
 
 use core::fmt;
 
@@ -21,7 +21,7 @@ pub enum EngineError {
     /// A provider, typed store, or validated contract rejected an operation.
     /// The stable typed code is retained all the way to language bindings.
     Contract(ContractError),
-    /// SDK 自有查看已撤销；区别于金库返回的生物认证取消。
+    /// SDK 自有查看已撤销；区别于金库返回的生物认证取消。 / The SDK-owned reveal operation has been revoked; distinguish this from biometric-authentication cancellation returned by the vault.
     Cancelled,
     /// Internal synchronized state was poisoned and is no longer trustworthy.
     StatePoisoned,
@@ -67,7 +67,7 @@ impl EngineError {
         }
     }
 
-    /// 稳定阶段由真实失败边界决定，不要求绑定层解析英文诊断文本。
+    /// 稳定阶段由真实失败边界决定，不要求绑定层解析英文诊断文本。 / The stability stage is determined by the real failure boundary, and the binding layer is not required to parse the English diagnostic text.
     pub const fn failure_stage(&self) -> FailureStage {
         match self {
             Self::InvalidMetadata(_) => FailureStage::Validation,
@@ -95,11 +95,11 @@ impl std::error::Error for EngineError {
     }
 }
 
-// 合同层稳定错误类别；C ABI 数字码不在本层冻结。
+// 合同层稳定错误类别；C ABI 数字码不在本层冻结。 / Contract layer stability error category; C ABI digital code is not frozen in this layer.
 
 use std::error::Error;
 
-/// Engine 可以稳定分类的合同错误。
+/// Engine 可以稳定分类的合同错误。 / Engine can stably classify contract errors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ContractErrorCode {
     InvalidArgument,
@@ -121,10 +121,10 @@ pub enum ContractErrorCode {
     Internal,
 }
 
-/// 与业务无关的失败阶段。错误码回答“发生了什么”，阶段回答“在哪个 SDK 边界失败”。
+/// 与业务无关的失败阶段。错误码回答“发生了什么”，阶段回答“在哪个 SDK 边界失败”。 / Failure stage that has nothing to do with the business. Answer "what happened" in the error code, and "in which SDK boundary failed" in the stage.
 ///
-/// 该闭集不得承载 App action、pallet、页面或产品语义；绑定层可以稳定地把它投影到
-/// Android、Apple、Dart、Linux 和 Windows，而不解析诊断文本。
+/// 该闭集不得承载 App action、pallet、页面或产品语义；绑定层可以稳定地把它投影到 / The closed set shall not carry App action, pallet, page or product semantics; the binding layer can be stably projected to
+/// Android、Apple、Dart、Linux 和 Windows，而不解析诊断文本。 / Android, Apple, Dart, Linux and Windows without parsing the diagnostic text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FailureStage {
     Admission,
@@ -153,7 +153,7 @@ impl FailureStage {
 }
 
 impl ContractErrorCode {
-    /// 稳定、与语言无关的文本码；面向用户的本地化文案由绑定层处理。
+    /// 稳定、与语言无关的文本码；面向用户的本地化文案由绑定层处理。 / Stable and language-independent text code; user-oriented localized copy is processed by the binding layer.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidArgument => "invalid_argument",
@@ -177,7 +177,7 @@ impl ContractErrorCode {
     }
 }
 
-/// 不包含秘密字节的合同错误。
+/// 不包含秘密字节的合同错误。 / Contract errors that do not contain secret bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContractError {
     code: ContractErrorCode,
@@ -190,7 +190,7 @@ impl ContractError {
         Self::at_stage(code, default_stage(code), message)
     }
 
-    /// 在实际失败边界显式标注阶段；诊断文本仍不得包含秘密或原始链数据。
+    /// 在实际失败边界显式标注阶段；诊断文本仍不得包含秘密或原始链数据。 / In the explicit annotation stage of the actual failure boundary; the diagnostic text still must not contain secret or original chain data.
     pub fn at_stage(
         code: ContractErrorCode,
         stage: FailureStage,
@@ -253,7 +253,7 @@ impl Error for ContractError {}
 pub type ContractResult<T> = Result<T, ContractError>;
 #[cfg(test)]
 mod tests {
-    //! 验证业务无关的稳定失败阶段及明确边界阶段优先级。
+    //! 验证业务无关的稳定失败阶段及明确边界阶段优先级。 / Verify the stable failure stage that has nothing to do with the business and clarify the priority of the boundary stage.
 
     use super::ContractError;
     use super::ContractErrorCode;

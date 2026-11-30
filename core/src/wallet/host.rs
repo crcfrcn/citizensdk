@@ -1,6 +1,6 @@
-//! 桥接真实系统金库回调，管理操作登记、借用和秘密字节所有权。
+//! 桥接真实系统金库回调，管理操作登记、借用和秘密字节所有权。 / Bridge actual system-vault callbacks, managing operation registration, borrowing, and ownership of secret bytes.
 
-// 桥接系统金库异步C回调，校验结果并管理宿主操作及秘密字节所有权。
+// 桥接系统金库异步C回调，校验结果并管理宿主操作及秘密字节所有权。 / Bridge system vault asynchronous C callback, check results and manage host operation and secret byte ownership.
 
 use std::collections::hash_map::Entry;
 
@@ -532,9 +532,9 @@ pub(crate) fn host_error(code: CitizenSdkErrorCode, message: &'static str) -> Co
 
 #[derive(Clone, Copy)]
 struct SendSecretVault(CitizenSdkHostSecretVaultV1);
-// SAFETY: 宿主保证回调/context线程安全并持有到Core成功销毁。
+// SAFETY: 宿主保证回调/context线程安全并持有到Core成功销毁。 / SAFETY: The host ensures that the callback/context thread is safe and holds it to Core for successful destruction.
 unsafe impl Send for SendSecretVault {}
-// SAFETY: 宿主保证回调/context线程安全并持有到Core成功销毁。
+// SAFETY: 宿主保证回调/context线程安全并持有到Core成功销毁。 / SAFETY: The host ensures that the callback/context thread is safe and holds it to Core for successful destruction.
 unsafe impl Sync for SendSecretVault {}
 
 struct Host {
@@ -765,7 +765,7 @@ impl Host {
     }
 }
 
-/// 实际金库拥有者；保有宿主回调和所有未完成的秘密缓冲。
+/// 实际金库拥有者；保有宿主回调和所有未完成的秘密缓冲。 / The actual owner of the vault; retain the host callback and all unfinished secret buffers.
 #[derive(Clone)]
 pub struct HostSecretVault {
     bridge: Arc<Host>,
@@ -790,7 +790,7 @@ impl HostSecretVault {
         })
     }
 
-    /// 只为当前查看创建值级观察器，仍共享本实例原 Host/AES 路径；禁止全局认证标记。
+    /// 只为当前查看创建值级观察器，仍共享本实例原 Host/AES 路径；禁止全局认证标记。 / Create a value-level observer only for the current view, and still share the original Host/AES path of this instance; prohibit global authentication marks.
     pub(crate) fn private_key_view_vault(
         &self,
         authorizing: Arc<dyn Fn(u64) -> i32 + Send + Sync>,
@@ -874,7 +874,7 @@ impl SecretVault for HostSecretVault {
             let context = vault.0.context as usize;
             let code = bridge
                 .call_status(|id, token, complete| {
-                    // SAFETY: 完整表验证及pending注册表保持context至真实回调终态。
+                    // SAFETY: 完整表验证及pending注册表保持context至真实回调终态。 / SAFETY: The complete table verification and the pending registry keep the context to the real callback terminal state.
                     unsafe {
                         callback(
                             context as *mut c_void,
@@ -903,7 +903,7 @@ impl SecretVault for HostSecretVault {
             let context = provider.0.context as usize;
             let (code, value) = bridge
                 .call_bool(|operation, token, complete| {
-                    // SAFETY: 同一Host操作跟踪器验证真实操作ID及完整BoolResult，不重造完成路由。
+                    // SAFETY: 同一Host操作跟踪器验证真实操作ID及完整BoolResult，不重造完成路由。 / SAFETY: The same Host operation tracker verifies the real operation ID and the complete BoolResult, and completes the routing without remaking.
                     unsafe {
                         callback(
                             context as *mut c_void,
@@ -960,7 +960,7 @@ impl SecretVault for HostSecretVault {
         })
     }
 
-    // 密钥初始化只供新钱包调用；封装复用既有钥，不能把追加操作误认成创建所有者。
+    // 密钥初始化只供新钱包调用；封装复用既有钥，不能把追加操作误认成创建所有者。 / Key initialization is only for new wallet calls; encapsulation reuses existing keys, and additional operations cannot be mistaken for creating the owner.
     fn ensure_wallet_key(
         &self,
         provisioning_operation_id: [u8; 16],
@@ -1048,7 +1048,7 @@ impl SecretVault for HostSecretVault {
                     })
             })?;
 
-            // 封装前用本次既有DEK校验完整AES-GCM结果；不调用硬件解封、不缓存授权。
+            // 封装前用本次既有DEK校验完整AES-GCM结果；不调用硬件解封、不缓存授权。 / Before packaging, use the existing DEK to check the complete AES-GCM results; do not call hardware to unblock and do not cache authorization.
             let verified = Zeroizing::new(
                 cipher
                     .decrypt(
@@ -1142,7 +1142,7 @@ impl SecretVault for HostSecretVault {
             let host_context = vault.0.context as usize;
             let (code, dek) = bridge
                 .call_unwrap_dek(|operation_id, output, sdk_context, complete| {
-                    // 操作号已保留但尚未派发；拒绝会走原 settle_production_dispatch 回收 pending/DEK。
+                    // 操作号已保留但尚未派发；拒绝会走原 settle_production_dispatch 回收 pending/DEK。 / The operation number has been kept but not yet distributed; if you refuse, you will go to the original settle_production_dispatch to recover pending/DEK.
                     if let Some(authorizing) = authorizing.as_ref() {
                         let status = authorizing(operation_id);
                         if status != CitizenSdkErrorCode::Ok as i32 {

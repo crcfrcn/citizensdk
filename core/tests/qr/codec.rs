@@ -1,11 +1,11 @@
-//! 验证QR_V1严格编解码、原始字段及账户授权和码型边界。
+//! 验证QR_V1严格编解码、原始字段及账户授权和码型边界。 / Verify QR_V1 strict coding and decoding, original fields and account authorization and code type boundaries.
 
 use crate::sign::AccountSignature;
 use super::*;
-// 只有纯协议测试可注入时间；生产入口始终读取 SDK 时钟。
+// 只有纯协议测试可注入时间；生产入口始终读取 SDK 时钟。 / Only pure protocol tests can inject time; the production entrance always reads the SDK clock.
 
 
-// 原App解析器移除后的协议回归仍运行真实SDK解析器，不能用页面fake代替。
+// 原App解析器移除后的协议回归仍运行真实SDK解析器，不能用页面fake代替。 / Protocol regression testing after the removal of the original App parser still runs the real SDK parser and cannot be replaced by page fake.
 #[test]
 fn original_app_router_rejection_vectors_remain_closed_in_core() {
     let account = hex(&[7; 32]);
@@ -240,7 +240,7 @@ fn original_business_codes_round_trip_without_changing_wire_fields() {
     let account = format!("0x{}", "07".repeat(32));
     let contact = format!(r#"{{"p":"QR_V1","k":3,"b":{{"c":"CID-7","n":"{account}"}}}}"#);
     let transfer = format!(
-        r#"{{"p":"QR_V1","k":4,"i":"original-id","e":100,"b":{{"n":"{account}","v":"1.25","t":"GMB","m":"原备注","l":"BANK-7"}}}}"#
+        r#"{{"p":"QR_V1","k":4,"i":"original-id","e":100,"b":{{"n":"{account}","v":"1.25","t":"TEST","m":"原备注","l":"BANK-7"}}}}"#
     );
     for raw in [&contact, &transfer] {
         let parsed = parse_at(raw, 99).unwrap();
@@ -302,7 +302,7 @@ fn scan_purposes_are_separate_from_cold_import_and_wire_kinds() {
             expires_at: 100,
             account_id: AccountId32::from_bytes([7; 32]),
             amount: "1".into(),
-            symbol: "GMB".into(),
+            symbol: "TEST".into(),
             memo: "".into(),
             bank_cid_number: "BANK-7".into(),
         }),
@@ -332,8 +332,8 @@ fn unsupported_wire_kind_is_rejected() {
 #[test]
 fn rejects_duplicate_keys_without_imposing_payload_action_semantics() {
     let encoded = request().encode().unwrap();
-    // serde_json 的对象键序不是协议合同的一部分；直接在根对象首位插入
-    // 第二个 `p`，保证无论规范编码的键顺序如何都确实形成重复键。
+    // serde_json 的对象键序不是协议合同的一部分；直接在根对象首位插入 / The object key sequence of serde_json is not part of the agreement contract; it is directly inserted at the beginning of the root object.
+    // 第二个 `p`，保证无论规范编码的键顺序如何都确实形成重复键。 / The second `p` ensures that duplicate keys are indeed formed regardless of the key order of the standard coding.
     let duplicate = format!("{{\"p\":\"QR_V1\",{}", &encoded[1..]);
     assert_eq!(
         parse_at(&duplicate, 99).unwrap_err().code(),

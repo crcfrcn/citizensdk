@@ -1,4 +1,4 @@
-//! 验证自然键和执行标识的规范编码及秘密引用身份。
+//! 验证自然键和执行标识的规范编码及秘密引用身份。 / Verify the standard coding and secret reference identity of natural keys and execution identification.
 
 
 use citizensdk::chain::Hash32;

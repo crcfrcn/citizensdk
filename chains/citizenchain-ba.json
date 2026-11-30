@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ba",
+  "properties": {
+    "countryCode": "BA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 30,
+    "tokenSymbol": "BAM",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbbh.ba/"
+  },
+  "name": "CitizenChainBA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ba"
+}

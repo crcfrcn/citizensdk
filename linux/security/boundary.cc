@@ -1,4 +1,4 @@
-// 验证 Linux 新增的 Host/C++ 公共表面没有另造助记词、口令、DEK 或私钥旁路。
+// 验证 Linux 新增的 Host/C++ 公共表面没有另造助记词、口令、DEK 或私钥旁路。 / Verify that the new Host/C++ common surface of Linux does not have another mnemonic phrase, password, DEK or private key bypass.
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -66,6 +66,6 @@ int main() {
   }
   assert(oversized_rejected);
 
-  // 输入容量与公开头的真实秘密边界由上面的行为断言验证。
+  // 输入容量与公开头的真实秘密边界由上面的行为断言验证。 / The true secret boundary between the input capacity and the open header is verified by the above behavior assertions.
   return 0;
 }

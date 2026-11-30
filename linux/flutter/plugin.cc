@@ -1,6 +1,6 @@
-// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。
+// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。 / Mergent the same functional platform services according to the original link goal, and maintain the original namespace, interface and resource semantics.
 
-// 接入GTK主线程的Flutter方法、事件和相机纹理，管理插件释放。
+// 接入GTK主线程的Flutter方法、事件和相机纹理，管理插件释放。 / Connect to the Flutter method, event and camera texture of the GTK main thread to manage the plug-in release.
 
 #include "citizen_sdk_plugin.h"
 
@@ -21,7 +21,7 @@ namespace {
 
 using namespace citizen_sdk::flutter;
 
-// 必须排队到已确认的 GTK 主上下文；禁止在 handler 销毁栈或原生回调线程内联进入 Flutter。
+// 必须排队到已确认的 GTK 主上下文；禁止在 handler 销毁栈或原生回调线程内联进入 Flutter。 / Must queue up to the confirmed GTK main context; it is forbidden to enter Flutter in the handler destruction stack or native callback thread.
 // Always enqueue a new source: g_main_context_invoke_full may execute inline
 // when called by the context owner, which would re-enter Flutter's handler
 // destroy callback before Flutter has cleared its old user_data pointer.
@@ -54,7 +54,7 @@ void post(GMainContext *context, std::function<void()> work) {
 }
 
 
-// PixelBuffer返回的指针在注销前必须稳定；仅渲染回调改写这块固定大小的RGBA缓冲。
+// PixelBuffer返回的指针在注销前必须稳定；仅渲染回调改写这块固定大小的RGBA缓冲。 / The pointer returned by PixelBuffer must be stable before logging out; only render callbacks to rewrite this fixed-sized RGBA buffer.
 struct PreviewPixels final {
   std::mutex mutex;
   uint32_t width{}, height{};
@@ -97,7 +97,7 @@ void preview_finalize(GObject *object) {
     state->finalized = true; state->latest.reset(); state->stable.clear();
     callbacks.swap(state->drained);
   }
-  // GObject实际终结之后才通知资源层；注销接纳本身不能冒充最后渲染引用已归还。
+  // GObject实际终结之后才通知资源层；注销接纳本身不能冒充最后渲染引用已归还。 / The resource layer will not be notified until the actual termination of GObject; the logo acceptance itself cannot pretend that the last rendering reference has been returned.
   for (auto &callback : callbacks) if (callback) callback();
 }
 void citizen_sdk_preview_texture_class_init(CitizenSdkPreviewTextureClass *type) {
@@ -116,7 +116,7 @@ class LinuxCaptureTexture final : public CaptureTexture {
     pixels_->stable.resize(static_cast<std::size_t>(width) * height * 4);
   }
   ~LinuxCaptureTexture() override {
-    // 成功注册的纹理必须由close注销；失败不能靠析构伪造渲染排空。
+    // 成功注册的纹理必须由close注销；失败不能靠析构伪造渲染排空。 / close must unregister successfully registered textures; failure must not use destruction to claim rendering has drained.
     if (texture_) std::terminate();
   }
   void register_texture() {
@@ -151,7 +151,7 @@ class LinuxCaptureTexture final : public CaptureTexture {
       if (!complete && drained) pixels_->drained.push_back(std::move(drained));
     }
     if (complete) { if (drained) drained(); return; }
-    if (!texture_) return; // 注销后GObject可能仍被真实渲染调用保有。
+    if (!texture_) return; // 注销后GObject可能仍被真实渲染调用保有。 / After logging out, GObject may still be retained by the real rendering call.
     if (!fl_texture_registrar_unregister_texture(registrar_.get(), FL_TEXTURE(texture_)))
       throw ContractFailure(CITIZENSDK_ERROR_UNAVAILABLE, "Flutter纹理注销失败");
     auto *owned = texture_; texture_ = nullptr;
@@ -173,14 +173,14 @@ class LinuxTextures final {
     if (detached_ || !registrar_) throw ContractFailure(CITIZENSDK_ERROR_UNAVAILABLE, "Flutter纹理注册器已撤销");
     values_.erase(std::remove_if(values_.begin(), values_.end(), [](const auto &value) { return value.expired(); }), values_.end());
     auto texture = std::make_shared<LinuxCaptureTexture>(registrar_, width, height);
-    values_.push_back(texture); // 注册前完成容器分配，避免已注册对象在异常路径被直接析构。
+    values_.push_back(texture); // 注册前完成容器分配，避免已注册对象在异常路径被直接析构。 / Complete the container allocation before registration to avoid the registered object being directly deconstructed in the exception path.
     texture->register_texture();
     return texture;
   }
   void detach() noexcept {
     detached_ = true;
     for (const auto &weak : values_) if (const auto texture = weak.lock()) {
-      try { texture->close({}); } catch (...) { /* 资源仍拥有纹理；不提前确认释放。 */ }
+      try { texture->close({}); } catch (...) { /* 资源仍拥有纹理；不提前确认释放。 / The resource still has a texture; it is not released in advance. */ }
     }
   }
  private:
@@ -282,9 +282,9 @@ struct PluginState final {
   void invalidate() noexcept {
     if (detached) return;
     detached = true;
-    // handler 销毁既可能是引擎关闭，也可能只是活引擎替换同名 channel。
-    // 先撤销业务回调，但保留全部未回复 FlMethodCall 到销毁栈外的 UI cleanup；
-    // 直接丢句柄会违反 Flutter 回应契约，并使活引擎内的 Dart Future 悬空。
+    // handler 销毁既可能是引擎关闭，也可能只是活引擎替换同名 channel。 / Handler destruction may either shut down the engine or just replace the channel of the same name with the live engine.
+    // 先撤销业务回调，但保留全部未回复 FlMethodCall 到销毁栈外的 UI cleanup； / Cancel the business callback first, but keep all unreplied FlMethodCall to the UI cleanup outside the destruction stack;
+    // 直接丢句柄会违反 Flutter 回应契约，并使活引擎内的 Dart Future 悬空。 / Directly losing the handle will violate the Flutter response contract and suspend the Dart Future in the live engine.
     // This does not claim accepted native operations have finished/cancelled;
     // Sessions still owns their checkpointed shutdown and native resources.
     if (textures.detach) textures.detach();
@@ -343,7 +343,7 @@ void begin_detach(CitizenSdkPlugin *plugin) noexcept {
   if (state == nullptr) return;
   if (state->cleanup_queued) return;
   state->cleanup_queued = true;
-  // 先撤销新请求和订阅，再异步解除 channel；原生已接纳操作仍由 Sessions 收口。
+  // 先撤销新请求和订阅，再异步解除 channel；原生已接纳操作仍由 Sessions 收口。 / Cancel the new request and subscription first, and then cancel the channel asynchronously; the native accepted operation is still closed by Sessions.
   // Flutter normally destroys handlers on the GTK platform thread. If an
   // embedding messenger violates that expectation, defer *all* session and
   // GTK work; only GObject ref-counting/GWeakRef may cross this boundary.
@@ -362,9 +362,9 @@ void begin_detach(CitizenSdkPlugin *plugin) noexcept {
       // handler now owns the channel name. Official send_response also safely
       // handles an engine that has already gone away. Never guess that state.
       current->settle_detached();
-      // 清用户 handler 并不注销 messenger 的注册，也不会解除 channel 与
-      // messenger 的相互引用。只注销 token 仍确认属于本实例的注册；同名
-      // channel 已被替换时，旧 token 已失效，不能删掉新 owner 的 handler。
+      // 清用户 handler 并不注销 messenger 的注册，也不会解除 channel 与 / Clear user handler does not cancel the registration of messenger, nor will it cancel the channel and
+      // messenger 的相互引用。只注销 token 仍确认属于本实例的注册；同名 / Mutual reference of messenger. Only cancel the token and still confirm the registration of this instance; the same name
+      // channel 已被替换时，旧 token 已失效，不能删掉新 owner 的 handler。 / When the channel has been replaced, the old token is invalid, and the handler of the new owner cannot be deleted.
       if (current->messenger != nullptr && current->method_registration.owned) {
         fl_binary_messenger_set_message_handler_on_channel(
             current->messenger, kMethodChannel, nullptr, nullptr, nullptr);
@@ -562,7 +562,7 @@ TextureRegistration create_texture_registration(FlTextureRegistrar *registrar) {
           [owner] { owner->detach(); }};
 }
 
-// 原生注册直接创建实际Host资源。
+// 原生注册直接创建实际Host资源。 / Native registration directly creates actual Host resources.
 void register_plugin(FlPluginRegistrar *registrar) {
   EnvironmentFactory environment_factory;
   g_return_if_fail(FL_IS_PLUGIN_REGISTRAR(registrar));
@@ -628,7 +628,7 @@ void citizen_sdk_plugin_register_with_registrar(FlPluginRegistrar *registrar) {
   citizen_sdk::flutter::register_plugin(registrar);
 }
 
-// 从Linux官方Bundle路径装配所选模块的Flutter原生环境。
+// 从Linux官方Bundle路径装配所选模块的Flutter原生环境。 / Assemble the Flutter native environment of the selected module from the official Linux Bundle path.
 
 
 #include <gio/gio.h>
@@ -675,7 +675,7 @@ void preflight_assets(const std::filesystem::path &root) {
   // 此处仅提前诊断缺失文件；真正的 no-follow 读取与链锚验真仍由既有 Host/Core 负责。
   // This is an early packaging diagnostic, not Host's security boundary.
   // The installed Host re-opens with its no-follow reader and Core verifies
-  // hashes/manifest. Do not link hidden Host helpers or rebuild its VFS here.
+  // the immutable selected national file. Do not link hidden Host helpers or rebuild its VFS here.
   std::filesystem::path current;
   std::error_code error;
   for (const auto &part : root) {
@@ -685,16 +685,15 @@ void preflight_assets(const std::filesystem::path &root) {
             CITIZENSDK_ERROR_INTEGRITY,
             "CitizenSDK Flutter asset directory is missing or unsafe");
   }
-  for (const char *name : {"manifest.json", "chainspec.json", "light_sync_state.json"}) {
-    const auto path = root / name;
-    const auto status = std::filesystem::symlink_status(path, error);
-    require(!error && std::filesystem::is_regular_file(status),
-            CITIZENSDK_ERROR_INTEGRITY,
-            "CitizenSDK Flutter chain asset is missing or unsafe");
-    const auto size = std::filesystem::file_size(path, error);
-    require(!error && size > 0, CITIZENSDK_ERROR_INTEGRITY,
-            "CitizenSDK Flutter chain asset is empty or unreadable");
+  std::size_t count = 0;
+  for (const auto &entry : std::filesystem::directory_iterator(root)) {
+    const auto name = entry.path().filename().string();
+    require(name.size() == 20 && name.substr(0,13) == "citizenchain-" && name.substr(15) == ".json" && name[13]>='a' && name[13]<='z' && name[14]>='a' && name[14]<='z' &&
+            std::filesystem::is_regular_file(entry.symlink_status()) && entry.file_size() > 0,
+            CITIZENSDK_ERROR_INTEGRITY, "国家配置目录包含无效文件");
+    ++count;
   }
+  require(count == 195, CITIZENSDK_ERROR_INTEGRITY, "国家配置必须包含195国");
 }
 
 }  // namespace
@@ -726,9 +725,9 @@ Config Environment::resolve(const Inputs &inputs, uint32_t modules) {
           "CitizenSDK requires a valid native GApplication identifier");
   const auto assets = inputs.executable.parent_path() / "data" /
                       "flutter_assets" / "packages" / "citizen_sdk" /
-                      "chain";
+                      "chains";
 
-  // 未选择链模块时不探测链资产；真正启用链时保留原来的严格预检。
+  // 未选择链模块时不探测链资产；真正启用链时保留原来的严格预检。 / When the chain module is not selected, the chain assets are not detected; when the chain is really enabled, the original strict pre-inspection is retained.
   if ((modules & CITIZENSDK_MODULE_CHAIN) != 0) preflight_assets(assets);
   Config config;
   config.storage_root = inputs.user_data;
@@ -764,7 +763,7 @@ OpenEnvironment Environment::open(uint32_t modules) const {
       static_cast<GObject *>(g_weak_ref_get(const_cast<GWeakRef *>(&view_)));
   if ((modules & (CITIZENSDK_MODULE_WALLET | CITIZENSDK_MODULE_SIGNING | CITIZENSDK_MODULE_QR)) != 0 &&
       object != nullptr && GTK_IS_WIDGET(object)) {
-    // 父窗口临时升级强引用仅跨越 Host 装配；Host 随后仍持有弱引用，不延长窗口生命周期。
+    // 父窗口临时升级强引用仅跨越 Host 装配；Host 随后仍持有弱引用，不延长窗口生命周期。 / The parent window temporarily upgrades the strong reference only across the Host assembly; the Host then still holds the weak reference and does not extend the window lifecycle.
     GtkWidget *view = GTK_WIDGET(object);
     GtkWidget *top = gtk_widget_get_toplevel(view);
     if (!gtk_widget_in_destruction(view) && GTK_IS_WINDOW(top) &&

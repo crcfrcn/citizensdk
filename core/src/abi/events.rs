@@ -1,6 +1,6 @@
-//! 调度完成事件并维护按值回调及来源作用域。
+//! 调度完成事件并维护按值回调及来源作用域。 / Schedule the completion of events and maintain the value callback and source scope.
 
-// 调度Core事件和回调，为已接纳请求预留有界完成队列。
+// 调度Core事件和回调，为已接纳请求预留有界完成队列。 / Schedule Core events and callbacks, and reserve a bounded completion queue for accepted requests.
 
 use std::ffi::c_void;
 use std::sync::mpsc;
@@ -104,7 +104,7 @@ impl EventDispatcher {
         Self::with_catalog_reserve(0)
     }
 
-    /// 运行实例为本地只读保留真实槽位；普通事件和网络请求都不能占用。
+    /// 运行实例为本地只读保留真实槽位；普通事件和网络请求都不能占用。 / The running instance retains the real slot for local read-only; ordinary events and network requests cannot be occupied.
     pub(crate) fn with_catalog_reserve(catalog_reserve: usize) -> FfiResult<Self> {
         if catalog_reserve >= EVENT_QUEUE_CAPACITY {
             return Err(FfiError::invalid("invalid catalog event reserve"));
@@ -263,12 +263,12 @@ impl EventDispatcher {
         result: CitizenSdkResultHandle,
         capability_revision: u64,
     ) -> FfiResult<()> {
-        // 所有非预留事件均即时入队；禁止持有生产者锁等待回调释放容量。
+        // 所有非预留事件均即时入队；禁止持有生产者锁等待回调释放容量。 / All non-resered events are immediately joined; it is forbidden to hold the producer lock and wait for the callback to release the capacity.
         self.try_send(event_type, request_id, result, capability_revision)
     }
 
     /// Non-critical stream updates never grow memory without bound. A full
-    /// queue reports QueueFull. 已接收请求的完成事件使用独立预留的真实槽位。
+    /// queue reports QueueFull. 已接收请求的完成事件使用独立预留的真实槽位。 / Queue reports QueueFull. The completed event that has received the request uses an independently reserved real slot.
     pub fn try_send(
         &self,
         event_type: CitizenSdkEventType,
@@ -335,7 +335,7 @@ impl EventDispatcher {
                 "event sequence space cannot reserve another request completion",
             ));
         }
-        // 预留的是有界队列真实容量，不仅是 sequence。普通事件不能占用它。
+        // 预留的是有界队列真实容量，不仅是 sequence。普通事件不能占用它。 / What is reserved is the real capacity of the bounded queue, not only the sequence. Ordinary events can't occupy it.
         ensure_capacity(
             &enqueue,
             if catalog {
@@ -371,7 +371,7 @@ impl EventDispatcher {
         )
     }
 
-    /// 钱包操作接纳前预留真实队列槽，避免写后因队列满丢失目录通知。
+    /// 钱包操作接纳前预留真实队列槽，避免写后因队列满丢失目录通知。 / Reserve the real queue slot before the wallet operation is accepted to avoid the loss of directory notification due to the queue after writing.
     pub fn send_reserved_wallet_changed(
         &self,
         reservation: CompletionEventReservation,
@@ -482,7 +482,7 @@ impl EventDispatcher {
             .enqueue
             .lock()
             .map_err(|_| FfiError::internal("event enqueue state is poisoned"))?;
-        // active=false 已拒绝生产者；消费者归还槽位也需要 enqueue，故等待前释放。
+        // active=false 已拒绝生产者；消费者归还槽位也需要 enqueue，故等待前释放。 / Active=false has rejected the producer; consumers also need enqueue to return the slot, so wait for release.
         drop(enqueue);
         let _ = self.sender.send(DispatchMessage::Shutdown);
         let join = self
@@ -549,7 +549,7 @@ fn dispatch_loop(
         else {
             return;
         };
-        // 先归还出队槽位，随后才获取回调状态；任何宿主回调均不持有这两把锁。
+        // 先归还出队槽位，随后才获取回调状态；任何宿主回调均不持有这两把锁。 / Return the out-of-team slot first, and then get the callback status; no host callback holds these two locks.
         if let Ok(mut guard) = enqueue.lock() {
             guard.queued -= 1;
         } else {
@@ -565,7 +565,7 @@ fn dispatch_loop(
             let value = guard
                 .value_callback
                 .filter(|_| foreign || event.event_type != 1);
-            // 请求完成和带result的流事件只有一个拥有者；零载荷状态通知可供平台更新缓存。
+            // 请求完成和带result的流事件只有一个拥有者；零载荷状态通知可供平台更新缓存。 / There is only one owner for request completion and flow events with results; zero load status notifications can be used by the platform to update the cache.
             let native = if foreign || (value.is_some() && event.result != 0) {
                 None
             } else {
@@ -583,7 +583,7 @@ fn dispatch_loop(
 
         let mut failed_owner = None;
         if let Some(registration) = value {
-            // 到发送时才标记交付，保证Runtime结果计数已经增加。
+            // 到发送时才标记交付，保证Runtime结果计数已经增加。 / Mark delivery only when sending, ensuring that the Runtime result count has already increased.
             if event.result != 0 {
                 crate::abi::ownership::mark_foreign(event.result);
             }
@@ -630,7 +630,7 @@ mod tests;
 
 #[cfg(test)]
 mod value_tests {
-// 验证完成结果所有权及不借用指针的状态通知。
+// 验证完成结果所有权及不借用指针的状态通知。 / Verify the ownership of the completed result and the status notification of not borrowing the pointer.
 
 use super::*;
 use std::sync::mpsc;
@@ -759,7 +759,7 @@ pub(crate) fn scope<T>(
 
 #[cfg(test)]
 mod origin_tests {
-// 验证Dart事件来源的实例隔离和错误后的作用域恢复。
+// 验证Dart事件来源的实例隔离和错误后的作用域恢复。 / Verify the instance isolation of the Dart event source and the scope recovery after the error.
 
 use super::*;
 #[test]

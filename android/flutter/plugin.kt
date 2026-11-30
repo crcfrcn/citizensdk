@@ -1,4 +1,4 @@
-// 将Flutter方法和事件通道接入同一Android SDK实例。
+// 将Flutter方法和事件通道接入同一Android SDK实例。 / Connect the Flutter method and event channel to the same Android SDK instance.
 
 package org.citizen.sdk
 
@@ -10,7 +10,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
-/** Flutter仅注册v2数据通道及纹理，不注册SDK页面或窗口。 */
+/** Flutter仅注册v3数据通道及纹理，不注册SDK页面或窗口。 / Flutter only registers v3 data channels and textures, not SDK pages or windows. */
 class CitizenSdkPlugin :
     FlutterPlugin,
     MethodChannel.MethodCallHandler,
@@ -70,7 +70,7 @@ class CitizenSdkPlugin :
         }
         var envelope: Codec.Request.Empty? = null
         try {
-            // 只解外壳并调用Core接纳，再解方法参数；参数拒绝也消耗这一准确序号。
+            // 只解外壳并调用Core接纳，再解方法参数；参数拒绝也消耗这一准确序号。 / Only solve the shell and call Core acceptance, and then solve the method parameters; parameter rejection also consumes this accurate serial number.
             envelope = Codec.envelope(call.method, call.arguments)
             envelope?.let(registry::acceptRequestSequence)
             registry.dispatch(Codec.decode(call.method, call.arguments), result)

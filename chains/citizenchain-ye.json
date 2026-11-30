@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ye",
+  "properties": {
+    "countryCode": "YE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 163,
+    "tokenSymbol": "YER",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cby-ye.com/"
+  },
+  "name": "CitizenChainYE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ye"
+}

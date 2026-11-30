@@ -1,4 +1,4 @@
-//! 金库代际、永久墓碑和硬件对象身份；不执行硬件密钥或认证动作。
+//! 金库代际、永久墓碑和硬件对象身份；不执行硬件密钥或认证动作。 / Vault generations, permanent tombstones, and hardware-object identities; no hardware-key or authentication operations are performed.
 use crate::store::error;
 use crate::store::integrity;
 use crate::store::invalid;

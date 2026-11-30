@@ -1,4 +1,4 @@
-// 验证Core钱包输入、敏感缓冲清零及非界面资源所有权。
+// 验证Core钱包输入、敏感缓冲清零及非界面资源所有权。 / Verify Core wallet input, sensitive buffer zeroing and non-interface resource ownership.
 
 #include <array>
 #include <cassert>
@@ -34,7 +34,7 @@ int main() {
   assert(validation(1, "short").reason == 7);
   assert(validation(1, "public test").reason == 5);
   assert(validation(1, std::string(1025, 'x')).reason == 1);
-  // 全零合成熵对应的公开BIP39向量，不读取真实钱包。
+  // 全零合成熵对应的公开BIP39向量，不读取真实钱包。 / The public BIP39 vector corresponding to all zero synthetic entropy does not read the real wallet.
   for (const auto &entry : std::vector<std::pair<uint32_t, std::string>>{{12, "about"}, {18, "agent"}, {24, "art"}}) {
     std::string sentence;
     for (uint32_t i = 1; i < entry.first; ++i) sentence += "abandon ";

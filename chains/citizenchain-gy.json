@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-gy",
+  "properties": {
+    "countryCode": "GY",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 71,
+    "tokenSymbol": "GYD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://bankofguyana.org.gy/"
+  },
+  "name": "CitizenChainGY",
+  "chainType": "Live",
+  "protocolId": "citizenchain-gy"
+}

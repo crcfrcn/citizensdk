@@ -1,4 +1,4 @@
-//! SDK 自有后台调度；只消费 provider 的现有 finalized 订阅并驱动 Engine 的有界批次。
+//! SDK 自有后台调度；只消费 provider 的现有 finalized 订阅并驱动 Engine 的有界批次。 / SDK has its own background scheduling; only consume the existing finalized subscription of provider and drive the bounded batch of Engine.
 use crate::abi::error::FfiError;
 use crate::abi::error::FfiResult;
 use crate::runtime::Runtime;
@@ -20,7 +20,7 @@ pub(crate) struct ChainMonitor {
     join: JoinHandle<()>,
 }
 
-/// 调度规则不解析链数据；准确块、防回滚和 CAS 仍由 Engine 的导出合同负责。
+/// 调度规则不解析链数据；准确块、防回滚和 CAS 仍由 Engine 的导出合同负责。 / Scheduling does not parse chain data; the Engine export contract still owns exact-block validation, rollback prevention, and CAS.
 pub(crate) struct DatabaseRefresh {
     next: Instant,
     saved: Option<FinalizedBlockRef>,
@@ -86,7 +86,7 @@ impl ChainMonitor {
                 let Some(owner) = runtime.upgrade() else {
                     return;
                 };
-                // 调度器仅属于实际启用的链模块；缺席时不创建替身或重试循环。
+                // 调度器仅属于实际启用的链模块；缺席时不创建替身或重试循环。 / The scheduler is only a chain module that is actually enabled; it does not create a alias or retry loop when it is absent.
                 let Ok(provider) = owner.provider().map(Arc::clone) else {
                     return;
                 };
@@ -107,7 +107,7 @@ impl ChainMonitor {
                     let Some(owner) = runtime.upgrade() else {
                         break;
                     };
-                    // 只消费已就绪的通知，不创建网络轮询；有界周期同时负责钱包变更和失败后重试。
+                    // 只消费已就绪的通知，不创建网络轮询；有界周期同时负责钱包变更和失败后重试。 / Only consume ready notifications, do not create network polls; the bounded cycle is also responsible for wallet changes and retry after failure.
                     if subscription.is_none() && retry.due(Instant::now()) {
                         subscription = Some(provider.subscribe_finalized_heads());
                     }
@@ -119,8 +119,8 @@ impl ChainMonitor {
                                 finalized_dirty = Some(finalized);
                             }
                             Some(Some(Err(_))) | Some(None) => {
-                                // 错误项和资源结束都使本条 stream 失效；仅重订阅
-                                // provider 已有 API，不复制 P2P 或网络重连器。
+                                // 错误项和资源结束都使本条 stream 失效；仅重订阅 / Errors and the end of the resource invalidate this stream; only re-subscribe
+                                // provider 已有 API，不复制 P2P 或网络重连器。 / The provider already has an API and does not copy P2P or network reconnectors.
                                 subscription = None;
                                 retry.failed(Instant::now());
                             }
@@ -133,14 +133,14 @@ impl ChainMonitor {
                         }
                     }
                     if wallet {
-                        // C 调用者无需另外订阅能力通知才能使后台历史在同步就绪后启动。
+                        // C 调用者无需另外订阅能力通知才能使后台历史在同步就绪后启动。 / The C caller does not need another subscription capability notification to start the background history after the synchronization is ready.
                         let _ = owner.refresh_provider_capabilities();
-                        // 不对整个 future 做 select/drop；尤其 host CAS 必须真正返回后才能 join。
+                        // 不对整个 future 做 select/drop；尤其 host CAS 必须真正返回后才能 join。 / Don't select/drop the whole future; especially host CAS must really return before joining.
                         if let Ok(Ok(update)) = provider.drive(owner.engine().poll_chain_monitor())
                         {
                             history_dirty |= update.history_changed();
                         }
-                        // 队列满时保留脏位；安静链也会重试，最终通知不会永久丢失。
+                        // 队列满时保留脏位；安静链也会重试，最终通知不会永久丢失。 / Keep the dirty position when the queue is full; the quiet chain will also try again, and the final notification will not be permanently lost.
                         if history_dirty && owner.publish_history_changed().is_ok() {
                             history_dirty = false;
                         }
@@ -154,8 +154,8 @@ impl ChainMonitor {
                                     status.verified_finalized_block_hash,
                                 )
                             {
-                                // 最多两次稳定快照尝试；失败保留上次成功状态，下个周期重试。
-                                // 不能对整个 future 施加可丢弃的 timeout，进入 host CAS 后必须排空。
+                                // 最多两次稳定快照尝试；失败保留上次成功状态，下个周期重试。 / Up to two stable snapshot attempts; failure keeps the last successful status and tries again in the next cycle.
+                                // 不能对整个 future 施加可丢弃的 timeout，进入 host CAS 后必须排空。 / Do not apply a timeout that can discard the entire future; once host CAS begins, it must drain to completion.
                                 for _ in 0..2 {
                                     if let Ok(Ok(exported)) =
                                         provider.drive(owner.engine().export_and_persist_state())
@@ -199,7 +199,7 @@ impl ChainMonitor {
 
 #[cfg(test)]
 mod tests {
-//! SDK 后台事件合同；不分配结果句柄，不把版本字段借作历史 revision。
+//! SDK 后台事件合同；不分配结果句柄，不把版本字段借作历史 revision。 / SDK background event contract; do not assign the result handle, and do not borrow the version field as a historical revision.
 #![allow(unsafe_code, clippy::unwrap_used)]
 use crate::abi::events::EventDispatcher;
 use crate::abi::value::CitizenSdkEvent;
@@ -302,7 +302,7 @@ fn database_schedule_is_one_minute_and_retries_without_forgetting_success() {
     assert!(schedule.should_save(10, [1; 32]));
     schedule.attempted(now + Duration::from_secs(60));
     assert!(!schedule.due(now + Duration::from_secs(61)));
-    // 未调用 saved 代表导出/写入失败，下一分钟必须允许重试同一块。
+    // 未调用 saved 代表导出/写入失败，下一分钟必须允许重试同一块。 / Not called saved means that the export/write failed, and the same piece must be allowed to retry in the next minute.
     assert!(schedule.due(now + Duration::from_secs(120)));
     assert!(schedule.should_save(10, [1; 32]));
     schedule.saved(FinalizedBlockRef::from_parts(
@@ -312,7 +312,7 @@ fn database_schedule_is_one_minute_and_retries_without_forgetting_success() {
     assert!(!schedule.should_save(10, [1; 32]));
     assert!(!schedule.should_save(9, [2; 32]));
     assert!(schedule.should_save(11, [2; 32]));
-    // 同高度冲突交给 Engine 的强制身份校验拒绝，不清库、不覆盖成功标记。
+    // 同高度冲突交给 Engine 的强制身份校验拒绝，不清库、不覆盖成功标记。 / The forced identity verification given to Engine with a high conflict is rejected, and the library is not clear and the success mark is not overwritten.
     assert!(schedule.should_save(10, [2; 32]));
     assert!(!schedule.should_save(10, [1; 32]));
 }

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-na",
+  "properties": {
+    "countryCode": "NA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 113,
+    "tokenSymbol": "NAD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bon.com.na/"
+  },
+  "name": "CitizenChainNA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-na"
+}

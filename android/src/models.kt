@@ -1,10 +1,10 @@
-// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
 package org.citizen.sdk
 
 import java.math.BigInteger
 
-// 定义Android公开SDK数据模型及钱包输入校验结果。
+// 定义Android公开SDK数据模型及钱包输入校验结果。 / Define the Android public SDK data model and wallet input verification results.
 
 
 
@@ -12,7 +12,7 @@ enum class CitizenSdkLifecycle { CREATED, IMPORTING_STATE, STARTING, RUNNING, ST
 enum class CitizenFinality { BEST, FINALIZED }
 enum class CitizenWalletOrigin { CREATED, IMPORTED }
 enum class CitizenWalletSignMode { HOT, COLD }
-/** 与Core闭集数值一一对应；文字展示由宿主决定。 */
+/** 与Core闭集数值一一对应；文字展示由宿主决定。 / Map one to one to the closed set of Core numeric values; the host determines their displayed text. */
 enum class CitizenWalletInputReason {
     VALID, INPUT_TOO_LONG, WORD_COUNT, UNKNOWN_WORD, CHECKSUM,
     PASSWORD_FORMAT, MNEMONIC_FORMAT, PASSWORD_LENGTH, PASSWORD_NORMALIZATION,
@@ -221,7 +221,7 @@ class CitizenWalletProfile(
     masterAccountId: ByteArray,
     activeAccountId: ByteArray,
     accounts: List<CitizenWalletAccount>,
-    /** 钱包级标签独立于账户0的name。 */
+    /** 钱包级标签独立于账户0的name。 / The wallet-level label is independent of the name of account 0. */
     val walletName: String,
 ) {
     private val masterValue = masterAccountId.requireSize(32, "masterAccountId")
@@ -245,13 +245,13 @@ class CitizenWalletStateAccount(
     fun accountId(): ByteArray = accountIdValue.clone()
 }
 
-/** Core精确校验的公开关联；不能作为绕过原删除校验的权限。 */
+/** Core精确校验的公开关联；不能作为绕过原删除校验的权限。 / The public association of Core accurate verification; cannot be used as the permission to bypass the original deletion verification. */
 class CitizenWalletCleanupTargets(accountIds: List<ByteArray>, val deleteWalletWideKey: Boolean) {
     private val identities = accountIds.map { it.requireSize(32, "accountId") }
     fun accountIds(): List<ByteArray> = identities.map { it.clone() }
 }
 
-/** 同次快照的异常事实，不参与普通签名；字节身份对外只返回副本。 */
+/** 同次快照的异常事实，不参与普通签名；字节身份对外只返回副本。 / The abnormal fact of the same snapshot does not participate in ordinary signatures; the byte identity only returns a copy to the outside world. */
 class CitizenWalletDiagnostic(
     val walletIndex: Long,
     val walletName: String,
@@ -271,7 +271,7 @@ class CitizenWalletState(
     accounts: List<CitizenWalletStateAccount>,
     val initializationState: Int,
     val cleanupPending: Boolean,
-    /** 独立付款选择，不代表默认账户或热钱包activeAccountId。 */
+    /** 独立付款选择，不代表默认账户或热钱包activeAccountId。 / Independent payment options do not represent the default account or hot wallet activeAccountId. */
     val activeWalletIndex: Long?,
     diagnostics: List<CitizenWalletDiagnostic> = emptyList(),
     removedAccountIds: List<ByteArray> = emptyList(),
@@ -477,7 +477,7 @@ internal fun requireU64(value: String, label: String): ULong {
     return value.toULong()
 }
 
-/** 仅投影 Rust 模块位集合；依赖与非法组合由核心统一判定。 */
+/** 仅投影 Rust 模块位集合；依赖与非法组合由核心统一判定。 / Only project the Rust module bit set; dependency and illegal combination are uniformly determined by the core. */
 object CitizenSdkModules {
     const val WALLET = 1
     const val SIGNING = 2
@@ -490,7 +490,7 @@ object CitizenSdkModules {
 
 enum class CitizenAccountDerivation(val value: Int) { AUTOMATIC(0), SR25519(1), MLDSA65(2) }
 
-// 定义Android公开错误码及SDK异常。
+// 定义Android公开错误码及SDK异常。 / Define Android public error code and SDK anomalies.
 
 
 /** Stable error vocabulary shared with `citizensdk_error_code_t`. */
@@ -582,15 +582,15 @@ class CitizenSdkException(
         CitizenSdkException(code, message ?: code.name, this, stage, method, sessionId, requestSequence)
 }
 
-// 转换并分发Android SDK生命周期和请求事件。
+// 转换并分发Android SDK生命周期和请求事件。 / Convert and distribute Android SDK lifecycle and request events.
 
 
-/** Android 桥接层在同一有序执行器发布无秘密的历史失效、最终区块、生命周期和能力快照事件。 */
+/** Android 桥接层在同一有序执行器发布无秘密的历史失效、最终区块、生命周期和能力快照事件。 / The Android bridge layer publishes non-secret historical failure, final block, lifecycle and capability snapshot events in the same ordered actuator. */
 object CitizenSdkEvents {
     sealed class Event(open val sequence: String) {
         /** Invalidation only; query the existing history API for the current state. */
         class HistoryChanged(override val sequence: String) : Event(sequence)
-        /** 钱包失效通知；只按后续真实目录修订更新UI，不推断提交成功。 */
+        /** 钱包失效通知；只按后续真实目录修订更新UI，不推断提交成功。 / Wallet invalidation notice; only revise and update the UI according to the subsequent real directory, and do not infer the successful submission. */
         class WalletChanged(override val sequence: String) : Event(sequence)
         class FinalizedBlockChanged(
             override val sequence: String,
@@ -613,4 +613,17 @@ object CitizenSdkEvents {
         fun onEvent(event: Event)
     }
 
+}
+
+/** 经Core核验的不可变单文件快照；公开信息不构成另一份国家配置。 */
+class CitizenNetwork internal constructor(val countryCode: String, data: ByteArray, metadata: ByteArray) {
+    private val encoded = data.copyOf()
+    private val info = org.json.JSONObject(String(metadata, Charsets.UTF_8))
+    val chainId: String get() = info.getString("chainId")
+    val protocolId: String get() = info.getString("protocolId")
+    val genesisHash: String get() = info.getString("genesisHash")
+    val cc58Prefix: Int get() = info.getInt("cc58Format")
+    val tokenSymbol: String get() = info.getString("tokenSymbol")
+    val tokenDecimals: Int get() = info.getInt("tokenDecimals")
+    internal fun bytes(): ByteArray = encoded.copyOf()
 }

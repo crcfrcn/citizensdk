@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-bi",
+  "properties": {
+    "countryCode": "BI",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 36,
+    "tokenSymbol": "BIF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.brb.bi/"
+  },
+  "name": "CitizenChainBI",
+  "chainType": "Live",
+  "protocolId": "citizenchain-bi"
+}

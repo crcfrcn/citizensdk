@@ -1,4 +1,4 @@
-//! 公民SDK唯一Rust库入口；业务定义按真实功能模块公开。
+//! 公民SDK唯一Rust库入口；业务定义按真实功能模块公开。 / CitizenSDK is the only Rust library entrance; the business definition is published according to the real function module.
 #![deny(unsafe_code)]
 pub mod capability;
 pub mod engine;
@@ -22,11 +22,11 @@ use crate::error::ContractResult;
 
 
 
-/// 对象安全合同使用的异步返回值；具体 executor 由调用者决定。
+/// 对象安全合同使用的异步返回值；具体 executor 由调用者决定。 / The asynchronous return value used by the object security contract; the specific executor is determined by the caller.
 pub type ContractFuture<'a, T> = Pin<Box<dyn Future<Output = ContractResult<T>> + Send + 'a>>;
 
 
-/// 对象安全合同使用的事件流；每个事件都可以独立报告 provider 错误。
+/// 对象安全合同使用的事件流；每个事件都可以独立报告 provider 错误。 / The event flow used by the object security contract; each event can report provider errors independently.
 pub type ContractStream<'a, T> = Pin<Box<dyn Stream<Item = ContractResult<T>> + Send + 'a>>;
 
 

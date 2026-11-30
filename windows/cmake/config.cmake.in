@@ -1,4 +1,4 @@
-# 生成Windows SDK安装包的原生双库、资源路径和依赖目标声明。
+# 生成Windows SDK安装包的原生双库、资源路径和依赖目标声明。 / Generate the native dual library, resource path and dependent target declaration of the Windows SDK installation package.
 
 @PACKAGE_INIT@
 
@@ -11,7 +11,7 @@ endif()
 set(CITIZENSDK_PLATFORM "Windows")
 set(CITIZENSDK_LIBRARY_DIR "@PACKAGE_CMAKE_INSTALL_LIBDIR@")
 set(CITIZENSDK_RUNTIME_DIR "@PACKAGE_CMAKE_INSTALL_BINDIR@")
-set(CITIZENSDK_ASSET_DIR "@PACKAGE_CMAKE_INSTALL_DATADIR@/citizensdk/chain")
+set(CITIZENSDK_ASSET_DIR "@PACKAGE_CMAKE_INSTALL_DATADIR@/citizensdk/chains")
 include("${CMAKE_CURRENT_LIST_DIR}/dependencies.cmake")
 if(NOT CitizenSDK_FOUND)
   return()
@@ -24,8 +24,8 @@ if(NOT TARGET CitizenSDK::Core)
     INTERFACE_INCLUDE_DIRECTORIES "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/CitizenSDKTargets.cmake")
-# 安装包的公开 Host 链接合同只有同包 Core；私有系统与静态依赖已在 Host DLL 内。
-# 导入后明确收口，避免生成器附带的链接属性传给独立消费者或 Flutter 插件。
+# 安装包的公开 Host 链接合同只有同包 Core；私有系统与静态依赖已在 Host DLL 内。 / The public Host link contract of the installation package is only in the same package Core; the private system and static dependency are already in the Host DLL.
+# 导入后明确收口，避免生成器附带的链接属性传给独立消费者或 Flutter 插件。 / After importing, it is clearly closed to avoid the link attributes attached to the generator being passed to independent consumers or Flutter plug-ins.
 set_property(TARGET CitizenSDK::Host PROPERTY
   INTERFACE_LINK_LIBRARIES CitizenSDK::Core)
 check_required_components(CitizenSDK)

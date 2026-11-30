@@ -1,4 +1,4 @@
-// 生产SQLite VFS、文件权限及事务资源验收；公共业务测试归Rust Store。
+// 生产SQLite VFS、文件权限及事务资源验收；公共业务测试归Rust Store。 / Validate production SQLite VFS, file permissions, and transaction resources; Rust Store owns public business tests.
 #include <cassert>
 #include <functional>
 #include <cstdio>
@@ -27,7 +27,7 @@
 #endif
 
 namespace {
-// 直接调用生产C资源回调；锁由同平台VFS的另一真实连接持有。
+// 直接调用生产C资源回调；锁由同平台VFS的另一真实连接持有。 / Directly call the production C resource callback; the lock is held by another real connection of VFS on the same platform.
 void verify_wal(const std::filesystem::path &directory) {
   using Owner = citizen_sdk::windows::SQLiteStore;
   citizen_sdk::Database<Owner, citizen_sdk::HostError> database(directory);
@@ -87,7 +87,7 @@ void touch(const std::filesystem::path &path) {
 }
 
 void widen_test_file(const std::filesystem::path &path) {
-  // 夹具须同时持有读取与设置 DACL 权限；生产存储仍拒绝放宽后的文件。
+  // 夹具须同时持有读取与设置 DACL 权限；生产存储仍拒绝放宽后的文件。 / Fixtures must have read and set DACL permissions at the same time; production storage still refuses to release files.
   citizen_sdk::windows::UniqueHandle file(CreateFileW(path.c_str(), READ_CONTROL | WRITE_DAC,
       FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
   assert(file);
@@ -131,7 +131,7 @@ class SavedTestDacl final {
   SavedTestDacl &operator=(const SavedTestDacl &) = delete;
   ~SavedTestDacl() { LocalFree(descriptor_); }
   void restore() {
-    // 仅恢复本测试刚改动的中央临时对象；生产代码绝不修补用户 ACL。
+    // 仅恢复本测试刚改动的中央临时对象；生产代码绝不修补用户 ACL。 / Only restore the central temporary object that has just been modified in this test; the production code will never patch the user ACL.
     const DWORD result = SetSecurityInfo(handle_.get(), SE_FILE_OBJECT,
         DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
         nullptr, nullptr, dacl_, nullptr);
@@ -244,7 +244,7 @@ class InspectableSQLiteStore final : public citizen_sdk::windows::SQLiteStore {
 
 
 void verify_vfs_release_and_growth(const std::filesystem::path &directory) {
-  // 使用真实 SQLite 连接的生产 VFS，不另写锁实现，也不暴露句柄到 SDK API。
+  // 使用真实 SQLite 连接的生产 VFS，不另写锁实现，也不暴露句柄到 SDK API。 / Production VFS that uses real SQLite connections does not write locks to implement separately, and does not expose the handle to SDK API.
   InspectableSQLiteStore first(directory, false), second(directory, false);
   auto *left = first.borrowed_file_for_test();
   auto *right = second.borrowed_file_for_test();
@@ -260,7 +260,7 @@ void verify_vfs_release_and_growth(const std::filesystem::path &directory) {
     SavedTestDacl original(shm_path);
     widen_test_file(shm_path);
     assert(right->pMethods->xShmLock(right, 1, 1, lock) != SQLITE_OK);
-    // 已持锁在 ACL 变化后必须真实释放；SQLite 可能忽略 EndWrite 的返回值。
+    // 已持锁在 ACL 变化后必须真实释放；SQLite 可能忽略 EndWrite 的返回值。 / The locked one must be really released after the ACL changes; SQLite may ignore the return value of EndWrite.
     assert(left->pMethods->xShmLock(left, 0, 1, unlock) == SQLITE_OK);
     original.restore();
     assert(right->pMethods->xShmLock(right, 0, 1, lock) == SQLITE_OK);
@@ -286,11 +286,11 @@ void verify_vfs_release_and_growth(const std::filesystem::path &directory) {
     assert(right->pMethods->xUnlock(right, right_before) == SQLITE_OK);
   }
 
-  // 第 64 页只需约 2 MiB SHM，直接覆盖旧的任意 64 页行为上限。
+  // 第 64 页只需约 2 MiB SHM，直接覆盖旧的任意 64 页行为上限。 / Page 64 only needs about 2 MiB SHM, which directly overwrites the old upper limit of any 64-page behavior.
   mapped = nullptr; shared = nullptr;
   assert(left->pMethods->xShmMap(left, 64, 32768, 1, &mapped) == SQLITE_OK && mapped);
   assert(right->pMethods->xShmMap(right, 64, 32768, 0, &shared) == SQLITE_OK && shared == mapped);
-  // SQLite的扩展标记按零/非零解释，不要求调用方只传数值1。
+  // SQLite的扩展标记按零/非零解释，不要求调用方只传数值1。 / The extension mark of SQLite is interpreted as zero/non-zero, and the caller is not required to only pass the value 1.
   shared = nullptr;
   assert(right->pMethods->xShmMap(right, 64, 32768, 2, &shared) == SQLITE_OK && shared == mapped);
   assert(left->pMethods->xShmMap(left, -1, 32768, 1, &mapped) == SQLITE_IOERR_SHMMAP && !mapped);
@@ -338,7 +338,7 @@ int wmain(int argc,wchar_t **argv){
  verify_vfs_release_and_growth(temporary.path()/"growth");
  for(const char *file_name:{"public-state.sqlite3","secure-state.sqlite3"}) {
   citizen_sdk::windows::test::TempDirectory files("file-security");
-  // reparse point 的组件与子目录拒绝由 directory_test 的真实 junction 覆盖。
+  // reparse point 的组件与子目录拒绝由 directory_test 的真实 junction 覆盖。 / The components and subdirectories of reparse point refuse to be overwritten by the real junction of directory_test.
   const auto database_directory = files.path() / "database-directory";
   make_private(database_directory);
   make_private(database_directory /
@@ -387,10 +387,10 @@ int wmain(int argc,wchar_t **argv){
 
 
  }
- // 真实事务跨越首个WAL-index页，不能只模拟内存映射调用。
+ // 真实事务跨越首个WAL-index页，不能只模拟内存映射调用。 / The actual transaction spans the first WAL-index page; mocking memory-mapping calls alone is insufficient.
  { InspectableSQLiteStore first(temporary.path()/"large",false),second(temporary.path()/"large",false);
    const citizen_sdk::Bytes large(20*1024*1024,31);first.write_blob(large);assert(second.blob()==large); }
- // 验证生产VFS继续绑定已打开的目录身份。
+ // 验证生产VFS继续绑定已打开的目录身份。 / Verify that the production VFS continues to bind the open directory identity.
  verify_wal(temporary.path()/"wal");
  const auto bound=temporary.path()/"bound", original=temporary.path()/"original";
  { InspectableSQLiteStore store(bound,false);store.write_value(21);

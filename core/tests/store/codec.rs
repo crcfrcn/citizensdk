@@ -1,4 +1,4 @@
-//! 验证持久记录编解码、严格身份和版本边界及容量预算。
+//! 验证持久记录编解码、严格身份和版本边界及容量预算。 / Verify persistent record coding and decoding, strict identity and version boundaries and capacity budget.
 
 use citizensdk::store::codec::decode_chain_database_snapshot;
 use citizensdk::store::codec::decode_encrypted_secret_blob_snapshot;
@@ -64,7 +64,7 @@ fn generic_execution_round_trips_complete_recovery_material_and_rejects_wrong_sc
             .unwrap_or_else(|error| panic!("extrinsic fixture failed: {error}")),
         VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
         RuntimeVersion::new(100, 12),
-        citizensdk::chain::ChainIdentity::citizenchain().genesis_hash(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
         3,
         citizensdk::transaction::HistoryTransactionStatus::Pending,
         6,
@@ -114,7 +114,7 @@ fn baseline_execution(index: usize) -> TransactionExecutionRecord {
             .unwrap_or_else(|error| panic!("baseline extrinsic failed: {error}")),
         VerifiedBlockRef::best(Hash32::from_bytes([0x41; 32]), 2),
         RuntimeVersion::new(1, 1),
-        citizensdk::chain::ChainIdentity::citizenchain().genesis_hash(),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
         u64::try_from(index).unwrap_or_else(|error| panic!("baseline nonce failed: {error}")),
         HistoryTransactionStatus::Pending,
         u64::try_from(index + 1)
@@ -184,7 +184,7 @@ fn diagnostic_profile_fixture() -> citizensdk::wallet::model::WalletProfile {
         0,
         account_id,
         secret_ref(0, 1, 2, 4),
-        citizen_cc58_address(account_id),
+        citizen_cc58_address(account_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
         "账户名称",
         100,
     )
@@ -247,7 +247,7 @@ fn wallet_v3_preserves_invalid_mode_in_its_original_slot_without_creating_a_sign
         wrong[..2].copy_from_slice(&version.to_le_bytes());
         let wrong = encode_host_record(HostRecordDomain::WalletProfile, &wrong)
             .unwrap_or_else(|_| panic!("合成版本编码失败"));
-        assert!(decode_wallet_state(&wrong).is_err()); // 诊断不是旧版本兼容入口。
+        assert!(decode_wallet_state(&wrong).is_err()); // 诊断不是旧版本兼容入口。 / The diagnosis is not the old version compatible entrance.
     }
 }
 
@@ -261,7 +261,7 @@ fn wallet_v3_round_trips_hot_and_cold_diagnostics_with_strict_identity_boundarie
     let cold = ColdWalletAccount::try_new(
         1,
         AccountId32::from_bytes([9; 32]),
-        citizen_cc58_address(AccountId32::from_bytes([9; 32])),
+        citizen_cc58_address(AccountId32::from_bytes([9; 32]), citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
         "冷钱包",
         101,
     )
@@ -358,7 +358,7 @@ fn encrypted_secret_presence_uses_complete_codec_and_preserves_outputs_on_failur
         )
         .is_err());
         let mut corrupt = bytes.clone();
-        // 修改封套原字节必须破坏冻结摘要；不依赖第二份SQL修订列。
+        // 修改封套原字节必须破坏冻结摘要；不依赖第二份SQL修订列。 / The original byte of the modified envelope must destroy the frozen abstract; it does not rely on the second SQL revision column.
         let last = corrupt.len() - 1;
         corrupt[last] ^= 1;
         assert!(citizensdk::store::codec::encrypted_secret_record_has_secret(
@@ -625,7 +625,7 @@ fn wallet_v3_round_trips_selection_and_rejects_old_versions_without_fallback() {
     let cold = ColdWalletAccount::try_new(
         1,
         account_id,
-        citizen_cc58_address(account_id),
+        citizen_cc58_address(account_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
         "离线账户",
         123,
     )
@@ -655,7 +655,7 @@ fn wallet_v3_round_trips_selection_and_rejects_old_versions_without_fallback() {
     assert_eq!(&payload[..2], &3_u16.to_le_bytes());
     assert_eq!(state.active_wallet_index(), Some(1));
 
-    // 使用完整有效载荷再仅改版本，避免靠损坏/截断碰巧触发失败。
+    // 使用完整有效载荷再仅改版本，避免靠损坏/截断碰巧触发失败。 / Use the full payload and then only change the version to avoid accidental trigger failure by damage/truncation.
     for version in [0_u16, 1, 2, 4, u16::MAX] {
         let mut unsupported = payload.to_vec();
         unsupported[..2].copy_from_slice(&version.to_le_bytes());
@@ -767,7 +767,7 @@ fn wallet_v3_round_trips_independent_hot_name_without_changing_account_label() {
         0,
         account_id,
         secret_ref(0, 1, 2, 4),
-        citizen_cc58_address(account_id),
+        citizen_cc58_address(account_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
         "账户名称",
         100,
     )
@@ -814,7 +814,7 @@ fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
         0,
         master,
         secret_ref(0, 1, 2, 4),
-        citizen_cc58_address(master),
+        citizen_cc58_address(master, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
         "账户0",
         1,
     )
@@ -823,7 +823,7 @@ fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
         MAX_WALLET_ACCOUNT_INDEX,
         child,
         secret_ref(0, 1, 3, 5),
-        citizen_cc58_address(child),
+        citizen_cc58_address(child, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
         "高序号",
         2,
     )
@@ -842,7 +842,7 @@ fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
     let cold = ColdWalletAccount::try_new(
         cold_index,
         cold_id,
-        citizen_cc58_address(cold_id),
+        citizen_cc58_address(cold_id, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
         "独立冷账户",
         3,
     )
@@ -861,7 +861,7 @@ fn sparse_high_hot_index_and_independent_cold_index_survive_record_roundtrip() {
     let bytes = encode_wallet_state(&state).unwrap();
     assert!(bytes.len() < 2048);
     assert_eq!(decode_wallet_state(&bytes).unwrap(), state);
-    // 伪造计数仍在结构上限内，但不足以对应实际记录；必须在分配账户数组前拒绝。
+    // 伪造计数仍在结构上限内，但不足以对应实际记录；必须在分配账户数组前拒绝。 / The counterfeit count is still within the upper limit of the structure, but it is not enough to correspond to the actual record; it must be rejected before the account array is allocated.
     let mut payload = decode_host_record(HostRecordDomain::WalletProfile, &bytes)
         .unwrap()
         .payload()

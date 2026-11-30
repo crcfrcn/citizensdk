@@ -1,6 +1,6 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 投影Core二维码文档、审阅和签名结果，管理公开受控资源。
+// 投影Core二维码文档、审阅和签名结果，管理公开受控资源。 / Project Core QR code documents, review and signature results, and manage public and controlled resources.
 
 import Foundation
 internal import CitizenSDKInternal
@@ -15,7 +15,7 @@ private func codecJSON(_ fields: [String: Any]) throws -> String {
     return json
 }
 
-/// 只投影规范输入字段；不在Swift实现QR短键、Base64、SCALE或密码学计算。
+/// 只投影规范输入字段；不在Swift实现QR短键、Base64、SCALE或密码学计算。 / Only project the input field of the specification; do not realize QR short key, Base64, SCALE or cryptographic calculation in Swift.
 public struct CitizenQRContent: Sendable, CustomStringConvertible {
     internal let inputJSON: String
     internal init(fields: [String: Any]) throws { inputJSON = try codecJSON(fields) }
@@ -142,7 +142,7 @@ public struct CitizenQRScanResult: Sendable, Equatable {
     }
 }
 
-/// 每个播放器或扫码窗口持有自己的UR会话；所有参数及恢复算法来自公共Rust核心。
+/// 每个播放器或扫码窗口持有自己的UR会话；所有参数及恢复算法来自公共Rust核心。 / Each player or scanning window has its own UR session; all parameters and recovery algorithms come from the public Rust core.
 public final class CitizenQRTransport: @unchecked Sendable {
     public struct Profile:Decodable,Sendable {
         public let fragmentBytes:Int,intervalMs:Int,foreground:String,background:String,quietZone:Int,maxVersion:Int
@@ -189,12 +189,12 @@ public final class CitizenQRTransport: @unchecked Sendable {
     deinit{close()}
 }
 
-/// 安全签名只交付完整响应文档；显示方通过qrEncoder创建独立播放会话。
+/// 安全签名只交付完整响应文档；显示方通过qrEncoder创建独立播放会话。 / The security signature only delivers the complete response document; the display party creates an independent playback session through qrEncoder.
 public struct CitizenQRSigned: Sendable, Equatable {
     public let document: CitizenQRDocument
 }
 
-/// 字段只来自 Rust 展开结果，不解析 QR_V1 短键，也不在平台复算签名载荷。
+/// 字段只来自 Rust 展开结果，不解析 QR_V1 短键，也不在平台复算签名载荷。 / The field only comes from the Rust expansion result, does not parse the QR_V1 short key, and does not reproduce the signature load on the platform.
 public struct CitizenQRDocument: Sendable, Equatable {
     public enum Content: Sendable, Equatable {
         case signRequest(requestID: String, expiresAt: UInt64, action: UInt16,
@@ -210,7 +210,7 @@ public struct CitizenQRDocument: Sendable, Equatable {
     public let content: Content
     public let currentAccountID: String?
     public let currentAccountSignature: String?
-    /// 仅签名成功结果携带原规范请求；普通解析结果不伪造关联信息。
+    /// 仅签名成功结果携带原规范请求；普通解析结果不伪造关联信息。 / Only the signature success result carries the original specification request; the ordinary analysis result does not forge the related information.
     public let signRequest: String?
     internal let scanPurposeMask: UInt8
     @_spi(CitizenSDKFlutter) public let coreJSON: String
@@ -252,7 +252,7 @@ public struct CitizenQRDocument: Sendable, Equatable {
     }
 }
 
-/// 此模型只解码 Core 的可信输出结构，不是第二个二维码协议解析器。
+/// 此模型只解码 Core 的可信输出结构，不是第二个二维码协议解析器。 / This model only decodes the trusted output structure of Core, not the second QR code protocol parser.
 internal struct QrProjection: Decodable {
     let kind: UInt32
     let canonical_text: String
@@ -318,7 +318,7 @@ internal struct QrProjection: Decodable {
 
 }
 
-/// 同实例的不可变审阅事实；不生成标题、确认文字或显示排版。
+/// 同实例的不可变审阅事实；不生成标题、确认文字或显示排版。 / Immurable review facts of the same instance; do not generate titles, confirm text or display typesetting.
 public final class CitizenQRReview: @unchecked Sendable {
     public let document: CitizenQRDocument
     public let requestID: String
@@ -380,7 +380,7 @@ public struct CitizenQRImage: Sendable, Equatable {
     public let luminance: Data
 }
 
-// 以串行相机采集提供二维码捕获和不可变预览帧，管理停止与撤销。
+// 以串行相机采集提供二维码捕获和不可变预览帧，管理停止与撤销。 / Provide QR code capture and unchangeable preview frames with serial camera capture, and manage stop and undo.
 
 @preconcurrency import AVFoundation
 import CoreVideo
@@ -391,7 +391,7 @@ public struct CitizenQRPreview: Sendable, Equatable {
     public let rotationDegrees: UInt32
 }
 
-/// 无窗口采集资源。相机、借用帧和停止都在同一串行队列；UI只接纹理及公开事实。
+/// 无窗口采集资源。相机、借用帧和停止都在同一串行队列；UI只接纹理及公开事实。 / No window to collect resources. Camera, borrowed frame and stop are all in the same serial queue; UI only connects textures and public facts.
 public final class CitizenSDKQrCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     public struct Listener: Sendable {
         public let result: @Sendable (CitizenQRScanResult) -> Void
@@ -439,7 +439,7 @@ public final class CitizenSDKQrCapture: NSObject, AVCaptureVideoDataOutputSample
         return previewValue
     }
 
-    /// 返回CF拥有的不可变帧引用；宿主纹理系统保留它直到渲染结束，不借用相机裸指针。
+    /// 返回CF拥有的不可变帧引用；宿主纹理系统保留它直到渲染结束，不借用相机裸指针。 / Return the immutable frame reference owned by CF; the host texture system keeps it until the end of rendering without borrowing the camera's bare pointer.
     public func copyPixelBuffer() -> CVPixelBuffer? {
         gate.lock(); defer { gate.unlock() }
         return revoked ? nil : pixel
@@ -502,7 +502,7 @@ public final class CitizenSDKQrCapture: NSObject, AVCaptureVideoDataOutputSample
         ready.complete(.failure(CitizenSDKError(.cancelled, "camera capture is closed")))
         queue.async { [self] in
             stopDevice()
-            // 同队列之前的帧/ZXing借用已结束；晚到权限回调只能看到revoked。
+            // 同队列之前的帧/ZXing借用已结束；晚到权限回调只能看到revoked。 / The frame/ZXing borrowing before the same queue has ended; only revoked can be seen when the permission callback is late.
             transport?.close();transport=nil
             drained.complete(.success(()))
             ended(self)
@@ -532,7 +532,7 @@ public final class CitizenSDKQrCapture: NSObject, AVCaptureVideoDataOutputSample
             session.sessionPreset = .hd1280x720
             session.addInput(input)
             output.alwaysDiscardsLateVideoFrames = true
-            // Flutter平台纹理接BGRA；码识别仍只把有界亮度副本交给同一ZXing。
+            // Flutter平台纹理接BGRA；码识别仍只把有界亮度副本交给同一ZXing。 / Flutter platform texture connection BGRA; code recognition still only gives the bounded brightness copy to the same ZXing.
             output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             output.setSampleBufferDelegate(self, queue: queue)
             session.addOutput(output)
@@ -607,7 +607,7 @@ public final class CitizenSDKQrCapture: NSObject, AVCaptureVideoDataOutputSample
             if current { listener.result(result) }
         } catch let error as CitizenSDKError {
             gate.lock(); let current = !revoked && !paused && generation == snapshot; gate.unlock()
-            // 帧错误与结果使用同一采集代次；暂停、恢复或关闭后的旧帧不得上报。
+            // 帧错误与结果使用同一采集代次；暂停、恢复或关闭后的旧帧不得上报。 / Frame errors and results use the same collection times; old frames after suspension, resumption or closure shall not be escalated.
             if error.code != .notFound && error.code != .busy && current { listener.error(error) }
         } catch {
             gate.lock(); let current = !revoked && !paused && generation == snapshot; gate.unlock()

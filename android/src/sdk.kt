@@ -1,4 +1,4 @@
-// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
 package org.citizen.sdk
 
@@ -21,11 +21,11 @@ import org.citizen.sdk.internal.Host
 import org.citizen.sdk.internal.RequestRouter
 import org.citizen.sdk.internal.CoreResult
 
-// 提供同一Core实例的Kotlin公开接口和受控资源操作。
+// 提供同一Core实例的Kotlin公开接口和受控资源操作。 / Provide Kotlin public interface and controlled resource operation of the same Core instance.
 
 
 
-/** 同实例真实快照的受控资源；方法接纳和释放互斥，句柄不进入公开接口。 */
+/** 同实例真实快照的受控资源；方法接纳和释放互斥，句柄不进入公开接口。 / Controlled resources of real snapshots of the same instance; the method accepts and releases mutual exclusion, and the handle does not enter the public interface. */
 class CitizenWalletInspection internal constructor(
     private val owner: CitizenSdk,
     result: Long,
@@ -53,13 +53,15 @@ class CitizenWalletInspection internal constructor(
 }
 
 /**
- * 同一Core实例的Kotlin接口；原生句柄不进入公开API。
- * 准备、恢复词和显式取钥由真实受控资源拥有；明确的输入可短时携带秘密并按原规则清零。
+ * 同一Core实例的Kotlin接口；原生句柄不进入公开API。 / Kotlin interface of the same Core instance; the native handle does not enter the public API.
+ * 准备、恢复词和显式取钥由真实受控资源拥有；明确的输入可短时携带秘密并按原规则清零。 / Preparation, recovery words and explicit keys are owned by real controlled resources; clear input can carry secrets in a short time and clear them according to the original rules.
  */
 class CitizenSdk private constructor(
     context: Context,
     listener: CitizenSdkEvents.Listener?,
     modules: Int,
+    val network: CitizenNetwork?,
+    storageRoot: java.io.File?,
 ) : AutoCloseable {
     val sessionId: String = UUID.randomUUID().toString()
 
@@ -68,14 +70,14 @@ class CitizenSdk private constructor(
     private val selectedModules = modules
     private val closing = AtomicBoolean(false)
     private var closeActive = false
-    private val hostServices = Host(context.applicationContext, modules)
-    // 链实例创建前把应用 Context 交给同一个 JNI 所有者初始化 Android 系统证书验证器。
+    private val hostServices = Host(context.applicationContext, modules, storageRoot, network)
+    val storageScope: String get() = hostServices.scope
+    // 链实例创建前把应用 Context 交给同一个 JNI 所有者初始化 Android 系统证书验证器。 / Before the chain instance is created, give the application Context to the same JNI owner to initialize the Android system certificate validator.
     private val calls = Calls()
-    private val assets = if (modules and CitizenSdkModules.CHAIN != 0) Assets.load(context.applicationContext) else null
-    private val bridge = Bindings.nativeCreate(
-        context.applicationContext, hostServices,
-        assets?.manifest ?: byteArrayOf(), assets?.chainSpec ?: byteArrayOf(), assets?.lightSyncState ?: byteArrayOf(), modules,
-    )
+    private val bridge = try {
+        Bindings.nativeCreate(context.applicationContext, hostServices,
+            network?.countryCode ?: "", network?.bytes() ?: byteArrayOf(), hostServices.scope, modules)
+    } catch (error: Throwable) { runCatching { hostServices.close() }; throw error }
     @Volatile private var eventSink: ((CitizenSdkEvents.Event) -> Unit)? = null
 
     private val requests=RequestRouter { request -> call{Bindings.nativeCancel(it,request)} }
@@ -161,7 +163,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** 与其他平台一致，直接提交原生启动；并发准入及失败由Core判断，不等待能力刷新。 */
+    /** 与其他平台一致，直接提交原生启动；并发准入及失败由Core判断，不等待能力刷新。 / Consistent with other platforms, it is directly submitted to the native startup; concurrent access and failure are judged by Core without waiting for the ability to be refreshed. */
     @JvmSynthetic
     @androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP)
     fun detachFfi() { if(!closed.get()) (call { Bindings.nativeDetachFfi(it) }) }
@@ -170,10 +172,10 @@ class CitizenSdk private constructor(
     fun ffiHandle(): Long = synchronized(lifecycleGate) { requireOpen();(call { Bindings.nativeCoreHandle(it) }) }
     fun start(): CompletableFuture<Void> = unitRequest({ (call { Bindings.nativeStart(it) }) })
 
-    /** 直接提交原生停止，Future仍等待原生检查点及排空完成，不把提交当作停止成功。 */
+    /** 直接提交原生停止，Future仍等待原生检查点及排空完成，不把提交当作停止成功。 / Submit native stop directly; its Future still awaits native checkpoints and complete draining, rather than treating submission as successful shutdown. */
     fun stop(): CompletableFuture<Void> = unitRequest({ (call { Bindings.nativeStop(it) }) })
 
-    /** 通道关联仅由Core接纳；绑定不保存第二份接收序号。 */
+    /** 通道关联仅由Core接纳；绑定不保存第二份接收序号。 / The channel association is only accepted by Core; the binding does not save the second receiving serial number. */
     @JvmSynthetic
     internal fun acceptRequestSequence(sequence: Long) = synchronized(lifecycleGate) {
         requireOpen()
@@ -346,7 +348,7 @@ class CitizenSdk private constructor(
         return target
     }
 
-    /** 返回 Core 固定链身份，不要求轻节点启动或同步，也不读取钱包金库。 */
+    /** 返回 Core 发行包链身份，不要求轻节点启动或同步，也不读取钱包金库。 / Return the chain identity from the Core distribution without requiring light-node startup or synchronization, or reading the wallet vault. */
     fun getGenesisHash(): ByteArray = synchronized(lifecycleGate) {
         requireOpen()
         (call { Bindings.nativeGetGenesisHash(it) }).requireSize(32, "genesisHash")
@@ -357,7 +359,7 @@ class CitizenSdk private constructor(
             (it.value as CitizenAccountBalance)
         }
 
-    /** 同一已验证 finalized 块的批量余额；保留顺序和重复项，空列表仍提交 Core。 */
+    /** 同一已验证 finalized 块的批量余额；保留顺序和重复项，空列表仍提交 Core。 / The bulk balance of the same verified finalized block; keep the order and duplicate items, and the empty list is still submitted to Core. */
     fun getAccountBalances(accountIds: List<ByteArray>): CompletableFuture<List<CitizenAccountBalance>> {
         InputLimits.requireBalanceAccountCount(accountIds.size)
         val checked = accountIds.map { it.requireSize(32, "accountId") }.toTypedArray()
@@ -376,7 +378,7 @@ class CitizenSdk private constructor(
     fun getFeeSnapshot(): CompletableFuture<CitizenFeeSnapshot> =
         request({ (call { Bindings.nativeGetFeeSnapshot(it) }) }) { (it.value as CitizenFeeSnapshot) }
 
-    /** 所有目录事实均来自同一次Core快照，冷钱包同样满足初始化门禁。 */
+    /** 所有目录事实均来自同一次Core快照，冷钱包同样满足初始化门禁。 / All directory facts come from the same Core snapshot; cold wallets satisfy the same initialization checks. */
     fun getWalletState(): CitizenSdkOperation<CitizenWalletState> =
         requestOperation({ (call { Bindings.nativeGetWalletState(it) }) }) { (it.value as CitizenWalletState) }
 
@@ -393,7 +395,7 @@ class CitizenSdk private constructor(
             requireOpen()
             require(index in 0..0xffffffffL)
             val normalized = name?.let(::checkedAccountName)
-            // 锁顺序与close一致：实例生命周期门在前，资源门在后。
+            // 锁顺序与close一致：实例生命周期门在前，资源门在后。 / The lock order is the same as close: the instance lifecycle gate is in the front and the resource gate is in the back.
             inspection.withHandle(this) { token ->
                 requestOperation({ (call { Bindings.nativeChangeDiagnostic(it, token, index, action, normalized?.toByteArray(Charsets.UTF_8)) }) }) {
                     (it.value as CitizenWalletState)
@@ -432,7 +434,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** 唯一Core同修订CAS；不触发默认账户授权或金库访问。 */
+    /** 唯一Core同修订CAS；不触发默认账户授权或金库访问。 / Use the sole Core CAS at the same revision, without triggering default-account authorization or vault access. */
     fun setActiveWallet(expectedRevision: String, walletIndex: Long): CitizenSdkOperation<CitizenWalletState> {
         require(walletIndex in 0..0xffffffffL)
         require(Regex("^(0|[1-9][0-9]*)$").matches(expectedRevision))
@@ -465,13 +467,13 @@ class CitizenSdk private constructor(
             requireWalletProfile(it, "set active wallet account")
         }
 
-    /** 胁迫/PIN清除不追加认证；用户主动“签名并删除”使用独立授权入口。 */
+    /** 胁迫/PIN清除不追加认证；用户主动“签名并删除”使用独立授权入口。 / Coercion/PIN removal without additional authentication; users take the initiative to "sign and delete" to use the independent authorization entrance. */
     fun deleteWallet(): CitizenSdkOperation<CitizenWalletState> =
         requestOperation({ call { Bindings.nativeDeleteWallet(it) } }) { it.value as CitizenWalletState }
     fun signAndDeleteWallet(): CitizenSdkOperation<CitizenWalletState> =
         requestOperation({ call { Bindings.nativeSignAndDeleteWallet(it) } }) { it.value as CitizenWalletState }
 
-    /** 清理完成后读公开profile；取消只转交当前真实请求，不提前完成结果。 */
+    /** 清理完成后读公开profile；取消只转交当前真实请求，不提前完成结果。 / Read the public profile after cleaning up; cancel only forward the current real request, do not complete the result in advance. */
     fun reconcileWalletCleanup(): CitizenSdkOperation<CitizenWalletProfile?> {
         val cleanup = emptyOperation { (call { Bindings.nativeReconcileWalletCleanup(it) }) }
         val current = java.util.concurrent.atomic.AtomicReference<() -> Boolean>(cleanup::cancel)
@@ -483,12 +485,12 @@ class CitizenSdk private constructor(
         return CitizenSdkOperation(cleanup.operationId, result) { current.get().invoke() }
     }
 
-    /** 通用签名只接收不透明载荷；应用业务语义不会进入 SDK。 */
+    /** 通用签名只接收不透明载荷；应用业务语义不会进入 SDK。 / Universal signatures only receive opaque loads; application business semantics will not enter SDK. */
 
 
     /**
-     * SDK 钱包的默认账户变更。完整有序账户集由旧默认账户授权；应用不能指定
-     * 签名者、签名域、QR action 或绕过 CAS 直接设置默认账户。
+     * SDK 钱包的默认账户变更。完整有序账户集由旧默认账户授权；应用不能指定 / The default account change of SDK wallet. The complete and orderly account set is authorized by the old default account; the application cannot specify
+     * 签名者、签名域、QR action 或绕过 CAS 直接设置默认账户。 / Signer, signature domain, QR action or bypass CAS to directly set the default account.
      */
     fun beginDefaultAccountChange(
         expectedRevision: String,
@@ -536,11 +538,11 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** QR 协议与会话都由 Rust 处理；图像编解码在五端共同使用 ZXing-C++。 */
+    /** QR 协议与会话都由 Rust 处理；图像编解码在五端共同使用 ZXing-C++。 / The QR protocol and the session are processed by Rust; ZXing-C++ is used for image coding and decoding at five ends. */
     fun parseForPurpose(text: String, purpose: CitizenQrScanPurpose): CitizenQrScanResult =
         CitizenQrScanResult.forPurpose(qrParse(text), purpose)
 
-    /** 宿主只提供预览纹理和监听器；权限、CameraX、帧识别及资源释放均由SDK管理。 */
+    /** 宿主只提供预览纹理和监听器；权限、CameraX、帧识别及资源释放均由SDK管理。 / The host only provides preview textures and listeners; permissions, CameraX, frame recognition and resource release are all managed by SDK. */
     fun openCapture(
         activity: FragmentActivity,
         texture: android.graphics.SurfaceTexture,
@@ -558,7 +560,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** 先关闭SDK持有的全部私钥与采集，包括尚未交付给Flutter的资源。 */
+    /** 先关闭SDK持有的全部私钥与采集，包括尚未交付给Flutter的资源。 / First close all private-key and capture resources owned by the SDK, including resources not yet delivered to Flutter. */
     @JvmSynthetic
     internal fun closeResources(): List<CompletableFuture<Void>> =
         privateKeys.toList().map { it.close() } + qrCaptures.toList().map { it.close() }
@@ -583,7 +585,7 @@ class CitizenSdk private constructor(
         run { val nativeArg1 = signerAccountId.requireSize(32, "signerAccountId"); val nativeArg2 = reviewPayload.clone(); call { strictUtf8(Bindings.nativeQrCreateSignRequest(it, action, nativeArg1, nativeArg2, ttlSeconds)) } }
     }
 
-    /** 只验证本实例会话，不消费；最终提交仍须调用原消费入口。 */
+    /** 只验证本实例会话，不消费；最终提交仍须调用原消费入口。 / Only verify this instance session and do not consume; the final submission still needs to call the original consumption entrance. */
     fun qrValidateSignResponse(sessionId: String, response: String) =
         synchronized(lifecycleGate) { requireOpen(); (call { Bindings.nativeQrValidateSignResponse(it, sessionId.toByteArray(Charsets.UTF_8), response.toByteArray(Charsets.UTF_8)) }) }
 
@@ -602,7 +604,7 @@ class CitizenSdk private constructor(
             run { val nativeArg0 = data.clone(); qrDecodeLuminanceAll(nativeArg0, width, height, rowStride, firstOnly = true).first() }
         }
 
-    /** 相册只提供编码图片字节；尺寸检查、像素解码、ZXing识别和用途过滤全部在SDK。 */
+    /** 相册只提供编码图片字节；尺寸检查、像素解码、ZXing识别和用途过滤全部在SDK。 / Albums only provide encoded picture bytes; size checking, pixel decoding, ZXing identification and use filtering are all in SDK. */
     fun decodeImage(encodedImage: ByteArray, purpose: CitizenQrScanPurpose): List<CitizenQrScanResult> {
         require(encodedImage.isNotEmpty() && encodedImage.size <= 16 * 1024 * 1024) { "encoded image size is invalid" }
         synchronized(lifecycleGate) { requireOpen(); requireQrModule() }
@@ -652,7 +654,7 @@ class CitizenSdk private constructor(
     })
         }
 
-    /** Core返回审阅事实；是否确认和如何展示由宿主自己的UI负责。 */
+    /** Core返回审阅事实；是否确认和如何展示由宿主自己的UI负责。 / Core returns to review the facts; whether to confirm and how to display is the responsibility of the host's own UI. */
     fun reviewQrRequest(text: String): CitizenSdkOperation<CitizenQrReview> =
         requestOperation({ (call { Bindings.nativeReviewQrSignRequest(it, text.toByteArray(Charsets.UTF_8)) }) }) {
             CitizenQrReview(this,it.handle,it.value as String) { review -> qrReviews.remove(review) }
@@ -666,7 +668,7 @@ class CitizenSdk private constructor(
                 CitizenQrSigned(document)
             }
         }
-        // Core原子领取阻止重复签名；显式release单独归还引用，清理失败不掩盖已接纳操作。
+        // Core原子领取阻止重复签名；显式release单独归还引用，清理失败不掩盖已接纳操作。 / Core atomic collection prevents duplicate signatures; explicit release returns references separately, and the cleanup failure does not cover up the accepted operation.
         return operation
     }
 
@@ -850,7 +852,7 @@ class CitizenSdk private constructor(
             (it.value as CitizenTransactionHistoryPage)
         }
 
-    /** 只打开无窗口资源；原应用页面决定何时显示、请求reveal和关闭。 */
+    /** 只打开无窗口资源；原应用页面决定何时显示、请求reveal和关闭。 / Only open no window resources; the original application page decides when to display, request to be revealed and closed. */
     fun openPrivateKey(accountId: ByteArray): CompletableFuture<CitizenSdkPrivateKey> =
         synchronized(lifecycleGate) {
             requireOpen()
@@ -877,7 +879,7 @@ class CitizenSdk private constructor(
         }
         val ids = checkNotNull(identities)
         val drained = core.future.whenComplete { _, _ ->
-            // 普通请求已真实排空，才释放 JNI global ref；阶段 settled 绝不能走此路径。
+            // 普通请求已真实排空，才释放 JNI global ref；阶段 settled 绝不能走此路径。 / Release the JNI global ref only after an ordinary request actually drains; a settled phase must never take this path.
             run { val nativeArg0 = ids[2]; call { Bindings.nativeReleasePrivateKeyViewContext(nativeArg0) } }
             buffer.authenticationId()?.let(hostServices::releasePrivateKeyAuthentication)
             readinessBoundaryCompleted()
@@ -891,7 +893,7 @@ class CitizenSdk private constructor(
         hostServices.isPrivateKeyAuthenticationActive(operationId, activity)
     @JvmSynthetic internal fun cancelPrivateKeyAuthentication(operationId: Long) = hostServices.cancelPrivateKeyAuthentication(operationId)
 
-    /** 输入字节仅在同步接纳期间借用；Core在返回请求前复制并负责清零。 */
+    /** 输入字节仅在同步接纳期间借用；Core在返回请求前复制并负责清零。 / Input bytes are only borrowed during synchronous acceptance; Core copies and is responsible for zeroing before returning the request. */
     fun prepareWalletCreation(wordCount: Int, password: ByteArray = byteArrayOf()): CitizenSdkOperation<CitizenSdkPreparedWallet> =
         requestOperation({
             InputLimits.requireWalletSecret("password", password.size)
@@ -924,7 +926,7 @@ class CitizenSdk private constructor(
         }) { requireWalletProfile(it, "add wallet accounts") }
     }
 
-    /** 编号由Core在同一操作门内分配，绑定层不读max+1，也不进行追加后的二次查询。 */
+    /** 编号由Core在同一操作门内分配，绑定层不读max+1，也不进行追加后的二次查询。 / The number is assigned by Core within the same operation gate, and the binding layer does not read max+1, nor does it perform secondary queries after addition. */
     fun addNextWalletAccount(mnemonic: ByteArray, password: ByteArray = byteArrayOf(), derivation: CitizenAccountDerivation = CitizenAccountDerivation.AUTOMATIC): CitizenSdkOperation<CitizenWalletProfile> =
         requestOperation({
             InputLimits.requireWalletSecret("mnemonic", mnemonic.size)
@@ -950,14 +952,14 @@ class CitizenSdk private constructor(
      * A RUNNING instance must first complete [stop], which persists the exact
      * host checkpoint. STARTING/IMPORTING or any accepted request fails closed.
      * START_FAILED is intentionally destroyable without stop, as required by
-     * the one-way imported-state failure contract. 私钥资源先撤销并排空，准备与
-     * 审阅资源先释放；Core回调仍在执行时close返回BUSY，绝不提前报告销毁成功。
+     * the one-way imported-state failure contract. 私钥资源先撤销并排空，准备与 / the one-way imported-state failure contract. Revoke and drain private-key resources first, and release preparation and
+     * 审阅资源先释放；Core回调仍在执行时close返回BUSY，绝不提前报告销毁成功。 / review resources before closure; close returns BUSY while Core callbacks are still executing and never reports successful destruction early.
      */
     override fun close() {
         synchronized(lifecycleGate) {
             if (closed.get()) return
             if (closeActive) throw CitizenSdkException(CitizenSdkErrorCode.BUSY, "CitizenSDK close is active")
-            // 不在事件回调线程等待后续事件完成；未静止时拒绝，调用方在终态后重试。
+            // 不在事件回调线程等待后续事件完成；未静止时拒绝，调用方在终态后重试。 / Do not wait for the subsequent event to be completed in the event callback thread; refuse when it is not stationary, and the caller will try again after the end state.
             if (readinessInFlight || readinessRetryPending) throw CitizenSdkException(
                 CitizenSdkErrorCode.BUSY, "CitizenSDK capability refresh is active",
             )
@@ -977,7 +979,7 @@ class CitizenSdk private constructor(
             closeActive = true
         }
         try {
-            // 回调可以同步重入公开门面。屏障期间只保留 closing 状态，不占 lifecycleGate。
+            // 回调可以同步重入公开门面。屏障期间只保留 closing 状态，不占 lifecycleGate。 / The callback can be synchronously re-entered to the public facade. During the barrier period, only the closing state is kept, and the lifecycleGate is not occupied.
             run {
         calls.close {
             Bindings.nativeDestroy(bridge)
@@ -1029,8 +1031,8 @@ class CitizenSdk private constructor(
             }
             readinessDesiredGeneration += 1
             if (readinessConvergence.isDone) readinessConvergence = CompletableFuture()
-            // Activity 变化只标记代际；open 和私钥资源的显式等待才提交刷新。
-            // 避免 attachActivity 在 open 返回后抢占紧接着的 Core start 准入。
+            // Activity 变化只标记代际；open 和私钥资源的显式等待才提交刷新。 / Activity changes only mark intergenerational; open and private key resources are explicitly waiting before they are submitted for refresh.
+            // 避免 attachActivity 在 open 返回后抢占紧接着的 Core start 准入。 / Avoid attachActivity grabbing the next Core start access after open returns.
         }
     }
 
@@ -1149,7 +1151,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    /** 校验只返回Core原因和位置；绑定不复制密码或BIP39规则，不生成UI文案。 */
+    /** 校验只返回Core原因和位置；绑定不复制密码或BIP39规则，不生成UI文案。 / The verification only returns the reason and location of Core; the binding does not copy the password or BIP39 rules, and does not generate UI copy. */
     fun validateWalletPassword(password: ByteArray): CitizenWalletInputValidation =
         validateWalletInput(1, password, 0)
 
@@ -1198,10 +1200,14 @@ class CitizenSdk private constructor(
         @JvmStatic
         @JvmOverloads
         fun open(context: Context, listener: CitizenSdkEvents.Listener? = null,
-                 modules: Int = CitizenSdkModules.FULL): CitizenSdk {
-            // 先执行唯一 Rust 合同，不加载未选模块资产或探测其设备资源。
+                 modules: Int = CitizenSdkModules.FULL, network: CitizenNetwork? = null, storageRoot: java.io.File? = null): CitizenSdk {
+            // 先执行唯一 Rust 合同，不加载未选模块资产或探测其设备资源。 / Execute the unique Rust contract first, and do not load the unselected module assets or detect its device resources.
             Bindings.validateModules(modules)
-            val sdk = CitizenSdk(context, listener, modules)
+            val required = modules and (CitizenSdkModules.CHAIN or CitizenSdkModules.WALLET or CitizenSdkModules.SIGNING) != 0
+            val selected = if (required) network ?: prepareNetwork(context, "CN", modules) else {
+                require(network == null) { "QR-only does not use a network" }; null
+            }
+            val sdk = CitizenSdk(context, listener, modules, selected, storageRoot)
             return try {
                 sdk.awaitReadinessBarrier()
                 sdk
@@ -1209,6 +1215,15 @@ class CitizenSdk private constructor(
                 runCatching { sdk.close() }
                 throw error
             }
+        }
+
+        @JvmStatic
+        @JvmOverloads
+        fun prepareNetwork(context: Context, countryCode: String, modules: Int = CitizenSdkModules.FULL): CitizenNetwork {
+            Bindings.validateModules(modules)
+            val bytes = Assets.load(context.applicationContext, countryCode)
+            val info = Bindings.nativeNetworkInfo(countryCode, bytes, modules)
+            return CitizenNetwork(countryCode, bytes, info)
         }
 
         @JvmStatic
@@ -1242,7 +1257,7 @@ class CitizenSdk private constructor(
                 check(length in 1..2331 && length <= reader.remaining())
                 val text = ByteArray(length)
                 reader.get(text)
-                // 实时单次领取保持原入口“首个非空码”语义；不让后面的码改变首码结果。
+                // 实时单次领取保持原入口“首个非空码”语义；不让后面的码改变首码结果。 / Real-time single collection maintains the semantics of "the first non-empty code" at the original entrance; do not allow the following code to change the first code result.
                 try {
                     if (!firstOnly || index == 0) {
                         var raw = strictUtf8(text)
@@ -1332,7 +1347,7 @@ class CitizenSdk private constructor(
 
 
     @JvmSynthetic internal fun releasePreparedWallet(token: Long) {
-        // 只有成功 destroy 才能把迟到的释放视为已完成；closing 仍明确拒绝。
+        // 只有成功 destroy 才能把迟到的释放视为已完成；closing 仍明确拒绝。 / Only successful destroy can regard the late release as completed; closing still clearly rejects.
         if (!calls.isClosed()) call { Bindings.nativeReleasePreparedWallet(it, token) }
     }
 
@@ -1343,7 +1358,7 @@ class CitizenSdk private constructor(
     @JvmSynthetic internal fun commitPreparedWallet(token:Long):Long = call{Bindings.nativeCommitPreparedWallet(it,token)}
 }
 
-/** 本地签名始终使用 SDK 金库；静态验签只处理公开数据，不创建 SDK 或访问设备密钥。 */
+/** 本地签名始终使用 SDK 金库；静态验签只处理公开数据，不创建 SDK 或访问设备密钥。 / Local signing always uses the SDK vault; static signature verification handles only public data and neither creates an SDK instance nor accesses device keys. */
 
 
 /** Bounded input validation applied before every proportional clone/flatten/JNI copy. */
@@ -1352,7 +1367,7 @@ internal object InputLimits {
     const val MAX_SIGN_PAYLOAD_BYTES = 16 * 1024 * 1024
     const val MAX_WALLET_SECRET_BYTES = 1024
     const val MAX_ADD_ACCOUNT_INDICES = 1989
-    // 热派生范围与冷账户容量、批次分别约束，按实际输入检查重复。
+    // 热派生范围与冷账户容量、批次分别约束，按实际输入检查重复。 / The hot derivation range is constrained by the cold account capacity and batch respectively, and the check is repeated according to the actual input.
     const val MAX_ACCOUNT_INDEX = 19890604
     const val MAX_WALLET_ACCOUNTS = MAX_ACCOUNT_INDEX + 1
     const val MAX_COLD_WALLET_ACCOUNTS = 1990

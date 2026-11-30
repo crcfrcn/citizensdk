@@ -1,8 +1,9 @@
-// 安全读取Linux安装包内精确命名的链资产，拒绝链接和路径替换。
+// 安全读取Linux安装包内精确命名的链资产，拒绝链接和路径替换。 / Securely read the precisely named chain assets in the Linux installation package, and reject links and path replacements.
 
 #include "host.hpp"
 
 #include <cerrno>
+#include <algorithm>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -91,11 +92,12 @@ Bytes read_asset(int directory, const char *name) {
 
 }  // namespace
 
-Assets Assets::load(const std::filesystem::path &root) {
+Assets Assets::load(const std::filesystem::path &root,const std::string &country) {
+  require(country.size()==2 && std::all_of(country.begin(),country.end(),[](char c){return c>='A'&&c<='Z';}),CITIZENSDK_ERROR_INVALID_ARGUMENT,"Invalid country code");
+  auto code=country;for(char &c:code)c=static_cast<char>(c+32);
   UniqueFd directory(open_directory_no_follow(root));
-  return {read_asset(directory.get(), "manifest.json"),
-          read_asset(directory.get(), "chainspec.json"),
-          read_asset(directory.get(), "light_sync_state.json")};
+  const auto name="citizenchain-"+code+".json";
+  return {read_asset(directory.get(),name.c_str())};
 }
 
 }  // namespace citizen_sdk::linux

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-uz",
+  "properties": {
+    "countryCode": "UZ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 158,
+    "tokenSymbol": "UZS",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://cbu.uz/"
+  },
+  "name": "CitizenChainUZ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-uz"
+}

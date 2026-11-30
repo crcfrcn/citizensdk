@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-se",
+  "properties": {
+    "countryCode": "SE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 136,
+    "tokenSymbol": "SEK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.riksbank.se/"
+  },
+  "name": "CitizenChainSE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-se"
+}

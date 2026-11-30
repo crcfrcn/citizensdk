@@ -1,4 +1,4 @@
-//! 验证真实metadata下的余额、费用和准确nonce，以及批读和冷签执行边界。
+//! 验证真实metadata下的余额、费用和准确nonce，以及批读和冷签执行边界。 / Verify the balance, fee and accurate nonce under the real metadata, as well as the boundary of approval and cold signature execution.
 
 #![cfg(feature = "chain")]
 
@@ -41,7 +41,7 @@ use subxt_core::Metadata;
 const METADATA_HEX: &str = include_str!("runtime.hex");
 const VECTOR_JSON: &str = include_str!("balance.json");
 
-// 在内存中表达当前Runtime名称，保留共享历史metadata原件与全部常量字节。
+// 在内存中表达当前Runtime名称，保留共享历史metadata原件与全部常量字节。 / Express the current Runtime name in memory, and keep the original and all constant bytes of shared historical metadata.
 fn onchain_fee_metadata() -> Vec<u8> {
     let bytes = decode_hex(METADATA_HEX);
     let mut metadata = frame_metadata::RuntimeMetadataPrefixed::decode(&mut bytes.as_slice())
@@ -78,7 +78,7 @@ struct TestClient {
 impl TestClient {
     fn new(best: VerifiedBlockRef, finalized: FinalizedBlockRef) -> Self {
         Self {
-            identity: ChainIdentity::citizenchain(),
+            identity: citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
             best,
             finalized,
             runtime_block_override: None,
@@ -241,7 +241,7 @@ impl AccountNonceSource for TestNonceSource {
         let block = self.returned_block.unwrap_or(at_best);
         let value = self.value;
         Box::pin(async move {
-            AccountNonce::try_new(&ChainIdentity::citizenchain(), block, account, value)
+            AccountNonce::try_new(&citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), block, account, value)
         })
     }
 }
@@ -266,7 +266,7 @@ fn production_metadata_and_balance_bytes_match_the_frozen_vector() {
         decode_hex(string(&vector["account_balance"]["account_info"])),
     );
 
-    let service = AccountStateService::new(client.as_ref(), None);
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), client.as_ref(), None);
     let balance = futures::executor::block_on(service.finalized_account_balance(account))
         .unwrap_or_else(|error| panic!("balance failed: {error}"));
     assert_eq!(balance.block(), finalized);
@@ -300,7 +300,7 @@ fn finalized_batch_deduplicates_provider_keys_but_preserves_order_and_duplicates
         decode_hex(string(&vector["account_balance"]["account_info"])),
     );
 
-    let service = AccountStateService::new(client.as_ref(), None);
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), client.as_ref(), None);
     let balances =
         futures::executor::block_on(service.finalized_account_balances(vec![first, second, first]))
             .unwrap_or_else(|error| panic!("batch balance failed: {error}"));
@@ -333,7 +333,7 @@ fn finalized_batch_empty_and_limit_are_checked_before_any_chain_access() {
         VerifiedBlockRef::best(Hash32::from_bytes([0xbb; 32]), 78),
         finalized,
     );
-    let service = AccountStateService::new(&client, None);
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, None);
     assert!(
         futures::executor::block_on(service.finalized_account_balances(Vec::new()))
             .unwrap_or_else(|error| panic!("empty batch failed: {error}"))
@@ -373,7 +373,7 @@ fn nonempty_batch_can_progress_after_chain_readiness_without_wallet_or_subscript
         finalized,
     ));
     let chain: Arc<dyn VerifiedChainClient> = client.clone();
-    let engine = CitizenEngine::new(Some(chain), None, None, None, None, None, None).with_modules(
+    let engine = CitizenEngine::new(Some(citizensdk::chain::assets::network("CN").unwrap().config), Some(chain), None, None, None, None, None, None).with_modules(
         Modules::try_new(Modules::CHAIN).unwrap_or_else(|error| panic!("modules failed: {error}")),
     );
     engine
@@ -398,7 +398,7 @@ fn nonempty_batch_can_progress_after_chain_readiness_without_wallet_or_subscript
         futures::executor::block_on(engine.finalized_account_balances(accounts.clone())).is_err()
     );
     assert_eq!(client.reads.load(Ordering::SeqCst), before);
-    // provider readiness 是绑定层的真实输入；这里验证 Core 转换，不伪称真实网络验收。
+    // provider readiness 是绑定层的真实输入；这里验证 Core 转换，不伪称真实网络验收。 / Provider readiness is the real input of the binding layer; it verifies the Core conversion here, and does not falsely call the real network acceptance.
     engine
         .update_chain_readiness(true)
         .unwrap_or_else(|error| panic!("chain-ready setup failed: {error}"));
@@ -417,7 +417,7 @@ fn finalized_batch_rejects_provider_failure_wrong_count_and_overflow_without_par
     let mut client = TestClient::new(best, finalized);
     client.batch_error = Some(ContractErrorCode::Timeout);
     let error = futures::executor::block_on(
-        AccountStateService::new(&client, None).finalized_account_balances(vec![account]),
+        AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, None).finalized_account_balances(vec![account]),
     )
     .err()
     .unwrap_or_else(|| panic!("provider failure must fail batch"));
@@ -428,7 +428,7 @@ fn finalized_batch_rejects_provider_failure_wrong_count_and_overflow_without_par
     client.batch_error = None;
     client.omit_last_batch_value = true;
     assert_integrity(futures::executor::block_on(
-        AccountStateService::new(&client, None).finalized_account_balances(vec![account]),
+        AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, None).finalized_account_balances(vec![account]),
     ));
 
     client.omit_last_batch_value = false;
@@ -441,7 +441,7 @@ fn finalized_batch_rejects_provider_failure_wrong_count_and_overflow_without_par
         raw,
     );
     let result = futures::executor::block_on(
-        AccountStateService::new(&client, None)
+        AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, None)
             .finalized_account_balances(vec![AccountId32::from_bytes([0x44; 32]), account]),
     );
     assert!(
@@ -452,7 +452,7 @@ fn finalized_batch_rejects_provider_failure_wrong_count_and_overflow_without_par
 
 #[test]
 fn missing_and_short_account_info_are_zero_without_partial_field_guessing() {
-    let identity = ChainIdentity::citizenchain();
+    let identity = citizensdk::chain::assets::network("CN").unwrap().config.identity().clone();
     let block = FinalizedBlockRef::from_parts(Hash32::from_bytes([0x91; 32]), 9);
     let account = AccountId32::from_bytes([0x22; 32]);
     for raw in [None, Some(&[0_u8; 47][..])] {
@@ -477,7 +477,7 @@ fn fee_policy_is_decoded_only_from_one_exact_production_runtime_context() {
     let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0xaa; 32]), 77);
     let mut client = TestClient::new(best, finalized);
     client.metadata = onchain_fee_metadata();
-    let service = AccountStateService::new(&client, None);
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, None);
     let snapshot = futures::executor::block_on(service.best_fee_snapshot())
         .unwrap_or_else(|error| panic!("fee snapshot failed: {error}"));
 
@@ -522,7 +522,7 @@ fn fee_policy_is_decoded_only_from_one_exact_production_runtime_context() {
         client.metadata.clone(),
     )
     .unwrap_or_else(|error| panic!("finalized context fixture failed: {error}"));
-    let error = decode_best_fee_snapshot(&ChainIdentity::citizenchain(), &finalized_context)
+    let error = decode_best_fee_snapshot(&citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &finalized_context)
         .err()
         .unwrap_or_else(|| panic!("fee policy must reject a finalized-only anchor"));
     assert!(matches!(
@@ -555,7 +555,7 @@ fn fee_snapshot_requires_the_shared_metadata_constant() {
         let context =
             RuntimeContext::try_new(best, RuntimeVersion::new(0, 0), metadata.encode()).unwrap();
         assert!(
-            decode_best_fee_snapshot(&ChainIdentity::citizenchain(), &context).is_err(),
+            decode_best_fee_snapshot(&citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &context).is_err(),
             "missing {required} must fail"
         );
     }
@@ -567,7 +567,7 @@ fn fee_snapshot_rejects_old_pallet_prefix() {
     let context =
         RuntimeContext::try_new(best, RuntimeVersion::new(0, 0), decode_hex(METADATA_HEX)).unwrap();
     assert!(
-        decode_best_fee_snapshot(&ChainIdentity::citizenchain(), &context).is_err(),
+        decode_best_fee_snapshot(&citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &context).is_err(),
         "current fee reader must not accept the replaced pallet prefix"
     );
 }
@@ -583,7 +583,7 @@ fn nonce_is_exact_best_runtime_typed_and_cross_block_or_cross_account_results_ar
         returned_block: None,
         value: 8,
     };
-    let service = AccountStateService::new(&client, Some(&valid_source));
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, Some(&valid_source));
     let nonce = futures::executor::block_on(service.account_next_index(account))
         .unwrap_or_else(|error| panic!("nonce failed: {error}"));
     assert_eq!(nonce.account_id(), account);
@@ -595,7 +595,7 @@ fn nonce_is_exact_best_runtime_typed_and_cross_block_or_cross_account_results_ar
         returned_block: None,
         value: 8,
     };
-    let service = AccountStateService::new(&client, Some(&wrong_account));
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, Some(&wrong_account));
     assert_integrity(futures::executor::block_on(
         service.account_next_index(account),
     ));
@@ -605,7 +605,7 @@ fn nonce_is_exact_best_runtime_typed_and_cross_block_or_cross_account_results_ar
         returned_block: Some(VerifiedBlockRef::best(Hash32::from_bytes([0x45; 32]), 33)),
         value: 8,
     };
-    let service = AccountStateService::new(&client, Some(&wrong_block));
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, Some(&wrong_block));
     assert_integrity(futures::executor::block_on(
         service.account_next_index(account),
     ));
@@ -621,7 +621,7 @@ fn mismatched_runtime_context_is_rejected_before_chain_state_is_decoded() {
         Hash32::from_bytes([0x63; 32]),
         60,
     ));
-    let service = AccountStateService::new(&client, None);
+    let service = AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, None);
     let error = futures::executor::block_on(service.finalized_account_balance(account))
         .err()
         .unwrap_or_else(|| panic!("mismatched runtime block must fail"));
@@ -704,7 +704,7 @@ fn assert_integrity<T>(result: Result<T, EngineError>) {
     }
 }
 
-// 经过真实 Engine 准备与冷签执行入口，验证执行不再二次读取链状态或 nonce。
+// 经过真实 Engine 准备与冷签执行入口，验证执行不再二次读取链状态或 nonce。 / After the real Engine preparation and cold signature execution entrance, the verification execution no longer reads the chain status or nonce twice.
 #[test]
 fn prepared_execution_reads_nonce_once_and_keeps_single_use_and_source_isolation() {
     let fixture: serde_json::Value =
@@ -740,7 +740,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
         wallet::vault::{EncryptedSecretEnvelope, SecretBuffer, SecretRef, SecretVault, VaultAvailability, VaultGeneration},
     };
     use citizensdk::engine::TransactionExecutionStart;
-    // 冷签只读取公开目录；任何秘密、金库或密文操作都会使本测试失败。
+    // 冷签只读取公开目录；任何秘密、金库或密文操作都会使本测试失败。 / Cold signature only reads the public directory; any secret, vault or cythertext operation will cause this test to fail.
     struct NoSecrets;
     impl SecretVault for NoSecrets {
         fn authorize_add_accounts(
@@ -818,7 +818,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
             let attempt = self.0.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 AccountNonce::try_new(
-                    &ChainIdentity::citizenchain(),
+                    &citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
                     block,
                     account,
                     attempt as u64,
@@ -875,7 +875,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
     let mut client = TestClient::new(best, finalized);
     client.metadata = decode_hex(metadata_hex);
     if rebind {
-        // 当前Identity仍须拒绝旧换绑参数结构，不能因旧模块名而跳过保护。
+        // 当前Identity仍须拒绝旧换绑参数结构，不能因旧模块名而跳过保护。 / At present, Identity still has to reject the old parameter structure and cannot skip protection because of the old module name.
         let mut current =
             frame_metadata::RuntimeMetadataPrefixed::decode(&mut client.metadata.as_slice())
                 .unwrap();
@@ -922,7 +922,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
         1,
         None,
         vec![
-            ColdWalletAccount::try_new(2, account, citizen_cc58_address(account), "合成钱包", 0)
+            ColdWalletAccount::try_new(2, account, citizen_cc58_address(account, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()), "合成钱包", 0)
                 .expect("synthetic cold account"),
         ]
         .into_iter()
@@ -931,7 +931,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
                 ColdWalletAccount::try_new(
                     1,
                     previous,
-                    citizen_cc58_address(previous),
+                    citizen_cc58_address(previous, citizensdk::chain::assets::network("CN").unwrap().config.cc58_prefix()),
                     "原冷账户",
                     0,
                 )
@@ -953,7 +953,7 @@ fn check_prepared_execution(metadata_hex: &str, supported: bool, rebind: bool) {
     )
     .expect("synthetic wallet state");
     let nonce = Arc::new(Nonce(AtomicUsize::new(0)));
-    let engine = CitizenEngine::new(
+    let engine = CitizenEngine::new(Some(citizensdk::chain::assets::network("CN").unwrap().config),
         Some(chain.clone()),
         Some(Arc::new(NoSecrets)),
         None,
@@ -1046,7 +1046,7 @@ fn wide_unique_balance_batch_uses_bounded_chunks_at_one_finalized_anchor() {
         })
         .collect();
     let values = futures::executor::block_on(
-        AccountStateService::new(&client, None).finalized_account_balances(accounts.clone()),
+        AccountStateService::new(citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(), &client, None).finalized_account_balances(accounts.clone()),
     )
     .unwrap();
     assert_eq!(values.len(), accounts.len());

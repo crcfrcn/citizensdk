@@ -1,4 +1,4 @@
-// 定义公开C接口和宿主存储所需的值、枚举及固定布局。
+// 定义公开C接口和宿主存储所需的值、枚举及固定布局。 / Define the values, enumerations and fixed layouts required for public C interfaces and host storage.
 
 #ifndef CITIZENSDK_TYPES_H
 #define CITIZENSDK_TYPES_H
@@ -6,12 +6,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* 本头文件是CitizenSDK跨语言公共C ABI类型、常量、结构布局与所有权合同的唯一真源。 */
+/* 本头文件是CitizenSDK跨语言公共C ABI类型、常量、结构布局与所有权合同的唯一真源。 / This header file is the only true source of CitizensDK cross-language public C ABI types, constants, structural layouts and ownership contracts. */
 
 /* Public numeric constants use direct typed literals so C, C++ and Swift all
  * consume the same exported ABI names without platform-specific projections. */
 
-#define CITIZENSDK_ABI_VERSION 3U
+#define CITIZENSDK_ABI_VERSION 4U
 #define CITIZENSDK_CAPABILITY_COUNT 10U
 
 /* Immutable instance module selection. Transactions and history require chain.
@@ -115,7 +115,7 @@ typedef uint32_t citizensdk_event_type_t;
 #define CITIZENSDK_EVENT_HISTORY_CHANGED 5U
 /* Verified finalized block change; result is a BLOCK_REF owned by the receiver. */
 #define CITIZENSDK_EVENT_FINALIZED_BLOCK_CHANGED 6U
-/* 无payload钱包失效通知；sequence以外的请求/result/revision/reserved均为零。 */
+/* 无payload钱包失效通知；sequence以外的请求/result/revision/reserved均为零。 / No payload wallet invalidation notification; requests other than sequence /result/revision/reserved are all zero. */
 #define CITIZENSDK_EVENT_WALLET_CHANGED 7U
 
 typedef uint32_t citizensdk_result_kind_t;
@@ -132,7 +132,7 @@ typedef uint32_t citizensdk_result_kind_t;
 #define CITIZENSDK_RESULT_ACCOUNT_NONCE 10U
 #define CITIZENSDK_RESULT_FEE_SNAPSHOT 11U
 #define CITIZENSDK_RESULT_WALLET_PROFILE 12U
-/* 原ABI数值保留且不复用；现行追加只产生完整WalletProfile结果。 */
+/* 原ABI数值保留且不复用；现行追加只产生完整WalletProfile结果。 / The original ABI value is retained and not reused; the current addition only produces the complete WalletProfile result. */
 #define CITIZENSDK_RESULT_WALLET_ACCOUNTS 13U
 #define CITIZENSDK_RESULT_SIGNATURE 14U
 #define CITIZENSDK_RESULT_PREPARED_WALLET 15U
@@ -366,7 +366,7 @@ typedef citizensdk_error_code_t
         citizensdk_host_id128_t cleanup_operation_id, void *sdk_context,
         citizensdk_host_status_completion_v1_t completion);
 
-/* 本次整批追加独立认证；不接收秘密，不解封账户，不缓存成功。 */
+/* 本次整批追加独立认证；不接收秘密，不解封账户，不缓存成功。 / This batch of additional independent authentication; do not receive secrets, do not unblock the account, do not cache success. */
 typedef citizensdk_error_code_t (*citizensdk_host_vault_authorize_add_accounts_v1_t)(
     void *host_context, uint64_t host_operation_id,
     citizensdk_host_wallet_key_ref_v1_t wallet_key,
@@ -390,14 +390,14 @@ typedef struct citizensdk_host_secret_vault_v1 {
   citizensdk_host_vault_has_any_wallet_key_v1_t has_any_wallet_key;
 } citizensdk_host_secret_vault_v1_t;
 
-/* 同步SQLite资源接口。0=NULL,1=i64,2=UTF-8,3=BLOB；reserved必须为0。
- * SQL与单元格仅借用于当前调用；回调不得保留指针、切换线程或提前返回。
- * run持有数据库资源/平台锁和当前线程会话，恰好同步调用job一次；事务内固定同一连接。
- * begin使用IMMEDIATE事务；end在COMMIT之前核验文件安全，提交后无可失败检查。
- * query的max_bytes是单条上限，max_rows是扫描上限；逐条调用row且原样返回非零值。
- * Rust在普通查询中另守总字节预算；内部扫描以22停止当前游标，不产生异步取消。
- * job返回时若事务仍未结束，关闭/退休连接并拒绝后续job，禁止自动重开。
- * context保持到成功destroy；SQL、schema、记录域和CAS策略由Rust拥有。 */
+/* 同步SQLite资源接口。0=NULL,1=i64,2=UTF-8,3=BLOB；reserved必须为0。 / Synchronize the SQLite resource interface. 0=NULL,1=i64,2=UTF-8,3=BLOB; reserved must be 0.
+ * SQL与单元格仅借用于当前调用；回调不得保留指针、切换线程或提前返回。 / SQL and cells are only borrowed for the current call; callbacks are not allowed to keep pointers, switch threads or return in advance.
+ * run持有数据库资源/平台锁和当前线程会话，恰好同步调用job一次；事务内固定同一连接。 / run holds the database resource, platform lock, and current-thread session, synchronously invoking job exactly once with one fixed connection per transaction.
+ * begin使用IMMEDIATE事务；end在COMMIT之前核验文件安全，提交后无可失败检查。 / begin uses an IMMEDIATE transaction; end checks file security before COMMIT, with no fallible checks after commit.
+ * query的max_bytes是单条上限，max_rows是扫描上限；逐条调用row且原样返回非零值。 / The max_bytes of query is the upper limit of a single bar, and max_rows is the upper limit of scanning; call row one by one and return the non-zero value as it is.
+ * Rust在普通查询中另守总字节预算；内部扫描以22停止当前游标，不产生异步取消。 / Rust keeps the total byte budget in ordinary queries; internal scanning stops the current cursor with 22 without asynchronous cancellation.
+ * job返回时若事务仍未结束，关闭/退休连接并拒绝后续job，禁止自动重开。 / If a transaction remains open when job returns, close/retire the connection and reject subsequent jobs, without automatically reopening it.
+ * context保持到成功destroy；SQL、schema、记录域和CAS策略由Rust拥有。 / Context is maintained to successful destroy; SQL, schema, record domain and CAS policy are owned by Rust. */
 typedef struct citizensdk_sql_value {
   uint32_t kind; uint32_t reserved; int64_t integer; citizensdk_bytes_view_t bytes;
 } citizensdk_sql_value_t;
@@ -413,12 +413,13 @@ typedef struct citizensdk_store_v1 {
   citizensdk_error_code_t (*wal)(void *);
 } citizensdk_store_v1_t;
 
-/* 同一次装配的公共/安全SQLite资源及设备金库；不保留另一套业务状态。 */
+/* 同一次装配的公共/安全SQLite资源及设备金库；不保留另一套业务状态。 / Public/secure SQLite resources and equipment vaults assembled at the same time; do not retain another set of business status. */
 typedef struct citizensdk_stores_v1 {
  uint32_t struct_size; uint32_t abi_version;
  const citizensdk_store_v1_t *public_store;
  const citizensdk_store_v1_t *secure_store;
  const citizensdk_host_secret_vault_v1_t *secret_vault;
+ citizensdk_bytes_view_t scope;
 } citizensdk_stores_v1_t;
 
 
@@ -427,9 +428,8 @@ typedef struct citizensdk_stores_v1 {
 typedef struct citizensdk_create_options {
   uint32_t struct_size;
   uint32_t abi_version;
-  citizensdk_bytes_view_t asset_manifest;
-  citizensdk_bytes_view_t chain_spec;
-  citizensdk_bytes_view_t light_sync_state;
+  citizensdk_bytes_view_t country_code;
+  citizensdk_bytes_view_t network_config;
   citizensdk_bytes_view_t system_name;
   citizensdk_bytes_view_t system_version;
 } citizensdk_create_options_t;
@@ -473,11 +473,11 @@ typedef struct citizensdk_event {
   uint64_t capability_revision;
 } citizensdk_event_t;
 
-/* 按值异步接收：event_type/sequence/request_id/result/capability_revision。
- * 只复制整数，result仍归接收方释放；发送函数存活至detach或destroy完成。
- * 不传栈指针、秘密或可变缓冲。 */
-/* 官方NativeApi.postCObject；C++按同版Dart SDK头组装一个五整数数组。
- * event_type=0为接收端终态；关闭的port返回false，无isolate回调指针。 */
+/* 按值异步接收：event_type/sequence/request_id/result/capability_revision。 / Receive asynchronously by value: event_type/sequence/request_id/result/capability_revision.
+ * 只复制整数，result仍归接收方释放；发送函数存活至detach或destroy完成。 / Only the integer is copied, and the result is still released by the recipient; the sending function survives until detach or destroy is completed.
+ * 不传栈指针、秘密或可变缓冲。 / Do not pass the stack pointer, secret or variable buffer. */
+/* 官方NativeApi.postCObject；C++按同版Dart SDK头组装一个五整数数组。 / Official NativeApi.postCObject; C++ assembles a five-integer array according to the same version of Dart SDK header.
+ * event_type=0为接收端终态；关闭的port返回false，无isolate回调指针。 / event_type=0 is the terminal state of the receiver; the closed port returns false, and there is no isolate callback pointer. */
 struct _Dart_CObject;
 typedef bool (*citizensdk_post_t)(int64_t,struct _Dart_CObject*);
 typedef int8_t (*citizensdk_value_callback_t)(citizensdk_post_t,int64_t,uint32_t,uint64_t,uint64_t,uint64_t,uint64_t);
@@ -626,7 +626,7 @@ typedef struct citizensdk_wallet_account_info {
   uint64_t name_len;
 } citizensdk_wallet_account_info_t;
 
-/* 无UI输入原因；位置仅用于词表外单词，不返回任何原始敏感输入。 */
+/* 无UI输入原因；位置仅用于词表外单词，不返回任何原始敏感输入。 / No UI input reason; the position is only used for words outside the word list, and does not return any original sensitive input. */
 #define CITIZENSDK_WALLET_INPUT_PASSWORD 1U
 #define CITIZENSDK_WALLET_INPUT_MNEMONIC 2U
 #define CITIZENSDK_WALLET_INPUT_VALID 0U
@@ -648,9 +648,9 @@ typedef struct citizensdk_wallet_input_validation_v1 {
   uint32_t position;
 } citizensdk_wallet_input_validation_v1_t;
 
-/* 显式私钥查看的无UI接收者；receive仅同步借用32字节，context存续到request真实终态。
- * settled是阶段通知而非生命周期结束；回调不能等待UI线程或反调Core。
- * authorizing只关联真实设备操作，不代替设备授权或直接交付私钥。 */
+/* 显式私钥查看的无UI接收者；receive仅同步借用32字节，context存续到request真实终态。 / The explicit private key view of the no-UI receiver; receive only borrows 32 bytes synchronously, and the context survives to the real end state of the request.
+ * settled是阶段通知而非生命周期结束；回调不能等待UI线程或反调Core。 / Settled is a stage notification, not the end of lifecycle; the callback cannot wait for the UI thread or reverse Core.
+ * authorizing只关联真实设备操作，不代替设备授权或直接交付私钥。 / Authorizing is only associated with real device operation, and does not replace device authorization or directly deliver private key. */
 typedef struct citizensdk_private_key_receiver_v1 {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -672,19 +672,19 @@ typedef struct citizensdk_wallet_state_info {
   uint32_t removed_account_count;
 } citizensdk_wallet_state_info_t;
 
-/* 同次快照中的只读异常事实，不可用于普通签名；原因1=模式、2=身份、3=结构。
- * has_cc58_address=0表示原记录不能提供唯一地址，不以空串伪造地址。 */
+/* 同次快照中的只读异常事实，不可用于普通签名；原因1=模式、2=身份、3=结构。 / The read-only abnormal fact in the same snapshot cannot be used for ordinary signatures; reason 1 = mode, 2 = identity, 3 = structure.
+ * has_cc58_address=0表示原记录不能提供唯一地址，不以空串伪造地址。 / has_cc58_address=0 means that the original record cannot provide a unique address, and the address is not forged with an empty string. */
 typedef struct citizensdk_wallet_diagnostic_info_v1 {
   uint32_t struct_size;
   uint32_t abi_version;
   uint32_t wallet_index;
   uint32_t diagnostic_reason;
   uint32_t has_cc58_address;
-  uint32_t sign_mode; /* 0=原文无已知值；1=hot、2=cold，仅展示事实。 */
+  uint32_t sign_mode; /* 0=原文无已知值；1=hot、2=cold，仅展示事实。 / 0 = no known value in the original text; 1 = hot, 2 = cold, only showing the facts. */
   citizensdk_account_id_t account_id;
   uint64_t wallet_name_len;
   uint64_t cc58_address_len;
-  uint32_t cleanup_account_count; /* 0=无可信目标，非空最多19890605项；实际分配仍受记录字节边界约束。 */
+  uint32_t cleanup_account_count; /* 0=无可信目标，非空最多19890605项；实际分配仍受记录字节边界约束。 / 0 means no trusted targets; a nonempty set contains at most 19890605 entries. Actual allocation remains constrained by the record byte limit. */
   uint32_t delete_wallet_wide_key;
 } citizensdk_wallet_diagnostic_info_v1_t;
 

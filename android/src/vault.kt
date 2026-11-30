@@ -1,4 +1,4 @@
-// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
 @file:kotlin.jvm.JvmSynthetic
 
@@ -35,7 +35,7 @@ import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
 import org.citizen.sdk.CitizenSdkErrorCode
 
-// 以Android硬件金库和系统认证执行机密操作，管理取消和密钥代际。
+// 以Android硬件金库和系统认证执行机密操作，管理取消和密钥代际。 / Use the Android hardware vault and system authentication for secret operations, managing cancellation and key generations.
 
 
 
@@ -46,12 +46,12 @@ internal class Vault(
     private val secureStore: Host,
 ) {
     private val activities = ActivityRegistry()
-    // 仅由主线程访问；每个 prompt 的取消与销毁观察者都拥有同一 terminal owner。
+    // 仅由主线程访问；每个 prompt 的取消与销毁观察者都拥有同一 terminal owner。 / Only accessed by the main thread; the cancellation and destruction observer of each prompt has the same terminal owner.
     private val prompts = IdentityHashMap<FragmentActivity, MutableSet<() -> Unit>>()
     private val authenticationOperations = HashMap<Long, Pair<WeakReference<FragmentActivity>, () -> Unit>>()
     private val cancelledAuthentications = HashSet<Long>()
 
-    /** 只查询当前视图所属实际操作和 Activity，其他 prompt 不提供失焦豁免。 */
+    /** 只查询当前视图所属实际操作和 Activity，其他 prompt 不提供失焦豁免。 / Only query the actual operation and Activity to which the current view belongs, and other prompts do not provide off-focus exemption. */
     fun isAuthenticationActive(operationId: Long, activity: FragmentActivity): Boolean {
         check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
         return authenticationOperations[operationId]?.first?.get() === activity &&
@@ -76,7 +76,7 @@ internal class Vault(
         }
     }
 
-    /** AndroidX Fragment/Biometric 的唯一 UI 调度入口，调用者可以来自 Rust worker。 */
+    /** AndroidX Fragment/Biometric 的唯一 UI 调度入口，调用者可以来自 Rust worker。 / The only UI scheduling entrance of AndroidX Fragment/Biometric, the caller can come from Rust worker. */
     internal fun dispatchAuthentication(operation: () -> Unit) {
         ContextCompat.getMainExecutor(context).execute(operation)
     }
@@ -130,19 +130,19 @@ internal class Vault(
         if (!secureStore.ensureGeneration(walletIndex, generation, provisioningOperationId)) {
             throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet generation is retired")
         }
-        val alias = RecordKey.hardwareAlias(walletIndex, generation)
+        val alias = RecordKey.hardwareAlias(walletIndex, generation, secureStore.keyNamespace)
         val keyStore = keyStore()
         if (!keyStore.containsAlias(alias)) generateHardwareKey(alias)
         requireHardwareKey(alias)
     }
 
 
-    /** 只枚举系统别名，不解锁、不触发弹窗；未知SDK别名和读取错误一律失败。 */
+    /** 只枚举系统别名，不解锁、不触发弹窗；未知SDK别名和读取错误一律失败。 / Only enumerate the system alias, do not unlock, do not trigger the pop-up window; unknown SDK alias and reading errors will fail. */
     @Synchronized
     fun hasAnyWalletKey(walletIndex: Int): Boolean = secureStore.withVaultLock {
         val known = HashMap<String, Int>()
         for ((index, generation) in secureStore.vaultGenerations()) {
-            val alias = RecordKey.hardwareAlias(index, generation)
+            val alias = RecordKey.hardwareAlias(index, generation, secureStore.keyNamespace)
             if (known.put(alias, index) != null) throw VaultFailure(CitizenSdkErrorCode.INTEGRITY, "金库别名重复")
         }
         val aliases = keyStore().aliases()
@@ -151,16 +151,16 @@ internal class Vault(
         while (aliases.hasMoreElements()) {
             if (++count > 65536) throw VaultFailure(CitizenSdkErrorCode.INTEGRITY, "金库别名枚举超限")
             val alias = aliases.nextElement()
-            if (alias.startsWith("citizensdk_wallet_")) names.add(alias)
+            if (alias.startsWith(RecordKey.prefix(secureStore.keyNamespace))) names.add(alias)
         }
         walletKeyPresent(walletIndex, known, names)
     }
 
-    /** 生产归属判断的有限输入接缝，不把存在或错误转换成热/冷签名结论。 */
+    /** 生产归属判断的有限输入接缝，不把存在或错误转换成热/冷签名结论。 / The limited input seam of production attribution judgment does not convert the existence or error into a hot/cold signature conclusion. */
     internal fun walletKeyPresent(walletIndex: Int, known: Map<String, Int>, names: List<String>): Boolean {
         if (names.size > 65536) throw VaultFailure(CitizenSdkErrorCode.INTEGRITY, "金库别名枚举超限")
         for (alias in names) {
-            if (!alias.startsWith("citizensdk_wallet_")) continue
+            if (!alias.startsWith(RecordKey.prefix(secureStore.keyNamespace))) continue
             val index = known[alias] ?: throw VaultFailure(CitizenSdkErrorCode.INTEGRITY, "存在无法归属的SDK物理钥")
             if (index == walletIndex) return true
         }
@@ -171,7 +171,7 @@ internal class Vault(
     fun hasWalletKek(walletIndex: Int, generation: ByteArray): Boolean {
         return secureStore.withVaultLock {
             if (!secureStore.isGenerationActive(walletIndex, generation)) return@withVaultLock false
-            val alias = RecordKey.hardwareAlias(walletIndex, generation)
+            val alias = RecordKey.hardwareAlias(walletIndex, generation, secureStore.keyNamespace)
             val keyStore = keyStore()
             if (!keyStore.containsAlias(alias)) return@withVaultLock false
             requireHardwareKey(alias)
@@ -191,14 +191,14 @@ internal class Vault(
             "DEK must be an exact direct 32-byte Rust view"
         }
         return secureStore.withVaultLock {
-            // 追加复用原活动钥；封装不能创建密钥、改写创建所有者或复活退休代际。
+            // 追加复用原活动钥；封装不能创建密钥、改写创建所有者或复活退休代际。 / Add and reuse the original active key; encapsulation cannot create the key, rewrite the creation owner or revive the retirement generation.
             require(walletIndex == 0 && generation.size == 16 && provisioningOperationId.size == 16) {
                 "wallet KEK identity is malformed"
             }
             if (!secureStore.isGenerationActive(walletIndex, generation)) {
                 throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet generation is not active")
             }
-            val alias = RecordKey.hardwareAlias(walletIndex, generation)
+            val alias = RecordKey.hardwareAlias(walletIndex, generation, secureStore.keyNamespace)
             requireHardwareKey(alias)
             val publicKey = keyStore().getCertificate(alias)?.publicKey
                 ?: throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK is unavailable")
@@ -216,7 +216,7 @@ internal class Vault(
         }
     }
 
-    /** 整批追加独立生物认证；不取得原账户私钥，不缓存成功，也不触碰密钥封装格式。 */
+    /** 整批追加独立生物认证；不取得原账户私钥，不缓存成功，也不触碰密钥封装格式。 / The whole batch of additional independent biological authentication; do not obtain the original account private key, do not cache successfully, and do not touch the key encapsulation format. */
     fun authorizeAddAccounts(hostOperationId: Long, walletIndex: Int, generation: ByteArray,
         provisioningOperationId: ByteArray, completion: (Int) -> Unit) {
         require(hostOperationId != 0L && generation.size == 16 && provisioningOperationId.size == 16 &&
@@ -230,7 +230,7 @@ internal class Vault(
             var observer: DefaultLifecycleObserver? = null
             var cancel: (() -> Unit)? = null
             var finished = false
-            // 全部状态只在主线程访问；迟到或重复系统回调不能再次完成，也不能覆盖取消。
+            // 全部状态只在主线程访问；迟到或重复系统回调不能再次完成，也不能覆盖取消。 / All statuses can only be accessed by the main thread; late or repeated system callbacks cannot be completed again, nor can the cancellation be overwritten.
             fun finish(code: CitizenSdkErrorCode) {
                 if (finished) return
                 finished = true
@@ -299,7 +299,7 @@ internal class Vault(
             }
             val host = (if (privateKeyView) boundActivity else activities.currentResumed())
                 ?: throw VaultFailure(CitizenSdkErrorCode.AUTHENTICATION_REQUIRED, "no foreground wallet activity")
-            val alias = RecordKey.hardwareAlias(walletIndex, generation)
+            val alias = RecordKey.hardwareAlias(walletIndex, generation, secureStore.keyNamespace)
             val privateKey = keyStore().getKey(alias, null) as? PrivateKey
                 ?: throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK is unavailable")
             val cipher = try {
@@ -310,7 +310,7 @@ internal class Vault(
                 throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK was invalidated", error)
             }
 
-            // Rust worker 只准备密码学对象；Fragment、prompt 创建/启动/取消全部回主线程。
+            // Rust worker 只准备密码学对象；Fragment、prompt 创建/启动/取消全部回主线程。 / Rust worker only prepares cryptographic objects; Fragment and prompt create/start/cancel all back to the main thread.
             dispatchAuthentication {
                 var prompt: BiometricPrompt? = null
                 var observer: DefaultLifecycleObserver? = null
@@ -331,7 +331,7 @@ internal class Vault(
                         accepted.finish { CitizenSdkErrorCode.AUTHENTICATION_CANCELLED }
                         return@dispatchAuthentication
                     }
-                    // 排队期间宿主可能已销毁、暂停或被替换，不能沿用 worker 的就绪快照。
+                    // 排队期间宿主可能已销毁、暂停或被替换，不能沿用 worker 的就绪快照。 / During the queue, the host may have been destroyed, suspended or replaced, and the ready snapshot of the worker cannot be followed.
                     if (activities.currentResumed() !== host || host.supportFragmentManager.isStateSaved) {
                         accepted.finish { CitizenSdkErrorCode.AUTHENTICATION_REQUIRED }
                         return@dispatchAuthentication
@@ -356,7 +356,7 @@ internal class Vault(
                     }
                     prompt = BiometricPrompt(host, ContextCompat.getMainExecutor(host), callback)
                     cancel = {
-                        // 私钥查看只请求系统取消，必须等真实认证回调归还借用，不能提前伪造排空。
+                        // 私钥查看只请求系统取消，必须等真实认证回调归还借用，不能提前伪造排空。 / Private-key reveal requests only system cancellation; wait for the actual authentication callback to return its borrow instead of reporting draining prematurely.
                         if (!privateKeyView) accepted.finish { CitizenSdkErrorCode.AUTHENTICATION_CANCELLED }
                         prompt?.cancelAuthentication()
                     }
@@ -395,7 +395,7 @@ internal class Vault(
         // afterward, so a crash or late ensure cannot resurrect this key.
         secureStore.withVaultLock {
             secureStore.retireGeneration(walletIndex, generation, cleanupOperationId)
-            val alias = RecordKey.hardwareAlias(walletIndex, generation)
+            val alias = RecordKey.hardwareAlias(walletIndex, generation, secureStore.keyNamespace)
             val keyStore = keyStore()
             if (keyStore.containsAlias(alias)) keyStore.deleteEntry(alias)
             check(!keyStore.containsAlias(alias)) { "retired wallet KEK still exists" }
@@ -463,8 +463,8 @@ internal class Vault(
         if (!hardware || !info.isUserAuthenticationRequired ||
             !info.isUserAuthenticationRequirementEnforcedBySecureHardware || !perUseStrong
         ) {
-            // 查询/校验不能删除已存在的密钥；失败只报告设备事实。
-            // 物理删除仅允许走带持久退休记录的retireWalletKek路径。
+            // 查询/校验不能删除已存在的密钥；失败只报告设备事实。 / Query/check cannot delete existing keys; failure only reports device facts.
+            // 物理删除仅允许走带持久退休记录的retireWalletKek路径。 / Physical deletion only allows the retireWalletKek path with persistent retirement records.
             throw VaultFailure(CitizenSdkErrorCode.UNAVAILABLE, "wallet KEK is not hardware enforced")
         }
     }
@@ -511,7 +511,7 @@ internal class Vault(
     }
 }
 
-/** 先独占 terminal 权再碰 buffer；完成后所有迟到/重复回调均不得读写借用地址。 */
+/** 先独占 terminal 权再碰 buffer；完成后所有迟到/重复回调均不得读写借用地址。 / First monopolize the terminal right and then touch the buffer; after completion, all late/repeated callbacks are not allowed to read or write borrowed addresses. */
 internal class VaultOperation(
     private val output: ByteBuffer,
     private val wrapped: ByteArray,
@@ -645,17 +645,18 @@ internal class ActivityRegistry {
         }
 }
 
-// 按SDK记录身份和代际构造硬件金库别名。
+// 按SDK记录身份和代际构造硬件金库别名。 / Construct hardware-vault aliases from the SDK record identity and generation.
 
 
 
-/** 系统Keystore别名；数据库记录键仅由Rust生成。 */
+/** 系统Keystore别名；数据库记录键仅由Rust生成。 / System Keystore alias; the database record key is only generated by Rust. */
 internal object RecordKey {
+    fun prefix(namespace: String): String = if (namespace.isEmpty()) "citizensdk_wallet_" else "citizensdk_" + namespace + "_wallet_"
 
-    fun hardwareAlias(walletIndex: Int, generation: ByteArray): String {
+    fun hardwareAlias(walletIndex: Int, generation: ByteArray, namespace: String): String {
         val identity = "v1:$walletIndex:${generation.requireExact(16).hex()}".toByteArray(Charsets.US_ASCII)
         val digest = MessageDigest.getInstance("SHA-256").digest(identity)
-        return "citizensdk_wallet_" + digest.hex()
+        return prefix(namespace) + digest.hex()
     }
 
     private fun ByteArray.requireExact(size: Int): ByteArray {

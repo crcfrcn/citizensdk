@@ -1,4 +1,4 @@
-// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。
+// 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
 @file:kotlin.jvm.JvmSynthetic
 
@@ -17,17 +17,17 @@ import org.citizen.sdk.CitizenSdkException
 import org.citizen.sdk.InputLimits
 import org.citizen.sdk.CitizenSdkOperation
 
-// 声明并协调JNI绑定调用，保持原生方法签名和回调生命周期。
+// 声明并协调JNI绑定调用，保持原生方法签名和回调生命周期。 / Declare and coordinate JNI binding calls, maintain native method signatures and callback lifecycle.
 
-/** 唯一JNI声明；业务直接由CitizenSdk调用Core，不携带业务转发方法。 */
+/** 唯一JNI声明；业务直接由CitizenSdk调用Core，不携带业务转发方法。 / The only JNI declaration; the business is directly called by CitizenSdk to Core, and does not carry the business forwarding method. */
 internal object Bindings {
 
         init { System.loadLibrary("citizensdk_jni") }
 
 
 
-        // 中文注释：类本身仍是SDK内部实现；这些@JvmStatic JNI成员必须使用JVM public名称，
-        // 否则Kotlin会给internal成员追加模块后缀，破坏C++ RegisterNatives唯一准确表。
+        // 中文注释：类本身仍是SDK内部实现；这些@JvmStatic JNI成员必须使用JVM public名称， / Chinese annotation: The class itself is still an internal implementation of SDK; these @JvmStatic JNI members must use the JVM public name,
+        // 否则Kotlin会给internal成员追加模块后缀，破坏C++ RegisterNatives唯一准确表。 / Otherwise, Kotlin will add module suffixes to internal members and destroy the unique and accurate table of C++ RegisterNatives.
         @JvmStatic
         external fun validateModules(modules: Int)
 
@@ -51,11 +51,15 @@ internal object Bindings {
     @JvmStatic external fun nativeCreate(
         context: Context,
         hostServices: Host,
-        manifest: ByteArray,
-        chainSpec: ByteArray,
-        lightSyncState: ByteArray,
+        countryCode: String,
+        networkConfig: ByteArray,
+        scope: String,
         modules: Int,
     ): Long
+    @JvmStatic external fun nativeNetworkInfo(countryCode: String, networkConfig: ByteArray, modules: Int): ByteArray
+    @JvmStatic external fun nativeStorageOpen(countryCode: String, networkConfig: ByteArray, root: ByteArray, isolated: Boolean, modules: Int): Long
+    @JvmStatic external fun nativeStorageInfo(handle: Long): ByteArray
+    @JvmStatic external fun nativeStorageClose(handle: Long)
     @JvmStatic external fun nativeBind(bridge: Long, owner: CitizenSdk)
     @JvmStatic external fun nativeLifecycle(bridge: Long): Int
     @JvmStatic external fun nativeCapabilities(bridge: Long): CitizenSdkCapabilities
@@ -188,7 +192,7 @@ internal object Bindings {
 }
 
 
-/** 唯一 native 调用/销毁准入状态。失败后保持 closing，只允许精确重试销毁。 */
+/** 唯一 native 调用/销毁准入状态。失败后保持 closing，只允许精确重试销毁。 / The only native call/destroy access status. Keep closing after failure, and only allow precise retry and destruction. */
 internal class Calls {
     private val gate = Any()
     private var active = 0
@@ -217,7 +221,7 @@ internal class Calls {
             destroying = true
         }
         try {
-            // 禁止在 gate 内等待 callback-clear：回调可能同步重入 call/close。
+            // 禁止在 gate 内等待 callback-clear：回调可能同步重入 call/close。 / It is forbidden to wait for callback-clear in the gate: the callback may re-enter call/close synchronously.
             destroy()
             synchronized(gate) { closed = true }
         } finally {
@@ -226,7 +230,7 @@ internal class Calls {
     }
 }
 
-// 持有Core结果及原生引用，按消费结果释放所有权。
+// 持有Core结果及原生引用，按消费结果释放所有权。 / Hold Core results and native references, and release ownership according to consumption results.
 
 internal class CoreResult(val handle:Long,val value:Any?,private val release:(Boolean)->Unit):AutoCloseable {
     private val closed=AtomicBoolean(false)
@@ -235,12 +239,12 @@ internal class CoreResult(val handle:Long,val value:Any?,private val release:(Bo
     override fun close(){if(closed.compareAndSet(false,true))release(kept)}
 }
 
-// 保存可清零的敏感字节，限制复制和关闭后的访问。
+// 保存可清零的敏感字节，限制复制和关闭后的访问。 / Save sensitive bytes that can be cleared to zero, and restrict access after copying and closing.
 
 
 
 
-/** 有界敏感输入的短时JVM字节缓冲，使用后按原所有权清零。 */
+/** 有界敏感输入的短时JVM字节缓冲，使用后按原所有权清零。 / The short-time JVM byte buffer of bounded sensitive input is cleared according to the original ownership after use. */
 internal class SensitiveBytes private constructor(
     private val value: ByteArray,
 ) : AutoCloseable {
@@ -302,7 +306,7 @@ internal class SensitiveBytes private constructor(
     }
 }
 
-// 关联Core异步请求与完成事件，协调取消、结果释放和排空。
+// 关联Core异步请求与完成事件，协调取消、结果释放和排空。 / Correlate asynchronous Core requests with completion events, coordinating cancellation, result release, and draining.
 
 
 
@@ -428,7 +432,7 @@ internal class RequestRouter(
             if (cleanupAttempted) return
             cleanupAttempted = true
             val owned = projected
-            // 已构造公开资源时从其唯一close路径归还，避免Core已释放而门面登记仍存活。
+            // 已构造公开资源时从其唯一close路径归还，避免Core已释放而门面登记仍存活。 / When the public resource has been constructed, it is returned from its unique close path to avoid that the Core has been released and the facade registration is still alive.
             if (owned is AutoCloseable) owned.close() else decoded.getOrNull()?.let(releaseResult)
         }
         try {

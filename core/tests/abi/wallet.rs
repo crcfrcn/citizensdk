@@ -1,4 +1,4 @@
-//! 验证私有资源表的准确布局及非法输入不接纳。
+//! 验证私有资源表的准确布局及非法输入不接纳。 / Verify the accurate layout of the private resource table and illegal input are not accepted.
 
 use super::*;
 
@@ -81,7 +81,7 @@ fn private_table_has_exact_layout_and_rejects_invalid_inputs_without_admission()
     feature = "history"
 ))]
 mod operations {
-    // 仅在测试中要求定时器及预期错误成立；生产 ABI 不以 panic 处理业务错误。
+    // 仅在测试中要求定时器及预期错误成立；生产 ABI 不以 panic 处理业务错误。 / Only the timer and expected errors are required in the test; production ABI does not handle business errors with panic.
     #![allow(clippy::expect_used)]
 
     use super::{citizensdk_encode_signing_payload, claim_prepared_wallet, copy_pair, encode_payload, lock_prepared_wallets, next_prepared_wallet_handle, require_prepared_owner, secret_utf8, u128_from_abi, u128_to_abi, wallet_profile_to_abi, wallet_word_count, PreparedWalletSlot};
@@ -368,15 +368,11 @@ mod operations {
     }
 
     fn chain_query_runtime() -> Arc<crate::runtime::Runtime> {
-        let assets = crate::chain::assets::verify_assets(
-            include_bytes!("../../../chain/manifest.json"),
-            include_bytes!("../../../chain/chainspec.json"),
-            include_bytes!("../../../chain/light_sync_state.json"),
-        )
+        let assets = crate::chain::assets::network("CN")
         .expect("chain assets");
         let runtime = crate::runtime::Runtime::new(
             crate::abi::ownership::reserve_instance().expect("handle"),
-            assets.combined_chain_spec,
+            assets.chain_spec,
             "CitizenSDK-query-test".to_owned(),
             "2.0.0".to_owned(),
         )
@@ -389,7 +385,7 @@ mod operations {
         context: *mut std::ffi::c_void,
         event: *const crate::abi::value::CitizenSdkEvent,
     ) {
-        // 测试持有 channel 到 dispatcher 关闭；只复制公开完成事件，不借用事件指针。
+        // 测试持有 channel 到 dispatcher 关闭；只复制公开完成事件，不借用事件指针。 / Test hold the channel to dispatcher to close; only copy the public completion event, do not borrow the event pointer.
         let sender = unsafe {
             &*context.cast::<std::sync::mpsc::Sender<crate::abi::value::CitizenSdkEvent>>()
         };
@@ -414,7 +410,7 @@ mod operations {
             );
             assert_eq!(
                 &genesis[..32],
-                crate::chain::ChainIdentity::citizenchain()
+                crate::chain::assets::network("CN").unwrap().config.identity().clone()
                     .genesis_hash()
                     .as_bytes()
             );
@@ -542,7 +538,7 @@ mod operations {
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let mut request = 0;
-        // 与公开批量入口共用唯一 finite admission；barrier 让取消/销毁断言不依赖竞速。
+        // 与公开批量入口共用唯一 finite admission；barrier 让取消/销毁断言不依赖竞速。 / Share a unique finite admission with the public batch entrance; barrier allows the cancellation/destruction of assertions not to rely on racing.
         unsafe {
             super::accept_and_write(
                 Arc::clone(&runtime),
@@ -607,7 +603,7 @@ mod operations {
         use crate::chain::{AccountId32, ChainIdentity, FinalizedAccountBalance, FinalizedBlockRef};
         let block = FinalizedBlockRef::from_parts(Hash32::from_bytes([0xaa; 32]), 77);
         let first = FinalizedAccountBalance::try_new(
-            &ChainIdentity::citizenchain(),
+            &crate::chain::assets::network("CN").unwrap().config.identity().clone(),
             block,
             AccountId32::from_bytes([0x55; 32]),
             u128::MAX,
@@ -615,7 +611,7 @@ mod operations {
         )
         .expect("first balance");
         let second = FinalizedAccountBalance::try_new(
-            &ChainIdentity::citizenchain(),
+            &crate::chain::assets::network("CN").unwrap().config.identity().clone(),
             block,
             AccountId32::from_bytes([0x44; 32]),
             7,
@@ -743,7 +739,7 @@ mod operations {
                 len: bytes.len() as u64,
             }
         }
-        // 安全边界：仅合成输入，缓冲覆盖整个同步调用；无效输入通过原因而非秘密回显。
+        // 安全边界：仅合成输入，缓冲覆盖整个同步调用；无效输入通过原因而非秘密回显。 / Security boundary: only synthetic input, buffering covers the entire synchronous call; invalid input is echoed through the reason instead of the secret.
         unsafe {
             let mut validation = crate::abi::value::CitizenSdkWalletInputValidationV1::default();
             for accepted in [b"".as_slice(), b"abcdef"] {
@@ -905,7 +901,7 @@ mod operations {
             offset_of!(CitizenSdkWalletDiagnosticInfoV1, delete_wallet_wide_key),
             76
         );
-        // 公开合成坏模式，不使用真实钱包；空原地址仍有值，不能当作缺失。
+        // 公开合成坏模式，不使用真实钱包；空原地址仍有值，不能当作缺失。 / Open synthetic bad mode, do not use real wallet; empty original address still has value, which cannot be regarded as missing.
         let record = WalletRecord::Account {
             wallet_index: 1,
             sign_mode: "invalid".into(),
@@ -1094,7 +1090,7 @@ mod operations {
         use crate::abi::ownership::{self, OwnedResult, ResultPayload};
 
         let account_id = AccountId32::from_bytes([0xc1; 32]);
-        let cc58 = citizen_cc58_address(account_id);
+        let cc58 = citizen_cc58_address(account_id, crate::chain::assets::network("CN").unwrap().config.cc58_prefix());
         let cold = ColdWalletAccount::try_new(19_890_605, account_id, cc58.clone(), "离线签名", 17)
             .expect("冷账户");
         let state = WalletState::try_from_catalog_parts(
@@ -1272,7 +1268,7 @@ mod operations {
             0,
             account_id,
             reference,
-            citizen_cc58_address(account_id),
+            citizen_cc58_address(account_id, crate::chain::assets::network("CN").unwrap().config.cc58_prefix()),
             "账户",
             1,
         )
@@ -1328,7 +1324,7 @@ mod operations {
                 0
             );
             assert_eq!(present, 9);
-            // 同一热快照的描述/账户必须一致；此处同时覆盖独立Profile和统一WalletState。
+            // 同一热快照的描述/账户必须一致；此处同时覆盖独立Profile和统一WalletState。 / The description/account of the same hot snapshot must be consistent; both the independent Profile and the unified WalletState are covered here.
             for handle in [result, hot] {
                 let mut count = 99;
                 assert_eq!(
@@ -1403,7 +1399,7 @@ mod operations {
                 0
             );
             assert_eq!(required, 0);
-            // 合成投影结果未登记runtime；沿同一内部拥有者归还，不伪造公开异步请求。
+            // 合成投影结果未登记runtime；沿同一内部拥有者归还，不伪造公开异步请求。 / The synthetic projection result is not registered for runtime; it is returned by the same internal owner, and the public asynchronous request is not forged.
             ownership::release(result).unwrap();
             assert!(ownership::release(result).is_err());
             assert_ne!(
@@ -1426,7 +1422,7 @@ mod operations {
             let observed = flag.clone();
             let operation = async move {
                 assert!(observed.load(Ordering::Acquire));
-                // 模拟已经在持久提交边界内完成：必须排空并返回实际成功。
+                // 模拟已经在持久提交边界内完成：必须排空并返回实际成功。 / Simulate completion already inside the persistent-commit boundary: drain and return actual success.
                 Ok::<_, crate::error::EngineError>(7)
             };
             assert_eq!(

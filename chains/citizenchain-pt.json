@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-pt",
+  "properties": {
+    "countryCode": "PT",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 126,
+    "tokenSymbol": "PTE",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bportugal.pt/"
+  },
+  "name": "CitizenChainPT",
+  "chainType": "Live",
+  "protocolId": "citizenchain-pt"
+}

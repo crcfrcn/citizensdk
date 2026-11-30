@@ -1,4 +1,4 @@
-// 以真实Win32窗口验证Flutter装配预检及所属窗口观察。
+// 以真实Win32窗口验证Flutter装配预检及所属窗口观察。 / Verify Flutter assembly pre-inspection and belong to the window observation with the real Win32 window.
 
 #include <windows.h>
 
@@ -45,13 +45,14 @@ int main() {
   const auto bundle = temporary.path() / L"bundle";
   const auto executable = bundle / L"fixture.exe";
   const auto assets = bundle / L"data" / L"flutter_assets" / L"packages" /
-      L"citizen_sdk" / L"chain";
+      L"citizen_sdk" / L"chains";
   const auto user_data = temporary.path() / L"user-data";
   std::filesystem::create_directories(assets);
   std::filesystem::create_directory(user_data);
   write_file(executable);
-  for (const auto *name : {L"manifest.json", L"chainspec.json", L"light_sync_state.json"})
-    write_file(assets / name);
+  const auto country_source = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "chains";
+  for (const auto &entry : std::filesystem::directory_iterator(country_source))
+    write_file(assets / entry.path().filename());
   const csf::Inputs inputs{executable, user_data, "org.example.fixture"};
   mark("resolve");
   const auto config = csf::Environment::resolve(inputs);
@@ -60,7 +61,7 @@ int main() {
   assert(config.parent == nullptr && config.modules == CITIZENSDK_MODULE_FULL);
 
   mark("invalid_application_id");
-  // 这些是装配预检夹具，不冒充通过 Core 的 manifest/链锚验真。
+  // 这些是装配预检夹具，不冒充通过 Core 的 manifest/链锚验真。 / These are pre-inspection fixtures for assembly, not pretending to be a manifest/chain anchor verification through Core.
   for (const auto &identifier : {std::string{}, std::string("shared-default"),
        std::string("Org.Example.App"), std::string("org.example_app"),
        std::string("org.example.\0app", 16), std::string(254, 'a')}) {
@@ -79,7 +80,7 @@ int main() {
                    CITIZENSDK_ERROR_INVALID_ARGUMENT);
   }
   mark("invalid_assets");
-  for (const auto *name : {L"manifest.json", L"chainspec.json", L"light_sync_state.json"}) {
+  for (const auto *name : {L"citizenchain-cn.json", L"citizenchain-ad.json"}) {
     const auto path = assets / name;
     assert(std::filesystem::remove(path));
     assert(csf::Environment::resolve(inputs, CITIZENSDK_MODULE_WALLET).modules == CITIZENSDK_MODULE_WALLET);
@@ -94,7 +95,7 @@ int main() {
     write_file(path);
   }
 
-  // 使用真实 Win32 父/子窗口调用生产观察者；不是测试专用的窗口状态机。
+  // 使用真实 Win32 父/子窗口调用生产观察者；不是测试专用的窗口状态机。 / Use the real Win32 parent/child window to call the production observer; it is not a window state machine dedicated to testing.
   mark("parent_view");
   Window parent;
   Window view(parent.value);

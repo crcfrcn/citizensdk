@@ -1,4 +1,4 @@
-// 以C++消费者验证真实异步结果持有、排空和关闭边界。
+// 以C++消费者验证真实异步结果持有、排空和关闭边界。 / Use a C++ consumer to verify ownership, draining, and close boundaries for actual asynchronous results.
 
 #include "citizensdk_host.h"
 #include <atomic>
@@ -9,6 +9,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <fstream>
+#include <iterator>
+#include <filesystem>
+#include <vector>
 #include <thread>
 
 static_assert(sizeof(citizensdk_host_config_v1_t) == 64, "Host ABI2 layout");
@@ -41,7 +45,7 @@ citizensdk_error_code_t accept(void *, citizensdk_handle_t core,
 void cancel(void *, citizensdk_handle_t) {}
 void complete(void *context, citizensdk_request_id_t request,
               citizensdk_result_handle_t result) {
-  // 完成回调真实保有结果；BUSY不能伪装关闭，解除屏障后归还同一结果。
+  // 完成回调真实保有结果；BUSY不能伪装关闭，解除屏障后归还同一结果。 / Complete the callback to keep the real result; BUSY cannot be disguised to be closed, and the same result will be returned after the barrier is lifted.
   auto &work = *static_cast<Work *>(context);
   try {
     assert(request != 0 && result != 0);
@@ -69,7 +73,12 @@ int main(int argc, char **argv) {
   config.struct_size = sizeof(config);
   config.abi_version = CITIZENSDK_HOST_ABI_VERSION;
   config.storage_root_utf8 = view(argv[1]);
-  config.asset_root_utf8 = view(argv[2]);
+  const std::string country = "CN";
+  std::ifstream input(std::filesystem::path(argv[2]) / "citizenchain-cn.json", std::ios::binary);
+  const std::vector<uint8_t> network((std::istreambuf_iterator<char>(input)), {});
+  assert(input && !network.empty());
+  config.country_code = view(country.c_str());
+  config.network_config = {network.data(), network.size()};
   config.application_id_utf8 = view("org.citizensdk.cppconsumer");
   citizensdk_host_handle_t host = 0;
   assert(citizensdk_host_create(

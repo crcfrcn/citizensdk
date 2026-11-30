@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-sr",
+  "properties": {
+    "countryCode": "SR",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 141,
+    "tokenSymbol": "SRD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbvs.sr/"
+  },
+  "name": "CitizenChainSR",
+  "chainType": "Live",
+  "protocolId": "citizenchain-sr"
+}

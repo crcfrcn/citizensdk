@@ -1,4 +1,4 @@
-// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。
+// 验证同功能SDK合同，保留原测试类、方法、断言和清理边界。 / Verify the SDK contract with the same function, and retain the original test class, method, assertions and clean-up boundaries.
 
 package org.citizen.sdk.internal
 
@@ -24,7 +24,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// 验证相机亮度边界和私有资源完成事件的身份及关闭隔离。
+// 验证相机亮度边界和私有资源完成事件的身份及关闭隔离。 / Verify the identity of the camera brightness boundary and private resources to complete the event and turn off the quarantine.
 
 
 
@@ -117,7 +117,7 @@ class HostTest {
             completions += 1
         }
         operation.finish { CitizenSdkErrorCode.AUTHENTICATION_CANCELLED }
-        // 模拟 completion 后 Rust 已回收并复用该区域，迟到 callback 不得再写。
+        // 模拟 completion 后 Rust 已回收并复用该区域，迟到 callback 不得再写。 / After simulation completion, Rust has recovered and reused the area, and late callbacks cannot be written again.
         output.put(0, 42)
         operation.finish { output.put(0, 99); CitizenSdkErrorCode.OK }
         assertEquals(42.toByte(), output.get(0))
@@ -229,28 +229,28 @@ class HostTest {
 
 }
 
-// 验证硬件别名的固定格式、身份隔离和代际长度。
+// 验证硬件别名的固定格式、身份隔离和代际长度。 / Verify the fixed format, identity isolation and intergenerational length of hardware aliases.
 
 class KeyTest {
     @Test fun hardwareAliasPreservesPlatformIdentity() {
         val generation = ByteArray(16) { 1 }
         val expected = java.security.MessageDigest.getInstance("SHA-256").digest(("v1:-1:" + "01".repeat(16)).toByteArray(Charsets.US_ASCII)).joinToString("") { "%02x".format(it.toInt() and 255) }
-        assertEquals("citizensdk_wallet_" + expected, RecordKey.hardwareAlias(-1, generation))
-        assertNotEquals(RecordKey.hardwareAlias(0, generation), RecordKey.hardwareAlias(1, generation))
-        assertTrue(runCatching { RecordKey.hardwareAlias(0, ByteArray(15)) }.isFailure)
+        assertEquals("citizensdk_wallet_" + expected, RecordKey.hardwareAlias(-1, generation, ""))
+        assertNotEquals(RecordKey.hardwareAlias(0, generation, ""), RecordKey.hardwareAlias(1, generation, ""))
+        assertTrue(runCatching { RecordKey.hardwareAlias(0, ByteArray(15), "") }.isFailure)
     }
 }
 
-// 验证金库别名的SDK作用域及准确代际隔离。
+// 验证金库别名的SDK作用域及准确代际隔离。 / Verify that vault aliases isolate the SDK scope and exact generation.
 
 
 
 class IdentityTest {
     @Test
     fun `alias is CitizenSDK scoped and generation exact`() {
-        val first = RecordKey.hardwareAlias(0, ByteArray(16) { 1 })
+        val first = RecordKey.hardwareAlias(0, ByteArray(16) { 1 }, "")
         assertTrue(first.startsWith("citizensdk_wallet_"))
-        assertEquals(first, RecordKey.hardwareAlias(0, ByteArray(16) { 1 }))
-        assertNotEquals(first, RecordKey.hardwareAlias(0, ByteArray(16) { 2 }))
+        assertEquals(first, RecordKey.hardwareAlias(0, ByteArray(16) { 1 }, ""))
+        assertNotEquals(first, RecordKey.hardwareAlias(0, ByteArray(16) { 2 }, ""))
     }
 }

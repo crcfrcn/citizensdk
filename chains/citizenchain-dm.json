@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-dm",
+  "properties": {
+    "countryCode": "DM",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 173,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.eccb-centralbank.org/"
+  },
+  "name": "CitizenChainDM",
+  "chainType": "Live",
+  "protocolId": "citizenchain-dm"
+}

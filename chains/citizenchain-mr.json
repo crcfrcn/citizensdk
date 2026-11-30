@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-mr",
+  "properties": {
+    "countryCode": "MR",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 105,
+    "tokenSymbol": "MRU",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcm.mr/"
+  },
+  "name": "CitizenChainMR",
+  "chainType": "Live",
+  "protocolId": "citizenchain-mr"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-de",
+  "properties": {
+    "countryCode": "DE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 4,
+    "tokenSymbol": "DEM",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bundesbank.de/en"
+  },
+  "name": "CitizenChainDE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-de"
+}

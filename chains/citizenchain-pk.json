@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-pk",
+  "properties": {
+    "countryCode": "PK",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 124,
+    "tokenSymbol": "PKR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.sbp.org.pk/"
+  },
+  "name": "CitizenChainPK",
+  "chainType": "Live",
+  "protocolId": "citizenchain-pk"
+}

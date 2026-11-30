@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-dz",
+  "properties": {
+    "countryCode": "DZ",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 55,
+    "tokenSymbol": "DZD",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bank-of-algeria.dz/"
+  },
+  "name": "CitizenChainDZ",
+  "chainType": "Live",
+  "protocolId": "citizenchain-dz"
+}

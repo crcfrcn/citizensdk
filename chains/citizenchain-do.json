@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-do",
+  "properties": {
+    "countryCode": "DO",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 54,
+    "tokenSymbol": "DOP",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bancentral.gov.do/"
+  },
+  "name": "CitizenChainDO",
+  "chainType": "Live",
+  "protocolId": "citizenchain-do"
+}

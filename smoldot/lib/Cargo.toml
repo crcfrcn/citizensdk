@@ -1,6 +1,6 @@
 [package]
 name = "smoldot"
-# 作为跨 workspace 路径依赖时显式固定自身 workspace，保持原许可证与打包元数据。
+# 作为跨 workspace 路径依赖时显式固定自身 workspace，保持原许可证与打包元数据。 / As a cross-space path dependency, it explicitly fixes its own workspace and maintains the original license and packaging metadata.
 workspace = ".."
 version = "0.21.0"
 description = "Primitives to build a client for Substrate-based blockchains"

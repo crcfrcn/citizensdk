@@ -1,4 +1,4 @@
-// 追踪桌面异步操作和完成接纳，协调请求路由及真实取消。
+// 追踪桌面异步操作和完成接纳，协调请求路由及真实取消。 / Track desktop asynchronous operation and complete acceptance, coordinate request routing and real cancellation.
 
 #ifndef OPERATION_HPP
 #define OPERATION_HPP
@@ -34,10 +34,10 @@ public:
    * handle exactly once, including every failure path. */
   using Handler = std::function<void(citizensdk_result_handle_t)>;
   using Cancellation = std::function<void()>;
-  // 多个无UI资源各自保有终态回调；先分配占位节点，再接纳Core请求。
-  // bind只转移预分配map节点，不在Core接纳后分配内存或丢弃真实请求。
+  // 多个无UI资源各自保有终态回调；先分配占位节点，再接纳Core请求。 / Multiple non-UI resources have their own end-state callbacks; assign placeholder nodes first, and then accept Core requests.
+  // bind只转移预分配map节点，不在Core接纳后分配内存或丢弃真实请求。 / Bind only transfers pre-assigned map nodes, and does not allocate memory or discard real requests after Core accepts them.
   void prime(Handler handler, Cancellation cancel = {});
-  // 只请求各资源真实取消；不会移除终态路由或冒充排空。回调在路由锁外调用。
+  // 只请求各资源真实取消；不会移除终态路由或冒充排空。回调在路由锁外调用。 / Request only actual resource cancellation, without removing terminal-state routes or claiming draining; invoke callbacks outside the routing lock.
   void cancel_all();
   void bind(citizensdk_request_id_t request) noexcept;
   void cancel_primed() noexcept;
@@ -46,7 +46,7 @@ public:
 
 private:
   mutable std::mutex lock_;
-  // key=0仅表示当前尚未接纳的预约；真实Core请求编号永不为0。
+  // key=0仅表示当前尚未接纳的预约；真实Core请求编号永不为0。 / Key=0 only indicates the reservation that has not been accepted at present; the real Core request number is never 0.
   struct Callbacks {
     Handler handler;
     Cancellation cancel;
@@ -95,7 +95,7 @@ inline void RequestRouter::prime(Handler handler, Cancellation cancel) {
   std::lock_guard<std::mutex> guard(lock_);
   require(routes_.find(0) == routes_.end(), CITIZENSDK_ERROR_CONFLICT,
           "CitizenSDK private admission is already occupied");
-  // 唯一可能分配的节点在调用Core前建立；已有资源继续保有各自回调。
+  // 唯一可能分配的节点在调用Core前建立；已有资源继续保有各自回调。 / The only node that can be assigned is established before calling Core; existing resources continue to keep their respective callbacks.
   routes_.emplace(0, Callbacks{std::move(handler), std::move(cancel)});
 }
 
@@ -116,7 +116,7 @@ inline void RequestRouter::bind(citizensdk_request_id_t request) noexcept {
 
 inline void RequestRouter::cancel_primed() noexcept {
   try {
-    // 捕获对象析构可能回到Host；必须在释放路由锁后销毁预约。
+    // 捕获对象析构可能回到Host；必须在释放路由锁后销毁预约。 / Capture object deconstruction may return to Host; the reservation must be destroyed after releasing the routing lock.
     decltype(routes_)::node_type reserved;
     {
       std::lock_guard<std::mutex> guard(lock_);
@@ -165,7 +165,7 @@ RequestRouter::take(const citizensdk_event_t &event) {
   Handler handler;
   if (!completed.empty())
     handler.swap(completed.mapped().handler);
-  // handler与取消闭包的析构都在锁外；回调重入不会释放别的请求。
+  // handler与取消闭包的析构都在锁外；回调重入不会释放别的请求。 / Destroy handlers and cancellation closures outside the lock; reentrant callbacks must not release another request.
   return handler;
 }
 

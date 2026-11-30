@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-it",
+  "properties": {
+    "countryCode": "IT",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 80,
+    "tokenSymbol": "ITL",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bancaditalia.it/"
+  },
+  "name": "CitizenChainIT",
+  "chainType": "Live",
+  "protocolId": "citizenchain-it"
+}

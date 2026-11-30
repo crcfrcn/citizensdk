@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-np",
+  "properties": {
+    "countryCode": "NP",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 118,
+    "tokenSymbol": "NPR",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nrb.org.np/"
+  },
+  "name": "CitizenChainNP",
+  "chainType": "Live",
+  "protocolId": "citizenchain-np"
+}

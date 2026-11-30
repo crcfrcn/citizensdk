@@ -1,4 +1,4 @@
-# 在同一Run汇集四平台原生件并验收、组包和正式交付完整SDK。
+# 在同一Run汇集四平台原生件并验收、组包和正式交付完整SDK。 / Collect the native artifacts for all four platforms in the same Run, validate and package them, and deliver the complete SDK release.
 
 name: 公民SDK·SDK
 run-name: 公民SDK·SDK·${{ github.run_number }}
@@ -315,7 +315,7 @@ jobs:
         name: 读取工具声明
         run: |
           printf 'node=%s\n' "$(sed -n "s/.*node:'\([^']*\)'.*/\1/p" scripts/config.mjs)" >> "$GITHUB_OUTPUT"
-      # 保存官方Node版本目录及其完成标记，供每个新Runner直接恢复。
+      # 保存官方Node版本目录及其完成标记，供每个新Runner直接恢复。 / Save the official Node version directory and its completion mark for each new Runner to restore directly.
       - &nodecache
         id: nodecache
         name: 恢复官方Node缓存
@@ -328,7 +328,7 @@ jobs:
         with:
           node-version: ${{ steps.tools.outputs.node }}
           check-latest: false
-      # 工具准备成功即保存；后续编译失败不应丢失已经准备好的Node。
+      # 工具准备成功即保存；后续编译失败不应丢失已经准备好的Node。 / If the tool is prepared successfully, it will be saved; the prepared Node should not be lost if the subsequent compilation fails.
       - &nodesave
         if: ${{ steps.nodecache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
@@ -629,7 +629,7 @@ jobs:
           cargo rustc --manifest-path "$project/Cargo.toml" --locked --release --lib --crate-type cdylib --target "$target" -- -C link-arg=-Wl,-soname,libcitizensdk.so
           core="$work/core/arm64-v8a/libcitizensdk.so"
           cp "$CARGO_TARGET_DIR/$target/release/libcitizensdk.so" "$core"
-          cp -R pubspec.yaml pubspec.lock LICENSE LICENSE-MIT lib include chain android "$output/"
+          cp -R pubspec.yaml pubspec.lock LICENSE LICENSE-MIT lib include chains android "$output/"
           cp -R core/cpp "$output/core/"
           verifier="$(cargo metadata --manifest-path "$project/Cargo.toml" --locked --format-version 1 --filter-platform "$target" | jq -er '.packages[] | select(.name=="rustls-platform-verifier-android") | .manifest_path')"
           cp -R "$(dirname "$verifier")/maven" "$output/android/maven"
@@ -801,7 +801,7 @@ jobs:
             printf '%s\n' 'framework module CitizenSDK { umbrella header "CitizenSDKPublic.h" export * module * { export * } }' > "$content/Modules/module.modulemap"
             jq -n --arg version "$SDK_VERSION" --arg minimum "$minimum" '{CFBundleExecutable:"CitizenSDK",CFBundleIdentifier:"org.citizen.sdk",CFBundleName:"CitizenSDK",CFBundlePackageType:"FMWK",CFBundleVersion:$version,CFBundleShortVersionString:$version,MinimumOSVersion:$minimum}' > "$resources/Info.plist"
             plutil -convert xml1 "$resources/Info.plist"
-            cp -R chain "$resources/chain"
+            cp -R chains "$resources/chains"
             if [ "$sdk" = macosx ]; then
               ln -s A "$frame/Versions/Current"
               for name in Headers Modules Resources CitizenSDK; do
@@ -896,7 +896,7 @@ jobs:
           bundles=0
           while IFS= read -r bundle; do
             mkdir -p "$bundle/Contents/Resources"
-            cp -R chain "$bundle/Contents/Resources/"
+            cp -R chains "$bundle/Contents/Resources/"
             cp include/citizensdk.h "$bundle/Contents/Resources/"
             cp core/tests/abi/c.c "$bundle/Contents/Resources/abi.c"
             bundles=$((bundles+1))
@@ -1078,7 +1078,7 @@ jobs:
           project="$work/source"
           output="$work/output"
           mkdir -p "$project" "$output" "$work/private"
-          cp -R Cargo.toml Cargo.lock core smoldot include lib linux windows chain "$project/"
+          cp -R Cargo.toml Cargo.lock core smoldot include lib linux windows chains "$project/"
           chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
           git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
           chain_commit="$(cat "$GITHUB_WORKSPACE/target/dependencies/chain-commit")"
@@ -1320,7 +1320,7 @@ jobs:
           printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
           project="$work/output"
           mkdir "$project"
-          cp -R pubspec.yaml pubspec.lock Cargo.lock LICENSE LICENSE-MIT lib include chain "$project/"
+          cp -R pubspec.yaml pubspec.lock Cargo.lock LICENSE LICENSE-MIT lib include chains "$project/"
           cp target/dependencies/Cargo.lock "$project/Cargo.lock"
           cp -R "$RUNNER_TEMP/native/Android/android" "$RUNNER_TEMP/native/Apple/darwin" "$project/"
           mkdir "$project/linux" "$project/windows"
@@ -1365,7 +1365,7 @@ jobs:
            requireFiles(headers.map(name=>'include/'+name));
            requireFiles(['Cargo.lock','pubspec.yaml','pubspec.lock','lib/platform/bind.dart','android/citizensdk.aar',
             ...['aar','pom'].map(ext=>'android/maven/rustls/rustls-platform-verifier/'+version+'/rustls-platform-verifier-'+version+'.'+ext),
-            ...['manifest.json','chainspec.json','light_sync_state.json'].map(name=>'chain/'+name),
+            ...Array.from('ad ae af ag al am ao ar at au az ba bb bd be bf bg bh bi bj bn bo br bs bt bw by bz ca cd cf cg ch ci cl cm cn co cr cu cv cy cz de dj dk dm do dz ec ee eg er es et fi fj fm fr ga gb gd ge gh gm gn gq gr gt gw gy hn hr ht hu id ie il in iq ir is it jm jo jp ke kg kh ki km kn kp kr kw kz la lb lc li lk lr ls lt lu lv ly ma mc md me mg mh mk ml mm mn mr mt mu mv mw mx my mz na ne ng ni nl no np nr nz om pa pe pg ph pk pl ps pt pw py qa ro rs ru rw sa sb sc sd se sg si sk sl sm sn so sr ss st sv sy sz td tg th tj tl tm tn to tr tt tv tz ua ug us uy uz va vc ve vn vu ws ye za zm zw'.split(' '),code=>'chains/citizenchain-'+code+'.json'),
             'android/src/main/jniLibs/arm64-v8a/libcitizensdk.so','android/src/main/jniLibs/arm64-v8a/libcitizensdk_jni.so','darwin/CitizenSDK.xcframework/Info.plist',
             'linux/lib/LinuxARM/libcitizensdk.so','linux/lib/LinuxARM/libcitizensdk_host.so',
             'windows/bin/Windows/citizensdk.dll','windows/bin/Windows/citizensdk_host.dll','windows/lib/Windows/citizensdk.dll.lib']);
@@ -1591,7 +1591,7 @@ jobs:
           cmake -S "$SDK_HOST/consumer" -B "$work/consumer" -DCMAKE_BUILD_TYPE=Release \
             "-DCITIZENSDK_PLATFORM=$SDK_PLATFORM" "-DCITIZENSDK_CONSUMER_VERSION=$SDK_VERSION" \
             "-DCITIZENSDK_CONSUMER_PREFIX=$prefix" "-DCITIZENSDK_TEST_WORK_DIR=$state" \
-            "-DCITIZENSDK_ASSET_DIR=$prefix/share/citizensdk/chain"
+            "-DCITIZENSDK_ASSET_DIR=$prefix/share/citizensdk/chains"
           cmake --build "$work/consumer" --config Release --parallel
           ctest --test-dir "$work/consumer" -C Release --no-tests=error --output-on-failure
   publish:
@@ -1642,7 +1642,7 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$encoded" | jq -e --arg sha "$old_sha" '.object.type=="commit" and .object.sha==$sha' >/dev/null
             gh release delete "$SDK_NAME" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
           fi
-          # GraphQL变量由gh参数传入，查询字符串必须保持原文。
+          # GraphQL变量由gh参数传入，查询字符串必须保持原文。 / GraphQL variables are passed from gh parameters, and the query string must remain in the original text.
           # shellcheck disable=SC2016
           ref="$(gh api graphql -f query='query($owner:String!,$repo:String!,$tag:String!){repository(owner:$owner,name:$repo){ref(qualifiedName:$tag){target{oid}}}}' -f owner="$GITHUB_REPOSITORY_OWNER" -f repo="${GITHUB_REPOSITORY#*/}" -f tag="refs/tags/$SDK_NAME" --jq '.data.repository.ref.target.oid // ""')"
           test -z "$ref"
@@ -1662,7 +1662,7 @@ jobs:
           gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$SDK_NAME" -f sha="$GITHUB_SHA" > "$RUNNER_TEMP/sdk-tag.json"
           tag_created=true
           jq -e '.object.sha==env.GITHUB_SHA' "$RUNNER_TEMP/sdk-tag.json" >/dev/null
-          # GitHub会规范化下载文件名；官方label保留准确的产品、平台和版本显示名。
+          # GitHub会规范化下载文件名；官方label保留准确的产品、平台和版本显示名。 / GitHub will standardize the download file name; the official label retains the accurate product, platform and version display name.
           files=()
           for file in "$SDK_ARTIFACT_DIRECTORY/"*; do files+=("$file#$(basename "$file")"); done
           gh release create "$SDK_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --target "$GITHUB_SHA" --title "$SDK_NAME" --notes-file "$SDK_ARTIFACT_DIRECTORY/$SDK_NAME.json" --draft

@@ -1,4 +1,4 @@
-// 提供钱包及账户操作，并管理准备钱包、恢复词和私钥查看资源。
+// 提供钱包及账户操作，并管理准备钱包、恢复词和私钥查看资源。 / Provide wallet and account operations, and manage the preparation of wallets, recovery words and private key viewing resources.
 
 part of '../citizen_sdk.dart';
 
@@ -156,7 +156,7 @@ extension Wallet on CitizenSdk {
     _requiredProfile,
   );
 
-  /// 导入规范 AccountId 或公民链 CC58 地址，由 Core 校验并写入钱包目录。
+  /// 导入规范 AccountId 或公民链 CC58 地址，由 Core 校验并写入钱包目录。 / Import the standard AccountId or CitizenChain CC58 address, which is verified by Core and written to the wallet directory.
   CitizenSdkOperation<CitizenWalletState> importColdAccount(
     String account, {
     String name = '',
@@ -705,7 +705,7 @@ final class _CatalogRead {
   bool invalidated = false;
 }
 
-// 这些对象真实拥有Core资源；不存在另一层资源编号表或可替换实现。
+// 这些对象真实拥有Core资源；不存在另一层资源编号表或可替换实现。 / These objects really have Core resources; there is no other layer of resource number table or replaceable implementation.
 final class CitizenSdkPreparedWallet {
   CitizenSdkPreparedWallet._(this._sdk, this._token) {
     _sdk._remember(release);
@@ -779,7 +779,7 @@ final class CitizenSdkPreparedWallet {
       try {
         await _commitFuture;
       } on Object {
-        /* 实际请求已终结后仍归还资源。 */
+        /* 实际请求已终结后仍归还资源。 / The resources will still be returned after the actual request is completed. */
       }
       await _phrase?.release();
       if (!_sdk._closed) {
@@ -787,7 +787,7 @@ final class CitizenSdkPreparedWallet {
           _sdk._handle,
           _token,
         );
-        // 提交作业已消费时句柄不再存在；接纳前取消可能归还原准备，仍须实际释放。
+        // 提交作业已消费时句柄不再存在；接纳前取消可能归还原准备，仍须实际释放。 / When the submitted task has been consumed, the handle no longer exists; the cancellation before acceptance may be returned to the preparation and must still be actually released.
         if (!(_submitted && code == c.CITIZENSDK_ERROR_INVALID_HANDLE)) {
           _status(code);
         }

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-pg",
+  "properties": {
+    "countryCode": "PG",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 122,
+    "tokenSymbol": "PGK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bankpng.gov.pg/"
+  },
+  "name": "CitizenChainPG",
+  "chainType": "Live",
+  "protocolId": "citizenchain-pg"
+}

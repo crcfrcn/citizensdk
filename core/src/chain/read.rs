@@ -1,4 +1,4 @@
-//! 读取并核验准确区块和Runtime上下文，合并同块请求及有界缓存。
+//! 读取并核验准确区块和Runtime上下文，合并同块请求及有界缓存。 / Read and verify accurate blocks and Runtime contexts, and merge same-block requests and bounded caches.
 
 #![forbid(unsafe_code)]
 use futures_channel::oneshot;
@@ -168,7 +168,7 @@ impl RuntimeContexts {
         };
         if let Ok(context) = &result {
             let size = context.metadata().len();
-            // 超过缓存容量的合法结果仍可返回；不为缓存性能上限改变读取合同。
+            // 超过缓存容量的合法结果仍可返回；不为缓存性能上限改变读取合同。 / Legal results that exceed the cache capacity can still be returned; the reading contract does not change for the upper limit of cache performance.
             if size <= MAX_RUNTIME_CONTEXT_BYTES {
                 while self.ready.len() >= MAX_RUNTIME_CONTEXTS
                     || self.bytes + size > MAX_RUNTIME_CONTEXT_BYTES
@@ -204,7 +204,7 @@ impl RuntimeContexts {
     }
 }
 
-/// 首个请求拥有加载权；任何提前返回或取消都唤醒同块等待者，并移除失败占位。
+/// 首个请求拥有加载权；任何提前返回或取消都唤醒同块等待者，并移除失败占位。 / The first request has the right to load; any early return or cancellation wakes up the waiter of the same block and removes the failed place.
 struct PendingRuntimeContext<'a> {
     cache: &'a Mutex<RuntimeContexts>,
     key: RuntimeContextKey,
@@ -231,7 +231,7 @@ impl Drop for PendingRuntimeContext<'_> {
     }
 }
 
-/// 同hash/高度只复用不可变Runtime内容；best/finalized标记由每位调用者独立验证。
+/// 同hash/高度只复用不可变Runtime内容；best/finalized标记由每位调用者独立验证。 / Only immutable Runtime content is reused with hash/high; the best/finalized tag is independently verified by each caller.
 async fn cached_runtime_context(
     cache: &Mutex<RuntimeContexts>,
     block: VerifiedBlockRef,
@@ -290,9 +290,9 @@ fn runtime_context_from_snapshot(
 
 impl VerifiedChainClient for SmoldotVerifiedChainClient {
     fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
-        // Engine 必须在 provider.start 之前核对导入信封身份，因此 identity 是已验证配置的
-        // 静态事实，不以网络运行状态为门禁。start 仍会从 smoldot 真实解析结果复核 genesis。
-        Box::pin(async { Ok(ChainIdentity::citizenchain()) })
+        // Engine 必须在 provider.start 之前核对导入信封身份，因此 identity 是已验证配置的 / Engine must check the import envelope identity before provider.start, so identity is verified and configured.
+        // 静态事实，不以网络运行状态为门禁。start 仍会从 smoldot 真实解析结果复核 genesis。 / Static facts are not gated on network runtime state. start still checks genesis against the actual smoldot parsing result.
+        Box::pin(async { Ok(self.config.network.identity.clone()) })
     }
 
     fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
@@ -359,19 +359,19 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
                         pending = Some(error.into_inner());
                     }
                 }
-                // 只检查取消，不轮询区块；零 peers 或安静链不会结束订阅。
+                // 只检查取消，不轮询区块；零 peers 或安静链不会结束订阅。 / Only check the cancellation, do not poll the block; zero peers or quiet chain will not end the subscription.
                 let value = match tokio::time::timeout(std::time::Duration::from_millis(250), notifications.recv()).await {
                     Err(_) => continue,
                     Ok(Ok(value)) => value,
                     Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
-                        // finalized 快照可以合并，重新读取 smoldot 验证后的准确头。
+                        // finalized 快照可以合并，重新读取 smoldot 验证后的准确头。 / The finalized snapshot can be merged and re-read the accurate header after smoldot verification.
                         json!({"method":"chain_finalizedHead","params":{"subscription":id,"result":null}})
                     }
                     Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
                 };
                 if value.get("method").and_then(Value::as_str) != Some("chain_finalizedHead")
                     || subscription_result(&value, &id).is_none() { continue; }
-                // RPC header 只是唤醒信号，证明来自已有 typed verified snapshot。
+                // RPC header 只是唤醒信号，证明来自已有 typed verified snapshot。 / RPC header is just a wake-up signal, which proves that it comes from the existing typed verified snapshot.
                 match finalized_head(&running).await {
                     Ok(block) if previous.is_none() => {
                         previous = Some(block);
@@ -417,7 +417,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
             let value = running
                 .rpc
                 .request(
-                    // 上游扫描结果不保证顺序，必须取完整集合后由SDK统一分页。
+                    // 上游扫描结果不保证顺序，必须取完整集合后由SDK统一分页。 / The order of upstream scanning results is not guaranteed. The complete collection must be taken and pagined by the SDK.
                     "state_getKeys",
                     json!([
                         format!("0x{}", hex::encode(&prefix)),
@@ -541,10 +541,10 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
                 return Ok(Vec::new());
             }
 
-            // 先按当前头规划快速路线；typed batch 返回它在异步操作内部实际选中的
-            // block 身份。只有该身份与调用者请求的准确 block 完全一致才接受结果，
-            // 否则按准确 hash 回退。不能用“调用前后头相同”替代这个证明，因为头可能
-            // 在操作期间发生 A→B→A。
+            // 先按当前头规划快速路线；typed batch 返回它在异步操作内部实际选中的 / Plan the fast route according to the current header first; typed batch returns to its actual selection in the asynchronous operation.
+            // block 身份。只有该身份与调用者请求的准确 block 完全一致才接受结果， / Block identity. The result will only be accepted if the identity is exactly the same as the exact block requested by the caller.
+            // 否则按准确 hash 回退。不能用“调用前后头相同”替代这个证明，因为头可能 / Otherwise, click the exact hash to go back. This proof cannot be replaced by "the same before and after the call", because the head may
+            // 在操作期间发生 A→B→A。 / A→B→A occurs during the operation.
             let before = storage_batch_heads(&running).await?;
             let route = select_storage_batch_route(block, before);
             if route == StorageBatchRoute::ExactHash {
@@ -581,7 +581,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
                         )
                         .map_err(provider_error)?
                 };
-                // 有界等待会取消typed Future；其析构负责释放订阅引用。
+                // 有界等待会取消typed Future；其析构负责释放订阅引用。 / Boundary waiting will cancel typed Future; its deconstruction is responsible for releasing subscription references.
                 let snapshot = tokio::time::timeout(self.config.request_timeout, future)
                     .await
                     .map_err(|_| {
@@ -591,7 +591,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
                 runtime_context_from_snapshot(block, snapshot)
             })
             .await?;
-            // 命中也必须核对当前实例和准确块归属；缓存不能把旧分叉或停止实例变为可信。
+            // 命中也必须核对当前实例和准确块归属；缓存不能把旧分叉或停止实例变为可信。 / Hit must also check the current instance and accurate block attribution; the cache cannot make the old fork or stop instance reliable.
             validate_exact_block(&running, block).await?;
             if !Arc::ptr_eq(&running, &self.running()?) {
                 return Err(contract_error(
@@ -656,7 +656,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
         let (mut sender, receiver) = mpsc::channel(MAX_WATCH_EVENTS);
         let (overflow, failed) = oneshot::channel();
         let mut overflow = Some(overflow);
-        // 先按序消费已接纳事件，再交付唯一溢出错误；队列关闭不能被误判为成功终态。
+        // 先按序消费已接纳事件，再交付唯一溢出错误；队列关闭不能被误判为成功终态。 / Consume accepted events in order before delivering the single overflow error; a closed queue must not be mistaken for a successful terminal state.
         let receiver = receiver.chain(
             futures_util::stream::once(async move { failed.await.ok().map(Err) })
                 .filter_map(futures_util::future::ready),
@@ -793,7 +793,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
                 ));
             }
             ExportedChainState::try_new(
-                ChainIdentity::citizenchain(),
+                running.network.identity.clone(),
                 CHAIN_STATE_FORMAT_VERSION,
                 before,
                 database.as_bytes().to_vec(),
@@ -809,7 +809,7 @@ impl VerifiedChainClient for SmoldotVerifiedChainClient {
     }
 }
 
-// 同一smoldot快照入口；各调用者只投影所需事实，不另缓存或拼接链头。
+// 同一smoldot快照入口；各调用者只投影所需事实，不另缓存或拼接链头。 / The same smoldot snapshot entrance; each caller only projects the required facts and does not cache or splice the chain head separately.
 async fn status_snapshot(
     running: &RunningProvider,
 ) -> ContractResult<smoldot_light::ChainStatusSnapshot> {
@@ -837,7 +837,7 @@ async fn finalized_head(running: &RunningProvider) -> ContractResult<FinalizedBl
     ))
 }
 
-/// 单块入口复用 batch ancestry walk，避免产生第二种 finalized 证明语义。
+/// 单块入口复用 batch ancestry walk，避免产生第二种 finalized 证明语义。 / The single-block entry reuses batch ancestry walk to avoid generating the second finalized proof semantics.
 async fn finalized_block_at(
     running: &RunningProvider,
     number: u64,
@@ -852,7 +852,7 @@ async fn finalized_block_at(
     }
 }
 
-/// 从 light-base 一次 proof-backed ancestry walk 投影准确、升序且完整的 finalized 闭区间。
+/// 从 light-base 一次 proof-backed ancestry walk 投影准确、升序且完整的 finalized 闭区间。 / An accurate, ascending and complete finalized closed interval is projected from a proof-backed ancestry walk from light-base.
 async fn finalized_blocks_at(
     running: &RunningProvider,
     start_number: u64,
@@ -937,8 +937,8 @@ async fn validate_exact_block(
     block: VerifiedBlockRef,
 ) -> ContractResult<()> {
     if block.finality() == BlockFinality::Finalized {
-        // `finalized_block_at` 固定执行“verified 上界 → canonical 高度映射”的安全顺序。
-        // finality 不回退，所以上界内已证明高度不会在随后的 await 期间被重组。
+        // `finalized_block_at` 固定执行“verified 上界 → canonical 高度映射”的安全顺序。 / `finalized_block_at` fixes the security sequence of "verified upper boundary → canonical height mapping".
+        // finality 不回退，所以上界内已证明高度不会在随后的 await 期间被重组。 / Finality does not retreat, so it has been proved in the upper world that the height will not be reorganized during the subsequent await.
         let canonical = finalized_block_at(running, block.number()).await?;
         if canonical.hash() != block.hash() {
             return Err(contract_error(
@@ -949,8 +949,8 @@ async fn validate_exact_block(
         return Ok(());
     }
 
-    // smoldot 对非零高度的 chain_getBlockHash 固定返回 null；当前 best 必须用同一份
-    // 已验证 typed 快照核对 hash 与高度。过时 best 只允许转入已证明的 finalized 祖先路径。
+    // smoldot 对非零高度的 chain_getBlockHash 固定返回 null；当前 best 必须用同一份 / Smoldot returns null for chain_getBlockHash of non-zero height; the current best must use the same
+    // 已验证 typed 快照核对 hash 与高度。过时 best 只允许转入已证明的 finalized 祖先路径。 / Verified typed snapshot checks hash and height. The outdated best is only allowed to transfer to the proven finalized ancestor path.
     let heads = storage_batch_heads(running).await?;
     if !best_block_needs_finalized_proof(block, heads)? {
         return Ok(());
@@ -965,7 +965,7 @@ async fn validate_exact_block(
     Ok(())
 }
 
-/// 仅当前 verified best 可直接使用；已落入 verified finalized 范围的旧 best 需再验祖先。
+/// 仅当前 verified best 可直接使用；已落入 verified finalized 范围的旧 best 需再验祖先。 / Only the current verified best can be used directly; the old best that has fallen into the scope of verified finalized needs to be re-checked.
 fn best_block_needs_finalized_proof(
     block: VerifiedBlockRef,
     heads: StorageBatchHeads,
@@ -1020,8 +1020,8 @@ fn select_storage_batch_route(
 ) -> StorageBatchRoute {
     match block.finality() {
         BlockFinality::Best if block == heads.best => StorageBatchRoute::CurrentBest,
-        // typed finalized API 读取同步服务的 surface finalized。只有它与 SDK 的
-        // current verified finalized 是同一个准确块时才可使用，warp 目标不能混入。
+        // typed finalized API 读取同步服务的 surface finalized。只有它与 SDK 的 / Typed finalized API reads the surface finalized of the synchronization service. Only it and SDK's
+        // current verified finalized 是同一个准确块时才可使用，warp 目标不能混入。 / Current verified finalized can only be used when it is the same accurate block, and the warp target cannot be mixed in.
         BlockFinality::Finalized
             if block == heads.verified_finalized.verified()
                 && block == heads.surface_finalized.verified() =>
@@ -1069,7 +1069,7 @@ async fn storage_batch_exact_at(
     block: VerifiedBlockRef,
     keys: Vec<Vec<u8>>,
 ) -> ContractResult<Vec<Option<Vec<u8>>>> {
-    // 设备内smoldot按准确块状态根验证多键证明；去重后发一次本地RPC，输出恢复原顺序。
+    // 设备内smoldot按准确块状态根验证多键证明；去重后发一次本地RPC，输出恢复原顺序。 / The smoldot in the device verifies the multi-key proof according to the root of the accurate block status; after de-weighting, send the local RPC once, and the output returns to the original order.
     let unique: std::collections::BTreeSet<_> = keys.iter().cloned().collect();
     let encoded: Vec<_> = unique
         .iter()
@@ -1203,7 +1203,7 @@ fn parse_storage_keys_page(
         .as_array()
         .ok_or_else(|| contract_error(ContractErrorCode::Decode, "state_getKeys 结果不是数组"))?;
     validate_storage_keys_page_request(prefix, start_key, limit)?;
-    // 每个合法键至少占一个字节，先限制数量，避免为异常结果预分配无界内存。
+    // 每个合法键至少占一个字节，先限制数量，避免为异常结果预分配无界内存。 / Each legal key occupies at least one byte. Limit the number first to avoid pre-allocating unlimited memory for abnormal results.
     if values.len() > MAX_STORAGE_KEYS_PAGE_BYTES {
         return Err(contract_error(
             ContractErrorCode::Integrity,
@@ -1231,7 +1231,7 @@ fn parse_storage_keys_page(
         }
         keys.push(key);
     }
-    // 排序发生在游标过滤和截取之前，禁止逐页排序造成漏键；重复键仍拒绝。
+    // 排序发生在游标过滤和截取之前，禁止逐页排序造成漏键；重复键仍拒绝。 / Sorting occurs before cursor filtering and interception, and page-by-page sorting is prohibited, resulting in missing keys; repeated keys are still rejected.
     keys.sort_unstable();
     if keys.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err(contract_error(
@@ -1591,7 +1591,7 @@ async fn parse_watch_event(
     }
 }
 
-/// 原始错误可能携带节点自由文本；诊断仅保留与随包 smoldot 官方枚举一致的闭集。
+/// 原始错误可能携带节点自由文本；诊断仅保留与随包 smoldot 官方枚举一致的闭集。 / Raw errors may contain arbitrary node text; diagnostics retain only the closed set matching the bundled official smoldot enumeration.
 fn transaction_invalid_category(error: &str) -> &'static str {
     match error {
         "Invalid transaction: Stale" => "invalid_stale",
@@ -1688,8 +1688,8 @@ fn hash_hex(hash: Hash32) -> String {
     format!("0x{}", hex::encode(hash.as_bytes()))
 }
 
-/// Substrate/CitizenChain 对完整 SCALE extrinsic（含其 Compact 长度前缀）使用的
-/// Blake2b-256 身份。节点只报告接收结果；provider 必须独立计算后再接受返回 hash。
+/// Substrate/CitizenChain 对完整 SCALE extrinsic（含其 Compact 长度前缀）使用的 / Substrate/CitizenChain for the complete SCALE extrinsic (including its Compact length prefix)
+/// Blake2b-256 身份。节点只报告接收结果；provider 必须独立计算后再接受返回 hash。 / Blake2b-256 identity. The node only reports the received result; the provider must calculate independently before accepting the return hash.
 fn substrate_blake2_256(bytes: &[u8]) -> Hash32 {
     let digest = blake2_rfc::blake2b::blake2b(32, &[], bytes);
     let mut hash = [0_u8; 32];
@@ -1735,12 +1735,12 @@ impl AccountNonceSource for SmoldotVerifiedChainClient {
                     .map_err(provider_error)?
             };
             let snapshot = snapshot_future.await.map_err(nonce_error)?;
-            account_nonce_from_snapshot(account_id, at_best, snapshot)
+            account_nonce_from_snapshot(&self.config.network.identity, account_id, at_best, snapshot)
         })
     }
 }
 
-// 接纳错误按类型映射；证明请求的原网络诊断保持，不解析自由错误文本。
+// 接纳错误按类型映射；证明请求的原网络诊断保持，不解析自由错误文本。 / Accept error mapping by type; prove that the original network diagnosis of the request is maintained, and the free error text is not parsed.
 fn nonce_error(error: ChainAccountNonceError) -> ContractError {
     let code = match &error {
         ChainAccountNonceError::InvalidArgument => ContractErrorCode::InvalidArgument,
@@ -1763,6 +1763,7 @@ fn require_best_request(at_best: VerifiedBlockRef) -> ContractResult<()> {
 }
 
 fn account_nonce_from_snapshot(
+    identity:&ChainIdentity,
     account_id: AccountId32,
     at_best: VerifiedBlockRef,
     snapshot: ChainAccountNonceSnapshot,
@@ -1787,7 +1788,7 @@ fn account_nonce_from_snapshot(
     }
 
     AccountNonce::try_new(
-        &ChainIdentity::citizenchain(),
+        identity,
         observed,
         account_id,
         snapshot.nonce,
@@ -1796,7 +1797,7 @@ fn account_nonce_from_snapshot(
 
 #[cfg(test)]
 mod nonce_tests {
-//! 验证nonce结果的账户和准确区块绑定及错误类别保留。
+//! 验证nonce结果的账户和准确区块绑定及错误类别保留。 / Verify the account and accurate block binding and error category retention of the nonce result.
 
 use super::*;
 use crate::chain::FinalizedBlockRef;
@@ -1819,7 +1820,7 @@ fn snapshot(account_id: AccountId32, hash: u8, number: u64) -> ChainAccountNonce
 fn matching_snapshot_preserves_account_block_and_nonce() {
     let account_id = account(1);
     let best = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
-    let nonce = account_nonce_from_snapshot(account_id, best, snapshot(account_id, 0xaa, 42));
+    let nonce = account_nonce_from_snapshot(&crate::chain::assets::network("CN").unwrap().config.identity().clone(),account_id, best, snapshot(account_id, 0xaa, 42));
     let Ok(nonce) = nonce else {
         panic!("matching typed nonce snapshot must be accepted");
     };
@@ -1834,21 +1835,21 @@ fn snapshot_rejects_wrong_account_hash_and_number() {
     let best = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
 
     let Err(wrong_account) =
-        account_nonce_from_snapshot(account_id, best, snapshot(account(2), 0xaa, 42))
+        account_nonce_from_snapshot(&crate::chain::assets::network("CN").unwrap().config.identity().clone(),account_id, best, snapshot(account(2), 0xaa, 42))
     else {
         panic!("different account must fail closed");
     };
     assert_eq!(wrong_account.code(), ContractErrorCode::Integrity);
 
     let Err(wrong_hash) =
-        account_nonce_from_snapshot(account_id, best, snapshot(account_id, 0xbb, 42))
+        account_nonce_from_snapshot(&crate::chain::assets::network("CN").unwrap().config.identity().clone(),account_id, best, snapshot(account_id, 0xbb, 42))
     else {
         panic!("same-height hash drift must fail closed");
     };
     assert_eq!(wrong_hash.code(), ContractErrorCode::Conflict);
 
     let Err(wrong_number) =
-        account_nonce_from_snapshot(account_id, best, snapshot(account_id, 0xaa, 43))
+        account_nonce_from_snapshot(&crate::chain::assets::network("CN").unwrap().config.identity().clone(),account_id, best, snapshot(account_id, 0xaa, 43))
     else {
         panic!("different best height must fail closed");
     };
@@ -1859,9 +1860,9 @@ fn snapshot_rejects_wrong_account_hash_and_number() {
 fn middle_b_snapshot_is_rejected_even_if_outer_view_returns_to_a() {
     let account_id = account(1);
     let outer_a = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
-    // 调用前后都可能观察到 A；唯一可信事实仍是 runtime call 自带的中间 B 身份。
+    // 调用前后都可能观察到 A；唯一可信事实仍是 runtime call 自带的中间 B 身份。 / A may be observed before and after the call; the only credible fact is still the middle B identity of the runtime call.
     let middle_b = snapshot(account_id, 0xbb, 43);
-    let Err(error) = account_nonce_from_snapshot(account_id, outer_a, middle_b) else {
+    let Err(error) = account_nonce_from_snapshot(&crate::chain::assets::network("CN").unwrap().config.identity().clone(),account_id, outer_a, middle_b) else {
         panic!("A→B→A 中间快照不得被外层 A 采样洗白");
     };
     assert_eq!(error.code(), ContractErrorCode::Conflict);
@@ -1880,11 +1881,11 @@ fn finalized_request_is_never_relabelled_as_best() {
 fn matching_snapshot_preserves_zero_and_maximum_runtime_nonce() {
     let account_id = account(1);
     let best = VerifiedBlockRef::best(Hash32::from_bytes([0xaa; 32]), 42);
-    // 固定Runtime复用不能引入nonce缓存、自增或零值替代。
+    // 固定Runtime复用不能引入nonce缓存、自增或零值替代。 / Fixed Runtime reuse cannot introduce nonce cache, self-increment or zero-value substitution.
     for value in [0, u64::from(u32::MAX)] {
         let mut observed = snapshot(account_id, 0xaa, 42);
         observed.nonce = value;
-        let Ok(nonce) = account_nonce_from_snapshot(account_id, best, observed) else {
+        let Ok(nonce) = account_nonce_from_snapshot(&crate::chain::assets::network("CN").unwrap().config.identity().clone(),account_id, best, observed) else {
             panic!("准确快照的合法nonce边界必须保留");
         };
         assert_eq!(nonce.value(), value);

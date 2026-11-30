@@ -1,4 +1,4 @@
-// 管理Windows相机帧、二维码识别和真实设备回调排空。
+// 管理Windows相机帧、二维码识别和真实设备回调排空。 / Manage Windows camera frames, QR recognition, and actual device-callback draining.
 
 #include "camera.hpp"
 #include "../../core/cpp/input.hpp"
@@ -204,7 +204,7 @@ struct QrCamera::Impl final {
     } catch (...) {
       if (!stopping.load()) { try { failure(CITIZENSDK_ERROR_INTERNAL, "摄像头采集失败"); } catch (...) {} }
     }
-    // 停止底层设备在前，释放回调引用在后；上层 stop() 只在此线程退出后完成。
+    // 停止底层设备在前，释放回调引用在后；上层 stop() 只在此线程退出后完成。 / Stop the underlying device before and release the callback reference after; the upper stop() is only completed after exiting this thread.
     { std::lock_guard<std::mutex> guard(control_lock); control_source.Reset(); }
     if (reader) reader->Flush(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS));
     if (source) source->Shutdown();
@@ -226,7 +226,7 @@ QrCamera::~QrCamera() { stop(); }
 void QrCamera::start() {
   require(!impl_->worker.joinable(), CITIZENSDK_ERROR_INVALID_STATE, "相机已经启动");
   impl_->stopping.store(false);
-  impl_->samples = std::make_shared<Samples>(); // 新一次采集不接收上一代迟到的MF回调。
+  impl_->samples = std::make_shared<Samples>(); // 新一次采集不接收上一代迟到的MF回调。 / The new collection will not receive the late MF callback of the previous generation.
   impl_->worker = std::thread([this] { impl_->run(); });
 }
 
@@ -293,7 +293,7 @@ std::vector<uint8_t> capture_document(citizensdk_handle_t sdk, const uint8_t *by
   code = citizensdk_qr_parse(sdk, {bytes, size}, purpose, result.data(), capacity, &required);
   require(code == CITIZENSDK_OK, code, "二维码解析失败");
   require(required == capacity, CITIZENSDK_ERROR_INTEGRITY, "二维码文档复制期间变化");
-  // 用途由同一次Core解析直接验证，平台不再解析JSON位图。
+  // 用途由同一次Core解析直接验证，平台不再解析JSON位图。 / The purpose is directly verified by the same Core parsing, and the platform no longer parses the JSON bitmap.
   return result;
 }
 void validate_capture_frame(const QrFrame &frame) {
@@ -350,7 +350,7 @@ struct QrCapture::Impl {
       if (code != CITIZENSDK_OK) notify([&] { callbacks.error(callbacks.context, id, code); });
     }
     torch_on = false;
-    // 后端stop的合同是noexcept且真正join；不能用Future完成标记代替设备排空。
+    // 后端stop的合同是noexcept且真正join；不能用Future完成标记代替设备排空。 / The backend stop contract is noexcept and actually joins; a completed Future cannot substitute for device draining.
     try { device.stop(); } catch (...) { std::terminate(); }
     device = {};
   }
@@ -373,7 +373,7 @@ void QrCapture::start() {
   std::lock_guard<std::mutex> guard(impl_->mutex);
   require(!impl_->started, CITIZENSDK_ERROR_INVALID_STATE, "采集资源已经启动");
   auto self = shared_from_this();
-  // 这是随采集结束的有限设备工作线程，不是第二个后台监督器。
+  // 这是随采集结束的有限设备工作线程，不是第二个后台监督器。 / This is the limited equipment work thread that ends with the collection, not the second background supervisor.
   std::thread worker([self] { self->run(); });
   impl_->started = true;
   worker.detach();
@@ -390,7 +390,7 @@ citizensdk_error_code_t QrCapture::control(uint64_t operation_id, uint32_t actio
   if (action == 4) { impl_->closing = true; impl_->paused = true; }
   else {
     impl_->commands.push_back({operation_id, action, enabled != 0});
-    if (action == 1) impl_->paused = true; // 接纳暂停后不再开始新的公开交付。
+    if (action == 1) impl_->paused = true; // 接纳暂停后不再开始新的公开交付。 / No new public delivery will be started after the acceptance suspension.
   }
   impl_->last_operation = operation_id;
   impl_->changed.notify_all();
@@ -533,7 +533,7 @@ void QrCapture::run() noexcept {
             std::lock_guard<std::mutex> guard(state.mutex);
             code = state.device_error == CITIZENSDK_OK ? CITIZENSDK_ERROR_CANCELLED : state.device_error;
           }
-          // 首帧由后续正常帧持续发布；不在worker内并行调用receive形成第二帧处理线程。
+          // 首帧由后续正常帧持续发布；不在worker内并行调用receive形成第二帧处理线程。 / The first frame is continuously released by the subsequent normal frame; the second frame processing thread is not called in parallel within the worker.
         }
       } else if (command.action == 3) {
         code = state.device.torch ? state.device.torch(command.enabled) : CITIZENSDK_ERROR_NOT_READY;
@@ -548,7 +548,7 @@ void QrCapture::run() noexcept {
     std::lock_guard<std::mutex> guard(state.mutex); state.device_error = CITIZENSDK_ERROR_INTERNAL; state.closing = true; state.paused = true;
   }
   state.stopped_device();
-  state.receiver.close(); // 物理采集排空后归还接收器，暂停期间保留已接收分片。
+  state.receiver.close(); // 物理采集排空后归还接收器，暂停期间保留已接收分片。 / Return the receiver after physical capture drains, retaining received fragments while paused.
   std::deque<Impl::Command> cancelled;
   std::optional<Impl::Command> interrupted;
   citizensdk_error_code_t terminal_code = CITIZENSDK_OK;
@@ -567,7 +567,7 @@ void QrCapture::run() noexcept {
     state.notify([&] { state.callbacks.control(state.callbacks.context, state.id, command.id, CITIZENSDK_ERROR_CANCELLED); });
   if (terminal_code != CITIZENSDK_OK) state.notify([&] { state.callbacks.error(state.callbacks.context, state.id, terminal_code); });
   state.notify([&] { state.callbacks.closed(state.callbacks.context, state.id, terminal_code); });
-  // 先移出Host表并归还服务租约，再执行最后context.release；此后不再访问Core/Host。
+  // 先移出Host表并归还服务租约，再执行最后context.release；此后不再访问Core/Host。 / First move out of the Host table and return the service lease, and then execute the final context.release; after that, Core/Host will no longer be accessed.
   try { state.terminal(state.id); } catch (...) { std::terminate(); }
   state.terminal = {}; state.owner.reset();
   if (state.retained) { state.retained = false; state.callbacks.release(state.callbacks.context); }
@@ -583,7 +583,7 @@ QrFrame decode_qr_image_pixels(citizensdk_bytes_view_t encoded) {
     require(SUCCEEDED(code), code == WINCODEC_ERR_COMPONENTNOTFOUND || code == WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT
         ? CITIZENSDK_ERROR_UNSUPPORTED : CITIZENSDK_ERROR_DECODE, "系统图片解码失败");
   };
-  // 输入副本比所有WIC对象更早声明，保证其最后销毁，禁止流引用先悬空。
+  // 输入副本比所有WIC对象更早声明，保证其最后销毁，禁止流引用先悬空。 / The input copy is declared earlier than all WIC objects to ensure its final destruction, and it is forbidden to suspend the stream reference first.
   std::vector<uint8_t> input(encoded.data, encoded.data + static_cast<std::size_t>(encoded.len));
   Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
   check_image(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));

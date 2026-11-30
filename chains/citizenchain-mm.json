@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-mm",
+  "properties": {
+    "countryCode": "MM",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 103,
+    "tokenSymbol": "MMK",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbm.gov.mm/"
+  },
+  "name": "CitizenChainMM",
+  "chainType": "Live",
+  "protocolId": "citizenchain-mm"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-fr",
+  "properties": {
+    "countryCode": "FR",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 5,
+    "tokenSymbol": "FRF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.banque-france.fr/en"
+  },
+  "name": "CitizenChainFR",
+  "chainType": "Live",
+  "protocolId": "citizenchain-fr"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ki",
+  "properties": {
+    "countryCode": "KI",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 177,
+    "tokenSymbol": null,
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.mfed.gov.ki/"
+  },
+  "name": "CitizenChainKI",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ki"
+}

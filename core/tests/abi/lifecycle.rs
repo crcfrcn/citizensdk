@@ -1,4 +1,4 @@
-//! 验证生命周期接纳、状态持久化和准确链结果的ABI转换。
+//! 验证生命周期接纳、状态持久化和准确链结果的ABI转换。 / Verify the ABI conversion of lifecycle acceptance, state persistence and accurate chain results.
 
 use super::*;
 

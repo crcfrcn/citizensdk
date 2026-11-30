@@ -2248,7 +2248,7 @@ async fn run_background<TPlat: PlatformRef>(
                         mut operation,
                         call_proof_sender,
                     } => {
-                        // 受限诊断只记录本次实际对端；不改变原错误、重试或断开顺序。
+                        // 受限诊断只记录本次实际对端；不改变原错误、重试或断开顺序。 / Restricted diagnosis only records the actual end of this time; it does not change the original error, retry or disconnection order.
                         crate::runtime_proof_error(
                             &call_proof_sender,
                             &operation.function_name,

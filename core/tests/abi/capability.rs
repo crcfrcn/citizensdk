@@ -1,4 +1,4 @@
-//! 通过公开C接口验证真实能力快照及回调重入的接纳边界。
+//! 通过公开C接口验证真实能力快照及回调重入的接纳边界。 / Verify the real capability snapshot and the acceptance boundary of callback re-entry through the public C interface.
 
 #![allow(unsafe_code)]
 #![cfg(all(feature = "chain", feature = "transactions"))]
@@ -29,9 +29,7 @@ use citizensdk::abi::value::CitizenSdkErrorCode;
 use citizensdk::abi::value::CitizenSdkEvent;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const MANIFEST: &[u8] = include_bytes!("../../../chain/manifest.json");
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chain/chainspec.json");
-const LIGHT_STATE: &[u8] = include_bytes!("../../../chain/light_sync_state.json");
+const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
 
 fn view(bytes: &[u8]) -> CitizenSdkBytesView {
     CitizenSdkBytesView {
@@ -44,9 +42,8 @@ fn options() -> CitizenSdkCreateOptions {
     CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
-        asset_manifest: view(MANIFEST),
-        chain_spec: view(CHAIN_SPEC),
-        light_sync_state: view(LIGHT_STATE),
+        country_code: view(b"CN"),
+        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -145,7 +142,7 @@ fn snapshot_always_contains_ten_truthful_capabilities() {
         ),
     ] {
         let status = &snapshot.statuses[name as usize - 1];
-        // 纯链实例没有钱包/历史资源，不等于当前完整构建删掉了这些功能。
+        // 纯链实例没有钱包/历史资源，不等于当前完整构建删掉了这些功能。 / The pure chain instance has no wallet/historical resources, which does not mean that the current complete construction has deleted these functions.
         assert_eq!(status.supported, u8::from(compiled));
         let selected = name == CitizenSdkCapabilityName::TransactionBuild;
         assert_eq!(status.enabled, u8::from(selected));
@@ -153,7 +150,7 @@ fn snapshot_always_contains_ten_truthful_capabilities() {
         assert_eq!(
             status.reason,
             if compiled && selected {
-                // 未启动的纯链实例没有同步事实；不再伪报缺少热钱包依赖。
+                // 未启动的纯链实例没有同步事实；不再伪报缺少热钱包依赖。 / Unstarted pure chain instances do not have synchronization facts; no longer falsely report the lack of hot wallet dependence.
                 CitizenSdkCapabilityReason::ChainUnsynced
             } else if compiled {
                 CitizenSdkCapabilityReason::HostDisabled

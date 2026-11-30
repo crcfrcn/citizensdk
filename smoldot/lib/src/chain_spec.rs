@@ -468,12 +468,12 @@ impl LightSyncState {
     pub fn to_chain_information(
         &self,
     ) -> Result<ValidChainInformation, CheckpointToChainInformationError> {
-        // 共识类型：有 BABE epoch 数据则用 BABE，否则用 PoW。
+        // 共识类型：有 BABE epoch 数据则用 BABE，否则用 PoW。 / Consensus type: use BABE if there is BABE epoch data, otherwise use PoW.
         let consensus = if let Some(ref babe_epoch_changes) = self.inner.babe_epoch_changes {
             if self.inner.finalized_block_header.number == 0 {
                 return Err(CheckpointToChainInformationError::GenesisBlockCheckpoint);
             }
-            // BABE 共识链
+            // BABE 共识链 / BABE Consensus Chain
             let mut epochs: Vec<_> = babe_epoch_changes
                 .epochs
                 .iter()
@@ -502,10 +502,10 @@ impl LightSyncState {
                 finalized_next_epoch_transition: convert_epoch(next_epoch),
             }
         } else {
-            // PoW 共识链（无 BABE 数据）。CitizenApp 的 stateRootHash 轻形态
-            // 没有完整创世存储；正式链刚冻结且尚未出块时,只能用块 0 header
-            // 作为启动锚点。GRANDPA set_id=0 的 genesis checkpoint 由
-            // ChainInformation 校验继续约束。
+            // PoW 共识链（无 BABE 数据）。CitizenApp 的 stateRootHash 轻形态 / PoW consensus chain (no BABE data). CitizenApp's stateRootHash light form
+            // 没有完整创世存储；正式链刚冻结且尚未出块时,只能用块 0 header / There is no complete creation storage; when the official chain has just been frozen and has not been blocked, only block 0 header can be used.
+            // 作为启动锚点。GRANDPA set_id=0 的 genesis checkpoint 由 / As a starting anchor point. The genesis checkpoint of GRANDPA set_id=0 by
+            // ChainInformation 校验继续约束。 / ChainInformation verification continues to constrain.
             ChainInformationConsensus::Pow
         };
 

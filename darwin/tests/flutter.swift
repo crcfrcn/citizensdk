@@ -1,6 +1,6 @@
-// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。
+// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。 / The SDK test is the same function, and the original XCTest class, assertions and lifecycle are retained.
 
-// 验证Apple Flutter调用形状、类型和非法参数拒绝。
+// 验证Apple Flutter调用形状、类型和非法参数拒绝。 / Verify the rejection of Apple Flutter call shapes, types and illegal parameters.
 
 import Foundation
 import XCTest
@@ -13,23 +13,23 @@ import FlutterMacOS
 #endif
 final class CodecTests:XCTestCase {
  func testResourceInputsHaveOneExactShape()throws{
-  guard case let .open(modules)=try Codec.decode(method:"open",arguments:[2,32,false])else{return XCTFail()};XCTAssertEqual(modules,.qr)
+  guard case let .open(modules,_,_,_) = try Codec.decode(method:"open",arguments:[3,32,false,"",FlutterStandardTypedData(bytes:Data()),nil])else{return XCTFail()};XCTAssertEqual(modules,.qr)
   let account="0x"+String(repeating:"01",count:32)
-  guard case let .account(_,s,n,bytes)=try Codec.decode(method:"openPrivateKey",arguments:[2,"sdk",1,account])else{return XCTFail()};XCTAssertEqual(s,"sdk");XCTAssertEqual(n,1);XCTAssertEqual(bytes,Data(repeating:1,count:32))
-  for method in ["close","readDiagnostics"]{_ = try Codec.decode(method:method,arguments:[2,"sdk",2])}
-  for method in ["revealPrivateKey","closePrivateKey","closeQrCapture","pauseQrCapture","resumeQrCapture"]{_ = try Codec.decode(method:method,arguments:[2,"sdk",3,"resource"])}
+  guard case let .account(_,s,n,bytes)=try Codec.decode(method:"openPrivateKey",arguments:[3,"sdk",1,account])else{return XCTFail()};XCTAssertEqual(s,"sdk");XCTAssertEqual(n,1);XCTAssertEqual(bytes,Data(repeating:1,count:32))
+  for method in ["close","readDiagnostics"]{_ = try Codec.decode(method:method,arguments:[3,"sdk",2])}
+  for method in ["revealPrivateKey","closePrivateKey","closeQrCapture","pauseQrCapture","resumeQrCapture"]{_ = try Codec.decode(method:method,arguments:[3,"sdk",3,"resource"])}
  }
  func testResourceDecoderRejectsWrongTypesAndBounds(){
-  for args:[Any?] in [[2,"sdk",true],[2,"sdk",1.0],[2,"sdk",1.5],[2,"sdk",0]]{XCTAssertThrowsError(try Codec.decode(method:"close",arguments:args))}
-  XCTAssertThrowsError(try Codec.decode(method:"openPrivateKey",arguments:[2,"sdk",1,17]))
-  XCTAssertThrowsError(try Codec.decode(method:"openQrCapture",arguments:[2,"sdk",1,6]))
-  XCTAssertThrowsError(try Codec.decode(method:"setQrCaptureTorch",arguments:[2,"sdk",1,"resource",1]))
-  XCTAssertThrowsError(try Codec.decode(method:"revealPrivateKey",arguments:[2,"sdk",1,"resource",Data([1])]))
+  for args:[Any?] in [[3,"sdk",true],[3,"sdk",1.0],[3,"sdk",1.5],[3,"sdk",0]]{XCTAssertThrowsError(try Codec.decode(method:"close",arguments:args))}
+  XCTAssertThrowsError(try Codec.decode(method:"openPrivateKey",arguments:[3,"sdk",1,17]))
+  XCTAssertThrowsError(try Codec.decode(method:"openQrCapture",arguments:[3,"sdk",1,6]))
+  XCTAssertThrowsError(try Codec.decode(method:"setQrCaptureTorch",arguments:[3,"sdk",1,"resource",1]))
+  XCTAssertThrowsError(try Codec.decode(method:"revealPrivateKey",arguments:[3,"sdk",1,"resource",Data([1])]))
  }
- func testOrdinaryRequestsAreRejectedAtTheResourceBoundary(){for method in ["getWalletState","cancelOperation"]{XCTAssertThrowsError(try Codec.decode(method:method,arguments:[2,"sdk",1])){XCTAssertEqual(($0 as? Codec.ContractFailure)?.code,.unsupported)}}}
+ func testOrdinaryRequestsAreRejectedAtTheResourceBoundary(){for method in ["getWalletState","cancelOperation"]{XCTAssertThrowsError(try Codec.decode(method:method,arguments:[3,"sdk",1])){XCTAssertEqual(($0 as? Codec.ContractFailure)?.code,.unsupported)}}}
 }
 
-// 验证Flutter插件主线程隔离、同步入口及卸载后的事件撤销。
+// 验证Flutter插件主线程隔离、同步入口及卸载后的事件撤销。 / Verify the main thread isolation of the Flutter plug-in, synchronize the entrance and the event cancellation after uninstalling.
 
 
 /// Mirrors Flutter's generated macOS registrant shape. A top-level Swift 5
@@ -57,7 +57,7 @@ final class PluginTests: XCTestCase {
         reply = nil
     }
 
-    // Flutter的同步调用和卸载从非隔离协议入口进入，不能改成异步或依赖隔离遵循降级。
+    // Flutter的同步调用和卸载从非隔离协议入口进入，不能改成异步或依赖隔离遵循降级。 / Flutter's synchronous calls and uninstalls are entered from the non-isolated protocol entrance, and cannot be changed to asynchronous or dependent isolation to follow the downgrade.
     func testGeneratedCallbackProbesKeepSynchronousFunctionShape() {
         withExtendedLifetime(callbackProbe) {
             XCTAssertTrue(Thread.isMainThread)
@@ -66,9 +66,9 @@ final class PluginTests: XCTestCase {
 
     func testDetachedEpochInvalidationRejectsListenerBeforeActorCleanup() async {
         let binding = Binding()
-        // 模拟非主线程销毁先撤销事件资格；尚未进行主线程通道收尾时也必须拒绝监听。
+        // 模拟非主线程销毁先撤销事件资格；尚未进行主线程通道收尾时也必须拒绝监听。 / Simulate the destruction of non-main thread to cancel the event qualification first; you must also refuse to listen when the main thread channel has not been closed.
         await Task.detached { binding.invalidateEventEpochForDetach() }.value
-        let failure = binding.sessions.onListen(withArguments: [2]) { _ in
+        let failure = binding.sessions.onListen(withArguments: [3]) { _ in
             XCTFail("销毁后的事件不得交付")
         }
         XCTAssertEqual(failure?.code, "citizensdk.unavailable")
@@ -97,14 +97,14 @@ private func callbackProbe(
     plugin.detachFromEngine(for: registrar)
 }
 
-// 验证Apple Flutter秘密资源仅通过受控接口跨界。
+// 验证Apple Flutter秘密资源仅通过受控接口跨界。 / Verify that Apple Flutter's secret resources can only cross the border through the controlled interface.
 
 final class SecretTests:XCTestCase {
  func testFailureEnvelopeContainsOnlyStablePublicFields(){let error=Codec.error(.authenticationCancelled,"Cancelled",session:"sdk",sequence:1,method:"openPrivateKey");XCTAssertEqual(error.count,7);XCTAssertEqual(error[3] as? Int64,10);XCTAssertEqual(error[4] as? Int64,3);XCTAssertEqual(error[5] as? String,"openPrivateKey")}
- func testResourceIdentifiersDoNotAcceptPointersOrPayloads(){for value:Any in [1,Data(repeating:1,count:32),["handle":1]]{XCTAssertThrowsError(try Codec.decode(method:"revealPrivateKey",arguments:[2,"sdk",1,value]))}}
+ func testResourceIdentifiersDoNotAcceptPointersOrPayloads(){for value:Any in [1,Data(repeating:1,count:32),["handle":1]]{XCTAssertThrowsError(try Codec.decode(method:"revealPrivateKey",arguments:[3,"sdk",1,value]))}}
 }
 
-// 验证Flutter会话、纹理编号及资源关闭与订阅代次。
+// 验证Flutter会话、纹理编号及资源关闭与订阅代次。 / Verify the Flutter session, texture number and resource closure and subscription generation.
 
 
 
@@ -113,7 +113,7 @@ final class SessionsTests: XCTestCase {
     private enum ProbeFailure: Error { case install, close }
 
     func testCaptureTextureIDsFollowDarwinRegistryContracts() {
-        // iOS 首个真实注册编号是 0；macOS 仅把 0 作为失败哨兵。
+        // iOS 首个真实注册编号是 0；macOS 仅把 0 作为失败哨兵。 / The first real registration number of iOS is 0; macOS only takes 0 as a failure sentry.
         #if os(iOS)
         XCTAssertTrue(Sessions.isCaptureTextureIDValid(0))
         XCTAssertFalse(Sessions.isCaptureTextureIDValid(-1))
@@ -123,10 +123,21 @@ final class SessionsTests: XCTestCase {
         XCTAssertTrue(Sessions.isCaptureTextureIDValid(1))
     }
 
+    func testDiagnosticFilesKeepLegacyAndSeparateNetworkSpaces() {
+        let cn = "citizenchain-cn-" + String(repeating:"1",count:64)
+        let xa = "citizenchain-xa-" + String(repeating:"2",count:64) + "/" + String(repeating:"a",count:32)
+        let xb = "citizenchain-xb-" + String(repeating:"3",count:64) + "/" + String(repeating:"a",count:32)
+        XCTAssertNil(Sessions.diagnosticName(""))
+        XCTAssertEqual(Sessions.diagnosticName(cn + "/legacy"),"diagnostics.json")
+        XCTAssertNotEqual(Sessions.diagnosticName(xa),Sessions.diagnosticName(xb))
+        XCTAssertNotEqual(Sessions.diagnosticName(xa),Sessions.diagnosticName(String(xa.dropLast(32)) + String(repeating:"b",count:32)))
+    }
+
     func testProtocolVersionRejectsBoolAndFloatingNumbers() {
-        XCTAssertTrue(Sessions.exactProtocolVersion(NSNumber(value: 2)))
+        XCTAssertTrue(Sessions.exactProtocolVersion(NSNumber(value: 3)))
         XCTAssertFalse(Sessions.exactProtocolVersion(NSNumber(value: true)))
-        XCTAssertFalse(Sessions.exactProtocolVersion(NSNumber(value: 2.0)))
+        XCTAssertFalse(Sessions.exactProtocolVersion(NSNumber(value: 3.0)))
+        XCTAssertFalse(Sessions.exactProtocolVersion(NSNumber(value: 2)))
     }
 
     func testSubscriptionEpochRejectsStaleGenerationAndOverflow() throws {

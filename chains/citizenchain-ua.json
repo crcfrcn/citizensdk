@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ua",
+  "properties": {
+    "countryCode": "UA",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 155,
+    "tokenSymbol": "UAH",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://bank.gov.ua/"
+  },
+  "name": "CitizenChainUA",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ua"
+}

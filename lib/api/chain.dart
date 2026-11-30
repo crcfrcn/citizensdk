@@ -1,8 +1,8 @@
-// 调用同一Core读取验证链状态、账户余额及System事件，管理共享同步采样。
+// 调用同一Core读取验证链状态、账户余额及System事件，管理共享同步采样。 / Call the same Core to read the verification chain status, account balance and System events, and manage shared synchronous sampling.
 
 part of '../citizen_sdk.dart';
 
-// 每个公开方法直接接纳同一Core函数，结果直接构造公开模型。
+// 每个公开方法直接接纳同一Core函数，结果直接构造公开模型。 / Each public method directly accepts the same Core function, and the result is to directly construct a public model.
 extension Chain on CitizenSdk {
   Future<CitizenCapabilitySnapshot> getCapabilities() async {
     _requireOpen();
@@ -14,6 +14,7 @@ extension Chain on CitizenSdk {
   Future<String> getEvmReceiveAddress(String accountId) async {
     final address = citizenEvmAddressFromAccountId(accountId);
     final resolved = await resolveCitizenEvmAddress(
+      network ?? (throw _failure(4)),
       address,
       getFinalizedHead,
       getRuntimeContext,
@@ -94,7 +95,7 @@ extension Chain on CitizenSdk {
         _readBlock,
       );
 
-  /// 每个会话只有一个同步状态采样器；订阅者共享最近快照。
+  /// 每个会话只有一个同步状态采样器；订阅者共享最近快照。 / Each session has only one synchronous state sampler; subscribers share the latest snapshot.
   Stream<CitizenChainSyncStatus> watchSyncStatus() => _sync.watch();
 
   Future<void> refreshSyncStatus() => _sync.refresh();
@@ -188,6 +189,7 @@ extension Chain on CitizenSdk {
       );
   Future<CitizenEvmAccount> resolveEvmAddress(String address) =>
       resolveCitizenEvmAddress(
+        network ?? (throw _failure(4)),
         address,
         getFinalizedHead,
         getRuntimeContext,
@@ -325,7 +327,7 @@ extension Chain on CitizenSdk {
     _readStorage,
   );
 
-  /// 从 SDK 已验证块读取与解码 System.Events。
+  /// 从 SDK 已验证块读取与解码 System.Events。 / Read and decode System.Events from the SDK verified block.
   Future<List<CitizenSystemEvent>> getFinalizedEvents(CitizenBlockRef block) =>
       readCitizenFinalizedEvents(
         block,
@@ -333,7 +335,7 @@ extension Chain on CitizenSdk {
         readRuntime: getRuntimeContext,
       );
 
-  /// 发现指定账户在本块的转账和实扣。无相关交易时无需读取区块正文。
+  /// 发现指定账户在本块的转账和实扣。无相关交易时无需读取区块正文。 / It is found that the transfer and actual deduction of the designated account in this block. There is no need to read the block body when there is no relevant transaction.
   Future<CitizenWalletBlockEvents> getWalletBlockEvents(
     CitizenBlockRef block,
     Iterable<String> accountIds,
@@ -385,7 +387,7 @@ extension Chain on CitizenSdk {
     bool forceRefresh = true,
   }) async {
     _requireOpen();
-    // 空批量仍核对原生模块与运行状态。
+    // 空批量仍核对原生模块与运行状态。 / Empty batches still check the native module and running status.
     if (accountIds.isEmpty) return _readAccountBalances(accountIds);
     return balances.getAccountBalances(accountIds, forceRefresh: forceRefresh);
   }
@@ -436,7 +438,7 @@ extension Chain on CitizenSdk {
     },
   );
 
-  /// 在同一份 best 块快照中估算指定金额的费用。省略金额时读取最低链上费。
+  /// 在同一份 best 块快照中估算指定金额的费用。省略金额时读取最低链上费。 / Estimate the cost of the specified amount in the same best block snapshot. Read the minimum on-chain fee when omitting the amount.
   Future<CitizenFeeSnapshot> getFeeSnapshot({BigInt? amountFen}) => _request(
     (m, out) => _api.citizensdk_get_best_fee_snapshot(_handle, out),
     (m, r) {
@@ -467,7 +469,7 @@ extension Chain on CitizenSdk {
   );
 }
 
-/// 两项读取必须属于同一已验证 finalized 块。
+/// 两项读取必须属于同一已验证 finalized 块。 / Two readings must belong to the same verified finalized block.
 Future<List<CitizenSystemEvent>> readCitizenFinalizedEvents(
   CitizenBlockRef block, {
   required Future<Uint8List?> Function(CitizenBlockRef) readEvents,
@@ -491,7 +493,7 @@ void _requireEventBlock(CitizenBlockRef block, CitizenBlockRef evidence) {
   }
 }
 
-/// 钱包事件发现只交付已验证事实，记录、游标和业务呈现由调用者负责。
+/// 钱包事件发现只交付已验证事实，记录、游标和业务呈现由调用者负责。 / Wallet event discovery only delivers verified facts, and the caller is responsible for the record, cursor and business presentation.
 Future<CitizenWalletBlockEvents> readCitizenWalletEvents(
   CitizenBlockRef block,
   Iterable<String> accountIds, {
@@ -649,8 +651,9 @@ String citizenEvmAddressFromAccountId(String accountId) {
   return '0x${bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
 }
 
-/// 统一 EVM 地址校验、精确 metadata 键和无映射规则。
+/// 统一 EVM 地址校验、精确 metadata 键和无映射规则。 / Unified EVM address verification, precise metadata keys and no mapping rules.
 Future<CitizenEvmAccount> resolveCitizenEvmAddress(
+  CitizenNetwork network,
   String address,
   Future<CitizenBlockRef> Function() readHead,
   Future<CitizenRuntimeContext> Function(CitizenBlockRef) readRuntime,
@@ -701,12 +704,12 @@ Future<CitizenEvmAccount> resolveCitizenEvmAddress(
       mapped ?? Uint8List.fromList([...bytes, ...List.filled(12, 0xee)]);
   return (
     accountId: citizenAccountIdFromBytes(account),
-    cc58Address: citizenCc58FromAccountIdBytes(account),
+    cc58Address: citizenCc58FromAccountIdBytes(network, account),
     block: block,
   );
 }
 
-/// 固定链协议的 Timestamp.Now，严格使用调用方交付的同一块。
+/// 固定链协议的 Timestamp.Now，严格使用调用方交付的同一块。 / Timestamp.Now of the fixed chain protocol strictly uses the same piece delivered by the caller.
 Future<int> readCitizenBlockTimestamp(
   CitizenBlockRef block,
   Future<Uint8List?> Function(CitizenBlockRef, Uint8List) read,
@@ -730,7 +733,7 @@ int decodeCitizenTimestamp(Uint8List? value) {
   return number.toInt();
 }
 
-/// 找到已验证范围内第一个不早于时间锚的高度；未达到时返回末高度加一。
+/// 找到已验证范围内第一个不早于时间锚的高度；未达到时返回末高度加一。 / Find the height of the first one within the verified range that is not earlier than the time anchor; return to the last height plus one when it is not reached.
 Future<int> firstCitizenBlockAtOrAfter(
   CitizenBlockRef head,
   BigInt timestamp,
@@ -844,8 +847,8 @@ CitizenCapabilitySnapshot _readCapabilities(CitizenSdk sdk, _Memory m) {
   );
 }
 
-/// 钱包各入口共享同一加载和展示状态；失败保留成功值，未知值始终为 null。
-/// 测试可注入读取器，生产状态只由下方余额所有者按账户和来源创建。
+/// 钱包各入口共享同一加载和展示状态；失败保留成功值，未知值始终为 null。 / Each entrance of the wallet shares the same loading and display status; failure retains the success value, and the unknown value is always null.
+/// 测试可注入读取器，生产状态只由下方余额所有者按账户和来源创建。 / The test can be injected into the reader, and the production status is only created by the owner of the balance below by account and source.
 final class CitizenBalanceState<T> extends ChangeNotifier {
   CitizenBalanceState(this._loader);
 
@@ -858,14 +861,14 @@ final class CitizenBalanceState<T> extends ChangeNotifier {
   Object? get error => _error;
   bool get isLoading => _loading != null;
 
-  /// 委托 SDK 核对最新区块；同一状态合并在途操作，保留可显示金额。
+  /// 委托 SDK 核对最新区块；同一状态合并在途操作，保留可显示金额。 / Entrust SDK to check the latest block; combine in-the-way operations in the same state, and keep the displayable amount.
   Future<void> load({bool forceRefresh = false}) {
     final running = _loading;
     if (running != null) return running;
     final completed = Completer<void>();
     _loading = completed.future;
     _error = null;
-    // 读取可能在首帧绑定时开始；通知延后，避免组件构建期间反向 setState。
+    // 读取可能在首帧绑定时开始；通知延后，避免组件构建期间反向 setState。 / Reading may start when the first frame is bound; the notification is delayed to avoid reverse setState during component construction.
     unawaited(
       Future<void>.microtask(() async {
         notifyListeners();
@@ -907,26 +910,29 @@ final class CitizenBalanceState<T> extends ChangeNotifier {
   }
 }
 
-/// 原始快照宿主 I/O；update 必须在同一事务中完成读取、转换和写入。
+/// 原始快照宿主 I/O；update 必须在同一事务中完成读取、转换和写入。 / Host I/O for raw snapshots; update must read, transform, and write within the same transaction.
 typedef CitizenBalanceStorage = ({
-  Future<String?> Function(String accountId) read,
-  Future<void> Function(String accountId, String? Function(String?) update)
+  Future<String?> Function(CitizenStorageScope scope, String accountId) read,
+  Future<void> Function(CitizenStorageScope scope, String accountId, String? Function(String?) update)
   write,
 });
 
-/// 每个 SDK 会话的一份余额快照；展示缓存不授予交易权限。
+/// 每个 SDK 会话的一份余额快照；展示缓存不授予交易权限。 / A balance snapshot of each SDK session; show that the cache does not grant transaction permissions.
 final class CitizenBalances {
   CitizenBalances({
+    required CitizenStorageScope scope,
     required Future<List<CitizenAccountBalance>> Function(
       List<String> accountIds,
     )
     getAccountBalances,
     Future<CitizenBlockRef> Function()? getFinalizedHead,
     CitizenBalanceStorage? storage,
-  }) : _getAccountBalances = getAccountBalances,
+  }) : _scope = scope,
+       _getAccountBalances = getAccountBalances,
        _getFinalizedHead = getFinalizedHead,
        _storage = storage;
 
+  final CitizenStorageScope _scope;
   final CitizenBalanceStorage? _storage;
   final Future<List<CitizenAccountBalance>> Function(List<String>)
   _getAccountBalances;
@@ -954,7 +960,7 @@ final class CitizenBalances {
     );
   }
 
-  /// 页面可见时登记；最后一个引用释放后停止该账户的自动读取。
+  /// 页面可见时登记；最后一个引用释放后停止该账户的自动读取。 / Register when the page is visible; stop the automatic reading of the account after the last reference is released.
   VoidCallback watch(Iterable<String> accountIds) {
     if (_closed) throw StateError('余额服务已关闭');
     final ids = accountIds.toSet();
@@ -1023,7 +1029,7 @@ final class CitizenBalances {
                 forceRefresh: refreshHead,
               );
             } on Object {
-              /* 下一最终块、重新显示或手动重试再读，不增加轮询。 */
+              /* 下一最终块、重新显示或手动重试再读，不增加轮询。 / The next final block, re-display or manually retry and read, without adding polling. */
             }
           }
         }).whenComplete(() {
@@ -1051,11 +1057,15 @@ final class CitizenBalances {
             try {
               await value;
             } on Object {
-              // 原读请求自行交付失败；清理仍等待结束后继续移除。
+              // 原读请求自行交付失败；清理仍等待结束后继续移除。 / The original read request failed to be delivered by itself; the cleaning is still waiting for the end to continue to be removed.
             }
           }),
         );
-        await _storage?.write(id, (_) => null);
+        await _storage?.write(_scope, id, (raw) {
+          _scopedRecord(raw);
+          if (_closed) return raw;
+          return null;
+        });
         _accountStates.remove(id);
         state?._clear();
       } finally {
@@ -1089,7 +1099,7 @@ final class CitizenBalances {
     accountId,
   ], forceRefresh: forceRefresh)).single;
 
-  /// 订阅、预检、单账户和批量查询共用同一队列。
+  /// 订阅、预检、单账户和批量查询共用同一队列。 / Subscription, pre-check, single account and batch query share the same queue.
   Future<List<CitizenAccountBalance>> getAccountBalances(
     List<String> accountIds, {
     bool forceRefresh = false,
@@ -1221,7 +1231,7 @@ final class CitizenBalances {
         }
       } finally {
         for (final id in ids) {
-          // 仅移除已结束任务的引用，不启动或再次等待这个Future。
+          // 仅移除已结束任务的引用，不启动或再次等待这个Future。 / Only remove the reference of the completed task, do not start or wait for this Future again.
           final _ = _inflight.remove(id);
         }
       }
@@ -1238,7 +1248,7 @@ final class CitizenBalances {
         try {
           await f;
         } on Object {
-          // 原调用方保留读取失败；关闭只负责等待全部已发请求结束。
+          // 原调用方保留读取失败；关闭只负责等待全部已发请求结束。 / The original caller retains the failure of reading; the shutdown is only responsible for waiting for the end of all sent requests.
         }
       }),
     );
@@ -1264,7 +1274,7 @@ final class CitizenBalances {
           epoch != _epochs[accountId]) {
         throw StateError('余额读取已失效');
       }
-      // 在途数据库旧读不能覆盖已经刷新完成的内存值。
+      // 在途数据库旧读不能覆盖已经刷新完成的内存值。 / The old reading of the in-way database cannot overwrite the refreshed memory value.
       final state = accountState(accountId);
       if (state.value == null && value != null) state._accept(value);
       return state.value;
@@ -1275,7 +1285,7 @@ final class CitizenBalances {
 
   Future<CitizenAccountBalance?> _readStored(String accountId) async =>
       _decodeChain(
-        _decodeRecord(await _storage?.read(accountId))['chain'],
+        _scopedRecord(await _storage?.read(_scope, accountId))['chain'],
         accountId,
       );
 
@@ -1284,8 +1294,10 @@ final class CitizenBalances {
     final current = accountState(id).value;
     if (current != null) _requireCurrent(value, current);
     if (_sameAmount(current, value)) return value;
-    await _storage?.write(id, (raw) {
-      final record = _decodeRecord(raw);
+    await _storage?.write(_scope, id, (raw) {
+      final record = _scopedRecord(raw);
+      if (_closed) return raw;
+      record['scope'] = _scope.value;
       final previous = _decodeChain(record['chain'], id);
       if (previous != null) _requireCurrent(value, previous);
       record['chain'] = {
@@ -1312,12 +1324,21 @@ final class CitizenBalances {
     }
   }
 
+  Map<String, dynamic> _scopedRecord(String? raw) {
+    final record = _decodeRecord(raw);
+    final owner = record['scope'];
+    if (owner != null && owner != _scope.value || owner == null && raw != null && !_scope._legacyChina) {
+      throw StateError('余额缓存属于其他网络或存储空间');
+    }
+    return record;
+  }
+
   static Map<String, dynamic> _decodeRecord(String? raw) {
     if (raw == null) return {};
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return {};
-      return {if (decoded['chain'] is Map) 'chain': decoded['chain']};
+      return {if (decoded.containsKey('scope')) 'scope': decoded['scope'], if (decoded['chain'] is Map) 'chain': decoded['chain']};
     } on FormatException {
       return {};
     }

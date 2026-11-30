@@ -388,7 +388,7 @@ enum InvalidOrError {
 enum ValidationError {
     InvalidOrError(InvalidOrError),
     ObsoleteSubscription,
-    // 验证 Future 开始前区块可能已被释放；重新选择当前块，不把交易判成无效。
+    // 验证 Future 开始前区块可能已被释放；重新选择当前块，不把交易判成无效。 / Verify that the block may have been released before the start of Future; re-select the current block and do not invalidate the transaction.
     ObsoleteBlock,
 }
 
@@ -512,8 +512,8 @@ async fn background_task<TPlat: PlatformRef>(
             finalized_block_hash: initial_finalized_block_hash,
         });
 
-        // Runtime 订阅已固定此块；池根不保存 Block，因此单独保留最终块头供验证使用。
-        // 订阅重建时此上下文随旧订阅一起丢弃，不跨订阅复用引用。
+        // Runtime 订阅已固定此块；池根不保存 Block，因此单独保留最终块头供验证使用。 / The Runtime subscription has fixed this block; the pool root does not save Block, so the final block header is kept separately for verification.
+        // 订阅重建时此上下文随旧订阅一起丢弃，不跨订阅复用引用。 / When the subscription is rebuilt, this context is discarded with the old subscription, and the reference is not reused across subscriptions.
         let mut finalized_block = FinalizedBlock {
             hash: initial_finalized_block_hash,
             scale_encoded_header: subscribe_all.finalized_block_scale_encoded_header.clone(),
@@ -596,7 +596,7 @@ async fn background_task<TPlat: PlatformRef>(
                     // Find which block to validate the transaction against.
                     let block_hash = *worker.pending_transactions.best_block_hash();
 
-                    // best==finalized 时使用已固定的最终块，仍执行同一 Runtime 验证再广播。
+                    // best==finalized 时使用已固定的最终块，仍执行同一 Runtime 验证再广播。 / When best==finalized, use the fixed final block, and still perform the same Runtime verification before broadcasting.
                     let scale_encoded_header = match finalized_block
                         .validation_header(&worker.pending_transactions, &block_hash)
                     {
@@ -614,7 +614,7 @@ async fn background_task<TPlat: PlatformRef>(
                         .scale_encoding(to_start_validate)
                         .unwrap()
                         .to_owned();
-                    // Future 实际开始前块可能被释放；validate_transaction 将其归为过期块并重选。
+                    // Future 实际开始前块可能被释放；validate_transaction 将其归为过期块并重选。 / The block may be released before the actual start of Future; validate_transaction classify it as an expired block and reselect it.
                     async move {
                         let result = validate_transaction(
                             &platform,
@@ -771,7 +771,7 @@ async fn background_task<TPlat: PlatformRef>(
                         .join(", ")
                 );
 
-                // 当前最终块虽移出池，仍保留 Runtime 引用供空闲链验证；其它已清理块照常释放。
+                // 当前最终块虽移出池，仍保留 Runtime 引用供空闲链验证；其它已清理块照常释放。 / At present, although the final block has been moved out of the pool, the Runtime reference is still retained for idle chain verification; other cleared blocks are released as usual.
                 if block.block_hash != finalized_block.hash {
                     subscribe_all.new_blocks.unpin_block(block.block_hash).await;
                 }
@@ -860,8 +860,8 @@ async fn background_task<TPlat: PlatformRef>(
                     if let Some(best_block_hash_if_changed) = best_block_hash_if_changed {
                         worker.set_best_block(&config.log_target, &best_block_hash_if_changed);
                     }
-                    // 新最终块已由订阅固定。旧最终块若仍在池中，交给原清理循环释放；
-                    // 若已移出池，则在更替上下文时释放，避免重复释放或持续积累引用。
+                    // 新最终块已由订阅固定。旧最终块若仍在池中，交给原清理循环释放； / The new final block has been fixed by the subscription. If the old final block is still in the pool, it will be handed over to the original cleaning cycle and release;
+                    // 若已移出池，则在更替上下文时释放，避免重复释放或持续积累引用。 / If it has been moved out of the pool, it will be released when replacing the context to avoid repeated releases or continuous accumulation of references.
                     if let Some(old_hash) =
                         finalized_block.advance(&worker.pending_transactions, hash)
                     {
@@ -1147,7 +1147,7 @@ async fn background_task<TPlat: PlatformRef>(
                             // rebuild it.
                             continue 'channels_rebuild;
                         }
-                        // 释放先于异步验证开始时，下一轮以当前块重试，不能写入过期结果。
+                        // 释放先于异步验证开始时，下一轮以当前块重试，不能写入过期结果。 / When the release begins before the asynchronous verification, the next round will try again with the current block, and the expired result cannot be written.
                         Err(ValidationError::ObsoleteBlock) => continue,
                         Err(ValidationError::InvalidOrError(InvalidOrError::Invalid(error))) => {
                             log!(
@@ -1302,8 +1302,8 @@ struct Worker<TPlat: PlatformRef> {
     /// still represent transactions that we're trying to include but whose status isn't
     /// interesting the frontend.
     ///
-    /// 池内块由 Runtime 订阅固定；当前最终块移出池后由 FinalizedBlock 继续保留，
-    /// 其它块离开池时释放，订阅重建时统一释放该订阅剩余引用。
+    /// 池内块由 Runtime 订阅固定；当前最终块移出池后由 FinalizedBlock 继续保留， / The block in the pool is fixed by the Runtime subscription; the current final block will continue to be retained by FinalizedBlock after it is moved out of the pool.
+    /// 其它块离开池时释放，订阅重建时统一释放该订阅剩余引用。 / It is released when other blocks leave the pool, and the remaining references of the subscription are released uniformly when the subscription is rebuilt.
     pending_transactions: light_pool::LightPool<PendingTransaction<TPlat>, Block, InvalidOrError>,
 
     /// See [`Config::max_pending_transactions`].
@@ -1396,14 +1396,14 @@ impl<TPlat: PlatformRef> Worker<TPlat> {
     }
 }
 
-/// 当前已验证最终块的头；同一 Runtime 订阅保持此块固定直到下一最终块接替。
+/// 当前已验证最终块的头；同一 Runtime 订阅保持此块固定直到下一最终块接替。 / The header of the final block has been verified at present; the same Runtime subscription keeps this block fixed until the next final block is taken over.
 struct FinalizedBlock {
     hash: [u8; 32],
     scale_encoded_header: Vec<u8>,
 }
 
 impl FinalizedBlock {
-    /// 使用池内块或当前最终块的准确头；已丢弃分叉和旧根都不得重新进入验证结果路径。
+    /// 使用池内块或当前最终块的准确头；已丢弃分叉和旧根都不得重新进入验证结果路径。 / Use the accurate header of the block in the pool or the current final block; discarded forked and old roots are not allowed to re-enter the path of the verification result.
     fn validation_header<'a, TTx, TErr: Clone>(
         &'a self,
         pool: &'a light_pool::LightPool<TTx, Block, TErr>,
@@ -1414,7 +1414,7 @@ impl FinalizedBlock {
             .or_else(|| (*hash == self.hash).then_some(self.scale_encoded_header.as_slice()))
     }
 
-    /// 切换到订阅报告的新最终块；仅返回已经脱离池、需要本处释放的旧固定块。
+    /// 切换到订阅报告的新最终块；仅返回已经脱离池、需要本处释放的旧固定块。 / Switch to the new final block of the subscription report; only return to the old fixed blocks that have been out of the pool and need to be released here.
     fn advance<TTx, TErr: Clone>(
         &mut self,
         pool: &light_pool::LightPool<TTx, Block, TErr>,
@@ -1616,7 +1616,7 @@ mod finalized_validation_tests {
 
     type Pool = light_pool::LightPool<(), Block, &'static str>;
 
-    // 合成块仅测试已验证头的选择与池状态；真实 Runtime 执行由 provider 实网回归覆盖。
+    // 合成块仅测试已验证头的选择与池状态；真实 Runtime 执行由 provider 实网回归覆盖。 / The synthetic block only tests the selection and pool status of the verified header; the real Runtime execution is covered by the provider's real network regression testing.
     fn pool() -> (Pool, FinalizedBlock) {
         (
             Pool::new(light_pool::Config {
@@ -1705,7 +1705,7 @@ mod finalized_validation_tests {
             finalized.validation_header(&pool, pool.best_block_hash()),
             Some(&[1][..])
         );
-        // 迟到的旧根结果不再进入 set_validation_result，避免使用过期根或触发池断言。
+        // 迟到的旧根结果不再进入 set_validation_result，避免使用过期根或触发池断言。 / The late old root result will no longer enter set_validation_result, avoid using expired roots or trigger pool assertions.
         assert!(finalized.validation_header(&pool, &[0; 32]).is_none());
         let tx = pool.add_unvalidated(vec![3], ());
         pool.set_validation_result(tx, &finalized.hash, Ok(valid()));
@@ -1721,7 +1721,7 @@ mod finalized_validation_tests {
         let mut released = Vec::new();
         released.extend(finalized.advance(&pool, [1; 32]));
         assert_eq!(pool.set_finalized_block(&[1; 32]).count(), 0);
-        // 第一最终块尚在池里，第二次通知不能提前或重复释放它。
+        // 第一最终块尚在池里，第二次通知不能提前或重复释放它。 / The first final block is still in the pool, and the second notice cannot be released in advance or repeatedly.
         released.extend(finalized.advance(&pool, [2; 32]));
         assert_eq!(pool.set_finalized_block(&[2; 32]).count(), 0);
         for pruned in pool.prune_finalized_with_body() {

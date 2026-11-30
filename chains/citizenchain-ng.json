@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-ng",
+  "properties": {
+    "countryCode": "NG",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 114,
+    "tokenSymbol": "NGN",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.cbn.gov.ng/"
+  },
+  "name": "CitizenChainNG",
+  "chainType": "Live",
+  "protocolId": "citizenchain-ng"
+}

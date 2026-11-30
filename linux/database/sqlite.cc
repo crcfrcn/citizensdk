@@ -1,4 +1,4 @@
-// 实现Linux安全文件描述符VFS、OFD锁和SQLite连接资源。
+// 实现Linux安全文件描述符VFS、OFD锁和SQLite连接资源。 / Realize Linux secure file descriptor VFS, OFD lock and SQLite connection resources.
 
 #include "sqlite.hpp"
 
@@ -59,7 +59,7 @@ class UniqueFd final {
 
 HostError sqlite_error(sqlite3 *database, const char *fallback) {
 #if defined(CITIZENSDK_SQLITE_TEST_DIAGNOSTICS)
-  // 仅Linux合同测试输出SQLite错误码，正式Host对外错误消息保持原样。
+  // 仅Linux合同测试输出SQLite错误码，正式Host对外错误消息保持原样。 / Only the Linux contract test outputs the SQLite error code, and the official Host external error message remains the same.
   if (database != nullptr) {
     std::fprintf(stderr,
                  "CitizenSDK SQLite test diagnostic: operation=%s primary=%d extended=%d\n",
@@ -734,8 +734,8 @@ class OpenAtSQLiteVfs final {
   static int sector_size(sqlite3_file *) noexcept { return 4096; }
   static int device_characteristics(sqlite3_file *) noexcept { return 0; }
 
-  // SQLite Unix VFS 的官方 WAL 锁区及 dead-man-switch 字节。OFD 锁
-  // 绑定本连接的描述符，同进程另一个 SQLiteStore 关闭不会释放它。
+  // SQLite Unix VFS 的官方 WAL 锁区及 dead-man-switch 字节。OFD 锁 / The official WAL lock area and dead-man-switch bytes of SQLite Unix VFS. OFD lock
+  // 绑定本连接的描述符，同进程另一个 SQLiteStore 关闭不会释放它。 / The descriptor that binds this connection will not release it if another SQLiteStore is closed in the same process.
   static constexpr off_t UNIX_SHM_BASE = (22 + SQLITE_SHM_NLOCK) * 4;
   static constexpr off_t UNIX_SHM_DMS = UNIX_SHM_BASE + SQLITE_SHM_NLOCK;
 
@@ -768,9 +768,9 @@ class OpenAtSQLiteVfs final {
           sqlite_test_shm_diagnostic("initialize-set-exclusive-dms", errno);
           return exclusive;
         }
-        // 只有独占 DMS 证明不存在存活连接后才清除非持久 WAL 索引。
-        // 与官方 Unix VFS 一样截为 3 字节，让 SQLite 从 WAL 重建；
-        // 数据库和 WAL 始终保留，不能拿旧 SHM 的自洽校验代替恢复。
+        // 只有独占 DMS 证明不存在存活连接后才清除非持久 WAL 索引。 / Only after the exclusive DMS proves that there is no surviving connection can the non-persistent WAL index be cleared.
+        // 与官方 Unix VFS 一样截为 3 字节，让 SQLite 从 WAL 重建； / Like the official Unix VFS, it is cut into 3 bytes, allowing SQLite to rebuild from WAL;
+        // 数据库和 WAL 始终保留，不能拿旧 SHM 的自洽校验代替恢复。 / The database and WAL are always retained, and the self-consist verification of the old SHM cannot be replaced with recovery.
         if (!shared_memory_matches_path(state)) return SQLITE_IOERR_SHMOPEN;
         do { result = ::ftruncate(state.shared_memory_descriptor, 3); }
         while (result != 0 && errno == EINTR);
@@ -780,8 +780,8 @@ class OpenAtSQLiteVfs final {
           return SQLITE_IOERR_SHMSIZE;
         }
       }
-      // 初始化者短暂独占DMS时等待其完成并降为共享；忙锁只在有界窗口
-      // 内重试，避免首个xShmMap把并发连接初始化误报为磁盘I/O失败。
+      // 初始化者短暂独占DMS时等待其完成并降为共享；忙锁只在有界窗口 / When the initializer briefly monopolizes DMS, waits for it to be completed and downgraded to sharing; busy lock is only in the bounded window.
+      // 内重试，避免首个xShmMap把并发连接初始化误报为磁盘I/O失败。 / Internal retry to avoid the first xShmMap misreporting the initialization of the concurrent connection as disk I/O failure.
       const int shared = set_lock(state.shared_memory_descriptor, F_RDLCK,
                                   UNIX_SHM_DMS, 1);
       if (shared == SQLITE_OK) return SQLITE_OK;
@@ -792,7 +792,7 @@ class OpenAtSQLiteVfs final {
       (void)::nanosleep(&retry_delay, nullptr);
     }
     sqlite_test_shm_diagnostic("initialize-dms-contention-timeout", ETIMEDOUT);
-    // 有界等待结束后必须向SQLite报告终态；继续返回BUSY会重复执行整段等待。
+    // 有界等待结束后必须向SQLite报告终态；继续返回BUSY会重复执行整段等待。 / After the bounded wait, the final state must be reported to SQLite; continuing to return to BUSY will repeat the execution of the whole wait.
     return SQLITE_IOERR_SHMLOCK;
   }
 
@@ -833,7 +833,7 @@ class OpenAtSQLiteVfs final {
 #endif
         return SQLITE_IOERR_SHMSIZE;
       }
-      // 长期读事务可使合法WAL-index超过64页；只按容器和off_t范围核验。
+      // 长期读事务可使合法WAL-index超过64页；只按容器和off_t范围核验。 / Long-running read transactions can legitimately grow the WAL-index beyond 64 pages; validate only container and off_t bounds.
       const uint64_t pages = static_cast<uint64_t>(page) + 1;
       if (pages > state->mappings.max_size() ||
           pages > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) /
@@ -845,7 +845,7 @@ class OpenAtSQLiteVfs final {
         return SQLITE_IOERR_SHMSIZE;
       }
       if (status.st_size < required) {
-        // 不扩展且页面不存在时返回空视图，不为任意高页号预分配内存。
+        // 不扩展且页面不存在时返回空视图，不为任意高页号预分配内存。 / It does not expand and returns an empty view when the page does not exist, and does not pre-allocate memory for any high page number.
         if (extend == 0) return SQLITE_OK;
         if (::ftruncate(state->shared_memory_descriptor, required) != 0) {
           sqlite_test_shm_diagnostic("map-ftruncate", errno);
@@ -945,8 +945,8 @@ class OpenAtSQLiteVfs final {
       if (!owned_path) {
         result = SQLITE_IOERR_DELETE;
       } else if (state->shared_memory_descriptor >= 0) {
-        // 不能先关闭 DMS 再 unlink：另一进程可能已接入相同 SHM。
-        // 有存活连接时保留文件；成功升级独占后仍需重新核对路径身份。
+        // 不能先关闭 DMS 再 unlink：另一进程可能已接入相同 SHM。 / DMS cannot be closed first and then unlinked: another process may have been connected to the same SHM.
+        // 有存活连接时保留文件；成功升级独占后仍需重新核对路径身份。 / Keep the file when there is a surviving connection; after successfully upgrading the monopoly, you still need to check the path identity again.
         const int code = set_lock(state->shared_memory_descriptor, F_WRLCK,
                                   UNIX_SHM_DMS, 1);
         if (code == SQLITE_OK) {

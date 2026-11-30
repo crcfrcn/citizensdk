@@ -1,8 +1,8 @@
-//! 定义唯一C ABI布局、固定值、回调签名及值校验。
+//! 定义唯一C ABI布局、固定值、回调签名及值校验。 / Define the unique C ABI layout, fixed value, callback signature and value check.
 
 use std::ffi::c_void;
 
-pub const CITIZENSDK_ABI_VERSION: u32 = 3;
+pub const CITIZENSDK_ABI_VERSION: u32 = 4;
 pub const CITIZENSDK_CAPABILITY_COUNT: usize = 10;
 
 pub type CitizenSdkHandle = u64;
@@ -127,11 +127,11 @@ pub enum CitizenSdkEventType {
     WatchUpdate = 2,
     CapabilitiesChanged = 3,
     LifecycleChanged = 4,
-    /// 无 payload 的历史失效通知，接收者通过已有历史 API 读取最新状态。
+    /// 无 payload 的历史失效通知，接收者通过已有历史 API 读取最新状态。 / There is no historical invalidation notification of payload, and the recipient reads the latest status through the existing historical API.
     HistoryChanged = 5,
-    /// provider 已验证的 finalized block 变化；result 是一个 BlockRef。
+    /// provider 已验证的 finalized block 变化；result 是一个 BlockRef。 / The finalized block change verified by the provider; the result is a BlockRef.
     FinalizedBlockChanged = 6,
-    /// 钱包可能变更后的无payload失效通知；宿主回读同实例目录，不推断操作成功。
+    /// 钱包可能变更后的无payload失效通知；宿主回读同实例目录，不推断操作成功。 / Payload-free invalidation notification after a possible wallet change; the host rereads the same-instance directory without inferring operation success.
     WalletChanged = 7,
 }
 
@@ -151,7 +151,7 @@ pub enum CitizenSdkResultKind {
     AccountNonce = 10,
     FeeSnapshot = 11,
     WalletProfile = 12,
-    /// 原ABI数值保持不变且不复用；现行Core不再产生此种结果。
+    /// 原ABI数值保持不变且不复用；现行Core不再产生此种结果。 / The original ABI value remains unchanged and is not reused; the current Core no longer produces such results.
     WalletAccounts = 13,
     Signature = 14,
     PreparedWallet = 15,
@@ -221,7 +221,7 @@ pub enum CitizenSdkWalletOrigin {
     Imported = 2,
 }
 
-/// 账户签名由本机热钱包完成，或交给独立冷钱包二维码流程完成。
+/// 账户签名由本机热钱包完成，或交给独立冷钱包二维码流程完成。 / The account signature is completed by the local hot wallet, or handed over to the independent cold wallet QR code process.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CitizenSdkWalletSignMode {
@@ -289,9 +289,8 @@ pub struct CitizenSdkAccountId {
 pub struct CitizenSdkCreateOptions {
     pub struct_size: u32,
     pub abi_version: u32,
-    pub asset_manifest: CitizenSdkBytesView,
-    pub chain_spec: CitizenSdkBytesView,
-    pub light_sync_state: CitizenSdkBytesView,
+    pub country_code: CitizenSdkBytesView,
+    pub network_config: CitizenSdkBytesView,
     pub system_name: CitizenSdkBytesView,
     pub system_version: CitizenSdkBytesView,
 }
@@ -665,7 +664,7 @@ impl Default for CitizenSdkWalletAccountInfo {
     }
 }
 
-/// 无UI输入校验的固定事实；未知词位置为零起始，其它原因用u32::MAX。
+/// 无UI输入校验的固定事实；未知词位置为零起始，其它原因用u32::MAX。 / There is no fixed fact of UI input verification; the position of the unknown word starts from zero, and u32::MAX is used for other reasons.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkWalletInputValidationV1 {
@@ -686,7 +685,7 @@ impl Default for CitizenSdkWalletInputValidationV1 {
     }
 }
 
-/// 统一热／冷钱包目录的固定部分；第一项（若存在）是只读默认账户。
+/// 统一热／冷钱包目录的固定部分；第一项（若存在）是只读默认账户。 / The fixed part of the unified hot/cold wallet catalog; the first item (if any) is a read-only default account.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkWalletStateInfo {
@@ -713,7 +712,7 @@ impl Default for CitizenSdkWalletStateInfo {
     }
 }
 
-/// 同次快照中的异常记录事实；不是可签名账户，不暴露秘密引用或代际。
+/// 同次快照中的异常记录事实；不是可签名账户，不暴露秘密引用或代际。 / The abnormal record facts in the same snapshot; it is not a signable account and does not reveal secret references or intergenerations.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkWalletDiagnosticInfoV1 {
@@ -748,7 +747,7 @@ impl Default for CitizenSdkWalletDiagnosticInfoV1 {
     }
 }
 
-/// 统一目录中的一个公开账户。冷账户没有派生 index，使用 `has_account_index=0`。
+/// 统一目录中的一个公开账户。冷账户没有派生 index，使用 `has_account_index=0`。 / A public account in the unified catalog. The cold account does not derive index, and uses `has_account_index=0`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkWalletStateAccountInfo {
@@ -766,8 +765,8 @@ pub struct CitizenSdkWalletStateAccountInfo {
     pub name_len: u64,
 }
 
-/// 通用签名结果的固定部分，变长字节由专用结果接口原子复制。
-/// 完成结果不带会话或请求文本；签名信封为 sr64 字节或 PQ5261 字节。
+/// 通用签名结果的固定部分，变长字节由专用结果接口原子复制。 / The fixed part of the general signature result, the variable-length byte is copied by the atom of the special result interface.
+/// 完成结果不带会话或请求文本；签名信封为 sr64 字节或 PQ5261 字节。 / The completion result does not have a session or request text; the signature envelope is sr64 bytes or PQ5261 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CitizenSdkSigningOutcomeInfo {
@@ -1325,7 +1324,7 @@ pub type CitizenSdkHostVaultRetireWalletKekV1 = Option<
 >;
 
 
-/// 整批追加只认证一次；该回调不创建密钥，也不接收或解封账户秘密。
+/// 整批追加只认证一次；该回调不创建密钥，也不接收或解封账户秘密。 / The whole batch is only authenticated once; the callback does not create the key, nor does it receive or unblock the account secret.
 pub type CitizenSdkHostVaultAuthorizeAddAccountsV1 = Option<
     unsafe extern "C" fn(
         host_context: *mut c_void,
@@ -1474,7 +1473,7 @@ pub fn validate_secret_vault_v1(
 }
 
 
-/// 核对实际设备操作完成身份、当前ABI与固定状态。
+/// 核对实际设备操作完成身份、当前ABI与固定状态。 / Check the actual equipment operation completion identity, current ABI and fixed status.
 pub fn validate_status_result_v1(
     result: &CitizenSdkHostStatusResultV1,
     expected_operation_id: u64,
@@ -1731,9 +1730,10 @@ pub struct CitizenSdkStoresV1 {
     pub public: *const CitizenSdkStoreV1,
     pub secure: *const CitizenSdkStoreV1,
     pub vault: *const crate::abi::value::CitizenSdkHostSecretVaultV1,
+    pub scope: CitizenSdkBytesView,
 }
 
-/// 与公开头唯一对应的无UI接收表；真实请求终态之前由调用者保留线程安全context。
+/// 与公开头唯一对应的无UI接收表；真实请求终态之前由调用者保留线程安全context。 / The unique UI receiving table corresponding to the public header; the caller retains the thread-safe context before the end state of the real request.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CitizenSdkPrivateKeyReceiverV1 {
@@ -1752,19 +1752,19 @@ impl CitizenSdkPrivateKeyReceiverV1 {
         let Some(authorizing) = self.authorizing else {
             return CitizenSdkErrorCode::Internal.as_i32();
         };
-        // SAFETY: open完整验证公开接收表，阶段租约保证context直到真实认证排空都有效。
+        // SAFETY: open完整验证公开接收表，阶段租约保证context直到真实认证排空都有效。 / SAFETY: open fully validates the public receiver table, and the phase lease keeps context valid until actual authentication drains.
         unsafe { authorizing(self.context, view_id, host_operation_id) }
     }
 }
 
 
-// SAFETY: 私有 SDK 平台桥接保证 context 和代码直到唯一最终 request 完成均有效；
-// display 是线程安全的同步复制，settled 只派发无秘密状态，二者不等待 UI 线程。
+// SAFETY: 私有 SDK 平台桥接保证 context 和代码直到唯一最终 request 完成均有效； / SAFETY: Private SDK platform bridging ensures that the context and code are valid until the only final request is completed;
+// display 是线程安全的同步复制，settled 只派发无秘密状态，二者不等待 UI 线程。 / Display is a thread-safe synchronous replication, and settled only dispatches the secret state, and the two do not wait for the UI thread.
 unsafe impl Send for CitizenSdkPrivateKeyReceiverV1 {}
 
 unsafe impl Sync for CitizenSdkPrivateKeyReceiverV1 {}
 
-// VM提供稳定全局发送函数；官方SDK头在C++边界组装Dart_CObject，Rust不复制其布局。
+// VM提供稳定全局发送函数；官方SDK头在C++边界组装Dart_CObject，Rust不复制其布局。 / VM provides stable global sending functions; the official SDK header assembles Dart_CObject at the C++ boundary, and Rust does not copy its layout.
 #[repr(C)]
 pub struct DartObject {
     _opaque: [u8; 0],

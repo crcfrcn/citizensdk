@@ -14,7 +14,7 @@ dependencies:
 
 dev_dependencies:
   ffigen: 20.1.1
-  # 正式 Binding 与链资产回归；旧 Dart 轻节点差分链不再参与 SDK 构建。
+  # 正式 Binding 与链资产回归；旧 Dart 轻节点差分链不再参与 SDK 构建。 / Formal Binding and chain asset regression testing; the old Dart light node difference chain no longer participates in SDK construction.
   crypto: 3.0.7
   flutter_lints: 6.0.0
   flutter_test:
@@ -31,15 +31,15 @@ flutter:
       macos:
         pluginClass: CitizenSdkPlugin
         sharedDarwinSource: true
-      # LinuxARM 使用 Flutter 官方 linux 注册和同版 Host/Core，x64 构建被插件拒绝。
+      # LinuxARM 使用 Flutter 官方 linux 注册和同版 Host/Core，x64 构建被插件拒绝。 / LinuxARM uses Flutter official linux registration and the same version of Host/Core, and the x64 build is rejected by the plug-in.
       linux:
         pluginClass: CitizenSdkPlugin
       windows:
         pluginClass: CitizenSdkPlugin
   assets:
-    - chain/
+    - chains/
 
-# 生成配置唯一归本声明；运行dart run ffigen。
+# 生成配置唯一归本声明；运行dart run ffigen。 / Generate a unique declaration of configuration; run dart run ffigen.
 ffigen:
   name: Bindings
   preamble: |

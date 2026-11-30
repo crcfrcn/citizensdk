@@ -1,4 +1,4 @@
-//! 提供不透明交易准备、冷热签执行、历史读取及绑定实例的安全结果复制接口。
+//! 提供不透明交易准备、冷热签执行、历史读取及绑定实例的安全结果复制接口。 / Provide a secure result replication interface for non-transparent transaction preparation, hot and cold signature execution, historical reading and binding instances.
 
 #[cfg(all(feature = "transactions", feature = "qr"))]
 const TRANSACTION_QR_TTL_SECONDS: u64 = 300;
@@ -103,7 +103,7 @@ enum ExternalAttemptFinish {
     Stale,
 }
 
-/// 只收口当前轮次；取消已移除条目时不能恢复，旧轮迟到时不能清掉新轮。
+/// 只收口当前轮次；取消已移除条目时不能恢复，旧轮迟到时不能清掉新轮。 / Finalize only the current generation; do not restore an entry removed by cancellation or let a late old generation clear a newer one.
 #[cfg(all(feature = "transactions", feature = "qr"))]
 fn finish_external_execution_attempt(
     id: TransactionExecutionId,
@@ -328,7 +328,7 @@ pub extern "C" fn citizensdk_prepared_transaction_release(
     }
 }
 
-/// 热签执行与冷签回扫共用钱包变更通知；通知不能改写已完成的链上事实。
+/// 热签执行与冷签回扫共用钱包变更通知；通知不能改写已完成的链上事实。 / Hot signature execution and cold signature back scan the common wallet change notice; the notification cannot rewrite the completed on-chain facts.
 #[cfg(feature = "transactions")]
 fn track_wallet_change(
     runtime: &std::sync::Arc<crate::runtime::Runtime>,
@@ -617,8 +617,8 @@ pub unsafe extern "C" fn citizensdk_transaction_execution_consume_qr_response(
                     {
                         worker_cancellation.cancel();
                     }
-                    // 错码/错签名只结束本次请求，原请求仍有效时允许重扫；实际过期、取消和
-                    // 正确签名是终态。时钟暂不可用不等于过期，不擅自删除仍未消费的请求。
+                    // 错码/错签名只结束本次请求，原请求仍有效时允许重扫；实际过期、取消和 / Wrong code/wrong signature only ends this request, and re-scanning is allowed when the original request is still valid; actual expiration, cancellation and
+                    // 正确签名是终态。时钟暂不可用不等于过期，不擅自删除仍未消费的请求。 / The correct signature is the final state. The temporary unavailability of the clock does not mean that it has expired. Do not delete the request that has not been consumed without authorization.
                     let retry = !signature_accepted
                         && !worker_cancellation.is_cancelled()
                         && crate::abi::qr::external_qr_session_pending(
@@ -658,8 +658,8 @@ pub unsafe extern "C" fn citizensdk_transaction_execution_consume_qr_response(
                 return Err(error);
             }
 
-            // 工作线程可能已经返回可重扫结果，甚至新一轮已接纳；旧轮绝不能覆盖新轮状态。
-            // 接纳已成功时必须交付原request_id，不能因后置登记变化而藏掉真实请求。
+            // 工作线程可能已经返回可重扫结果，甚至新一轮已接纳；旧轮绝不能覆盖新轮状态。 / The working thread may have returned the re-scannable result, or even a new round has been accepted; the old round must not cover the new round state.
+            // 接纳已成功时必须交付原request_id，不能因后置登记变化而藏掉真实请求。 / Once admission succeeds, deliver the original request_id; later registration changes must not hide the actual request.
             if let Ok(mut entries) = lock_external_executions() {
                 if let Some(entry) = entries.get_mut(&id) {
                     if entry.owner == handle
@@ -1276,7 +1276,7 @@ unsafe fn copy_three_atomic(
 
 #[cfg(test)]
 mod tests {
-//! 验证交易资源归属、尝试代次、取消及安全结果投影和设备期限。
+//! 验证交易资源归属、尝试代次、取消及安全结果投影和设备期限。 / Verify the ownership of transaction resources, attempt generation, cancellation and security result projection and device period.
 
 use super::*;
 use crate::transaction::ExecutionConclusion;
@@ -1435,7 +1435,7 @@ fn transaction_execution_projection_is_a_closed_safe_union() {
     assert!(session.is_empty() && request.is_empty());
 }
 
-/// 真实QR会话采用300秒设备时钟期限，且取消后不保留可消费会话。
+/// 真实QR会话采用300秒设备时钟期限，且取消后不保留可消费会话。 / The real QR session adopts a 300-second device clock period, and the consumable session is not retained after cancellation.
 #[cfg(all(feature = "transactions", feature = "qr"))]
 #[test]
 fn native_transaction_qr_session_uses_300_device_seconds() {

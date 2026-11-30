@@ -1,4 +1,4 @@
-// 以真实Rust仓储和生产状态机验证金库代际、跨进程锁及退役。
+// 以真实Rust仓储和生产状态机验证金库代际、跨进程锁及退役。 / Verify the intergenerational, cross-process locking and retirement of vaults with real Rust warehousing and production status machines.
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -46,7 +46,7 @@ citizen_sdk::VaultObject synthetic_object(const citizen_sdk::WalletKey &key) {
   public_blob[sizeof(header) + 2] = 1;
   public_blob[sizeof(header) + 3] = 0x80;
   public_blob.back() = 1;
-  citizen_sdk::VaultObject object;object.key_name=cng_key_name(key);object.public_blob=std::move(public_blob);
+  citizen_sdk::VaultObject object;object.key_name=cng_key_name(key, "");object.public_blob=std::move(public_blob);
   object.name=citizen_sdk::Bytes{1,2,3,4};object.auth_salt=citizen_sdk::Bytes(key.generation.begin(),key.generation.end());return object;
 }
 
@@ -120,7 +120,7 @@ struct FakeSystem final {
       [this](const citizen_sdk::WalletKey &key, const std::optional<citizen_sdk::VaultObject> &) {
         ++deleted;
         if (delete_fails) throw citizen_sdk::HostError(CITIZENSDK_ERROR_UNAVAILABLE, "synthetic deletion failure");
-        keys.erase(cng_key_name(key));
+        keys.erase(cng_key_name(key, ""));
       }
     };
   }
@@ -150,7 +150,7 @@ int retire_child(int count, wchar_t **arguments) {
   UniqueHandle proceed(::OpenEventW(SYNCHRONIZE, FALSE, arguments[5]));
   if (!blocked || !proceed) return 2;
   bool busy = false;
-  try { GenerationLock denied(wallet, 0); }
+  try { GenerationLock denied(wallet,"",0); }
   catch (const citizen_sdk::HostError &error) { busy = error.code() == CITIZENSDK_ERROR_BUSY; }
   if (!busy || !::SetEvent(blocked.get()) ||
       ::WaitForSingleObject(proceed.get(), 30000) != WAIT_OBJECT_0) return 3;
@@ -160,11 +160,11 @@ int retire_child(int count, wchar_t **arguments) {
     auto services = system.services();
     bool deleted = false;
     services.delete_key = [&](const citizen_sdk::WalletKey &key, const std::optional<citizen_sdk::VaultObject> &object) {
-      // 进入物理删除时必须已经看到父进程写完的对象与本次退休墓碑。
+      // 进入物理删除时必须已经看到父进程写完的对象与本次退休墓碑。 / When entering the physical deletion, you must have seen the object written by the parent process and the retirement tombstone.
       expect(object.has_value() && !store.is_generation_active(key));
       deleted = true;
     };
-    SecretVault vault(store, std::move(services));
+    SecretVault vault(store, std::move(services), "");
     std::array<uint8_t, 16> operation{};
     operation[0] = 10;
     vault.retire_wallet_kek(wallet, operation);
@@ -177,7 +177,7 @@ void cross_process_retirement(citizen_sdk::VaultStore &store, const std::filesys
   citizen_sdk::WalletKey wallet{};
   expect(::BCryptGenRandom(nullptr, wallet.generation.data(),
       static_cast<ULONG>(wallet.generation.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0);
-  const std::string narrow_generation = cng_key_name(wallet).substr(11);
+  const std::string narrow_generation = cng_key_name(wallet, "").substr(11);
   const std::wstring generation(narrow_generation.begin(), narrow_generation.end());
   const std::wstring event_root = L"Local\\citizensdk.test." +
       std::to_wstring(::GetCurrentProcessId()) + L"." + generation;
@@ -194,7 +194,7 @@ void cross_process_retirement(citizen_sdk::VaultStore &store, const std::filesys
       L"\" --retire \"" + directory.native() + L"\" " + generation +
       L" \"" + blocked_name + L"\" \"" + proceed_name + L"\"";
   FakeSystem system;
-  SecretVault vault(store, system.services());
+  SecretVault vault(store, system.services(), "");
   UniqueHandle process;
   UniqueHandle thread;
   system.on_create = [&] {
@@ -205,7 +205,7 @@ void cross_process_retirement(citizen_sdk::VaultStore &store, const std::filesys
         CREATE_NO_WINDOW, nullptr, nullptr, &startup, &information));
     process.reset(information.hProcess);
     thread.reset(information.hThread);
-    // 子进程确实尝试取得同一 production mutex 并返回 BUSY，而非仅依赖延时猜测。
+    // 子进程确实尝试取得同一 production mutex 并返回 BUSY，而非仅依赖延时猜测。 / The child process does try to get the same production mutex and return BUSY, instead of relying only on the delay guess.
     expect(::WaitForSingleObject(blocked.get(), 30000) == WAIT_OBJECT_0);
   };
   std::array<uint8_t, 16> operation{};
@@ -232,7 +232,7 @@ void cross_process_retirement(citizen_sdk::VaultStore &store, const std::filesys
 
 
 namespace {
-// 仅使用合成凭据；不访问真实钱包和设备认证界面。
+// 仅使用合成凭据；不访问真实钱包和设备认证界面。 / Only use synthetic credentials; do not access the real wallet and device authentication interface.
 void headless_credential_contract() {
   using namespace citizen_sdk::windows;
   UserAuth auth;
@@ -285,7 +285,7 @@ void headless_credential_contract() {
   assert(provider.id == 41 && provider.purpose == 1);
   assert(created.code == CITIZENSDK_OK && created.password.size() == 12);
   provider.bytes[0] = 'b';
-  assert(created.password.data()[0] == 'a'); // 回调返回后独立持有可擦除副本。
+  assert(created.password.data()[0] == 'a'); // 回调返回后独立持有可擦除副本。 / Hold an erasable copy independently after returning the callback.
   created.password.clear();
   assert(auth.respond(41, {provider.bytes.data(), 12}) == CITIZENSDK_ERROR_INVALID_STATE);
   provider.bytes.assign(1024, 'a');
@@ -295,7 +295,7 @@ void headless_credential_contract() {
   unlocked.password.clear();
   for (const auto length : {0, 11, 1025}) {
     provider.bytes.assign(static_cast<std::size_t>(length), 'a');
-    provider.bytes.reserve(1); // 非NULL空输入不能冒充null取消。
+    provider.bytes.reserve(1); // 非NULL空输入不能冒充null取消。 / Non-NULL empty input cannot be canceled as null.
     const auto invalid = auth.unlock_vault_password(43);
     assert(invalid.code == CITIZENSDK_ERROR_INVALID_ARGUMENT);
     assert(provider.response == CITIZENSDK_ERROR_INVALID_ARGUMENT);
@@ -316,7 +316,7 @@ void headless_credential_contract() {
   provider.throws = true;
   assert(auth.unlock_vault_password(48).code == CITIZENSDK_ERROR_AUTHENTICATION_CANCELLED);
   provider.throws = false;
-  // Host隔离、真实请求号、取消和迟到回包不以UI是否显示为判断依据。
+  // Host隔离、真实请求号、取消和迟到回包不以UI是否显示为判断依据。 / Host isolation, real request number, cancellation and late return package are not judged by whether the UI is displayed.
   provider.hold = true;
   auto accepted = provider.accepted.get_future();
   auto pending = std::async(std::launch::async, [&] { return auth.unlock_vault_password(49); });
@@ -333,7 +333,7 @@ void headless_credential_contract() {
   assert(auth.respond(49, {provider.bytes.data(), 12}) == CITIZENSDK_ERROR_INVALID_STATE);
   assert(auth.idle() && provider.cancellations == 3);
   provider.provider_idle = false;
-  assert(!auth.idle()); // 已取消Core等待，不等于提供者异步资源排空。
+  assert(!auth.idle()); // 已取消Core等待，不等于提供者异步资源排空。 / Cancelling the Core wait does not mean provider asynchronous resources have drained.
   assert(auth.configure(nullptr) == CITIZENSDK_ERROR_BUSY);
   provider.provider_idle = true;
   assert(auth.configure(nullptr) == CITIZENSDK_OK && !auth.available());
@@ -349,8 +349,8 @@ int wmain(int count, wchar_t **arguments) {
   citizen_sdk::windows::test::VaultFixture store(temporary.path() / "state");
   citizen_sdk::windows::test::VaultFixture other_store(temporary.path() / "state");
   FakeSystem system;
-  SecretVault vault(store, system.services());
-  SecretVault other(other_store, system.services());
+  SecretVault vault(store, system.services(), "");
+  SecretVault other(other_store, system.services(), "");
   std::array<uint8_t, 16> operation{};
   operation[0] = 7;
   auto competing = operation;
@@ -391,7 +391,7 @@ int wmain(int count, wchar_t **arguments) {
   vault.ensure_wallet_kek(101, wallet, operation);
   assert(vault.has_wallet_kek(wallet) && system.created == 1);
   assert(vault.has_any_wallet_key(0) && !vault.has_any_wallet_key(UINT32_MAX));
-  // 独立认证一次，不读取旧DEK；取消和重试各自拥有独立认证结果。
+  // 独立认证一次，不读取旧DEK；取消和重试各自拥有独立认证结果。 / Independent authentication once, do not read the old DEK; cancel and retry to have independent authentication results.
   const unsigned before_add = system.prompted;
   vault.authorize_add_accounts(111, wallet, competing);
   assert(system.prompted == before_add + 1 && system.decrypted == 0 && vault.idle());
@@ -406,7 +406,7 @@ int wmain(int count, wchar_t **arguments) {
   vault.ensure_wallet_kek(101, wallet, operation);
   assert(system.created == 1);
 
-  // 新追加操作复用原钥，不能触发创建认证或改变创建归属。
+  // 新追加操作复用原钥，不能触发创建认证或改变创建归属。 / The new additional operation reuses the original key, which cannot trigger the creation of authentication or change the creation attribution.
   const citizen_sdk::Bytes wrapped = vault.wrap_dek(102, wallet, competing, output.data());
   assert(system.created == 1 && system.prompted == prompts);
   assert(wrapped.size() == 256);
@@ -421,7 +421,7 @@ int wmain(int count, wchar_t **arguments) {
   assert(zero() && vault.idle());
   system.decrypt_fails = false;
 
-  // 同一操作重入不能消费/结束原操作的租约；拒绝路径仍清空它自己的输出。
+  // 同一操作重入不能消费/结束原操作的租约；拒绝路径仍清空它自己的输出。 / The same operation re-enters the lease that cannot consume/end the original operation; the rejection path still emptys its own output.
   system.on_unlock = [&] {
     std::array<uint8_t, 32> another_output{};
     another_output.fill(0xa5);
@@ -433,7 +433,7 @@ int wmain(int count, wchar_t **arguments) {
   system.on_unlock = {};
   assert(vault.idle());
 
-  // 合成认证回调同步重入另一实例退休：禁止解封旧 key，墓碑阻止再次 ensure。
+  // 合成认证回调同步重入另一实例退休：禁止解封旧 key，墓碑阻止再次 ensure。 / Synthetic authentication callback synchronously re-enters another instance to retire: it is forbidden to unblock the old key, and the tombstone prevents it from being ensured again.
   const unsigned decryptions = system.decrypted;
   system.on_unlock = [&] { other.retire_wallet_kek(wallet, competing); };
   fails(CITIZENSDK_ERROR_KEY_INVALIDATED, [&] { vault.unwrap_dek(6, wallet, wrapped, output.data()); });
@@ -455,23 +455,23 @@ int wmain(int count, wchar_t **arguments) {
   system.delete_fails = true;
   fails(CITIZENSDK_ERROR_UNAVAILABLE, [&] { vault.retire_wallet_kek(wallet, operation); });
   assert(!store.is_generation_active(wallet) && store.load_vault_object(wallet) &&
-      system.keys.count(cng_key_name(wallet)) == 1 && !vault.has_wallet_kek(wallet));
-  assert(vault.has_any_wallet_key(0)); // 元数据退休但系统删除失败，钥仍实际存在。
+      system.keys.count(cng_key_name(wallet, "")) == 1 && !vault.has_wallet_kek(wallet));
+  assert(vault.has_any_wallet_key(0)); // 元数据退休但系统删除失败，钥仍实际存在。 / The metadata is retired, but the system fails to delete it, and the key still exists.
   system.delete_fails = false;
   vault.retire_wallet_kek(wallet, operation);
-  assert(!store.load_vault_object(wallet) && system.keys.count(cng_key_name(wallet)) == 0);
+  assert(!store.load_vault_object(wallet) && system.keys.count(cng_key_name(wallet, "")) == 0);
   vault.retire_wallet_kek(wallet, operation);
 
-  // 模拟 PCP 已持久化但对象行尚未写入便崩溃；generation 定址仍能清理。
+  // 模拟 PCP 已持久化但对象行尚未写入便崩溃；generation 定址仍能清理。 / The simulation PCP has been persisted, but the object row collapses before it is written; generation addressing can still be cleaned up.
   wallet.generation[0] = 4;
   assert(store.ensure_generation(wallet, operation));
   const auto orphan = synthetic_object(wallet);
   system.keys.emplace(orphan.key_name, orphan);
-  assert(vault.has_any_wallet_key(0)); // 即使对象行尚未写入，也从系统枚举发现实际钥。
+  assert(vault.has_any_wallet_key(0)); // 即使对象行尚未写入，也从系统枚举发现实际钥。 / Even if the object row has not been written, the actual key can be found from the system enumeration.
   vault.retire_wallet_kek(wallet, operation);
   assert(system.keys.count(orphan.key_name) == 0 && !store.ensure_generation(wallet, operation));
 
-  // 对象已被同操作写入：生产 CAS 重复/写后错误路径确认同一提交，不删除成功方。
+  // 对象已被同操作写入：生产 CAS 重复/写后错误路径确认同一提交，不删除成功方。 / The object has been written by the same operation: the error path after the production CAS is repeated/written confirms the same submission, and the successful party is not deleted.
   wallet.generation[0] = 5;
   const unsigned deletions = system.deleted;
   system.on_create = [&] { other_store.store_vault_object_if_owned(wallet, operation, synthetic_object(wallet)); };
@@ -480,13 +480,13 @@ int wmain(int count, wchar_t **arguments) {
   assert(vault.has_wallet_kek(wallet) && system.deleted == deletions);
   vault.retire_wallet_kek(wallet, operation);
 
-  // CNG 返回后 ownership 被撤销：条件写入失败，不能在失败方路径擅自删 key。
+  // CNG 返回后 ownership 被撤销：条件写入失败，不能在失败方路径擅自删 key。 / Ownership is revoked after CNG is returned: the conditional writing failed, and the key cannot be deleted without authorization in the failed path.
   wallet.generation[0] = 6;
   system.on_create = [&] { other_store.retire_generation(wallet, competing); };
   const unsigned before_failure = system.deleted;
   fails(CITIZENSDK_ERROR_KEY_INVALIDATED, [&] { vault.ensure_wallet_kek(101, wallet, operation); });
   system.on_create = {};
-  assert(system.deleted == before_failure && system.keys.count(cng_key_name(wallet)) == 1);
+  assert(system.deleted == before_failure && system.keys.count(cng_key_name(wallet, "")) == 1);
   vault.retire_wallet_kek(wallet, operation);
   assert(system.keys.empty() && vault.idle() && other.idle());
   assert(!vault.has_any_wallet_key(0));

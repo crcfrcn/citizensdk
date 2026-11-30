@@ -1,8 +1,8 @@
-//! 定义模块和能力事实，并按实际资源计算能力状态。
+//! 定义模块和能力事实，并按实际资源计算能力状态。 / Define the module and capability facts, and calculate the capacity status according to the actual resources.
 
 #![forbid(unsafe_code)]
 
-// 依据模块选择和实际资源探测计算能力支持、就绪状态及失败原因。
+// 依据模块选择和实际资源探测计算能力支持、就绪状态及失败原因。 / According to the module selection and actual resources to detect the computing capacity support, readiness status and failure reasons.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -117,8 +117,8 @@ pub fn resolve_capabilities(
         } else if !probe.supported {
             Some(CapabilityReason::BuildUnsupported)
         } else if !probe.available {
-            // available=false 也用于“宿主探测尚未完成”。探测器给出的准确原因
-            // 优先于默认设备原因，避免把未知状态误报成实体设备故障。
+            // available=false 也用于“宿主探测尚未完成”。探测器给出的准确原因 / Available=false is also used for "host detection has not been completed". The exact reason given by the detector
+            // 优先于默认设备原因，避免把未知状态误报成实体设备故障。 / Take precedence over the default device cause to avoid misreporting the unknown status as a physical device failure.
             Some(
                 probe
                     .not_ready_reason
@@ -178,14 +178,14 @@ const fn dependencies(name: CapabilityName) -> &'static [CapabilityName] {
         // A complete signed extrinsic can be submitted without wallet/build
         // capabilities. Provider readiness remains an independent probe.
         CapabilityName::TransactionSubmit => &[ChainRead],
-        // 签名独立于钱包管理，但永远依赖真实设备金库与用户认证。
+        // 签名独立于钱包管理，但永远依赖真实设备金库与用户认证。 / Signing is independent of wallet management but always depends on the actual device vault and user authentication.
         LocalSigning => &[HardwareVault, UserAuthentication],
         History => &[ChainRead],
         BackgroundSync => &[ChainRead, History],
     }
 }
 
-// 唯一模块选择校验；在创建任何系统资源之前执行。
+// 唯一模块选择校验；在创建任何系统资源之前执行。 / Unique module selection verification; executed before creating any system resources.
 pub(crate) fn validate_modules(
     bits: u32,
 ) -> Result<crate::capability::Modules, crate::error::ContractError> {
@@ -228,10 +228,10 @@ use crate::error::ContractError;
 use crate::error::ContractErrorCode;
 use crate::error::ContractResult;
 
-/// 实例启用模块集合；位值与中央 CitizenSDK 字典保持一致。
+/// 实例启用模块集合；位值与中央 CitizenSDK 字典保持一致。 / The instance enables the module collection; the bit value is consistent with the central CitizenSDK dictionary.
 ///
-/// 模块选择与设备能力不同：未选模块不得装配资源；交易和历史必须显式选择链。
-/// 钱包与签名分别启用，钱包内部派生所需的密码学实现不代表开放公开签名入口。
+/// 模块选择与设备能力不同：未选模块不得装配资源；交易和历史必须显式选择链。 / Module selection is different from device capability: unselected modules are not allowed to assemble resources; transactions and history must explicitly select the chain.
+/// 钱包与签名分别启用，钱包内部派生所需的密码学实现不代表开放公开签名入口。 / Wallets and signatures are enabled separately, and the cryptographic implementation required for internal derivation of the wallet does not mean that the public signature entrance is open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Modules(u32);
 
@@ -264,7 +264,7 @@ impl Modules {
         self.0
     }
 
-    /// 判断请求的全部位，不能将任意一位相交误判为依赖已满足。
+    /// 判断请求的全部位，不能将任意一位相交误判为依赖已满足。 / Judging the total bit of the request, any intersection cannot be misjudged as the dependency is satisfied.
     pub const fn contains(self, bits: u32) -> bool {
         self.0 & bits == bits
     }
@@ -274,7 +274,7 @@ impl Modules {
     }
 }
 
-/// CitizenSDK 唯一正式能力名；不得增加近义别名制造第二套能力语义。
+/// CitizenSDK 唯一正式能力名；不得增加近义别名制造第二套能力语义。 / CitizenSDK is the only official capability name; it is not allowed to add a synonymous alias to create a second set of ability semantics.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum CapabilityName {
     ChainRead,
@@ -318,7 +318,7 @@ impl CapabilityName {
     }
 }
 
-/// 能力尚未 ready 的稳定原因。
+/// 能力尚未 ready 的稳定原因。 / The reason for the stability that the ability is not ready.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CapabilityReason {
     BuildUnsupported,
@@ -350,7 +350,7 @@ impl CapabilityReason {
     }
 }
 
-/// 单项能力在当前构建、设备、宿主配置和运行时中的完整状态。
+/// 单项能力在当前构建、设备、宿主配置和运行时中的完整状态。 / The complete state of a single capability in the current build, device, host configuration and runtime.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CapabilityStatus {
     name: CapabilityName,
@@ -428,7 +428,7 @@ impl CapabilityStatus {
     }
 }
 
-/// 一次原子读取的完整能力快照。
+/// 一次原子读取的完整能力快照。 / A snapshot of the complete capability of an atomic reading.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CapabilitySnapshot {
     revision: u64,
@@ -436,7 +436,7 @@ pub struct CapabilitySnapshot {
 }
 
 impl CapabilitySnapshot {
-    /// 快照必须把十个正式能力各包含一次，防止“未返回”被上层误当成 false 或 true。
+    /// 快照必须把十个正式能力各包含一次，防止“未返回”被上层误当成 false 或 true。 / The snapshot must contain each of the ten official capabilities once to prevent "not returned" from being mistaken for false or true by the upper layer.
     pub fn try_new(revision: u64, mut statuses: Vec<CapabilityStatus>) -> ContractResult<Self> {
         let names: BTreeSet<_> = statuses.iter().map(CapabilityStatus::name).collect();
         let expected: BTreeSet<_> = CapabilityName::ALL.into_iter().collect();

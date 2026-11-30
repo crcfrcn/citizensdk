@@ -1,4 +1,4 @@
-# 仅用安装后的公开接口编译Windows C和C++消费者。
+# 仅用安装后的公开接口编译Windows C和C++消费者。 / Only use the installed public interface to compile Windows C and C++ consumers.
 
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -38,7 +38,7 @@ endforeach()
 if(NOT IS_DIRECTORY "${CITIZENSDK_CONSUMER_PREFIX}")
   message(FATAL_ERROR "CitizenSDK installation prefix is missing")
 endif()
-# state 可以尚不存在；只有原生 Host 可按 SID/保护 DACL 创建，不能由 CMake mkdir。
+# state 可以尚不存在；只有原生 Host 可按 SID/保护 DACL 创建，不能由 CMake mkdir。 / State can not exist yet; only native Host can be created by SID/protect DACL, not by CMake mkdir.
 get_filename_component(_sdk_source "${CMAKE_CURRENT_LIST_DIR}/../.." REALPATH)
 string(TOLOWER "${_sdk_source}" _sdk_source_lower)
 foreach(_path "${CMAKE_BINARY_DIR}" "${CITIZENSDK_TEST_WORK_DIR}" "${CITIZENSDK_CONSUMER_PREFIX}")
@@ -49,7 +49,7 @@ foreach(_path "${CMAKE_BINARY_DIR}" "${CITIZENSDK_TEST_WORK_DIR}" "${CITIZENSDK_
   endif()
 endforeach()
 
-# EXACT + 固定 Config 目录杜绝系统包注册表、PATH 或另外一轮安装的碰巧命中。
+# EXACT + 固定 Config 目录杜绝系统包注册表、PATH 或另外一轮安装的碰巧命中。 / EXACT + fixed Config directory eliminates the accidental hit of the system package registry, PATH or another round of installation.
 set(_package_dir "${CITIZENSDK_CONSUMER_PREFIX}/lib/Windows/cmake/CitizenSDK")
 set(CitizenSDK_DIR "${_package_dir}")
 find_package(CitizenSDK ${CITIZENSDK_CONSUMER_VERSION} EXACT CONFIG REQUIRED
@@ -82,7 +82,7 @@ foreach(_kind Core Host)
   list(APPEND _configs ${CMAKE_CONFIGURATION_TYPES} ${CMAKE_BUILD_TYPE}
     DEBUG RELEASE RELWITHDEBINFO MINSIZEREL PROFILE NOCONFIG)
   list(REMOVE_DUPLICATES _configs)
-  # 配置映射也可能选择未列在 IMPORTED_CONFIGURATIONS 的属性，必须一并检查。
+  # 配置映射也可能选择未列在 IMPORTED_CONFIGURATIONS 的属性，必须一并检查。 / THE CONFIGURATION MAPPING MAY ALSO SELECT ATTRIBUTES THAT ARE NOT LISTED IN IMPORTED_CONFIGURATIONS, WHICH MUST BE CHECKED ALSO.
   set(_mapped_configs)
   foreach(_config IN LISTS _configs)
     string(TOUPPER "${_config}" _upper)
@@ -134,10 +134,15 @@ foreach(_kind Core Host)
   endforeach()
 endforeach()
 if(NOT CITIZENSDK_ASSET_DIR STREQUAL
-   "${CITIZENSDK_CONSUMER_PREFIX}/share/citizensdk/chain")
+   "${CITIZENSDK_CONSUMER_PREFIX}/share/citizensdk/chains")
   message(FATAL_ERROR "CitizenSDK consumer must use the installed chain assets")
 endif()
-foreach(_asset manifest.json chainspec.json light_sync_state.json)
+file(GLOB _country_assets RELATIVE "${CITIZENSDK_ASSET_DIR}" "${CITIZENSDK_ASSET_DIR}/citizenchain-??.json")
+list(LENGTH _country_assets _country_count)
+if(NOT _country_count EQUAL 195)
+  message(FATAL_ERROR "SDK requires exactly 195 national files")
+endif()
+foreach(_asset IN LISTS _country_assets)
   if(NOT EXISTS "${CITIZENSDK_ASSET_DIR}/${_asset}" OR
      IS_DIRECTORY "${CITIZENSDK_ASSET_DIR}/${_asset}" OR
      IS_SYMLINK "${CITIZENSDK_ASSET_DIR}/${_asset}")
@@ -151,7 +156,7 @@ set_target_properties(citizensdk_c_consumer PROPERTIES C_STANDARD 11 C_STANDARD_
 add_executable(citizensdk_cpp_consumer "${CMAKE_CURRENT_LIST_DIR}/../../core/tests/cpp/consumer.cc")
 set_target_properties(citizensdk_cpp_consumer PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
 set(_runtime_dir "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>")
-# 单一复制目标避免两个并行链接任务同时改写 DLL；复制后逐字节比较，不依赖 PATH。
+# 单一复制目标避免两个并行链接任务同时改写 DLL；复制后逐字节比较，不依赖 PATH。 / A single replication target avoids two parallel link tasks from rewriting DLL at the same time; after copying, it is compared by byte and does not depend on PATH.
 add_custom_target(citizensdk_consumer_runtime
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_runtime_dir}"
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -176,7 +181,7 @@ add_test(NAME citizensdk_c_consumer COMMAND citizensdk_c_consumer
   "${CITIZENSDK_TEST_WORK_DIR}" "${CITIZENSDK_ASSET_DIR}" "${_runtime_dir}")
 add_test(NAME citizensdk_cpp_consumer COMMAND citizensdk_cpp_consumer
   "${CITIZENSDK_TEST_WORK_DIR}" "${CITIZENSDK_ASSET_DIR}")
-# 不设置 PASS_REGULAR_EXPRESSION：它会让成功字样掩盖非零退出。
-# 构建器另检查 verbose 输出中两个成功标记各一次，同时要求真实 CTest exit=0。
+# 不设置 PASS_REGULAR_EXPRESSION：它会让成功字样掩盖非零退出。 / Do not set PASS_REGULAR_EXPRESSION: It will make the word success mask the non-zero exit.
+# 构建器另检查 verbose 输出中两个成功标记各一次，同时要求真实 CTest exit=0。 / The builder checks the two successful marks in the verbose output once each, and requires the real CTest exit=0.
 set_tests_properties(citizensdk_c_consumer citizensdk_cpp_consumer
   PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE LABELS "CitizenSDK;WindowsConsumer")

@@ -1,8 +1,8 @@
-// 定义Dart公开错误、通用失败阶段和安全诊断数据。
+// 定义Dart公开错误、通用失败阶段和安全诊断数据。 / Define Dart public error, general failure stage and security diagnosis data.
 
 part of '../citizen_sdk.dart';
 
-/// 与 CitizenSDK C ABI 2 一一对应的稳定错误分类。
+/// 与 CitizenSDK C ABI 2 一一对应的稳定错误分类。 / Stable error classification corresponding to CitizenSDK C ABI 2 one by one.
 enum CitizenSdkErrorCode {
   invalidArgument,
   invalidHandle,
@@ -28,7 +28,7 @@ enum CitizenSdkErrorCode {
   cancelled,
 }
 
-/// 与错误类别正交的通用失败阶段；数值由 C ABI 冻结，不能承载 App 业务语义。
+/// 与错误类别正交的通用失败阶段；数值由 C ABI 冻结，不能承载 App 业务语义。 / The general failure stage orthogonal to the error category; the value is frozen by C ABI and cannot carry the semantics of App business.
 enum CitizenSdkFailureStage {
   admission,
   validation,
@@ -40,7 +40,7 @@ enum CitizenSdkFailureStage {
   teardown,
 }
 
-/// 原生 Core、宿主服务或严格 channel 解码返回的稳定异常。
+/// 原生 Core、宿主服务或严格 channel 解码返回的稳定异常。 / Stable anomalies returned by native Core, host service or strict channel decoding.
 final class CitizenSdkException implements Exception {
   const CitizenSdkException({
     required this.code,
@@ -75,7 +75,7 @@ final class CitizenSdkException implements Exception {
       };
   final String message;
 
-  /// 失败跨公开调用边界后，必须属于现行通道方法闭集；边界前可为空。
+  /// 失败跨公开调用边界后，必须属于现行通道方法闭集；边界前可为空。 / After failing to cross the public call boundary, it must belong to the current channel method closed set; it can be empty before the boundary.
   final String? method;
   final String? sessionId;
   final int? requestSequence;
@@ -85,7 +85,7 @@ final class CitizenSdkException implements Exception {
       'CitizenSdkException(${code.name}/${stage.name}${method == null ? '' : '@$method'}): $message';
 }
 
-/// SDK安全诊断只携带闭集事实；不接受异常原文、账户或秘密。
+/// SDK安全诊断只携带闭集事实；不接受异常原文、账户或秘密。 / SDK security diagnosis only carries closed set facts; abnormal original text, account or secret are not accepted.
 final class CitizenSdkDiagnostic {
   const CitizenSdkDiagnostic._(
     this.method,

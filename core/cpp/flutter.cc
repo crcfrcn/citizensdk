@@ -1,21 +1,25 @@
-// 实现Linux和Windows共用的Flutter会话、资源调用及事件接线。
+// 实现Linux和Windows共用的Flutter会话、资源调用及事件接线。 / Realize Flutter sessions, resource calls and event wiring shared by Linux and Windows.
 
 #include "flutter.hpp"
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include <bcrypt.h>
 #include <windows.h>
-#else // 系统差异
+#else // 系统差异 / System differences
 #include <sys/random.h>
-#endif // 系统差异
+#endif // 系统差异 / System differences
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <future>
-#if defined(_WIN32) // 系统差异
-#else               // 系统差异
+#include <fstream>
+#include <iterator>
+#if defined(_WIN32) // 系统差异 / System differences
+#else               // 系统差异 / System differences
 #include <cerrno>
-#endif // 系统差异
+#endif // 系统差异 / System differences
 #include "citizensdk_qr.h"
 #include "request.hpp"
 #include <exception>
@@ -28,7 +32,7 @@
 #include <vector>
 
 namespace citizen_sdk::flutter {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 
 bool allow_close_without_core(bool close_attempted,
                               citizensdk_lifecycle_t checkpoint_state,
@@ -50,8 +54,8 @@ bool allow_close_without_core(bool close_attempted,
                         "CitizenSDK Host Core ownership is unavailable");
 }
 
-#else  // 系统差异
-#endif // 系统差异
+#else  // 系统差异 / System differences
+#endif // 系统差异 / System differences
 namespace {
 
 citizensdk_bytes_view_t view(const std::vector<uint8_t> &bytes) noexcept {
@@ -78,7 +82,7 @@ std::vector<uint8_t> qr_core_output(Call call, uint64_t maximum = 65536) {
   return output;
 }
 
-// 只检查真实Core结果的ABI/类型/错误阶段，不从展示文本推断成功。
+// 只检查真实Core结果的ABI/类型/错误阶段，不从展示文本推断成功。 / Only check the ABI/type/error stage of the real Core results, and do not infer success from the display text.
 void require_result(citizensdk_result_handle_t result,
                     citizensdk_result_kind_t kind) {
   citizensdk_result_info_t info{};
@@ -114,13 +118,14 @@ public:
   using ResourceObserver = std::function<void(std::string, Value)>;
   Resources(const Config &config, Scheduler queue, TextureFactory textures)
       : schedule_(std::move(queue)), textures_(std::move(textures)) {
-    const auto storage = config.storage_root.u8string(),
-               assets = config.asset_root.u8string();
+    const auto storage = config.storage_root.u8string();
     citizensdk_host_config_v1_t options{};
     options.struct_size = sizeof(options);
     options.abi_version = CITIZENSDK_HOST_ABI_VERSION;
     options.storage_root_utf8 = bytes_view(storage);
-    options.asset_root_utf8 = bytes_view(assets);
+    options.country_code = bytes_view(config.country_code);
+    options.network_config = view(config.network_config);
+    options.isolated_storage = config.isolated_storage ? 1 : 0;
     options.application_id_utf8 = bytes_view(config.application_id);
     options.parent = config.parent;
     throw_if_error(citizensdk_host_create(&options, config.modules, &host_),
@@ -337,7 +342,7 @@ public:
           } catch (...) {
             failure = std::current_exception();
           }
-          // 有限worker拥有Host至两个同步投影返回；关闭仍由同一路由等待此终态。
+          // 有限worker拥有Host至两个同步投影返回；关闭仍由同一路由等待此终态。 / The limited worker has Host to return to two synchronous projections; the shutdown is still waiting for this terminal state by the same route.
           --self->image_jobs_;
           completion([result = std::move(result), failure]() mutable {
             if (failure)
@@ -425,10 +430,10 @@ public:
       throw ContractFailure(code, "CitizenSDK credential cancellation failed");
   }
   bool cancel(citizensdk_request_id_t request) {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
     require_open();
-#else  // 系统差异
-#endif // 系统差异
+#else  // 系统差异 / System differences
+#endif // 系统差异 / System differences
     const auto code = citizensdk_cancel_request(core_, request);
     if (code != CITIZENSDK_OK && code != CITIZENSDK_ERROR_NOT_FOUND &&
         code != CITIZENSDK_ERROR_INVALID_HANDLE)
@@ -436,7 +441,7 @@ public:
     return code == CITIZENSDK_OK;
   }
   citizensdk_lifecycle_t lifecycle_state() {
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
     if (!host_)
       throw ContractFailure(CITIZENSDK_ERROR_INVALID_STATE, "Host retired");
     citizensdk_handle_t core = 0;
@@ -444,13 +449,13 @@ public:
     if (allow_close_without_core(close_attempted_, checkpoint_state_, status,
                                  core))
       return checkpoint_state_;
-#else  // 系统差异
+#else  // 系统差异 / System differences
     if (!host_)
       throw ContractFailure(CITIZENSDK_ERROR_INVALID_STATE, "Host retired");
     const auto core = core_;
     if (core == 0 && close_attempted_)
       return checkpoint_state_;
-#endif // 系统差异
+#endif // 系统差异 / System differences
     citizensdk_lifecycle_t state{};
     const auto code = citizensdk_get_lifecycle(core, &state);
     if (code)
@@ -523,13 +528,13 @@ private:
 };
 std::string random_session_id() {
   std::array<uint8_t, 16> bytes{};
-#if defined(_WIN32) // 系统差异
-  // Windows 系统 CSPRNG；session 只是公开路由标识，不是钱包/登录凭据。
+#if defined(_WIN32) // 系统差异 / System differences
+  // Windows 系统 CSPRNG；session 只是公开路由标识，不是钱包/登录凭据。 / Windows system CSPRNG; session is just a public routing identification, not a wallet/login credentials.
   if (::BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()),
                         BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
     throw ContractFailure(CITIZENSDK_ERROR_UNAVAILABLE,
                           "CitizenSDK session entropy is unavailable");
-#else  // 系统差异
+#else  // 系统差异 / System differences
   std::size_t done = 0;
   while (done < bytes.size()) {
     const auto count = getrandom(bytes.data() + done, bytes.size() - done, 0);
@@ -540,7 +545,7 @@ std::string random_session_id() {
                             "CitizenSDK session entropy is unavailable");
     done += static_cast<std::size_t>(count);
   }
-#endif // 系统差异
+#endif // 系统差异 / System differences
   static constexpr char hex[] = "0123456789abcdef";
   std::string value;
   value.reserve(32);
@@ -607,7 +612,7 @@ void PrivateKeyResource::bind(uint64_t secret) {
   if (revoked) {
     try {
       request_close();
-    } catch (...) { /* 保留所有权，Host关闭钩子继续请求。 */
+    } catch (...) { /* 保留所有权，Host关闭钩子继续请求。 / All rights reserved, Host closes the hook to continue the request. */
     }
   }
 }
@@ -626,7 +631,7 @@ int32_t PrivateKeyResource::authorizing(void *raw, uint64_t secret,
       return CITIZENSDK_ERROR_INTEGRITY;
     self->secret_ = secret;
     self->host_operation_ = operation;
-    // 此OK仅接纳准确授权关联；后续实际Vault仍须使用真实凭据完成解密，绝非认证成功。
+    // 此OK仅接纳准确授权关联；后续实际Vault仍须使用真实凭据完成解密，绝非认证成功。 / This OK only accepts accurate authorization associations; the subsequent actual Vault still needs to use real credentials to complete the decryption, which is by no means successful authentication.
     return CITIZENSDK_OK;
   } catch (...) {
     return CITIZENSDK_ERROR_INTERNAL;
@@ -661,7 +666,7 @@ void PrivateKeyResource::settled(void *raw, uint64_t secret,
     static_cast<PrivateKeyResource *>(raw)->stage(secret, code);
   } catch (...) {
     std::terminate();
-  } // 不能跨C边界抛出或丢弃仍由Core借用的context。
+  } // 不能跨C边界抛出或丢弃仍由Core借用的context。 / The context that is still borrowed by Core cannot be thrown or discarded across the C boundary.
 }
 
 void PrivateKeyResource::deliver_failure(Completion completion,
@@ -670,10 +675,10 @@ void PrivateKeyResource::deliver_failure(Completion completion,
     return;
   const auto self = shared_from_this();
   completion([self, code]() -> Value {
-    // producer由平台线程领取；不在receiver借用回调内反调Core。
+    // producer由平台线程领取；不在receiver借用回调内反调Core。 / Producer is collected by the platform thread; Core is not reversed in the receiver's callback.
     try {
       self->request_close();
-    } catch (...) { /* 打开/查看交付原错误，关闭仍可重试。 */
+    } catch (...) { /* 打开/查看交付原错误，关闭仍可重试。 / Opening/revealing delivers the original error; closure remains retryable. */
     }
     throw ContractFailure(code,
                           "Private key resource did not become available");
@@ -735,7 +740,7 @@ Value PrivateKeyResource::take_secret() {
   if (delivered_ || !bytes_ || bytes_->value.size() != 32)
     throw ContractFailure(CITIZENSDK_ERROR_INTEGRITY,
                           "Private key delivery is invalid");
-  // 只在平台线程最终领取时交付，排队阶段不持有脱离撤销控制的明文结果。
+  // 只在平台线程最终领取时交付，排队阶段不持有脱离撤销控制的明文结果。 / Deliver only when the platform thread finally claims the result; do not queue plaintext results outside revocation control.
   auto result = Value::list({Value::sensitive_bytes(std::move(bytes_->value))});
   bytes_.reset();
   delivered_ = true;
@@ -776,14 +781,14 @@ void PrivateKeyResource::request_close() {
     secret = secret_;
   }
   if (secret == 0)
-    return; // 接纳仍未返回；bind负责补发已登记的关闭。
+    return; // 接纳仍未返回；bind负责补发已登记的关闭。 / The acceptance has not been returned; bind is responsible for reissing the registered closure.
   const auto cancel = controls_.cancel(core_, secret);
   if (cancel != CITIZENSDK_OK && cancel != CITIZENSDK_ERROR_NOT_FOUND)
     throw ContractFailure(cancel, "Private key cancellation failed");
   const auto finish = controls_.finish(core_, secret);
   if (finish != CITIZENSDK_OK && finish != CITIZENSDK_ERROR_NOT_FOUND)
     throw ContractFailure(finish, "Private key finish was not accepted");
-  // NOT_FOUND也必须等待该请求真实terminal，不能在这里补造closed。
+  // NOT_FOUND也必须等待该请求真实terminal，不能在这里补造closed。 / NOT_FOUND must also wait for the real terminal of the request, and closed cannot be made up here.
 }
 
 void PrivateKeyResource::close(Completion completion) {
@@ -842,13 +847,13 @@ void PrivateKeyResource::terminal(citizensdk_error_code_t code) {
       code == CITIZENSDK_OK ? CITIZENSDK_ERROR_CANCELLED : code;
   deliver_failure(std::move(opened), failure);
   deliver_failure(std::move(revealed), failure);
-  // 业务错误已由打开/查看交付；真实Core请求结束才使close成功，认证取消不是关闭失败。
+  // 业务错误已由打开/查看交付；真实Core请求结束才使close成功，认证取消不是关闭失败。 / Business errors have already been delivered by opening/revealing; close succeeds only when the actual Core request ends, and authentication cancellation is not a closure failure.
   for (auto &completion : closing)
     completion([] { return Value::list({}); });
   if (closed) {
     try {
       closed(granted);
-    } catch (...) { /* 真实终态已记录；下一次平台入口继续排空。 */
+    } catch (...) { /* 真实终态已记录；下一次平台入口继续排空。 / The actual terminal state is recorded; continue draining at the next platform entry. */
     }
   }
 }
@@ -876,7 +881,7 @@ struct CaptureResource::State final {
   std::map<uint64_t, std::pair<Method, Completion>> pending;
   std::vector<Completion> closing;
   std::shared_ptr<CaptureTexture> texture;
-  // 只有anchor、最新帧及交付代际跨线程；业务/Flutter状态始终只在平台线程读写。
+  // 只有anchor、最新帧及交付代际跨线程；业务/Flutter状态始终只在平台线程读写。 / Only the anchor, latest frame, and delivery generation cross threads; business and Flutter state are always accessed only on the platform thread.
   std::mutex lock;
   std::shared_ptr<CaptureResource> anchor;
   std::shared_ptr<const std::vector<uint8_t>> latest;
@@ -929,7 +934,7 @@ void CaptureResource::enqueue(std::function<void()> action) noexcept {
   try {
     state_->schedule(std::move(action));
   } catch (...) {
-    // 排队失败不等于设备/纹理已释放；保有资源，禁止虚报完成或继续裸指针析构。
+    // 排队失败不等于设备/纹理已释放；保有资源，禁止虚报完成或继续裸指针析构。 / The failure of queuing does not mean that the device/texture has been released; keep the resources, and it is forbidden to falsely report the completion or continue the bare pointer deconstruction.
     std::lock_guard<std::mutex> guard(state_->lock);
     if (!state_->anchor)
       state_->anchor = shared_from_this();
@@ -949,7 +954,7 @@ void CaptureResource::release(void *raw) noexcept {
   }
   if (!owner)
     return;
-  // Host已经归还自身租约；这里只排队，不从release反调Host。
+  // Host已经归还自身租约；这里只排队，不从release反调Host。 / Host has returned his lease; only queue up here, do not reverse Host from release.
   self.enqueue([owner] {
     owner->state_->host_released = true;
     owner->finish_close();
@@ -1000,7 +1005,7 @@ void CaptureResource::opened(void *raw, uint64_t native,
     if (code != CITIZENSDK_OK) {
       s.terminal = code;
       return;
-    } // 失败也等Host最终release。
+    } // 失败也等Host最终release。 / Failure also waits for the final release of Host.
     if (s.revoked)
       return;
     try {
@@ -1201,7 +1206,7 @@ void CaptureResource::begin_texture_close() {
   } catch (...) {
     s.texture_closing = false;
     throw;
-  } // 注销失败仍保有纹理，可再次关闭。
+  } // 注销失败仍保有纹理，可再次关闭。 / If the logout fails, the texture is still retained and can be closed again.
 }
 void CaptureResource::request_close() {
   auto &s = *state_;
@@ -1215,7 +1220,7 @@ void CaptureResource::request_close() {
     const auto operation = ++s.operation;
     s.delivery_epoch.store(operation);
     const auto code = s.controls.control(s.host, s.native, operation, 4, 0);
-    // 已从Host表移除的资源仍要等已排队release，不能直接认定关闭。
+    // 已从Host表移除的资源仍要等已排队release，不能直接认定关闭。 / The resources that have been removed from the Host table still have to wait for the queued release, and cannot be directly determined to be closed.
     if (code != CITIZENSDK_OK && code != CITIZENSDK_ERROR_NOT_FOUND)
       throw ContractFailure(code, "采集关闭接纳失败");
   }
@@ -1305,7 +1310,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
   struct CredentialReply;
   struct Session final {
     std::string id;
-    // 只保存闭集方法、阶段和错误码，不保存route、参数或异常文本。
+    // 只保存闭集方法、阶段和错误码，不保存route、参数或异常文本。 / Retain only the closed sets of methods, stages, and error codes; do not retain routes, arguments, or exception text.
     std::vector<Value> diagnostics;
     std::shared_ptr<Resources> transport;
 
@@ -1328,21 +1333,21 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
   std::thread::id owner;
   std::map<std::string, std::shared_ptr<Session>> sessions;
   EventSink sink;
-  // 仅系统资源控制留在平台线程，普通业务已由Dart直接调用Core。
+  // 仅系统资源控制留在平台线程，普通业务已由Dart直接调用Core。 / Only the system resource control remains in the platform thread, and the general business has been directly called Core by Dart.
 
   // The callback thread snapshots epoch under this lock; all Flutter objects
   // remain UI-owned and are never accessed from that thread.
   std::mutex epoch_lock;
   uint64_t epoch{};
   bool detached{};
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
   bool detach_started{};
-#else  // 系统差异
-#endif // 系统差异
+#else  // 系统差异 / System differences
+#endif // 系统差异 / System differences
   std::shared_ptr<State> detached_owner;
   void retain_detached_state() {
-    // detach 只撤销 Flutter 回调，不等于原生操作完成。自保活无需新增线程或
-    // 分配全局队列；待已接受请求排空后解除，再交既有 Host supervisor。
+    // detach 只撤销 Flutter 回调，不等于原生操作完成。自保活无需新增线程或 / Detach only cancels the Flutter callback, which is not equivalent to the completion of the native operation. There is no need to add new threads for self-prolife or
+    // 分配全局队列；待已接受请求排空后解除，再交既有 Host supervisor。 / Allocate the global queue, releasing it after accepted requests drain before handing control to the existing Host supervisor.
     if (!detached_owner)
       detached_owner = shared_from_this();
   }
@@ -1492,7 +1497,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
           settle_credential(session, challenge.host_operation_id, std::nullopt);
         }
       });
-      // deferred复用C++凭据适配器的既有等待线程，不为Flutter另开一个等待线程。
+      // deferred复用C++凭据适配器的既有等待线程，不为Flutter另开一个等待线程。 / Deferred reuses the existing waiting thread of the C++ credentials adapter, and does not open another waiting thread for Flutter.
       return std::async(
           std::launch::deferred,
           [weak, target, challenge,
@@ -1564,6 +1569,12 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
       session = std::make_shared<Session>();
       session->id = random_session_id();
       source.config.modules = request.modules;
+      source.config.country_code = request.country_code;
+      source.config.network_config = request.network_config;
+      if (!request.storage_root.empty()) {
+        source.config.storage_root = std::filesystem::u8path(request.storage_root);
+        source.config.isolated_storage = true;
+      }
       if (request.has_credential_provider) {
         std::weak_ptr<State> weak = shared_from_this();
         std::weak_ptr<Session> target = session;
@@ -1604,8 +1615,8 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
             }
           });
       const auto initial_state = session->transport->lifecycle_state();
-      // open 的固定合同是 created / eventSequence 1；其它合法生命周期也
-      // 不能冒充新 session，否则 Dart 会拒绝响应并失去该原生实例的身份。
+      // open 的固定合同是 created / eventSequence 1；其它合法生命周期也 / The fixed contract of open is created / eventSequence 1; other legal lifecycles are also
+      // 不能冒充新 session，否则 Dart 会拒绝响应并失去该原生实例的身份。 / Do not pretend to be a new session, otherwise Dart will refuse to respond and lose the identity of the native instance.
       if (initial_state != CITIZENSDK_LIFECYCLE_CREATED)
         throw ContractFailure(
             CITIZENSDK_ERROR_INTEGRITY,
@@ -1684,7 +1695,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
           std::lock_guard<std::mutex> guard(session->lock);
           if (route->terminal_seen)
             return;
-          // 这里只结束该资源控制调用；长期Core/相机/纹理所有权分别保有至真实排空。
+          // 这里只结束该资源控制调用；长期Core/相机/纹理所有权分别保有至真实排空。 / End only this resource-control call; retain separate ownership of long-lived Core, camera, and texture resources until each actually drains.
           route->projection = std::move(project);
           route->terminal_seen = true;
           route->completed = true;
@@ -1856,7 +1867,7 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
         if (!entry.second->terminal_seen && entry.second->native_id != 0)
           ids.push_back(entry.second->native_id);
     }
-    // 快照后锁外请求取消，真实completion仍保有对应路由和所有权。
+    // 快照后锁外请求取消，真实completion仍保有对应路由和所有权。 / After the snapshot, the out-of-lock request is canceled, and the real completion still retains the corresponding route and ownership.
     for (const auto id : ids)
       (void)session->transport->cancel(id);
   }
@@ -1929,6 +1940,38 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
                             "Reply required");
     if (is_detached()) {
       reply(failure(CITIZENSDK_ERROR_UNAVAILABLE, "Engine detached", request));
+      return;
+    }
+    if (request.method == Method::validate_network) {
+      std::optional<Reply> outcome;
+      try {
+        const auto module_status = citizensdk_validate_modules(request.modules);
+        if (module_status != CITIZENSDK_OK)
+          throw ContractFailure(module_status,"模块选择无效");
+        if (request.country_code.size()!=2 || !std::all_of(request.country_code.begin(),request.country_code.end(),[](char c){return c>='A' && c<='Z';}))
+          throw ContractFailure(CITIZENSDK_ERROR_INVALID_ARGUMENT,"国家代码须为两位大写字母");
+        auto source = environment(request.modules);
+        const auto path = source.config.asset_root / ("citizenchain-" + std::string{static_cast<char>(std::tolower(request.country_code[0])), static_cast<char>(std::tolower(request.country_code[1]))} + ".json");
+        std::error_code read_error;
+        const auto length = std::filesystem::file_size(path, read_error);
+        if (read_error || length == 0 || length > 16 * 1024 * 1024)
+          throw ContractFailure(CITIZENSDK_ERROR_INTEGRITY, "国家配置长度无效");
+        std::ifstream file(path, std::ios::binary);
+        std::vector<uint8_t> network(static_cast<std::size_t>(length));
+        file.read(reinterpret_cast<char *>(network.data()), static_cast<std::streamsize>(network.size()));
+        if (!file || file.peek() != std::char_traits<char>::eof())
+          throw ContractFailure(CITIZENSDK_ERROR_INTEGRITY, "国家配置缺失或不可读");
+        const auto checked = qr_core_output([&](uint8_t *out, uint64_t size, uint64_t *length) {
+          return citizensdk_validate_network(bytes_view(request.country_code), view(network), request.modules, out, size, length);
+        });
+        (void)checked;
+        outcome = success(request, Value::list({Value::bytes(std::move(network))}));
+      } catch (const ContractFailure &error) {
+        outcome = failure(error.code, error.what(), request, error.stage);
+      } catch (...) {
+        outcome = failure(CITIZENSDK_ERROR_INTEGRITY, "国家配置不可用", request);
+      }
+      reply(std::move(*outcome));
       return;
     }
     if (request.method == Method::open) {
@@ -2017,27 +2060,27 @@ struct Sessions::State final : std::enable_shared_from_this<State> {
     }
     advance_epoch();
     sink = {};
-    // 失去唯一凭据回包通道后撤销本实例实际挑战，不能无限保留一个不可见等待。
+    // 失去唯一凭据回包通道后撤销本实例实际挑战，不能无限保留一个不可见等待。 / After losing the unique credentials and returning the package channel, cancel the actual challenge of this instance, and you can't keep an invisible wait indefinitely.
     for (const auto &entry : sessions)
       cancel_credentials(entry.second);
   }
 
   void detach() noexcept {
-#if defined(_WIN32) // 系统差异
-    // 同一收口只执行一次；订阅失效标记仍保留其原有安全语义。
+#if defined(_WIN32) // 系统差异 / System differences
+    // 同一收口只执行一次；订阅失效标记仍保留其原有安全语义。 / Finalize the same operation only once; the subscription invalidation marker retains its existing security semantics.
     if (detach_started)
       return;
     detach_started = true;
-#else  // 系统差异
-#endif // 系统差异
+#else  // 系统差异 / System differences
+#endif // 系统差异 / System differences
        // This method is called synchronously by plugin dispose on its owner
     // thread, before messenger handles are retired. Host callbacks never wait
     // for this UI thread, so Host's callback barrier cannot deadlock it.
-#if defined(_WIN32) // 系统差异
-#else               // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
+#else               // 系统差异 / System differences
     if (is_detached())
       return;
-#endif              // 系统差异
+#endif              // 系统差异 / System differences
     try {
       advance_epoch(true);
     } catch (...) {

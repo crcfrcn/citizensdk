@@ -162,8 +162,8 @@ impl<T> NonFinalizedTree<T> {
                     now_from_unix_epoch,
                 },
                 (FinalizedConsensus::Pow, Some(BlockConsensus::Pow)) => {
-                    // 轻客户端不做完整 PoW 哈希验证（安全性由 GRANDPA 最终性保证），
-                    // difficulty 值仅用于格式校验。
+                    // 轻客户端不做完整 PoW 哈希验证（安全性由 GRANDPA 最终性保证）， / The light client does not perform full PoW hash verification; its security is provided by GRANDPA finality,
+                    // difficulty 固定传入 1；PoW 格式校验入口不读取该值。 / difficulty is passed as 1; the PoW format-checking entry point does not read this value.
                     verify::header_only::ConfigConsensus::Pow { difficulty: 1 }
                 }
                 (FinalizedConsensus::Unknown, None) => {

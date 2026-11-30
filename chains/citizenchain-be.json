@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-be",
+  "properties": {
+    "countryCode": "BE",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 33,
+    "tokenSymbol": "BEF",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.nbb.be/"
+  },
+  "name": "CitizenChainBE",
+  "chainType": "Live",
+  "protocolId": "citizenchain-be"
+}

@@ -1,4 +1,4 @@
-//! 先持久化待发交易，再提交并核验准确终态，协调取消和错误。
+//! 先持久化待发交易，再提交并核验准确终态，协调取消和错误。 / First, make the pending transaction persistent, and then submit and verify the accurate final state, and coordinate the cancellation and error.
 
 use std::sync::Arc;
 
@@ -35,7 +35,7 @@ impl TransactionExecutionCancellation {
         self.signal.cancel();
     }
 
-    /// ABI在无效回扫后决定保留会话时读取同一个真实执行取消信号。
+    /// ABI在无效回扫后决定保留会话时读取同一个真实执行取消信号。 / ABI reads the same real execution cancellation signal when it decides to keep the session after invalid backsweeping.
     pub fn is_cancelled(&self) -> bool {
         self.signal.is_cancelled()
     }
@@ -121,7 +121,7 @@ pub(crate) async fn persist_submit_and_verify_exact(
         };
         let Some(item) = next else { break };
         let item = item?;
-        // 闭集事件名不携带区块、节点、账户或原始错误文本。
+        // 闭集事件名不携带区块、节点、账户或原始错误文本。 / The closed set of event names contains no blocks, nodes, accounts, or raw error text.
         crate::transaction::diagnostic::event(match &item {
             ExtrinsicWatchEvent::Ready => "watch_ready",
             ExtrinsicWatchEvent::Broadcast { .. } => "watch_broadcast",

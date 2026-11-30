@@ -1,10 +1,10 @@
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。
+// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
-// 关联真实异步操作的公开标识、完成值和取消能力。
+// 关联真实异步操作的公开标识、完成值和取消能力。 / The public identification, completion value and cancellation ability associated with real asynchronous operations.
 
 import Foundation
 
-/// 原生公开操作的非秘密编号；与Core request_id独立，全进程单调且不回绕。
+/// 原生公开操作的非秘密编号；与Core request_id独立，全进程单调且不回绕。 / The non-secret number of the native public operation; independent of Core request_id, the whole process is monotonous and does not go back.
 internal final class OperationIdentifiers: @unchecked Sendable {
     static let shared = OperationIdentifiers()
     private let lock = NSLock()
@@ -20,7 +20,7 @@ internal final class OperationIdentifiers: @unchecked Sendable {
     }
 }
 
-/// 一个真实接纳操作的结果与取消关联；内部就绪锁存器的ID不进入公开通道。
+/// 一个真实接纳操作的结果与取消关联；内部就绪锁存器的ID不进入公开通道。 / The result of a real acceptance operation is associated with the cancellation; the ID of the internally ready lock does not enter the public channel.
 public final class CitizenSDKOperation<Value: Sendable>: @unchecked Sendable {
     public let operationID: String
     private let lock = NSLock()
@@ -47,7 +47,7 @@ public final class CitizenSDKOperation<Value: Sendable>: @unchecked Sendable {
     @discardableResult
     public func cancel() throws -> Bool { try cancelAction() }
 
-    /// 只变换完成值，关联标识和取消仍属于同一真实Core操作。
+    /// 只变换完成值，关联标识和取消仍属于同一真实Core操作。 / Only transform the completion value, and the association identification and cancellation are still the same real Core operation.
     internal func map<Output: Sendable>(_ transform: @escaping (Value) throws -> Output) -> CitizenSDKOperation<Output> {
         let output = CitizenSDKOperation<Output>(operationID: operationID, cancel: cancel)
         observe { result in output.complete(result.flatMap { value in Result { try transform(value) } }) }
@@ -76,10 +76,10 @@ public final class CitizenSDKOperation<Value: Sendable>: @unchecked Sendable {
     }
 }
 
-// 管理Apple一次性钱包准备资源的提交、消费和释放。
+// 管理Apple一次性钱包准备资源的提交、消费和释放。 / Manage the submission, consumption and release of Apple disposable wallet preparation resources.
 
 
-/// 无窗口的一次性准备资源；接纳失败可重试，接纳后的异步失败不恢复提交资格。
+/// 无窗口的一次性准备资源；接纳失败可重试，接纳后的异步失败不恢复提交资格。 / One-time preparation resources without windows; acceptance failure can be retryed, and asynchronous failure after acceptance will not restore the submission qualification.
 public final class CitizenSDKPreparedWallet: @unchecked Sendable, CustomStringConvertible {
     public var description: String { "CitizenSDKPreparedWallet(<redacted>)" }
     private enum State { case open, committing, committed, releasing, released }
@@ -105,7 +105,7 @@ public final class CitizenSDKPreparedWallet: @unchecked Sendable, CustomStringCo
         }
     }
 
-    /// 只同步完成接纳；实际提交结果与取消都沿原Operation路由。
+    /// 只同步完成接纳；实际提交结果与取消都沿原Operation路由。 / Only the acceptance is completed synchronously; the actual submission result and cancellation are routed along the original Operation.
     public func commit() throws -> CitizenSDKOperation<CitizenWalletProfile> {
         try lock.withLock {
             guard state == .open else { throw CitizenSDKError(.invalidState, "prepared wallet is already consumed") }
@@ -159,10 +159,10 @@ private extension NSLock {
     }
 }
 
-// 管理恢复词备份副本和私钥一次性交付的敏感资源。
+// 管理恢复词备份副本和私钥一次性交付的敏感资源。 / Manage the sensitive resources of recovery word backup copy and private key one-time delivery.
 
 
-/// SDK控制的短时备份副本；不承诺清零宿主自行创建的Data或String副本。
+/// SDK控制的短时备份副本；不承诺清零宿主自行创建的Data或String副本。 / Short-term backup copies controlled by SDK; do not promise to clear the Data or String copies created by the host itself.
 public final class CitizenSDKRecoveryPhrase: @unchecked Sendable, CustomStringConvertible {
     public var description: String { "CitizenSDKRecoveryPhrase(<redacted>)" }
     private let lock = NSLock()
@@ -185,7 +185,7 @@ public final class CitizenSDKRecoveryPhrase: @unchecked Sendable, CustomStringCo
     deinit { release() }
 }
 
-/// 工作线程只在短锁内复制 32 字节；不等待主线程、不反调 Core，也不构造秘密 String。
+/// 工作线程只在短锁内复制 32 字节；不等待主线程、不反调 Core，也不构造秘密 String。 / The working thread only copies 32 bytes in the short lock; does not wait for the main thread, does not reverse Core, and does not construct secret String.
 internal final class PrivateKeyReceiver: @unchecked Sendable {
     private let lock = NSLock()
     private var value = [UInt8](repeating: 0, count: 32)
@@ -213,7 +213,7 @@ internal final class PrivateKeyReceiver: @unchecked Sendable {
         registerAuthentication = register
     }
 
-    /// 只登记本查看真实 unwrap 的身份；其它请求或重复关联不能获得焦点豁免。
+    /// 只登记本查看真实 unwrap 的身份；其它请求或重复关联不能获得焦点豁免。 / Only register this to view the identity of the real unwrap; other requests or duplicate associations cannot be exempted from focus.
     func authorizing(viewID id: UInt64, hostOperationID operationID: UInt64) -> Int32 {
         lock.lock(); defer { lock.unlock() }
         guard !closed else { return CitizenSDKErrorCode.cancelled.rawValue }
@@ -248,7 +248,7 @@ internal final class PrivateKeyReceiver: @unchecked Sendable {
     func settled(viewID id: UInt64, code: Int32) {
         lock.lock()
         guard !closed, id != 0, viewID == 0 || viewID == id else { lock.unlock(); return }
-        // 早到通知先绑定同一编号；后续不能把它交给另一资源。
+        // 早到通知先绑定同一编号；后续不能把它交给另一资源。 / If the notice arrives early, bind the same number first; it cannot be handed over to another resource in the future.
         if viewID == 0 { viewID = id }
         lastCode = code
         let callback = listener
@@ -276,7 +276,7 @@ internal final class PrivateKeyReceiver: @unchecked Sendable {
     deinit { clear() }
 }
 
-/// 无窗口私钥资源。阶段通知不结束请求；close必须等待实际认证及Core回调排空。
+/// 无窗口私钥资源。阶段通知不结束请求；close必须等待实际认证及Core回调排空。 / Windowless private-key resource. Phase notifications do not finish the request; close must await actual authentication and Core callback draining.
 @MainActor
 public final class CitizenSDKPrivateKey {
     private let owner: Core
@@ -298,11 +298,11 @@ public final class CitizenSDKPrivateKey {
         (secretID, core) = try owner.openPrivateKeyView(accountID: accountID, buffer: receiver)
         receiver.bind(secretID)
         receiver.listen { [weak self] code in
-            // Core借用回调不执行用户续体或反调Core。
+            // Core借用回调不执行用户续体或反调Core。 / Core borrows callbacks that do not perform user continuation or reverse Core.
             Task { @MainActor [weak self] in self?.settled(code) }
         }
         core.observe { [self] result in
-            // 结果观察者跨执行器后仍明确保有同一资源，终态只在MainActor收口。
+            // 结果观察者跨执行器后仍明确保有同一资源，终态只在MainActor收口。 / As a result, the observer clearly retains the same resource after crossing the actuator, and the final state is only closed in MainActor.
             Task { @MainActor [self] in self.finalize(result) }
         }
         security = ScreenSecurity { [weak self] change in
@@ -337,7 +337,7 @@ public final class CitizenSDKPrivateKey {
             do { try await core.value(); finalize(.success(())) }
             catch {
                 finalize(.failure(error))
-                // 打开/查看阶段交付业务错误；此请求已经真实结束，关闭不能重复抛认证错误。
+                // 打开/查看阶段交付业务错误；此请求已经真实结束，关闭不能重复抛认证错误。 / Open/view stage delivery business error; this request has really ended, and the authentication error cannot be repeated when closed.
             }
         }
     }
@@ -352,7 +352,7 @@ public final class CitizenSDKPrivateKey {
                 try owner.finishPrivateKeyView(secretID)
                 break
             } catch {
-                // 控制失败不伪造终态，保留所有权直到真实请求结束；不丢弃授权Future。
+                // 控制失败不伪造终态，保留所有权直到真实请求结束；不丢弃授权Future。 / Control failure does not forge the end state, retains ownership until the end of the real request; does not discard the authorization Future.
                 if completed { break }
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
@@ -395,7 +395,7 @@ public final class CitizenSDKPrivateKey {
 
 }
 
-// 分配并管理可清零的Apple敏感字节缓冲区。
+// 分配并管理可清零的Apple敏感字节缓冲区。 / Allocate and manage zeroable Apple sensitive byte buffers.
 
 
 /// Fixed-lifetime mutable bytes that are zeroed before deallocation.

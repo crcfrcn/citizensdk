@@ -1,9 +1,9 @@
-// 声明桌面Flutter绑定的回复、私钥和二维码捕获资源接口。
+// 声明桌面Flutter绑定的回复、私钥和二维码捕获资源接口。 / Declare the reply of the desktop Flutter binding, private key and QR code capture resource interface.
 
 #ifndef FLUTTER_HPP
 #define FLUTTER_HPP
 
-#if defined(_WIN32) // 系统差异
+#if defined(_WIN32) // 系统差异 / System differences
 #include "../../windows/flutter/environment.hpp"
 #else
 #include "../../linux/flutter/environment.hpp"
@@ -17,7 +17,7 @@
 
 namespace citizen_sdk::flutter {
 
-// 仅把工作派发到拥有绑定对象的线程，不创建SDK界面。
+// 仅把工作派发到拥有绑定对象的线程，不创建SDK界面。 / Only assign the work to the thread with the binding object, and do not create the SDK interface.
 using Scheduler = std::function<void(std::function<void()>)>;
 
 struct Reply final {
@@ -30,7 +30,7 @@ using ReplyCallback = std::function<void(Reply)>;
 using EventSink = std::function<void(Value)>;
 using EnvironmentFactory = std::function<OpenEnvironment(uint32_t modules)>;
 
-// Windows销毁Core后的关闭重入仍核对真实Host状态，测试使用同一生产判断。
+// Windows销毁Core后的关闭重入仍核对真实Host状态，测试使用同一生产判断。 / After Windows destroys Core, it still checks the real Host status and tests the same production judgment.
 #if defined(_WIN32)
 bool allow_close_without_core(bool close_attempted,
                               citizensdk_lifecycle_t checkpoint_state,
@@ -38,14 +38,14 @@ bool allow_close_without_core(bool close_attempted,
                               citizensdk_handle_t core);
 #endif
 
-// 生产绑定固定使用公开Core控制函数；内部有限执行器用于验证同一资源状态，不替代认证。
+// 生产绑定固定使用公开Core控制函数；内部有限执行器用于验证同一资源状态，不替代认证。 / Production binding fixes the use of public Core control functions; the internal finite actuator is used to verify the status of the same resource and does not replace authentication.
 struct PrivateKeyControls {
   using Call =
       std::function<citizensdk_error_code_t(citizensdk_handle_t, uint64_t)>;
   Call reveal, cancel, finish;
 };
 // Core
-// receiver的无UI所有者。阶段回调只复制/派发，不反调Core；控制方法由平台线程执行。
+// receiver的无UI所有者。阶段回调只复制/派发，不反调Core；控制方法由平台线程执行。 / The owner of the receiver without UI. The stage callback only copies/distributes and does not reverse Core; the control method is executed by the platform thread.
 class PrivateKeyResource final
     : public std::enable_shared_from_this<PrivateKeyResource> {
 public:
@@ -86,7 +86,7 @@ private:
   Closed closed_;
 };
 
-// Flutter只承载像素纹理；注册/更新/关闭均由平台线程调用，关闭回调必须是真实渲染借用排空。
+// Flutter只承载像素纹理；注册/更新/关闭均由平台线程调用，关闭回调必须是真实渲染借用排空。 / Flutter hosts only pixel textures; registration, updates, and closure run on the platform thread, and closure callbacks must indicate actual rendering borrows have drained.
 class CaptureTexture {
 public:
   virtual ~CaptureTexture() = default;
@@ -101,7 +101,7 @@ struct TextureRegistration {
   std::function<void()> detach;
 };
 
-// 只替换同版Host三个调用中的采集接纳/控制，有限测试不能伪装真实设备权限。
+// 只替换同版Host三个调用中的采集接纳/控制，有限测试不能伪装真实设备权限。 / Only replace the collection acceptance/control in the three calls of the same version of Host, and the limited test cannot disguise the real device permissions.
 struct CaptureControls {
   using Open = std::function<citizensdk_error_code_t(
       citizensdk_host_handle_t, uint32_t,

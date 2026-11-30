@@ -1,4 +1,4 @@
-//! 实现公开持久化、数据库键和错误转换，统一公开存储接口。
+//! 实现公开持久化、数据库键和错误转换，统一公开存储接口。 / Realize public persistence, database key and error conversion, and unify the public storage interface.
 #![deny(unsafe_code)]
 pub mod codec;
 pub mod schema;
@@ -41,7 +41,7 @@ pub struct PublicStore<D: Database> {
 }
 
 impl<D: Database> PublicStore<D> {
-    /// 构造只保存资源，模块校验前不打开文件或创建数据库。
+    /// 构造只保存资源，模块校验前不打开文件或创建数据库。 / The structure only saves resources, and does not open files or create databases before module verification.
     pub fn new(database: D) -> Self {
         Self {
             database,
@@ -202,7 +202,7 @@ fn history_index(connection: &mut dyn Connection) -> ContractResult<TransactionH
         .map(|row| row.integer(0, 1, i64::MAX))
         .transpose()?
         .unwrap_or(0) as u64;
-    // 有界原始记录是统计唯一真源；元表只保存独立CAS修订，不存汇总副本。
+    // 有界原始记录是统计唯一真源；元表只保存独立CAS修订，不存汇总副本。 / The bounded original record is the only true source of statistics; the metatable only saves independent CAS revisions, and does not store aggregate copies.
     let mut counts = [0usize; 4];
     connection.scan(
         &format!("SELECT {RECORD_COLUMNS} FROM entry"),
@@ -312,7 +312,7 @@ fn recovery_matches(
             return Ok(false);
         }
     }
-    // revision再次核对，拒绝跨进程写入期间的混合回读。
+    // revision再次核对，拒绝跨进程写入期间的混合回读。 / Recheck revision to reject mixed rereads while another process is writing.
     Ok(history_index(connection)? == next)
 }
 

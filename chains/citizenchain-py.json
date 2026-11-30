@@ -1,0 +1,25 @@
+{
+  "id": "citizenchain-py",
+  "properties": {
+    "countryCode": "PY",
+    "enabled": false,
+    "status": "待完善",
+    "cc58Format": 127,
+    "tokenSymbol": "PYG",
+    "tokenDecimals": null,
+    "genesisHash": null,
+    "signatureAlgorithms": {
+      "transaction": [
+        "sr25519",
+        "ml-dsa-65"
+      ],
+      "finality": [
+        "ed25519"
+      ]
+    },
+    "website": "https://www.bcp.gov.py/"
+  },
+  "name": "CitizenChainPY",
+  "chainType": "Live",
+  "protocolId": "citizenchain-py"
+}

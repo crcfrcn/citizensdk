@@ -1,4 +1,4 @@
-//! 验证Runtime上下文不可变性、best切换及最终性提升。
+//! 验证Runtime上下文不可变性、best切换及最终性提升。 / Verify immutable Runtime contexts, best-block switching, and advancement of finality.
 
 use citizensdk::chain::Hash32;
 use citizensdk::chain::RuntimeContext;

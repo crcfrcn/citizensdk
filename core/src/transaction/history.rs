@@ -1,4 +1,4 @@
-//! 以通用执行事实维护持久交易历史、分页、修订和并发更新。
+//! 以通用执行事实维护持久交易历史、分页、修订和并发更新。 / Maintain persistent transaction history, paging, revision and soncurrent updates with general execution facts.
 
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -625,7 +625,7 @@ fn error(code: ContractErrorCode, message: impl Into<String>) -> EngineError {
     EngineError::contract(code, message)
 }
 
-// 按准确区块和System结果确认已提交交易，并有界恢复原始交易广播。
+// 按准确区块和System结果确认已提交交易，并有界恢复原始交易广播。 / Confirm that the transaction has been submitted according to the accurate block and System results, and restore the original transaction broadcast with a boundary.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;

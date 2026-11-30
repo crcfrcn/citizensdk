@@ -3,8 +3,8 @@
   "source": {
     "behavior": "CitizenApp finalized System.Account and metadata-driven fee implementation",
     "runtime_metadata": "runtime.hex",
-    "network": "citizenchain-cn",
-    "genesis_hash": "18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd"
+    "network": "test-chain",
+    "genesis_hash": "5555555555555555555555555555555555555555555555555555555555555555"
   },
   "account_balance": {
     "account_id": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",

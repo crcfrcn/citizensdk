@@ -1,6 +1,6 @@
-// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。
+// 归并同功能SDK测试，保留原XCTest类、断言与生命周期。 / The SDK test is the same function, and the original XCTest class, assertions and lifecycle are retained.
 
-// 验证Apple实例及回调的存活、重入、排空和关闭协调。
+// 验证Apple实例及回调的存活、重入、排空和关闭协调。 / Verify Apple instance/callback liveness, reentrancy, draining, and closure coordination.
 
 import XCTest
 @testable import CitizenSDK
@@ -565,7 +565,7 @@ final class LifecycleTests: XCTestCase {
     }
 }
 
-// 验证Apple宿主异步操作的身份、取消和真实完成所有权。
+// 验证Apple宿主异步操作的身份、取消和真实完成所有权。 / Verify the identity, cancellation and true completion of the ownership of the Apple host's asynchronous operation.
 
 
 final class HostTests: XCTestCase {

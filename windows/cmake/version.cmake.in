@@ -1,4 +1,4 @@
-# 判定Windows SDK安装版本对请求版本的兼容性及准确匹配。
+# 判定Windows SDK安装版本对请求版本的兼容性及准确匹配。 / Determine the compatibility and accurate match between the Windows SDK installation version and the requested version.
 
 set(PACKAGE_VERSION "@PROJECT_VERSION@")
 if(NOT PACKAGE_FIND_VERSION)

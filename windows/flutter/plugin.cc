@@ -1,6 +1,6 @@
-// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。
+// 按原链接目标归并同功能平台服务，保持原命名空间、接口及资源语义。 / Mergent the same functional platform services according to the original link goal, and maintain the original namespace, interface and resource semantics.
 
-// 在Windows UI线程接入Flutter调用、事件和纹理，并管理插件资源退休。
+// 在Windows UI线程接入Flutter调用、事件和纹理，并管理插件资源退休。 / Access Flutter calls, events and textures in Windows UI threads, and manage plug-in resources retirement.
 
 #include "citizen_sdk_plugin.h"
 
@@ -36,8 +36,8 @@ constexpr UINT kInvoke = WM_APP + 1;
 constexpr UINT kRetire = WM_APP + 2;
 std::atomic<std::size_t> live_dispatchers{0};
 
-// 独立 UI 调度器只保存公开值/完成函数，不访问 Host 私有窗口或秘密。
-// 窗口自持 State；最后一个 scheduler 在任何线程释放时只投递退休消息。
+// 独立 UI 调度器只保存公开值/完成函数，不访问 Host 私有窗口或秘密。 / The independent UI scheduler only saves the public value/complete function, and does not access the Host private window or secret.
+// 窗口自持 State；最后一个 scheduler 在任何线程释放时只投递退休消息。 / The window is self-held State; the last scheduler only delivers retirement messages when any thread is released.
 class UiQueue final {
   struct State final : std::enable_shared_from_this<State> {
     std::mutex lock;
@@ -76,8 +76,8 @@ class UiQueue final {
           state->pending.erase(found);
           ++state->dispatching;
         }
-        try { action(); } catch (...) { /* 不记录任务参数或异常内容。 */ }
-        // 函数捕获对象也必须在 UI 上释放，再检查最后一个 scheduler 的退休请求。
+        try { action(); } catch (...) { /* 不记录任务参数或异常内容。 / Do not record task parameters or abnormal content. */ }
+        // 函数捕获对象也必须在 UI 上释放，再检查最后一个 scheduler 的退休请求。 / The function capture object must also be released on the UI, and then check the retirement request of the last scheduler.
         action = {};
         {
           std::lock_guard<std::mutex> guard(state->lock);
@@ -104,7 +104,7 @@ class UiQueue final {
       if (state && message == WM_NCDESTROY) {
         {
           std::lock_guard<std::mutex> guard(state->lock);
-          // 未经排空就强行销毁 dispatcher 不是一次合法关闭，不能丢弃已接纳完成。
+          // 未经排空就强行销毁 dispatcher 不是一次合法关闭，不能丢弃已接纳完成。 / Forcibly destroying the dispatcher before draining is not valid closure and must not discard accepted completions.
           if (!state->pending.empty() || state->dispatching != 0) std::terminate();
           state->window = nullptr;
         }
@@ -137,7 +137,7 @@ class UiQueue final {
     state_->window = CreateWindowExW(0, state_->class_name.c_str(), L"", 0,
         0, 0, 0, 0, HWND_MESSAGE, nullptr, state_->module, state_.get());
     if (state_->window == nullptr) {
-      // 只有 WM_NCCREATE 成功挂入 anchor 才计数，WM_NCDESTROY 与它配对。
+      // 只有 WM_NCCREATE 成功挂入 anchor 才计数，WM_NCDESTROY 与它配对。 / Only WM_NCCREATE successfully hangs into the anchor to count, and WM_NCDESTROY is paired with it.
       if (UnregisterClassW(state_->class_name.c_str(), state_->module)) state_->registered = false;
       throw ContractFailure(CITIZENSDK_ERROR_UNAVAILABLE, "CitizenSDK Flutter UI queue is unavailable");
     }
@@ -176,7 +176,7 @@ std::unique_ptr<Bytes> encoded_error(citizensdk_error_code_t code, const char *m
                                     std::optional<int64_t> sequence = {},
                                     const std::string &method = "open",
                                     citizensdk_failure_stage_t stage = 0) {
-  // 未知方法没有合法的七字段详情，仍返回官方标准错误包；不回显未知方法文本。
+  // 未知方法没有合法的七字段详情，仍返回官方标准错误包；不回显未知方法文本。 / The unknown method does not have legal seven-field details, and still returns the official standard error package; the unknown method text is not echoed.
   if (!is_method_name(method)) {
     return codec().EncodeErrorEnvelope(std::string("citizensdk.") + error_name(code), "CitizenSDK method request rejected", nullptr);
   }
@@ -185,8 +185,8 @@ std::unique_ptr<Bytes> encoded_error(citizensdk_error_code_t code, const char *m
   return codec().EncodeErrorEnvelope(std::string("citizensdk.") + error_name(code), message, &details);
 }
 
-// BinaryReply 是 Flutter 官方自持 messenger 的回应能力，不借用插件或 registrar。
-// 引擎已消失时官方实现安全拒发；活引擎替换 channel 时仍须实际回应一次。
+// BinaryReply 是 Flutter 官方自持 messenger 的回应能力，不借用插件或 registrar。 / BinaryReply is the response ability of Flutter's official self-held messenger, and does not borrow plug-ins or registrar.
+// 引擎已消失时官方实现安全拒发；活引擎替换 channel 时仍须实际回应一次。 / When the engine has disappeared, the official security rejection is realized; when the live engine replaces the channel, it still needs to be actually responded once.
 
 struct PreviewPixels final : std::enable_shared_from_this<PreviewPixels> {
   struct FrameLease {
@@ -213,7 +213,7 @@ struct PreviewPixels final : std::enable_shared_from_this<PreviewPixels> {
   const FlutterDesktopPixelBuffer *copy() noexcept {
     try {
       std::lock_guard<std::mutex> guard(mutex);
-      // 固定最多三个借用，不让慢渲染器无限保留旧相机帧。
+      // 固定最多三个借用，不让慢渲染器无限保留旧相机帧。 / Fix up to three borrows, so that the slow renderer does not keep the old camera frames indefinitely.
       if (unregistered || !latest || leases >= 3) return nullptr;
       auto lease = std::make_unique<FrameLease>();
       lease->pixels = latest; lease->owner = shared_from_this();
@@ -223,12 +223,12 @@ struct PreviewPixels final : std::enable_shared_from_this<PreviewPixels> {
         std::unique_ptr<FrameLease> released(static_cast<FrameLease *>(raw));
         const auto state = released->owner;
         { std::lock_guard<std::mutex> guard(state->mutex); --state->leases; }
-        released.reset(); // 像素借用已归还，再允许资源收到排空通知。
+        released.reset(); // 像素借用已归还，再允许资源收到排空通知。 / Return pixel borrows before allowing the resource to receive a drained notification.
         state->finish();
       };
       ++leases;
       return &lease.release()->buffer;
-    } catch (...) { return nullptr; } // 分配失败不返回无效像素指针。
+    } catch (...) { return nullptr; } // 分配失败不返回无效像素指针。 / Assignment failure does not return an invalid pixel pointer.
   }
 };
 
@@ -274,7 +274,7 @@ class WindowsCaptureTexture final : public CaptureTexture, public std::enable_sh
     try {
       registrar_->UnregisterTexture(identity_, [self] {
         { std::lock_guard<std::mutex> guard(self->pixels_->mutex); self->pixels_->unregistered = true; }
-        // 官方异步注销已完成；即使仍有PixelBuffer借用，也由各自lease保有像素。
+        // 官方异步注销已完成；即使仍有PixelBuffer借用，也由各自lease保有像素。 / The official asynchronous cancellation has been completed; even if PixelBuffer is still borrowed, the pixels will be retained by their respective leases.
         self->texture_.reset();
         self->pixels_->finish();
       });
@@ -302,8 +302,8 @@ class WindowsTextures final {
   }
   void detach() noexcept {
     for (const auto &weak : values_) if (const auto texture = weak.lock()) {
-      try { texture->close({}); } catch (...) { /* 未排空不能通知资源关闭。 */ }
-      texture->detach_registrar(); // registrar销毁后任何迟到任务均不得再解引用。
+      try { texture->close({}); } catch (...) { /* 未排空不能通知资源关闭。 / Do not notify resource closure before draining completes. */ }
+      texture->detach_registrar(); // registrar销毁后任何迟到任务均不得再解引用。 / After the destruction of registrar, any late tasks shall not be de-referenced.
     }
     registrar_ = nullptr;
   }
@@ -327,7 +327,7 @@ struct PendingReply final {
     callback.swap(reply);
     try { if (callback) callback(bytes == nullptr ? nullptr : bytes->data(),
                                  bytes == nullptr ? 0 : bytes->size()); }
-    catch (...) { /* 回调已消费，不能因宿主异常二次发送。 */ }
+    catch (...) { /* 回调已消费，不能因宿主异常二次发送。 / The callback has been consumed and cannot be sent twice due to the abnormality of the host. */ }
   }
   void fail(citizensdk_error_code_t code, const char *message,
             citizensdk_failure_stage_t stage = 0) noexcept {
@@ -389,7 +389,7 @@ struct PluginState final : std::enable_shared_from_this<PluginState> {
   }
   void cleanup() noexcept {
     invalidate();
-    // 只撤销仍属本实例的注册；外部同名替换已经使旧 token 失效。
+    // 只撤销仍属本实例的注册；外部同名替换已经使旧 token 失效。 / Only cancel the registration that still belongs to this instance; the external replacement of the same name has invalidated the old token.
     if (messenger != nullptr) {
       if (method_registration->owned.exchange(false)) messenger->SetMessageHandler(kMethodChannel, nullptr);
       if (event_registration->owned.exchange(false)) messenger->SetMessageHandler(kEventChannel, nullptr);
@@ -401,7 +401,7 @@ struct PluginState final : std::enable_shared_from_this<PluginState> {
                                                 "CitizenSDK Flutter plugin is detached");
     sessions.reset();
     environment.reset();
-    // 已接纳的原生完成仍通过 Sessions 自持 scheduler 退役；这里只释放插件自己的引用。
+    // 已接纳的原生完成仍通过 Sessions 自持 scheduler 退役；这里只释放插件自己的引用。 / The accepted native completion is still retired through Sessions self-held scheduler; only the plug-in's own references are released here.
     queue.reset();
   }
   void handler_destroyed() noexcept {
@@ -411,11 +411,11 @@ struct PluginState final : std::enable_shared_from_this<PluginState> {
       const auto self = shared_from_this();
       queue->post([self] { self->cleanup(); });
     } catch (...) {
-      // 不在 handler 销毁栈中答复或重入 messenger；registrar 所有者仍保留待回应状态。
+      // 不在 handler 销毁栈中答复或重入 messenger；registrar 所有者仍保留待回应状态。 / Do not reply or re-enter messenger in the handler destruction stack; the registrar owner still remains in the state of waiting for response.
     }
   }
   void shutdown() noexcept {
-    // 官方 registrar 在 messenger 销毁前 ClearPlugins；仅在这里同步清理其余注册。
+    // 官方 registrar 在 messenger 销毁前 ClearPlugins；仅在这里同步清理其余注册。 / The official registrar ClearPlugins before the messenger is destroyed; only here to clean up the remaining registrations synchronously.
     if (std::this_thread::get_id() != ui_thread) std::terminate();
     cleanup_queued = true;
     cleanup();
@@ -449,7 +449,7 @@ struct PluginState final : std::enable_shared_from_this<PluginState> {
         const auto owner = weak.lock();
         if (!owner || owner->detached) return;
         owner->require_ui();
-        owner->remove_pending(response);  // 先撤销注册，允许回应回调重入/关闭插件。
+        owner->remove_pending(response);  // 先撤销注册，允许回应回调重入/关闭插件。 / Cancel the registration first and allow the response callback to re-enter/close the plug-in.
         response->finish(value);
       });
     } catch (const ContractFailure &error) {
@@ -523,8 +523,8 @@ TextureRegistration create_texture_registration(::flutter::TextureRegistrar *reg
           [owner] { owner->detach(); }};
 }
 
-// 原生注册直接创建实际Host资源。
-// 不声明在安装头、不导出 C++ 符号，不构成宿主可获取秘密或原生 handle 的 API。
+// 原生注册直接创建实际Host资源。 / Native registration directly creates actual Host resources.
+// 不声明在安装头、不导出 C++ 符号，不构成宿主可获取秘密或原生 handle 的 API。 / It does not declare that it is installed in the header, does not export C++ symbols, and does not constitute an API that the host can obtain secret or native handle.
 std::unique_ptr<::flutter::Plugin> register_plugin(::flutter::BinaryMessenger *messenger,
     HWND view,
     ::flutter::TextureRegistrar *registrar = nullptr) {
@@ -580,11 +580,11 @@ void CitizenSdkPluginRegisterWithRegistrar(FlutterDesktopPluginRegistrarRef regi
     owner->AddPlugin(citizen_sdk::flutter::register_plugin(owner->messenger(),
         view == nullptr ? nullptr : view->GetNativeWindow(), owner->texture_registrar()));
   } catch (...) {
-    // C 注册入口绝不抛异常、记录环境/消息内容或构造半可用的降级插件。
+    // C 注册入口绝不抛异常、记录环境/消息内容或构造半可用的降级插件。 / C The registration entrance will never throw exceptions, record the environment/mesage content or construct semi-usable downgrade plug-ins.
   }
 }
 
-// 装配Windows Flutter原生环境，观察所属窗口并预检安装资源。
+// 装配Windows Flutter原生环境，观察所属窗口并预检安装资源。 / Assemble the native environment of Windows Flutter, observe the window to which it belongs and pre-check the installation resources.
 
 
 #include <commctrl.h>
@@ -708,7 +708,7 @@ struct Environment::State final {
       if (watch.owner == nullptr) continue;
       if (!RemoveWindowSubclass(watch.window, window_proc,
                                 reinterpret_cast<UINT_PTR>(&watch))) {
-        // 未能注销时保留观察者到 WM_NCDESTROY，不能留下悬空 subclass 数据。
+        // 未能注销时保留观察者到 WM_NCDESTROY，不能留下悬空 subclass 数据。 / When you fail to log out, keep the observer to WM_NCDESTROY, and do not leave the suspended subclass data.
         continue;
       }
       auto *owner = watch.owner;
@@ -756,7 +756,7 @@ Environment::Environment(HWND view) : state_(std::make_shared<State>()) {
 Environment::~Environment() { detach(); }
 
 void Environment::detach() noexcept {
-  // 私有环境只由 UI 所有者释放；不允许 worker 直接注销另一个线程的 HWND。
+  // 私有环境只由 UI 所有者释放；不允许 worker 直接注销另一个线程的 HWND。 / The private environment is only released by the UI owner; worker is not allowed to directly log out of HWND of another thread.
   if (std::this_thread::get_id() != state_->ui_thread) std::terminate();
   state_->detached = true;
   state_->remove_watches();
@@ -765,7 +765,7 @@ void Environment::detach() noexcept {
 Config Environment::resolve(const Inputs &inputs, uint32_t modules) {
   absolute_path(inputs.executable);
   absolute_path(inputs.user_data);
-  // 此处是打包/装配预检；精确存储权限与资产信任仍由已安装 Host/Core 验证。
+  // 此处是打包/装配预检；精确存储权限与资产信任仍由已安装 Host/Core 验证。 / This is the pre-inspection of packaging/assembly; precise storage permissions and asset trust are still verified by the installed Host/Core.
   static const std::regex identifier(
       R"(^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*)+$)");
   require(inputs.application_id.size() >= 3 && inputs.application_id.size() <= 253 &&
@@ -775,18 +775,20 @@ Config Environment::resolve(const Inputs &inputs, uint32_t modules) {
   ordinary_path(inputs.executable, false);
   ordinary_path(inputs.user_data, true);
   const auto assets = inputs.executable.parent_path() / L"data" / L"flutter_assets" /
-      L"packages" / L"citizen_sdk" / L"chain";
-  // 未选择链时不得探测包内链资产。
+      L"packages" / L"citizen_sdk" / L"chains";
+  // 未选择链时不得探测包内链资产。 / When the chain is not selected, the in-chain assets of the package shall not be detected.
   if ((modules & CITIZENSDK_MODULE_CHAIN) != 0) {
     ordinary_path(assets, true);
-    for (const auto *name : {L"manifest.json", L"chainspec.json", L"light_sync_state.json"}) {
-      const auto path = assets / name;
-      ordinary_path(path, false);
-      std::error_code error;
-      const auto size = std::filesystem::file_size(path, error);
-      require(!error && size > 0, CITIZENSDK_ERROR_INTEGRITY,
-              "CitizenSDK Flutter chain asset is empty or unreadable");
+    std::size_t count = 0;
+    for (const auto &entry : std::filesystem::directory_iterator(assets)) {
+      const auto name = entry.path().filename().string();
+      require(name.size() == 20 && name.substr(0,13) == "citizenchain-" && name.substr(15) == ".json" && name[13]>='a' && name[13]<='z' && name[14]>='a' && name[14]<='z',
+              CITIZENSDK_ERROR_INTEGRITY, "国家配置文件名无效");
+      ordinary_path(entry.path(), false);
+      require(entry.file_size() > 0, CITIZENSDK_ERROR_INTEGRITY, "国家配置为空");
+      ++count;
     }
+    require(count == 195, CITIZENSDK_ERROR_INTEGRITY, "国家配置必须包含195国");
   }
   Config config;
   config.storage_root = inputs.user_data;
@@ -809,7 +811,7 @@ OpenEnvironment Environment::open(const Inputs &inputs, uint32_t modules) const 
   require(!state_->had_view || same_ui_window(state_->parent, state_->thread),
           CITIZENSDK_ERROR_INVALID_STATE, "CitizenSDK Flutter parent is no longer available");
   auto config = resolve(inputs, modules);
-  // 初始无 view 可以明确 rootless；曾经拥有的 view/父窗口销毁后必须拒绝，不能改成 rootless。
+  // 初始无 view 可以明确 rootless；曾经拥有的 view/父窗口销毁后必须拒绝，不能改成 rootless。 / Initially no view can be clearly rootedless; the view/parent window that has been owned must be rejected after being destroyed, and cannot be changed to rootless.
   config.parent = (modules & (CITIZENSDK_MODULE_WALLET | CITIZENSDK_MODULE_SIGNING | CITIZENSDK_MODULE_QR)) != 0
       ? state_->parent : nullptr;
   return {std::move(config), state_};

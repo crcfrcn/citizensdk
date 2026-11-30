@@ -1,4 +1,4 @@
-// 声明统一公开C接口，定义实例、异步请求、结果及受控资源操作。
+// 声明统一公开C接口，定义实例、异步请求、结果及受控资源操作。 / Declare a unified public C interface, define instances, asynchronous requests, results and controlled resource operations.
 
 #ifndef CITIZENSDK_H
 #define CITIZENSDK_H
@@ -23,17 +23,28 @@ extern "C" {
 CITIZENSDK_API uint32_t citizensdk_abi_version(void);
 CITIZENSDK_API uint32_t citizensdk_create_options_size(void);
 
-/* 无状态账户编解码。解码仅在成功后写入非空输出，NULL 只校验。
- * 编码输出为 UTF-8，无 NUL；空缓冲加零容量查询所需字节数。 */
-CITIZENSDK_API uint16_t citizensdk_cc58_prefix(void);
+/* 无状态账户编解码。解码仅在成功后写入非空输出，NULL 只校验。 / No-state account code and decode. Decoding is only written to non-empty output after success, and NULL only checks.
+ * 编码输出为 UTF-8，无 NUL；空缓冲加零容量查询所需字节数。 / The encoding output is UTF-8, no NUL; empty buffer plus zero capacity query the number of bytes required. */
+/* 国家预检与枚举不分配实例；成功后才写输出。 */
+/* 宿主在预检后认领空间；租约持有至Core及回调完全关闭。 */
+CITIZENSDK_API citizensdk_error_code_t citizensdk_storage_open(citizensdk_bytes_view_t,citizensdk_bytes_view_t,citizensdk_bytes_view_t,uint8_t,uint32_t,uint64_t*);
+CITIZENSDK_API citizensdk_error_code_t citizensdk_storage_field(uint64_t,uint32_t,uint8_t*,uint64_t,uint64_t*);
+CITIZENSDK_API citizensdk_error_code_t citizensdk_storage_info(uint64_t,uint8_t*,uint64_t,uint64_t*);
+CITIZENSDK_API citizensdk_error_code_t citizensdk_storage_close(uint64_t);
+CITIZENSDK_API citizensdk_error_code_t citizensdk_networks(uint8_t*,uint64_t,uint64_t*);
+CITIZENSDK_API citizensdk_error_code_t citizensdk_validate_network(citizensdk_bytes_view_t,citizensdk_bytes_view_t,uint32_t,uint8_t*,uint64_t,uint64_t*);
+CITIZENSDK_API citizensdk_error_code_t citizensdk_instance_scope(citizensdk_handle_t,uint8_t*,uint64_t,uint64_t*);
+CITIZENSDK_API citizensdk_error_code_t citizensdk_cc58_prefix(citizensdk_bytes_view_t,citizensdk_bytes_view_t,uint16_t*);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_account_id_decode(
     citizensdk_bytes_view_t input, citizensdk_account_id_t *output);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_account_id_encode(
     const citizensdk_account_id_t *account, uint8_t *buffer, uint64_t capacity,
     uint64_t *out_required);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_cc58_decode(
+    citizensdk_bytes_view_t country_code, citizensdk_bytes_view_t network_config,
     citizensdk_bytes_view_t input, citizensdk_account_id_t *output);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_cc58_encode(
+    citizensdk_bytes_view_t country_code, citizensdk_bytes_view_t network_config,
     const citizensdk_account_id_t *account, uint8_t *buffer, uint64_t capacity,
     uint64_t *out_required);
 
@@ -41,27 +52,27 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_cc58_encode(
  * modules excluded from this build, before hosts create any device resources. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_validate_modules(uint32_t modules);
 
-/* 各平台共用每实例唯一通道序号：先验外壳并调用一次，再解方法参数。
- * 参数错误不回退已接纳序号；非法、重复、跳号、关闭及耗尽仍拒绝。
- * 不分配Core request_id，不创建请求/结果，不触发业务、设备或网络操作。 */
+/* 各平台共用每实例唯一通道序号：先验外壳并调用一次，再解方法参数。 / Each platform shares the unique channel serial number of each instance: pre-test the shell and call it once, and then solve the method parameters.
+ * 参数错误不回退已接纳序号；非法、重复、跳号、关闭及耗尽仍拒绝。 / Parameter errors do not return the accepted serial number; illegal, duplicate, jump, shutdown and exhaustion are still rejected.
+ * 不分配Core request_id，不创建请求/结果，不触发业务、设备或网络操作。 / Do not assign Core request_id, do not create requests/results, and do not trigger business, device or network operations. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_accept_request_sequence(
     citizensdk_handle_t handle, uint64_t request_sequence);
 
-/* 唯一Core创建入口。模块先校验，再复制链资产与实际SQLite/设备金库资源。
- * 所有业务记录与SQL只由同一Rust实现处理；不存在业务仓储注入或后置装配。
- * 构造不执行需要UI线程完成的认证；回调上下文保持到成功destroy。 */
+/* 唯一Core创建入口。模块先校验，再复制链资产与实际SQLite/设备金库资源。 / The only Core creation entrance. Verify the module first, and then copy the chain assets and the actual SQLite/device vault resources.
+ * 所有业务记录与SQL只由同一Rust实现处理；不存在业务仓储注入或后置装配。 / All business records and SQL are only processed by the same Rust implementation; there is no business warehousing injection or post-assembly.
+ * 构造不执行需要UI线程完成的认证；回调上下文保持到成功destroy。 / The construction does not perform the authentication that requires the UI thread to complete; the callback context is maintained to the successful destroy. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_create(
     const citizensdk_create_options_t *options, uint32_t modules,
     const citizensdk_stores_v1_t *stores, citizensdk_handle_t *out_handle);
 
-/* 同一实例只安装一次按值接收端；发送函数保有至detach或destroy完成。
- * invoke只同步调用当前线程的job。job内部以原类型化异步API接纳的请求，其完成
- * 结果只交本接收端；平台认证请求仍归原回调。状态通知按值同步投影到两端，
- * 有结果句柄的流通知只归按值端。接纳、容量、取消和结果释放沿用原合同。 */
+/* 同一实例只安装一次按值接收端；发送函数保有至detach或destroy完成。 / The same instance only installs the value-by-value receiver once; the sending function is kept to detach or destroy to complete.
+ * invoke只同步调用当前线程的job。job内部以原类型化异步API接纳的请求，其完成 / Invoke only calls the job of the current thread synchronously. The request accepted by the original typed asynchronous API inside the job is completed.
+ * 结果只交本接收端；平台认证请求仍归原回调。状态通知按值同步投影到两端， / The result is only submitted to the receiving end; the platform authentication request is still returned to the original callback. The status notification is synchronously projected to both ends according to the value,
+ * 有结果句柄的流通知只归按值端。接纳、容量、取消和结果释放沿用原合同。 / The stream notification with the result handle is only attributed to the value end. The original contract is used for acceptance, capacity, cancellation and release of results. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_attach(citizensdk_handle_t handle,citizensdk_value_callback_t callback,citizensdk_post_t post,int64_t port);
-/* 引擎卸载先撤销接收端，再取消其请求，并回收已交付给该接收端的结果。
- * 消息成功入队不构成Dart接收确认；未完成请求仍等待真实终态。
- * 不撤销平台认证回调，不提前释放正在认证的秘密或清除耐久交易事实。 */
+/* 引擎卸载先撤销接收端，再取消其请求，并回收已交付给该接收端的结果。 / Engine uninstall cancels the receiver first, then cancels its request, and recovers the results that have been delivered to the receiver.
+ * 消息成功入队不构成Dart接收确认；未完成请求仍等待真实终态。 / The successful entry of the message does not constitute a confirmation of Dart receipt; if the request is not completed, it is still waiting for the real end state.
+ * 不撤销平台认证回调，不提前释放正在认证的秘密或清除耐久交易事实。 / Do not revoke the platform authentication callback, do not release the secrets being authenticated in advance or remove the fact of durable transactions. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_detach(citizensdk_handle_t handle);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_invoke(citizensdk_handle_t handle,citizensdk_call_t job,void *context);
 
@@ -69,9 +80,9 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_invoke(citizensdk_handle_t han
  * account is 32 bytes, signature exactly 64 bytes and message at most 16 MiB.
  * On OK out_valid is 0 or 1; malformed encodings return INVALID_ARGUMENT.
  * No output is written on error. Excluded signing builds return UNSUPPORTED. */
-/* 纯载荷编码：kind 1=消息摘要、2=二进制前缀、3=管理员激活、4=管理员解密、
- * 5=SCALE字符串、6=u64小端。fields_json最多4096字节，大载荷单独传入。
- * 无实例、无设备认证；buffer=NULL/capacity=0仅查询长度，不输出秘密。 */
+/* 纯载荷编码：kind 1=消息摘要、2=二进制前缀、3=管理员激活、4=管理员解密、 / Pure load coding: kind 1 = message summary, 2 = binary prefix, 3 = administrator activation, 4 = administrator decryption,
+ * 5=SCALE字符串、6=u64小端。fields_json最多4096字节，大载荷单独传入。 / 5=SCALE string, 6=u64 small end. Fields_json has a maximum of 4096 bytes, and the large load is transmitted separately.
+ * 无实例、无设备认证；buffer=NULL/capacity=0仅查询长度，不输出秘密。 / No instance, no device authentication; buffer=NULL/capacity=0 only queries the length and does not output secrets. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_encode_signing_payload(
     uint32_t payload_kind, citizensdk_bytes_view_t fields_json,
     citizensdk_bytes_view_t payload_bytes, uint8_t *buffer, uint64_t capacity,
@@ -87,8 +98,8 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_verify_signature(
  * codec is the separate citizensdk_qr_image API and always uses ZXing-C++.
  * Parsing returns the Core's expanded JSON, including canonical_text and kind.
  * The SDK owns expiry time. No platform decodes QR_V1 wire fields itself.
- * QR_V1码型及用途允许集由Core唯一解释；冷导入只允许账户码，
- * 用户与转账码型按各自用途保留；码型只允许1至5，用途只允许1至5、7、8。 */
+ * QR_V1码型及用途允许集由Core唯一解释；冷导入只允许账户码， / QR_V1 code type and purpose allowed set is uniquely explained by Core; cold import only allows account code,
+ * 用户与转账码型按各自用途保留；码型只允许1至5，用途只允许1至5、7、8。 / Users and transfer code types are reserved according to their respective purposes; code types are only allowed from 1 to 5, and only 1 to 5, 7 and 8 are allowed for purposes. */
 /* Public text-only UR transport. Each scanner/player owns and closes its handle.
  * step packet: status, progress/animated, UTF-8 bytes. A negative result below -1
  * is the required capacity; retrying does not advance the encoder/decoder.
@@ -112,7 +123,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_create_sign_request(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_review_qr_sign_request(
     citizensdk_handle_t handle, citizensdk_bytes_view_t sign_request,
     citizensdk_request_id_t *out_request_id);
-/* 宿主App展示Core审阅事实并取得明确确认后调用；SDK不提供审阅界面。
+/* 宿主App展示Core审阅事实并取得明确确认后调用；SDK不提供审阅界面。 / The host App shows the Core review facts and calls after obtaining a clear confirmation; SDK does not provide a review interface.
  * The same
  * instance's immutable review result is single-use; QR+SIGNING+CHAIN required.
  * Keep review_result alive until this call returns. Cancellation drains real
@@ -126,7 +137,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_result_copy_qr(
     uint8_t *output, uint64_t output_capacity, uint64_t *out_required);
 /* Pure verification needs QR only. Writes exactly 64 bytes only after the
  * response binds to this instance's request and atomically consumes it. */
-/* 只验签同实例真实会话，不消费、不提交；后续消费仍复核全部条件。 */
+/* 只验签同实例真实会话，不消费、不提交；后续消费仍复核全部条件。 / Only signature verification and instance real conversation, no consumption, no submission; follow-up consumption still reviews all conditions. */
 CITIZENSDK_API int32_t citizensdk_qr_validate_sign_response(
     citizensdk_handle_t handle, citizensdk_bytes_view_t session_id,
     citizensdk_bytes_view_t sign_response);
@@ -142,7 +153,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_cancel_sign_request(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_encode_document(
     citizensdk_handle_t handle, citizensdk_bytes_view_t input_json,
     uint8_t *buffer, uint64_t capacity, uint64_t *out_required);
-/* 原授权模板准备结果含reason及公开事实；不代表链上资格或签名授权成功。 */
+/* 原授权模板准备结果含reason及公开事实；不代表链上资格或签名授权成功。 / The preparation result of the original authorization template contains reason and public facts; it does not represent the success of on-chain qualification or signature authorization. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_prepare_account_authorization(
     citizensdk_handle_t handle, uint32_t action, citizensdk_bytes_view_t payload,
     citizensdk_bytes_view_t account_id_utf8, uint8_t *buffer, uint64_t capacity,
@@ -243,7 +254,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_get_block_body_at(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_get_system_events_at(
     citizensdk_handle_t handle, const citizensdk_block_ref_t *block,
     citizensdk_request_id_t *out_request_id);
-/* 纯编解码。使用准确区块的 Runtime metadata，完整消费 System.Events。 */
+/* 纯编解码。使用准确区块的 Runtime metadata，完整消费 System.Events。 / Pure coding and decoding. Use the Runtime metadata of accurate blocks to consume System.Events completely. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_decode_system_events(
     citizensdk_bytes_view_t metadata,
     citizensdk_bytes_view_t events,
@@ -251,7 +262,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_decode_system_events(
     uint64_t capacity,
     uint64_t *out_required);
 
-/* 完整 SCALE extrinsic 的 Blake2-256。 */
+/* 完整 SCALE extrinsic 的 Blake2-256。 / Blake2-256 of complete SCALE extrinsic. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_hash_extrinsic(
     citizensdk_bytes_view_t extrinsic, uint8_t *out_hash_32);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_get_storage_at(
@@ -277,13 +288,13 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_get_runtime_context_at(
 /* Typed public account state. Nonce is exact-best Runtime state, not a
  * transaction-pool lease. The retained fee snapshot can be reused with
  * citizensdk_result_estimate_fee for the SDK's exact rounding semantics. */
-/* 固定链身份：同步写入 32 字节；要求 chain 已编译且已选择，不要求启动/联网。
- * out_genesis_hash 不可为 NULL；调用期间不得并发销毁实例。 */
+/* 发行包链身份：同步写入 32 字节；要求 chain 已编译且已选择，不要求启动/联网。 / Distribution packet chain identity: synchronously write 32 bytes; require that the chain has been compiled and selected, and does not require startup/networking.
+ * out_genesis_hash 不可为 NULL；调用期间不得并发销毁实例。 / out_genesis_hash cannot be NULL; the destruction instance must not be sent at the same time during the call. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_get_genesis_hash(
     citizensdk_handle_t handle, uint8_t *out_genesis_hash);
-/* 接受 0..1990 项，保留输入顺序和重复项，全部余额绑定同一 finalized 块。
- * account_count 为 0 时 account_ids 可为 NULL；仍校验模块/生命周期，零存储读取。
- * 非空数组在受理前复制；错误不产生部分余额。有限请求不支持取消，销毁前必须排空。 */
+/* 接受 0..1990 项，保留输入顺序和重复项，全部余额绑定同一 finalized 块。 / Accept 0..1990 items, keep the input order and duplicate items, and bind all balances to the same finalized block.
+ * account_count 为 0 时 account_ids 可为 NULL；仍校验模块/生命周期，零存储读取。 / When account_count is 0, account_ids can be NULL; still check module/lifecycle, zero storage reading.
+ * 非空数组在受理前复制；错误不产生部分余额。有限请求不支持取消，销毁前必须排空。 / Copy nonempty arrays before acceptance; errors produce no partial balances. Bounded requests cannot be cancelled and must drain before destruction. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_get_finalized_account_balances(
     citizensdk_handle_t handle, const citizensdk_account_id_t *account_ids,
     uint32_t account_count, citizensdk_request_id_t *out_request_id);
@@ -297,18 +308,18 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_get_account_nonce(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_get_best_fee_snapshot(
     citizensdk_handle_t handle, citizensdk_request_id_t *out_request_id);
 
-/* 无UI同步校验：input_kind为PASSWORD或MNEMONIC；密码的word_count须为0，
- * 助记词须为12/18/24。校验无效也返回OK与原因/位置；ABI参数错误返回错误码。
- * 输入最多1024字节，不保存或回显；position不适用时为UINT32_MAX。
- * out_validation须预置完整struct_size/abi_version。 */
+/* 无UI同步校验：input_kind为PASSWORD或MNEMONIC；密码的word_count须为0， / No UI synchronous verification: input_kind is PASSWORD or MNEMONIC; the word_count of the password must be 0,
+ * 助记词须为12/18/24。校验无效也返回OK与原因/位置；ABI参数错误返回错误码。 / The mnemonic phrase must be 12/18/24. Invalid verification also returns OK and reason/position; ABI parameter error returns the error code.
+ * 输入最多1024字节，不保存或回显；position不适用时为UINT32_MAX。 / Input up to 1024 bytes, do not save or echo; UINT32_MAX when position is not applicable.
+ * out_validation须预置完整struct_size/abi_version。 / Out_validation must be preset to complete struct_size/abi_version. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_validate_wallet_input(
     uint32_t input_kind, citizensdk_bytes_view_t input,
     citizensdk_wallet_word_count_t word_count,
     citizensdk_wallet_input_validation_v1_t *out_validation);
 
-/* 前缀仅接受小写 ASCII，空前缀返回空。最多六个官方词表候选，以 LF 分隔，
- * 无尾随 LF/NUL。NULL/0 查询字节数；容量不足仅写 out_required，不部分写。
- * 候选是公开词表内容，不是输入、助记词或规范化密码的回传。 */
+/* 前缀仅接受小写 ASCII，空前缀返回空。最多六个官方词表候选，以 LF 分隔， / The prefix only accepts lowercase ASCII, and the empty prefix returns empty. Up to six official word list candidates, separated by LF,
+ * 无尾随 LF/NUL。NULL/0 查询字节数；容量不足仅写 out_required，不部分写。 / No tailing LF/NUL. NULL/0 query the number of bytes; if the capacity is insufficient, only write out_required, do not write in part.
+ * 候选是公开词表内容，不是输入、助记词或规范化密码的回传。 / The candidate is the content of the public word list, not the input, mnemonic phrase or the return of the standardized password. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_word_suggestions(
     citizensdk_bytes_view_t prefix, uint8_t *buffer, uint64_t capacity,
     uint64_t *out_required);
@@ -322,7 +333,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_get_wallet_profile(
 /* Unified secret-free hot/cold catalog. Accounts use one global order and its
  * first item is the default account. This version deliberately exposes no
  * unauthorised default-account mutation. */
-/* 同次已验证 finalized 范围；out_block 为 NULL 时只返回数量。 */
+/* 同次已验证 finalized 范围；out_block 为 NULL 时只返回数量。 / The finalized range has been verified at the same time; when out_block is NULL, only the quantity is returned. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_get_finalized_block_range(
     citizensdk_handle_t handle, uint64_t start, uint64_t end,
     citizensdk_request_id_t *out_request_id);
@@ -330,40 +341,40 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_block_range(
     citizensdk_result_handle_t result, uint32_t index, uint32_t *out_count,
     citizensdk_block_ref_t *out_block);
 
-/* 公开协议编码，不读链、不签名。 */
+/* 公开协议编码，不读链、不签名。 / Public protocol coding, no reading chain, no signature. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_chain_codec(
     citizensdk_bytes_view_t metadata, citizensdk_bytes_view_t request,
     uint8_t *output, uint64_t capacity, uint64_t *out_required);
 
 CITIZENSDK_API citizensdk_error_code_t citizensdk_get_wallet_state(
     citizensdk_handle_t handle, citizensdk_request_id_t *out_request_id);
-/* 保留同实例成功WalletState为独立拥有的结果引用，仍用result_release释放。
- * SDK销毁前须释放；不重读数据库、不接受宿主构造的原记录。 */
+/* 保留同实例成功WalletState为独立拥有的结果引用，仍用result_release释放。 / Keep the successful WalletState of the same instance as an independent result reference, and still release it with result_release.
+ * SDK销毁前须释放；不重读数据库、不接受宿主构造的原记录。 / SDK must be released before destruction; do not re-read the database and do not accept the original record constructed by the host. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_retain(
     citizensdk_handle_t handle, citizensdk_result_handle_t result,
     citizensdk_result_handle_t *out_retained_result);
-/* 本次删除提交的公开账户标识，与同一结果中的 removed_account_count 对齐。 */
+/* 本次删除提交的公开账户标识，与同一结果中的 removed_account_count 对齐。 / The public account logo submitted for this deletion is aligned with the removed_account_count in the same result. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_get_removed_account(
     citizensdk_result_handle_t result, uint32_t index,
     citizensdk_account_id_t *out_account);
-/* 同次异常事实；out_info预置完整size/version。文本field仅1=钱包名、2=地址。
- * NULL/0查询长度；短缓冲、错误类型、越界均不修改任何输出。 */
+/* 同次异常事实；out_info预置完整size/version。文本field仅1=钱包名、2=地址。 / The same abnormal fact; out_info preset the complete size/version. Text field only 1 = wallet name, 2 = address.
+ * NULL/0查询长度；短缓冲、错误类型、越界均不修改任何输出。 / NULL/0 query length; short buffer, error type, and cross-border do not modify any output. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_get_diagnostic_count(
     citizensdk_result_handle_t result, uint32_t *out_count);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_get_diagnostic_at(
     citizensdk_result_handle_t result, uint32_t index,
     citizensdk_wallet_diagnostic_info_v1_t *out_info);
-/* 只从同一快照的可信精确目标复制公开账户，错误或越界不改输出。
- * 不返回SecretRef或代际；该投影不是删除授权，实际操作仍复核原记录。 */
+/* 只从同一快照的可信精确目标复制公开账户，错误或越界不改输出。 / Only copy the public account from the trusted and accurate target of the same snapshot, and the output will not be changed if there is an error or cross the boundary.
+ * 不返回SecretRef或代际；该投影不是删除授权，实际操作仍复核原记录。 / Do not return to SecretRef or intergenerational; the projection does not delete the authorization, and the actual operation still reviews the original record. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_get_diagnostic_cleanup_account(
     citizensdk_result_handle_t result, uint32_t index, uint32_t account_index,
     citizensdk_account_id_t *out_account_id);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_copy_diagnostic_text(
     citizensdk_result_handle_t result, uint32_t index, uint32_t field,
     uint8_t *buffer, uint64_t capacity, uint64_t *out_required);
-/* 接纳时复制该真实快照中的异常记录，执行时复核修订及原字段。
- * 释放inspection不取消已接纳请求；热验证仍需真实签名/验签及设备认证。
- * 删除沿同一精确cleanup，不授权删除无法证明归属的秘密。 */
+/* 接纳时复制该真实快照中的异常记录，执行时复核修订及原字段。 / Copy the abnormal record in the real snapshot when accepting, and review the revision and the original field when executing.
+ * 释放inspection不取消已接纳请求；热验证仍需真实签名/验签及设备认证。 / Release inspection does not cancel the accepted request; hot verification still requires real signature/signature verification and device authentication.
+ * 删除沿同一精确cleanup，不授权删除无法证明归属的秘密。 / Delete the same precise cleanup, and do not authorize the deletion of secrets that cannot prove ownership. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_repair_hot_wallet(
     citizensdk_handle_t handle, citizensdk_result_handle_t inspection,
     uint32_t wallet_index, citizensdk_request_id_t *out_request_id);
@@ -374,25 +385,25 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_rename_diagnostic_wallet(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_delete_diagnostic_wallet(
     citizensdk_handle_t handle, citizensdk_result_handle_t inspection,
     uint32_t wallet_index, citizensdk_request_id_t *out_request_id);
-/* 钱包级名称与付款选择共享目录CAS，不更改账户名、默认顺序或热当前账户。
- * expected_revision不匹配返回Conflict；两操作均不触发签名或金库查询。 */
+/* 钱包级名称与付款选择共享目录CAS，不更改账户名、默认顺序或热当前账户。 / The wallet-level name and payment selection share the directory CAS, without changing the account name, default order or hot current account.
+ * expected_revision不匹配返回Conflict；两操作均不触发签名或金库查询。 / Expected_revision does not match and returns Conflict; both operations do not trigger signatures or vault queries. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_set_active_wallet(
     citizensdk_handle_t handle, uint64_t expected_revision, uint32_t wallet_index,
     citizensdk_request_id_t *out_request_id);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_rename_wallet(
     citizensdk_handle_t handle, uint64_t expected_revision, uint32_t wallet_index,
     citizensdk_bytes_view_t name, citizensdk_request_id_t *out_request_id);
-/* 只读取同一结果，不二次查库；无选择为present=0/index=0；无热钱包名为零长。
- * 全部输出先校验，失败不部分写入；copy_name支持buffer=NULL/capacity=0长度查询。 */
+/* 只读取同一结果，不二次查库；无选择为present=0/index=0；无热钱包名为零长。 / Only read the same result and do not check the library twice; if there is no choice, present=0/index=0; the name of the non-hot wallet is zero length.
+ * 全部输出先校验，失败不部分写入；copy_name支持buffer=NULL/capacity=0长度查询。 / All output is checked first, and the failure is not partially written; copy_name supports buffer=NULL/capacity=0 length query. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_get_active_wallet(
     citizensdk_result_handle_t result, uint8_t *out_present, uint32_t *out_wallet_index);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_profile_copy_name(
     citizensdk_result_handle_t result, uint8_t *buffer, uint64_t capacity, uint64_t *out_required);
 
 
-/* open只接纳资源；reveal在真实授权后最多交付一次。
- * cancel撤销迟到交付；finish在宿主清屏/清理副本后请求关闭。
- * 普通request只有在finish及准备/认证/回调均排空后结束，不能提前释放context。 */
+/* open只接纳资源；reveal在真实授权后最多交付一次。 / Open only accepts resources; Reveal can be delivered at most once after real authorization.
+ * cancel撤销迟到交付；finish在宿主清屏/清理副本后请求关闭。 / Cancel late delivery; finish requests to close after the host clears the screen/cleans up the copy.
+ * 普通request只有在finish及准备/认证/回调均排空后结束，不能提前释放context。 / Ordinary requests end only after finish and preparation/authentication/callbacks all drain; do not release context prematurely. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_private_key_open(
     citizensdk_handle_t handle, const citizensdk_account_id_t *account_id,
     const citizensdk_private_key_receiver_v1_t *receiver,
@@ -403,8 +414,8 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_private_key_cancel(
     citizensdk_handle_t handle, uint64_t secret_id);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_private_key_finish(
     citizensdk_handle_t handle, uint64_t secret_id);
-/* 同一result中的初始化事实：EMPTY=0、READY=1、RECOVERING=2。
- * cleanup_pending为0/1；错误不写输出，不扩长原wallet_state_info结构。 */
+/* 同一result中的初始化事实：EMPTY=0、READY=1、RECOVERING=2。 / Initialization facts in the same result: EMPTY=0, READY=1, RECOVERING=2.
+ * cleanup_pending为0/1；错误不写输出，不扩长原wallet_state_info结构。 / Cleanup_pending is 0/1; the error does not write the output, and does not expand the original wallet_state_info structure. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_wallet_state_get_initialization(
     citizensdk_result_handle_t result, uint32_t *out_initialization_state,
     uint8_t *out_cleanup_pending);
@@ -485,11 +496,11 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_add_wallet_accounts(
     citizensdk_handle_t handle, citizensdk_bytes_view_t mnemonic,
     citizensdk_bytes_view_t password, const uint32_t *indices,
     uint32_t index_count, citizensdk_request_id_t *out_request_id);
-/* 显式下一编号与指定追加均返回本次提交的WALLET_PROFILE，不能用空indices表示。 */
+/* 显式下一编号与指定追加均返回本次提交的WALLET_PROFILE，不能用空indices表示。 / Both the explicit next number and the specified addition return the WALLET_PROFILE submitted this time, which cannot be represented by empty indices. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_add_next_wallet_account(
     citizensdk_handle_t handle, citizensdk_bytes_view_t mnemonic,
     citizensdk_bytes_view_t password, citizensdk_request_id_t *out_request_id);
-/* 按签名方式独立追加：0为当前构建默认值，1为经典，2为量子。 */
+/* 按签名方式独立追加：0为当前构建默认值，1为经典，2为量子。 / Add independently according to the signature method: 0 is the default value of the current construction, 1 is the classic, and 2 is the quantum. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_add_wallet_accounts_with_algorithm(
     citizensdk_handle_t handle, citizensdk_bytes_view_t mnemonic,
     citizensdk_bytes_view_t password, const uint32_t *indices,
@@ -509,7 +520,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_delete_wallet_account(
     citizensdk_request_id_t *out_request_id);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_delete_wallet(
     citizensdk_handle_t handle, citizensdk_request_id_t *out_request_id);
-/* 签名删除在同一钱包代际内完成认证/签名/验签；不改变原delete擦除入口。 */
+/* 签名删除在同一钱包代际内完成认证/签名/验签；不改变原delete擦除入口。 / Signature deletion completes authentication/signature/signature verification within the same wallet generation; do not change the original delete erase entrance. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_sign_and_delete_wallet(
     citizensdk_handle_t handle, citizensdk_request_id_t *out_request_id);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_reconcile_wallet_cleanup(
@@ -566,8 +577,8 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_verify_transaction_at(
     citizensdk_bytes_view_t signed_extrinsic, const uint8_t *submitted_hash_32,
     citizensdk_request_id_t *out_request_id);
 
-/* 配置宿主存储时，导出在完成前持久化同一稳定快照；
- * 未配置宿主存储时，只返回当前会话的快照，不写入持久存储。 */
+/* 配置宿主存储时，导出在完成前持久化同一稳定快照； / When configuring the host storage, the same stable snapshot is persistent before the export is completed;
+ * 未配置宿主存储时，只返回当前会话的快照，不写入持久存储。 / When the host storage is not configured, only the snapshot of the current session is returned, not written to the persistent storage. */
 CITIZENSDK_API citizensdk_error_code_t
 citizensdk_export_state(citizensdk_handle_t handle,
                         citizensdk_request_id_t *out_request_id);
@@ -631,7 +642,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_exported_state(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_account_balance(
     citizensdk_result_handle_t result,
     citizensdk_account_balance_info_t *out_info);
-/* 仅接受 ACCOUNT_BALANCES 结果；越界、错误结果或 ABI 前缀无效时不修改输出。 */
+/* 仅接受 ACCOUNT_BALANCES 结果；越界、错误结果或 ABI 前缀无效时不修改输出。 / Only ACCOUNT_BALANCES results are accepted; do not modify the output when the boundary is crossed, wrong results or the ABI prefix is invalid. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_account_balance_count(
     citizensdk_result_handle_t result, uint32_t *out_count);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_account_balance_at(

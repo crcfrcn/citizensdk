@@ -1,4 +1,4 @@
-//! SQLite同步资源。一个run在同一已有工作线程完成，不跨异步保留连接或Cursor。
+//! SQLite同步资源。一个run在同一已有工作线程完成，不跨异步保留连接或Cursor。 / SQLite synchronizes resources. A run is completed in the same existing work thread, and does not cross the asynchronous retention connection or Cursor.
 use crate::store::error;
 use crate::store::integrity;
 use crate::error::ContractErrorCode;
@@ -14,7 +14,7 @@ pub enum Value {
 
 impl std::fmt::Debug for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // 不把持久化字节或SQL参数写入诊断。
+        // 不把持久化字节或SQL参数写入诊断。 / Do not write persistent bytes or SQL parameters into the diagnosis.
         match self {
             Self::Null => f.write_str("Null"),
             Self::Integer(_) => f.write_str("Integer"),
@@ -57,7 +57,7 @@ impl Row {
     }
 }
 
-/// 实现只负责SQLite调用，不解释仓储域、revision、历史状态或业务记录。
+/// 实现只负责SQLite调用，不解释仓储域、revision、历史状态或业务记录。 / The implementation is only responsible for SQLite calls, and does not explain the warehousing domain, revision, historical status or business records.
 pub trait Connection {
     fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64>;
     fn query(
@@ -85,7 +85,7 @@ pub trait Connection {
         })?;
         Ok(output)
     }
-    /// 单条借用逐条消费；true只停止当前扫描，不是事务/请求取消。bytes为每条上限。
+    /// 单条借用逐条消费；true只停止当前扫描，不是事务/请求取消。bytes为每条上限。 / Consume borrowed records individually; true stops only the current scan, not the transaction/request. bytes limits each record.
     fn scan(
         &mut self,
         sql: &str,
@@ -95,14 +95,14 @@ pub trait Connection {
         visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
     ) -> ContractResult<()>;
     fn begin(&mut self) -> ContractResult<()>;
-    /// 提交前检查文件安全；成功提交后不得追加可失败的检查。
+    /// 提交前检查文件安全；成功提交后不得追加可失败的检查。 / Check the security of the file before submission; do not add failed checks after successful submission.
     fn end(&mut self, commit: bool) -> ContractResult<()>;
-    /// Android通过公开enableWriteAheadLogging配置连接池，其他平台使用SQLite C接口。
+    /// Android通过公开enableWriteAheadLogging配置连接池，其他平台使用SQLite C接口。 / Android configures the connection pool through public enableWriteAheadLogging, and other platforms use the SQLite C interface.
     fn wal(&mut self) -> ContractResult<()>;
 }
 
-/// SDK的异步请求已在工作线程执行；资源调用及借用严格限于本次同步run。
-/// 实现必须持有同一数据库资源、当前线程会话和平台锁，并恰好调用job一次；事务内不得切换底层连接。
+/// SDK的异步请求已在工作线程执行；资源调用及借用严格限于本次同步run。 / The asynchronous request of SDK has been executed in the working thread; resource call and borrowing are strictly limited to this synchronous run.
+/// 实现必须持有同一数据库资源、当前线程会话和平台锁，并恰好调用job一次；事务内不得切换底层连接。 / Hold the same database resource, current-thread session, and platform lock, invoking job exactly once without changing the underlying connection within a transaction.
 pub trait Database: Send + Sync {
     fn run(
         &self,
@@ -130,7 +130,7 @@ pub fn transaction<T>(
     }
 }
 
-/// 仅在COMMIT返回错误时核对准确写入结果；普通CAS冲突不被当作成功。
+/// 仅在COMMIT返回错误时核对准确写入结果；普通CAS冲突不被当作成功。 / Only check the accurate write results when the COMMIT returns an error; ordinary CAS conflicts are not considered successful.
 pub fn transaction_recover<T>(
     connection: &mut dyn Connection,
     operation: impl FnOnce(&mut dyn Connection) -> ContractResult<T>,
@@ -165,9 +165,9 @@ pub fn scalar(connection: &mut dyn Connection, sql: &str) -> ContractResult<i64>
     rows[0].integer(0, 0, i64::MAX)
 }
 
-// 原生SQLite调用与SQL操作在同一所有者内直接执行。
+// 原生SQLite调用与SQL操作在同一所有者内直接执行。 / Native SQLite calls and SQL operations are executed directly within the same owner.
 
-// 同步SQLite资源边界；业务SQL、schema和记录解释只归Rust Store。
+// 同步SQLite资源边界；业务SQL、schema和记录解释只归Rust Store。 / Synchronize SQLite resource boundaries; business SQL, schema and record interpretation only belong to Rust Store.
 use crate::abi::error::catch_native_panic;
 use crate::abi::error::FfiError;
 use crate::abi::error::FfiResult;
@@ -177,6 +177,8 @@ use std::ffi::c_void;
 use std::ptr;
 use std::slice;
 pub(crate) struct Stores {
+    pub scope:String,
+    pub lease:Option<std::sync::Arc<StorageLease>>,
     pub public: Option<Sqlite>,
     pub secure: Option<Sqlite>,
     pub vault: Option<crate::wallet::host::HostSecretVault>,
@@ -184,7 +186,11 @@ pub(crate) struct Stores {
 impl Stores {
     pub(crate) unsafe fn new(config: *const CitizenSdkStoresV1) -> FfiResult<Self> {
         let config = crate::abi::read_versioned(config, "store configuration")?;
+        let bytes=crate::abi::copy_view(config.scope,"resource scope",256)?;
+        let scope=String::from_utf8(bytes).map_err(|_|FfiError::invalid("资源归属非UTF8"))?;
         Ok(Self {
+            lease:lease_for_scope(&scope),
+            scope,
             public: if config.public.is_null() {
                 None
             } else {
@@ -208,7 +214,7 @@ impl Stores {
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Sqlite(CitizenSdkStoreV1);
-// 配置的宿主合同保证run串行化连接，回调同步结束且上下文存活到Core完全销毁。
+// 配置的宿主合同保证run串行化连接，回调同步结束且上下文存活到Core完全销毁。 / The configured host contract ensures that run serialization connection, callback synchronization ends and the context survives until Core is completely destroyed.
 unsafe impl Send for Sqlite {}
 unsafe impl Sync for Sqlite {}
 impl Sqlite {
@@ -216,7 +222,7 @@ impl Sqlite {
         if config.is_null() {
             return Err(FfiError::invalid("SQLite resource is null"));
         }
-        // 先读取公共头，禁止在尺寸不足时读取整个结构。
+        // 先读取公共头，禁止在尺寸不足时读取整个结构。 / Read the common header first, and it is forbidden to read the whole structure when the size is insufficient.
         let size = ptr::read(config.cast::<u32>());
         let version = ptr::read(config.cast::<u32>().add(1));
         if size as usize != std::mem::size_of::<CitizenSdkStoreV1>()
@@ -314,8 +320,8 @@ impl Database for Sqlite {
             (callback(self.0.run)?)(self.0.context, run_job, (&mut work as *mut Work<'_>).cast())
         };
         if let Err(failure) = status(code) {
-            // 宿主返回码和阶段仍优先；只补传同码job已实际产生的固定诊断。
-            // 未知文本不回显，不改变SQL、事务、清理或成功/失败控制流。
+            // 宿主返回码和阶段仍优先；只补传同码job已实际产生的固定诊断。 / The host returns the code and the stage is still given priority; only the fixed diagnosis that the same code job has actually generated is transmitted.
+            // 未知文本不回显，不改变SQL、事务、清理或成功/失败控制流。 / Do not echo unknown text or change SQL, transactions, cleanup, or success/failure control flow.
             if let Some(Err(inner)) = work.result.as_ref() {
                 if inner.code() == failure.code()
                     && matches!(
@@ -499,11 +505,11 @@ impl Connection for Sqlite {
     }
 }
 
-// 平台硬件金库只借用既有数据库资源访问同一Rust状态规则；无新实例/结果表。
+// 平台硬件金库只借用既有数据库资源访问同一Rust状态规则；无新实例/结果表。 / The platform hardware vault only borrows existing database resources to access the same Rust state rules; no new instance/result table is created.
 fn secure_resource(
     config: *const CitizenSdkStoreV1,
 ) -> FfiResult<crate::store::secure::SecureStore<Sqlite>> {
-    Ok(crate::store::secure::SecureStore::new(unsafe {
+    Ok(crate::store::secure::SecureStore::vault_metadata(unsafe {
         Sqlite::new(config)?
     }))
 }
@@ -522,10 +528,10 @@ unsafe fn vault_key(
         generation: crate::wallet::vault::VaultGeneration::from_bytes(key.generation.bytes),
     })
 }
-/// 同步硬件SQL操作只借用本次配置与输入。
+/// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
 /// # Safety
-/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效；
-/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。
+/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
+/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_store_generation(
     config: *const CitizenSdkStoreV1,
@@ -561,14 +567,14 @@ pub unsafe extern "C" fn citizensdk_store_generation(
         Ok(())
     })
 }
-/// 同步硬件SQL操作只借用本次配置与输入。
+/// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
 /// # Safety
-/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效；
-/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。
-/// 同步硬件SQL操作只借用本次配置与输入。
+/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
+/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
+/// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
 /// # Safety
-/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效；
-/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。
+/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
+/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_store_generations(
     config: *const CitizenSdkStoreV1,
@@ -602,10 +608,10 @@ pub unsafe extern "C" fn citizensdk_store_generations(
     })
 }
 
-/// 同步硬件SQL操作只借用本次配置与输入。
+/// 同步硬件SQL操作只借用本次配置与输入。 / Synchronized hardware SQL operation only borrows this configuration and input.
 /// # Safety
-/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效；
-/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。
+/// 配置、身份、输入和输出指针须满足声明大小/容量并在本次调用内有效； / Configuration, identity, input and output pointers must meet the declared size/capacity and be valid in this call;
+/// 数据库回调保持同线程、同步完成，不保留借用单元格或缓冲。 / The database callback is kept in the same thread and completed synchronously, and does not retain borrowed cells or buffers.
 #[no_mangle]
 pub unsafe extern "C" fn citizensdk_store_object(
     config: *const CitizenSdkStoreV1,
@@ -710,7 +716,7 @@ pub unsafe extern "C" fn citizensdk_store_object(
 }
 #[cfg(test)]
 mod tests {
-//! 验证宿主存储作业执行次数、错误优先级、单元格复制及回调边界。
+//! 验证宿主存储作业执行次数、错误优先级、单元格复制及回调边界。 / Verify the number of host storage job executions, error priority, cell replication and callback boundaries.
 
 use crate::abi::value::{Job, RowCallback};
 
@@ -754,7 +760,7 @@ unsafe extern "C" fn query(
         bytes: view(bytes),
     };
     let _ = row(context, &cell, 1);
-    0 // 验证宿主忽略回调错误时，Rust仍失败封闭。
+    0 // 验证宿主忽略回调错误时，Rust仍失败封闭。 / When verifying that the host ignores the callback error, Rust still fails to close.
 }
 unsafe extern "C" fn ok(_: *mut c_void) -> i32 {
     0
@@ -910,9 +916,10 @@ fn version_and_incomplete_callbacks_fail_before_resource_calls() {
 }
 #[test]
 fn resource_group_layout_and_private_metadata_outputs_fail_closed() {
-    assert_eq!(std::mem::size_of::<CitizenSdkStoresV1>(), 32);
+    assert_eq!(std::mem::size_of::<CitizenSdkStoresV1>(), 48);
     assert_eq!(std::mem::offset_of!(CitizenSdkStoresV1, secure), 16);
     assert_eq!(std::mem::offset_of!(CitizenSdkStoresV1, vault), 24);
+    assert_eq!(std::mem::offset_of!(CitizenSdkStoresV1, scope), 32);
     let mut key: crate::abi::value::CitizenSdkHostWalletKeyRefV1 = unsafe { std::mem::zeroed() };
     key.struct_size = 32;
     key.abi_version = crate::abi::value::CITIZENSDK_ABI_VERSION;
@@ -969,3 +976,131 @@ fn streaming_stop_is_scoped_to_the_current_scan_and_query_keeps_total_budget() {
 }
 
 use {crate::abi::value::CitizenSdkSqlValue, crate::abi::value::CitizenSdkStoreV1, crate::abi::value::CitizenSdkStoresV1};
+
+// 宿主共享同一套空间认领规则；只持有目录租约，不保存另一份国家配置。
+pub(crate) struct StorageLease {
+    _file:std::fs::File,
+    path:std::path::PathBuf,
+    scope:String,
+    legacy:bool,
+}
+impl StorageLease {
+    fn info(&self)->serde_json::Value {
+        serde_json::json!({"path":self.path.to_string_lossy(),"scope":self.scope,"legacy":self.legacy})
+    }
+}
+fn storage_leases()->&'static std::sync::Mutex<std::collections::BTreeMap<u64,std::sync::Arc<StorageLease>>> {
+    static LEASES:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<u64,std::sync::Arc<StorageLease>>>>=std::sync::OnceLock::new();
+    LEASES.get_or_init(||std::sync::Mutex::new(std::collections::BTreeMap::new()))
+}
+pub(crate) fn lease_for_scope(scope:&str)->Option<std::sync::Arc<StorageLease>> {
+    storage_leases().lock().ok()?.values().find(|lease|lease.scope==scope).cloned()
+}
+fn scope_io(error:std::io::Error)->FfiError {FfiError::new(crate::abi::value::CitizenSdkErrorCode::Storage,format!("SDK空间I/O失败: {error}"))}
+pub(crate) fn open_storage(network:&crate::chain::assets::ChainConfig,base:&str,isolated:bool)->FfiResult<u64> {
+    use std::io::{Read,Seek,Write};
+    let base=std::path::PathBuf::from(base);
+    if !base.is_absolute(){return Err(FfiError::invalid("SDK存储根须为绝对路径"));}
+    let root=if isolated || network.country_code=="CN" {base} else {base.join("networks").join(network.scope())};
+    if std::fs::symlink_metadata(&root).is_ok_and(|m|m.file_type().is_symlink()) {
+        return Err(FfiError::invalid("SDK空间不能是符号链接"));
+    }
+    std::fs::create_dir_all(&root).map_err(scope_io)?;
+    let root=std::fs::canonicalize(root).map_err(scope_io)?;
+    let marker=root.join("scope");
+    let existing=std::fs::symlink_metadata(&marker).ok();
+    if existing.as_ref().is_some_and(|m|!m.is_file() || m.file_type().is_symlink() || m.len()>4096) {
+        return Err(FfiError::invalid("SDK归属标记不是受限普通文件"));
+    }
+    if existing.is_none() && !(network.country_code=="CN" && !isolated)
+        && std::fs::read_dir(&root).map_err(scope_io)?.next().is_some() {
+        return Err(FfiError::new(crate::abi::value::CitizenSdkErrorCode::Integrity,"不能认领无归属的非空SDK空间"));
+    }
+    let mut file=if existing.is_some() {
+        std::fs::OpenOptions::new().read(true).write(true).open(&marker)
+    } else {
+        std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&marker)
+    }.map_err(scope_io)?;
+    file.try_lock().map_err(|_|FfiError::new(crate::abi::value::CitizenSdkErrorCode::Conflict,"SDK存储空间正在使用"))?;
+    let (space,legacy)=if existing.is_some() {
+        let mut bytes=String::new();file.read_to_string(&mut bytes).map_err(scope_io)?;
+        let value:serde_json::Value=serde_json::from_str(&bytes).map_err(|_|FfiError::invalid("SDK空间归属损坏"))?;
+        if value["version"]!=1 || value["network"]!=network.scope() {
+            return Err(FfiError::new(crate::abi::value::CitizenSdkErrorCode::Integrity,"SDK空间属于其他网络"));
+        }
+        let space=value["space"].as_str().ok_or_else(||FfiError::invalid("SDK空间ID缺失"))?.to_owned();
+        let legacy=value["legacy"].as_bool().ok_or_else(||FfiError::invalid("SDK空间类型缺失"))?;
+        if legacy!=(space=="legacy") || legacy && network.country_code!="CN" {
+            return Err(FfiError::invalid("SDK空间类型与国家不一致"));
+        }
+        (space,legacy)
+    } else {
+        let legacy=network.country_code=="CN" && !isolated;
+        let space=if legacy {"legacy".into()} else {
+            let mut bytes=[0u8;16];getrandom::fill(&mut bytes).map_err(|_|FfiError::internal("SDK空间随机ID不可用"))?;hex::encode(bytes)
+        };
+        let value=serde_json::json!({"version":1,"network":network.scope(),"space":space,"legacy":legacy});
+        file.rewind().map_err(scope_io)?;
+        file.write_all(value.to_string().as_bytes()).map_err(scope_io)?;
+        file.sync_all().map_err(scope_io)?;
+        (space,legacy)
+    };
+    let scope=format!("{}/{}",network.scope(),space);
+    crate::chain::assets::validate_scope(network,&scope)?;
+    #[cfg(unix)] {
+        use std::os::unix::fs::{PermissionsExt,MetadataExt};
+        let before=file.metadata().map_err(scope_io)?;
+        let current=std::fs::symlink_metadata(&marker).map_err(scope_io)?;
+        if current.file_type().is_symlink() || !current.is_file() || current.dev()!=before.dev() || current.ino()!=before.ino() || before.nlink()!=1 {
+            return Err(FfiError::invalid("SDK归属标记被替换或具有多重链接"));
+        }
+        std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).map_err(scope_io)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(scope_io)?;
+    }
+    let mut leases=storage_leases().lock().map_err(|_|FfiError::internal("SDK空间锁损坏"))?;
+    if leases.values().any(|l|l.scope==scope) {
+        return Err(FfiError::new(crate::abi::value::CitizenSdkErrorCode::Conflict,"SDK空间ID已在使用"));
+    }
+    static NEXT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+    let id=NEXT.fetch_update(std::sync::atomic::Ordering::Relaxed,std::sync::atomic::Ordering::Relaxed,|n|n.checked_add(1))
+        .map_err(|_|FfiError::internal("SDK空间句柄耗尽"))?;
+    leases.insert(id,std::sync::Arc::new(StorageLease{_file:file,path:root,scope,legacy}));Ok(id)
+}
+pub(crate) fn storage_info(id:u64)->FfiResult<serde_json::Value> {
+    let leases=storage_leases().lock().map_err(|_|FfiError::internal("SDK空间锁损坏"))?;
+    Ok(leases.get(&id).ok_or_else(||FfiError::invalid("SDK空间句柄无效"))?.info())
+}
+pub(crate) fn close_storage(id:u64)->FfiResult<()> {
+    storage_leases().lock().map_err(|_|FfiError::internal("SDK空间锁损坏"))?
+        .remove(&id).ok_or_else(||FfiError::invalid("SDK空间句柄无效"))?;Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn country_storage_claims_preserve_legacy_and_reject_foreign_or_busy_spaces() {
+    let mut random=[0u8;16];getrandom::fill(&mut random).unwrap();
+    let root=std::env::temp_dir().join(format!("citizensdk-scope-{}",hex::encode(random)));
+    std::fs::create_dir(&root).unwrap();
+    let cn=crate::chain::assets::network("CN").unwrap().config;
+    let networks=crate::chain::assets::test_networks();
+    let legacy=root.join("legacy");std::fs::create_dir(&legacy).unwrap();
+    std::fs::write(legacy.join("existing"),b"synthetic-public-record").unwrap();
+    let first=open_storage(&cn,legacy.to_str().unwrap(),false).unwrap();
+    assert!(storage_info(first).unwrap()["scope"].as_str().unwrap().ends_with("/legacy"));
+    assert!(open_storage(&cn,legacy.to_str().unwrap(),false).is_err());
+    let held=lease_for_scope(storage_info(first).unwrap()["scope"].as_str().unwrap()).unwrap();
+    close_storage(first).unwrap();
+    assert!(open_storage(&cn,legacy.to_str().unwrap(),false).is_err());
+    drop(held);
+    let reopened=open_storage(&cn,legacy.to_str().unwrap(),false).unwrap();close_storage(reopened).unwrap();
+    assert_eq!(std::fs::read(legacy.join("existing")).unwrap(),b"synthetic-public-record");
+    let isolated=root.join("isolated");
+    let other=open_storage(&networks[0].config,isolated.to_str().unwrap(),true).unwrap();
+    let info=storage_info(other).unwrap();assert_eq!(info["legacy"],false);
+    close_storage(other).unwrap();
+    let before=std::fs::read(isolated.join("scope")).unwrap();
+    assert!(open_storage(&networks[1].config,isolated.to_str().unwrap(),true).is_err());
+    assert_eq!(std::fs::read(isolated.join("scope")).unwrap(),before);
+    assert!(open_storage(&networks[0].config,legacy.to_str().unwrap(),true).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
