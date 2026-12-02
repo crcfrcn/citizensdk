@@ -143,7 +143,7 @@ class CitizenQrDocument internal constructor(
 
     sealed class Content {
         data class SignRequest(val requestId: String, val expiresAt: Long, val action: Int,
-            val signerAccountId: String?, val reviewPayload: String) : Content()
+            val signerAccountId: String?, val reviewPayload: String, val algorithmHint: Int = 0) : Content()
         data class SignResponse(val requestId: String, val expiresAt: Long,
             val signerAccountId: String, val signature: String,
             val currentAccountId: String? = null, val currentAccountSignature: String? = null) : Content()
@@ -152,15 +152,18 @@ class CitizenQrDocument internal constructor(
         data class UserTransfer(val requestId: String, val expiresAt: Long, val accountId: String,
             val amount: String, val symbol: String, val memo: String, val bankCidNumber: String) : Content()
     }
+    val algorithmHint: Int? get() = (content as? Content.SignRequest)?.algorithmHint
+
     internal companion object {
         fun parse(json: String): CitizenQrDocument = projection {
             val value = objectValue(json)
             val kind = value.getInt("kind")
-            val canonical = value.text("canonical_text").also { check(it.toByteArray(Charsets.UTF_8).size in 1..65536) }
+            val canonical = value.text("canonical_text").also { check(it.toByteArray(Charsets.UTF_8).size in 1..(2 * 1024 * 1024)) }
             val content = when (kind) {
                 1 -> Content.SignRequest(value.text("request_id"), value.expiration(),
                     value.getInt("action").also { check(it in 0..65535) },
-                    if (value.isNull("signer_account_id")) null else value.hex("signer_account_id", 32), value.hex("review_payload"))
+                    if (value.isNull("signer_account_id")) null else value.hex("signer_account_id", 32), value.hex("review_payload"),
+                    value.getInt("algorithm_hint").also { check(it in 0..2) })
                 2 -> Content.SignResponse(value.text("request_id"), value.expiration(),
                     value.hex("signer_account_id", 32), value.hex("signature").also { check(it.length == 130 || it.length == 10524) },
                     if (value.isNull("current_account_id")) null else value.hex("current_account_id", 32),
@@ -178,7 +181,7 @@ class CitizenQrDocument internal constructor(
             CitizenQrDocument(kind, canonical, content, if (value.has("sign_request")) value.text("sign_request") else null, json, mask)
         }
         fun objectValue(json: String): JSONObject {
-            check(json.toByteArray(Charsets.UTF_8).size in 1..65536)
+            check(json.toByteArray(Charsets.UTF_8).size in 1..(6 * 1024 * 1024))
             return JSONObject(json)
         }
         fun JSONObject.text(key: String): String = get(key).let { check(it is String); it }

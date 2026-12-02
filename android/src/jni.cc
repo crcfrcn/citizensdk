@@ -34,8 +34,9 @@ constexpr uint32_t kMaxWalletAccountIndex = 19890604;
 constexpr uint32_t kMaxWalletAccounts = kMaxWalletAccountIndex + 1;
 constexpr uint32_t kMaxColdAccounts = 1990;
 constexpr uint32_t kMaxCatalogAccounts = kMaxWalletAccounts + kMaxColdAccounts;
-constexpr size_t kMaxQrTextBytes = 65536;
-constexpr size_t kMaxQrReviewBytes = 1920;
+constexpr size_t kMaxQrTextBytes = 2U * 1024U * 1024U;
+constexpr size_t kMaxQrProjectionBytes = 3U * kMaxQrTextBytes;
+constexpr size_t kMaxQrReviewBytes = kMaxQrTextBytes;
 constexpr size_t kMaxQrImageBytes = 16U * 1024U * 1024U;
 std::mutex g_bridges_mutex;
 std::unordered_map<intptr_t, std::shared_ptr<Host>> g_bridges;
@@ -1612,7 +1613,7 @@ void native_release_prepared(JNIEnv *env, jobject, jlong raw, jlong token) {
 template <typename Call>
 jbyteArray
 qr_core_bytes(JNIEnv *env, const std::shared_ptr<Host> &bridge,
-              Call call, size_t prefix = 0, size_t maximum = kMaxQrTextBytes) {
+              Call call, size_t prefix = 0, size_t maximum = kMaxQrProjectionBytes) {
   (void)bridge; // 保持 Host/Core 租约贯穿两次变长输出调用。 / Keep the Host/Core lease running through two variable-length output calls.
   uint64_t required = 0;
   int32_t code = call(nullptr, 0, &required);
@@ -1672,7 +1673,7 @@ jbyteArray native_qr_encode_document(JNIEnv *env, jobject, jlong raw,
                                      jbyteArray input_bytes) {
   auto bridge = bridge_from(env, raw);
   std::vector<uint8_t> input;
-  if (!bridge || !qr_input(env, input_bytes, 65536, &input,
+  if (!bridge || !qr_input(env, input_bytes, kMaxQrProjectionBytes, &input,
                            "QR content boundary is invalid"))
     return nullptr;
   return qr_core_bytes(
@@ -1681,7 +1682,7 @@ jbyteArray native_qr_encode_document(JNIEnv *env, jobject, jlong raw,
         return citizensdk_qr_encode_document(bridge->handle(), view(input), out,
                                              capacity, required);
       },
-      0, 65536);
+      0, kMaxQrProjectionBytes);
 }
 
 jbyteArray native_qr_prepare_account_authorization(JNIEnv *env, jobject,

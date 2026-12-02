@@ -489,10 +489,15 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         guard !detached, subscriptionEpoch.accepts(expectedGeneration),
               let sink, session.nextEvent < Int64.max else { return }
         let sequence = session.nextEvent; session.nextEvent += 1
-        guard let encoded = try? Codec.event(
-            session: session.sdk.sessionID, sequence: sequence, type: type, payload: payload
-        ) else { return }
-        sink(encoded)
+        do {
+            sink(try Codec.event(session: session.sdk.sessionID, sequence: sequence, type: type, payload: payload))
+        } catch {
+            // 编码失败必须沿原通道反馈，不能丢失进度后伪装成正常等待。
+            // Surface encoding failure through the existing channel instead of silently losing events.
+            sink(FlutterError(code: Codec.errorName(.integrity), message: "Invalid CitizenSDK resource event",
+                details: Codec.error(.integrity, "Invalid CitizenSDK resource event",
+                    session: session.sdk.sessionID, sequence: nil, method: "openQrCapture")))
+        }
     }
 
     private func success(_ result: @escaping FlutterResult, _ request: Codec.Request,

@@ -4,24 +4,48 @@ import {spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,cpSync,readdirSync} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
 const root=resolve(import.meta.dirname,'..'),tool='/Users/rhett/tataku',[command,target,input]=process.argv.slice(2);
-if(command!=='chains'&&(command!=='native'||!['Apple','Android'].includes(target)))throw Error('本机原生编译用法：native Apple|Android');
+if(command!=='protocol'&&command!=='chains'&&(command!=='native'||!['Apple','Android'].includes(target)))throw Error('本机原生编译用法：native Apple|Android');
 const env=command==='chains'?{...process.env}:{...process.env,CARGO_HOME:join(tool,'rust/cargo'),RUSTUP_HOME:join(tool,'rust/rustup'),RUSTUP_TOOLCHAIN:'1.97.1',CARGO_PROFILE_RELEASE_STRIP:'none',FLUTTER_ROOT:join(tool,'flutter'),JAVA_HOME:join(tool,'java'),ANDROID_HOME:join(tool,'android'),DEVELOPER_DIR:join(tool,'Xcode.app/Contents/Developer'),PATH:join(tool,'bin')+':'+process.env.PATH};
 const configIndex=process.argv.indexOf('--cargo-config'),cargoConfig=configIndex<0?null:process.argv[configIndex+1];
 if(configIndex>=0&&!cargoConfig)throw Error('缺少Cargo配置路径');
 const run=(cmd,args,cwd=root,extra={},capture=false)=>{if(cmd==='cargo'&&cargoConfig)args=['--config',resolve(cargoConfig),...args];const r=spawnSync(cmd,args,{cwd,env:{...env,...extra},encoding:'utf8',maxBuffer:64*1024*1024,stdio:capture?'pipe':['ignore',2,2]});if(r.error)throw r.error;if(r.status!==0)throw Error(cmd+'失败：'+(r.stderr||r.status));return r.stdout?.trim();};
 const put=(p,s)=>{mkdirSync(dirname(p),{recursive:true});writeFileSync(p,s);},copy=(a,b)=>{mkdirSync(dirname(b),{recursive:true});cpSync(a,b,{recursive:true});};
+// 按本仓声明交付公共Dart协议包；只在交付工程中改为包内相对路径。
+// Ship the declared public Dart package and resolve its path only inside the delivery workspace.
+function stageProtocol(directory,source){
+ if(resolve(directory)===root||existsSync(join(directory,'.git')))throw Error('公共协议装配只能写交付工程');
+ if(!source){
+  const declared=/  citizen_protocol:\n    path: ([^\n]+)/u.exec(readFileSync(join(root,'pubspec.yaml'),'utf8'))?.[1];
+  if(!declared)throw Error('SDK缺少公共Dart协议声明');
+  source=resolve(root,declared);
+ }
+ const spec=readFileSync(join(source,'pubspec.yaml'),'utf8');
+ if(!/^name: citizen_protocol$/m.test(spec)||!/^version: 1\.0\.0$/m.test(spec))throw Error('公共Dart协议声明不匹配');
+ for(const name of ['pubspec.yaml','lib'])copy(join(source,name),join(directory,'protocol',name));
+ const pub=join(directory,'pubspec.yaml'),before=readFileSync(pub,'utf8');
+ const after=before.replace(/(  citizen_protocol:\n    path:) [^\n]+/u,'$1 protocol');
+ if(after===before&&!before.includes('  citizen_protocol:\n    path: protocol\n'))throw Error('SDK未声明公共Dart协议包');
+ writeFileSync(pub,after);
+ const lock=join(directory,'pubspec.lock'),original=readFileSync(lock,'utf8');
+ const records=v=>v.replace(/^  citizen_protocol:\n(?: {4}.*\n)*/m,'').split(/\r?\n/).filter(v=>v.trim()).join('\n');
+ run(join(env.FLUTTER_ROOT||join(tool,'flutter'),'bin/flutter'),['pub','get',...(process.env.GITHUB_ACTIONS==='true'?[]:['--offline'])],directory);
+ if(records(original)!==records(readFileSync(lock,'utf8')))throw Error('公共协议包装配改变了其它锁定依赖');
+}
 // 链规通过公民链公共接口原样交付，SDK源码不保存另一份。 / Export verbatim owner data through the public chains interface.
 const exportChains=(directory,manifest=join(root,'Cargo.toml'))=>{
  const metadata=JSON.parse(run('cargo',['metadata','--locked','--format-version','1','--manifest-path',manifest],dirname(manifest),{},true));
  const owned=metadata.packages.find(p=>p.name==='chains');if(!owned)throw Error('缺少公民链公共链规模块声明');
  run('cargo',['run','--locked','--release','--manifest-path',owned.manifest_path,'--bin','chains','--','export',directory],dirname(manifest));
 };
-if(command==='chains'){
+if(command==='protocol'){
+ if(!target)throw Error('缺少SDK交付目录');stageProtocol(resolve(target),input?resolve(input):undefined);
+ console.log(JSON.stringify({output:resolve(target)}));
+}else if(command==='chains'){
  if(!target)throw Error('缺少完整链规交付目录');exportChains(resolve(target),input?resolve(input):join(root,'Cargo.toml'));
  console.log(JSON.stringify({output:resolve(target)}));
 }else{
 const base=join(root,'build');mkdirSync(base,{recursive:true});const work=mkdtempSync(join(base,target.toLowerCase()+'-')),output=join(work,'output');env.CARGO_TARGET_DIR=join(base,'rust');
-for(const name of ['pubspec.yaml','pubspec.lock','LICENSE','LICENSE-MIT','lib','include','darwin','android'])if(existsSync(join(root,name)))copy(join(root,name),join(output,name));copy(join(root,'core/cpp'),join(output,'core/cpp'));exportChains(join(output,'chains'));
+for(const name of ['pubspec.yaml','pubspec.lock','LICENSE','LICENSE-MIT','lib','include','darwin','android'])if(existsSync(join(root,name)))copy(join(root,name),join(output,name));copy(join(root,'core/cpp'),join(output,'core/cpp'));exportChains(join(output,'chains'));stageProtocol(output);
 const heads=join(work,'private');put(join(heads,'citizensdk_internal.h'),'#pragma once\n#include "citizensdk.h"\n#ifdef __cplusplus\nextern "C" {\n#endif\nint32_t citizensdk_store_generation(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,uint8_t*);\nint32_t citizensdk_store_generations(const citizensdk_store_v1_t*,citizensdk_host_wallet_key_ref_v1_t*,uint64_t,uint64_t*);\nint32_t citizensdk_store_object(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,const citizensdk_bytes_view_t*,const citizensdk_mutable_bytes_view_t*,uint64_t*,uint8_t*);\n#ifdef __cplusplus\n}\n#endif\n');put(join(heads,'module.modulemap'),'module CitizenSDKInternal { header "citizensdk_internal.h" export * }\n');
 const cargo=(triple,type,extra={},rustc=[])=>{run('cargo',['rustc','--locked','--release','--manifest-path',join(root,'Cargo.toml'),'--lib','--crate-type',type,'--target',triple,...(rustc.length?['--',...rustc]:[])],root,extra);return join(env.CARGO_TARGET_DIR,triple,'release');};
 const zxing=join(tool,'sources/zxing-cpp-3.1.1');if(!existsSync(join(zxing,'core/src/ZXingC.h')))throw Error('缺少完整ZXing-C++ 3.1.1源码');

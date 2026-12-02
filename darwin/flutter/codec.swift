@@ -14,7 +14,7 @@ internal enum Codec {
  static let methodChannel="citizen/sdk/core/v3",eventChannel="citizen/sdk/events/v3"
  static let version:Int64=3
  static let methods:Set<String>=["validateNetwork","open","diagnose","close","readDiagnostics","openPrivateKey","revealPrivateKey","closePrivateKey","respondCredential","cancelCredential","openQrCapture","closeQrCapture","pauseQrCapture","resumeQrCapture","setQrCaptureTorch","qrDecodeImage"]
- static let eventTypes:Set<String>=["qrCaptureResult","qrCaptureError","qrCapturePreview","qrCaptureClosed","privateKeyClosed"]
+ static let eventTypes:Set<String>=["qrCaptureResult","qrCaptureError","qrCaptureProgress","qrCapturePreview","qrCaptureClosed","privateKeyClosed"]
  enum Request {
   case open(modules:CitizenSDKModules,countryCode:String,data:Data,storageRoot:String?)
   case checkNetwork(countryCode:String,modules:CitizenSDKModules)
@@ -57,6 +57,12 @@ internal enum Codec {
               ((type != "historyChanged" && type != "walletChanged") || payload.isEmpty),
               (type != "finalizedBlockChanged" || payload.count == 1) else {
             throw CitizenSDKError(.integrity, "Unsupported CitizenSDK event type")
+        }
+        if type == "qrCaptureProgress" {
+            guard payload.count == 2, payload[0] is String,
+                  let progress = try? integer(payload[1]), (0...100).contains(progress) else {
+                throw CitizenSDKError(.integrity, "Invalid capture progress")
+            }
         }
         return [version, session, sequence, type, payload]
     }

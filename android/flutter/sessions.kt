@@ -703,14 +703,18 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
         val subscription = subscriptions.current() ?: return
         main.post {
             if (!subscriptions.owns(subscription)) return@post
-            subscription.value.success(
-                Codec.event(
-                    session.sdk.sessionId,
-                    session.nextEvent.getAndIncrement(),
-                    type,
-                    payload,
-                ),
-            )
+            val event = try {
+                Codec.event(session.sdk.sessionId, session.nextEvent.getAndIncrement(), type, payload)
+            } catch (_: IllegalArgumentException) {
+                // Handler外没有可接收此异常的调用栈；通过原事件通道报告完整性失败。
+                // A posted Handler has no caller to catch validation errors; fail the event channel explicitly.
+                subscription.value.error(Codec.errorName(CitizenSdkErrorCode.INTEGRITY),
+                    "Invalid CitizenSDK resource event",
+                    Codec.errorDetails(CitizenSdkErrorCode.INTEGRITY,
+                        "Invalid CitizenSDK resource event", session.sdk.sessionId, null, "openQrCapture"))
+                return@post
+            }
+            subscription.value.success(event)
         }
     }
 

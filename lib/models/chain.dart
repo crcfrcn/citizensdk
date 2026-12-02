@@ -490,17 +490,39 @@ typedef CitizenCallBuilder =
 String _networkText(int Function(Pointer<Uint8>, int, Pointer<Uint64>) copy) =>
     _withMemory((m) => utf8.decode(m.copy(copy)));
 
-final class CitizenCountry {
+final class CitizenCountry implements protocol.ReviewNetwork {
   CitizenCountry._(Map<String, dynamic> info)
-    : countryCode = info['countryCode'] as String,
+    : id = info['id'] as String,
+      name = info['name'] as String,
+      genesisHash = info['genesisHash'] as String?,
+      cc58Format = info['cc58Format'] as int?,
+      tokenSymbol = info['tokenSymbol'] as String?,
+      tokenDecimals = info['tokenDecimals'] as int?,
+      countryCode = info['countryCode'] as String,
       countryName = Map.unmodifiable(
         Map<String, String>.from(info['countryName'] as Map),
       ),
       enabled = info['enabled'] as bool,
       status = info['status'] as String;
+  @override
+  final String id;
+  @override
+  final String name;
+  @override
+  final String? genesisHash;
+  @override
+  final int? cc58Format;
+  @override
+  final String? tokenSymbol;
+  @override
+  final int? tokenDecimals;
+  @override
+  String get title => '${countryName['short_name_zh']}公民链';
+  @override
   final String countryCode;
 
   /// 本国语言、中文、英文的全称和简称，六字段名与登记表一致。 / Native, Chinese and English full/short names use the registry's six keys.
+  @override
   final Map<String, String> countryName;
   final bool enabled;
   final String status;

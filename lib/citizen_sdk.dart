@@ -10,6 +10,13 @@ import 'dart:isolate';
 import 'dart:typed_data' show ByteData, BytesBuilder, Endian;
 
 import 'package:ffi/ffi.dart';
+import 'package:citizen_protocol/review.dart' as protocol;
+export 'package:citizen_protocol/review.dart'
+    show
+        OfflineSignVerification,
+        SignDecisionStatus,
+        DecodedPayload,
+        ReviewNetwork;
 import 'package:flutter/services.dart' hide Size;
 import 'package:flutter/widgets.dart' hide Size;
 

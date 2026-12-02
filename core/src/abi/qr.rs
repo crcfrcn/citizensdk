@@ -503,7 +503,7 @@ mod enabled {
                 return Err(FfiError::invalid("signer_account_id 不能为空"));
             }
             let account_id = ptr::read(signer_account_id);
-            let payload = copy_view(review_payload, "review_payload", MAX_QR_TEXT_BYTES)?;
+            let payload = copy_view(review_payload, "review_payload", MAX_QR_JSON_BYTES)?;
             let mut registry = lock_sessions()?;
             let owner = registry.entry(handle).or_default();
             let store = owner
@@ -863,7 +863,7 @@ mod enabled {
     ) -> i32 {
         ffi_status(|| {
             let _runtime = runtime_with(handle, Modules::QR)?;
-            let input = String::from_utf8(copy_view(input_json, "QR content", MAX_QR_JSON_BYTES)?)
+            let input = String::from_utf8(copy_view(input_json, "QR content", crate::qr::MAX_QR_PROJECTION_BYTES)?)
                 .map_err(|_| FfiError::invalid("二维码编码输入必须是UTF8"))?;
             let value = crate::qr::encode_document(&input).map_err(map_qr_error)?;
             let json = encode_json(&value)?;
@@ -951,7 +951,8 @@ fn cancellation_before_work_is_visible_before_any_authentication() {
 #[test]
 fn expiry_and_cancel_guards_never_accept_a_caller_clock() {
     let request = SignRequest {
-        request_id: "0123456789abcdef".into(),
+        algorithm_hint: 0,
+            request_id: "0123456789abcdef".into(),
         expires_at: 1,
         action: 0x0400,
         signer_account_id: Some(AccountId32::from_bytes([7; 32])),
@@ -970,7 +971,8 @@ fn expiry_and_cancel_guards_never_accept_a_caller_clock() {
 fn review_claim_is_once_only_even_after_reparsing_and_is_bounded_per_owner() {
     let owner = u64::MAX - 901;
     let mut request = SignRequest {
-        request_id: "0123456789abcdef".into(),
+        algorithm_hint: 0,
+            request_id: "0123456789abcdef".into(),
         expires_at: SystemQrClock.now_epoch_seconds() + 300,
         action: 0x0400,
         signer_account_id: Some(AccountId32::from_bytes([7; 32])),

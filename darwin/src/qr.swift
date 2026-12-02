@@ -54,6 +54,7 @@ public struct CitizenQRAuthorization: Sendable {
     public let expectedBindingRevision: UInt64?
     public let expiresAt: UInt64?
     public let materializedPayload: Data?
+    public let algorithmHint: UInt8?
     @_spi(CitizenSDKFlutter) public let coreJSON: String
     internal init(coreJSON: String) throws {
         struct Fields: Decodable {
@@ -61,7 +62,7 @@ public struct CitizenQRAuthorization: Sendable {
             let genesis_hash: String?, cid_number: String?, current_account_id: String?
             let expected_binding_revision: String?, expires_at: String?, materialized_payload: String?
         }
-        guard coreJSON.utf8.count <= 65_536,
+        guard coreJSON.utf8.count <= 6 * 1024 * 1024,
               let reasonValue = try? JSONDecoder().decode(Fields.self, from: Data(coreJSON.utf8)),
               let reason = CitizenQRAuthorizationReason(rawValue: reasonValue.reason) else {
             throw CitizenSDKError(.integrity, "Authorization projection is invalid")
@@ -217,7 +218,11 @@ public struct CitizenQRDocument: Sendable, Equatable {
 
     internal init(coreJSON: String) throws {
         let value = try QrProjection.decode(coreJSON)
-        self.coreJSON = coreJSON; kind = value.kind; canonicalText = value.canonical_text
+        self.coreJSON = coreJSON; kind = value.kind;
+        if value.kind == 1 {
+            guard let hint=value.algorithm_hint,hint<=2 else {throw CitizenSDKError(.integrity,"Core algorithm hint is missing or invalid")}
+            algorithmHint=hint
+        } else {algorithmHint=nil}; canonicalText = value.canonical_text
         signRequest = value.sign_request
         guard (value.current_account_id == nil) == (value.current_account_signature == nil) else {
             throw CitizenSDKError(.integrity, "Current account proof is incomplete")
@@ -265,6 +270,7 @@ internal struct QrProjection: Decodable {
     let request_id: String?
     let expires_at: UInt64?
     let action: UInt16?
+    let algorithm_hint: UInt8?
     let signer_account_id: String?
     let current_account_id: String?
     let current_account_signature: String?
@@ -285,10 +291,10 @@ internal struct QrProjection: Decodable {
 
     static func decode(_ json: String) throws -> Self {
         let data = Data(json.utf8)
-        guard !data.isEmpty, data.count <= 65_536 else { throw CitizenSDKError(.integrity, "Core QR JSON length is invalid") }
+        guard !data.isEmpty, data.count <= 6 * 1024 * 1024 else { throw CitizenSDKError(.integrity, "Core QR JSON length is invalid") }
         do {
             let value = try JSONDecoder().decode(Self.self, from: data)
-            guard !value.canonical_text.isEmpty, value.canonical_text.utf8.count <= 65_536 else {
+            guard !value.canonical_text.isEmpty, value.canonical_text.utf8.count <= 2 * 1024 * 1024 else {
                 throw CitizenSDKError(.integrity, "Core QR canonical text is invalid")
             }
             return value

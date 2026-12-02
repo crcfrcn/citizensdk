@@ -1956,6 +1956,9 @@ impl CitizenEngine {
             };
             let intent = SigningIntent::try_new(signer_account_id, signing_payload, transform)?;
             let signature = service.sign_intent_guarded(&intent, &guard).await?;
+            if review.request().algorithm_hint != 0 && review.request().algorithm_hint != signature.algorithm() {
+                return Err(EngineError::contract(ContractErrorCode::Conflict, "签名算法与二维码要求不一致"));
+            }
             let message = crate::sign::signing_message_for_account(
                 intent.account_id(),
                 intent.payload(),

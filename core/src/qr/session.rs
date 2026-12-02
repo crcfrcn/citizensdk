@@ -150,6 +150,7 @@ impl<C: QrClock> QrSessionStore<C> {
         }
         let request_id = crate::qr::new_request_id("")?;
         let request = SignRequest {
+            algorithm_hint: 0,
             request_id: request_id.clone(),
             expires_at,
             action,
@@ -206,6 +207,9 @@ impl<C: QrClock> QrSessionStore<C> {
             ));
         }
         let request = session.request.clone();
+        if request.algorithm_hint != 0 && request.algorithm_hint != response.signature.algorithm() {
+            return Err(QrError::new(QrErrorCode::InvalidSignature, "签名算法与原请求不一致"));
+        }
         let signer_account_id = response.signer_account_id;
         let message = crate::sign::signing_message_for_account(
             signer_account_id,

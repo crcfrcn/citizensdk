@@ -2,6 +2,8 @@
 
 part of '../citizen_sdk.dart';
 
+final int _qrMessageBytes = CitizenQrTransport._readProfile(_api).messageBytes;
+
 /// QR_V1已有动作数字常量；不携带UI标签，不决定业务资格或允许签名。 / QR_V1 already has an action digital constant; does not carry UI labels, does not determine business qualifications or allows signatures.
 abstract final class CitizenQrActions {
   static const int login = 1;
@@ -128,6 +130,7 @@ final class CitizenQrDocument {
     Uint8List? signature,
     this.accountId,
     this.signRequest,
+    this.algorithmHint,
     required this.scanPurposeMask,
     this.cidNumber,
     this.amount,
@@ -164,6 +167,8 @@ final class CitizenQrDocument {
   final String? symbol;
   final String? memo;
   final String? bankCidNumber;
+  final int? algorithmHint;
+
   final String? currentAccountId;
   final Uint8List? currentAccountSignature;
 
@@ -183,13 +188,15 @@ final class CitizenQrProfile {
           int.parse((value['background'] as String).substring(1), radix: 16) |
           0xff000000,
       quietZone = value['quiet_zone'] as int,
-      maxVersion = value['max_version'] as int;
+      maxVersion = value['max_version'] as int,
+      messageBytes = value['message_bytes'] as int;
   final int fragmentBytes,
       intervalMs,
       foreground,
       background,
       quietZone,
-      maxVersion;
+      maxVersion,
+      messageBytes;
 }
 
 /// 同一数据包承载帧、接收进度或完整消息；只有complete为真才允许业务验签。 / The same packet carries the frame, receives the progress or the complete message; only when complete is true can the business signature verification be allowed.
@@ -224,7 +231,9 @@ final class CitizenQrTransport {
           input.data,
           input.len,
         );
-        if (handle == 0) throw _failure(1);
+        if (handle == 0) {
+          throw _failure(1);
+        }
         try {
           final profile = _readProfile(api);
           return CitizenQrTransport._(api, handle, profile);
@@ -248,7 +257,9 @@ final class CitizenQrTransport {
         );
         if (count < -1) {
           capacity = -count;
-          if (capacity > 2 * 1024 * 1024 + 2048) throw _failure(1);
+          if (capacity > 2 * 1024 * 1024 + 2048) {
+            throw _failure(1);
+          }
           out = m.alloc<Uint8>(capacity);
           count = api.citizensdk_qr_transport_step(
             handle,
@@ -258,7 +269,9 @@ final class CitizenQrTransport {
             capacity,
           );
         }
-        if (count < 2 || count > capacity) throw _failure(9);
+        if (count < 2 || count > capacity) {
+          throw _failure(9);
+        }
         final result = Uint8List.fromList(out.asTypedList(count));
         if (result[0] == 255) {
           throw CitizenSdkException(
@@ -270,7 +283,9 @@ final class CitizenQrTransport {
       });
 
   CitizenQrFrame next([String raw = '']) {
-    if (_handle == 0) throw _failure(1);
+    if (_handle == 0) {
+      throw _failure(1);
+    }
     final value = _packet(_api, _handle, raw);
     return CitizenQrFrame(
       utf8.decode(value.sublist(2)),
@@ -327,25 +342,37 @@ final class CitizenQrImage {
     const capacity = 4 + 64 * (4 + 2331);
     final output = m.alloc<Uint8>(capacity);
     final code = decode(output, capacity);
-    if (code == 3) return const <String>[];
+    if (code == 3) {
+      return const <String>[];
+    }
     _imageStatus(code);
     final size = count.value;
-    if (size < 4 || size > capacity) throw _failure(9);
+    if (size < 4 || size > capacity) {
+      throw _failure(9);
+    }
     final bytes = output.asTypedList(size);
     final view = ByteData.sublistView(bytes);
     final length = view.getUint32(0, Endian.little);
-    if (length < 1 || length > 64) throw _failure(9);
+    if (length < 1 || length > 64) {
+      throw _failure(9);
+    }
     final values = <String>[];
     var offset = 4;
     for (var i = 0; i < length; i++) {
-      if (offset + 4 > size) throw _failure(9);
+      if (offset + 4 > size) {
+        throw _failure(9);
+      }
       final textSize = view.getUint32(offset, Endian.little);
       offset += 4;
-      if (textSize > 2331 || offset + textSize > size) throw _failure(9);
+      if (textSize > 2331 || offset + textSize > size) {
+        throw _failure(9);
+      }
       values.add(utf8.decode(bytes.sublist(offset, offset + textSize)));
       offset += textSize;
     }
-    if (offset != size) throw _failure(9);
+    if (offset != size) {
+      throw _failure(9);
+    }
     return List.unmodifiable(values);
   });
 
@@ -519,7 +546,7 @@ extension Qr on CitizenSdk {
         m.text(
           (b, cap, n) => _api.citizensdk_qr_parse(
             _handle,
-            m.view(text, 65536),
+            m.view(text, _qrMessageBytes),
             0,
             b,
             cap,
@@ -542,7 +569,7 @@ extension Qr on CitizenSdk {
           m.text(
             (b, cap, n) => _api.citizensdk_qr_parse(
               _handle,
-              m.view(text, 65536),
+              m.view(text, _qrMessageBytes),
               purpose.value,
               b,
               cap,
@@ -561,7 +588,7 @@ extension Qr on CitizenSdk {
         m.text(
           (b, cap, n) => _api.citizensdk_qr_encode_document(
             _handle,
-            m.view(content.inputJson, 65536),
+            m.view(content.inputJson, 3 * _qrMessageBytes),
             b,
             cap,
             n,
@@ -642,7 +669,7 @@ extension Qr on CitizenSdk {
           _handle,
           _u16(action),
           m.account(signerAccountId),
-          m.view(reviewPayload, 1920),
+          m.view(reviewPayload, _qrMessageBytes),
           ttlSeconds,
           b,
           cap,
@@ -663,7 +690,7 @@ extension Qr on CitizenSdk {
         _api.citizensdk_qr_validate_sign_response(
           _handle,
           m.view(sessionId, 128),
-          m.view(response, 65536),
+          m.view(response, _qrMessageBytes),
         ),
       ),
     );
@@ -676,7 +703,7 @@ extension Qr on CitizenSdk {
         (buffer, capacity, required) =>
             _api.citizensdk_qr_consume_sign_response_bytes(
               _handle,
-              m.view(response, 65536),
+              m.view(response, _qrMessageBytes),
               buffer,
               capacity,
               required,
@@ -716,7 +743,9 @@ extension Qr on CitizenSdk {
   /// 图库/文本输入的默认收帧上下文随扫码窗口清理，不影响待签请求和权限。 / The default frame context of the library/text input is cleaned up with the scanning window, which does not affect the pending requests and permissions.
   Future<void> resetQrScan() async {
     // SDK关闭流程会销毁整个实例上下文；清理不能反调已经归还的句柄。 / The SDK closing process will destroy the entire instance context; clean up the handle that cannot be reversed.
-    if (_closed || _closing || _detached) return;
+    if (_closed || _closing || _detached) {
+      return;
+    }
     _requireOpen();
     _status(_api.citizensdk_qr_reset_scan(_handle));
   }
@@ -766,7 +795,9 @@ extension Qr on CitizenSdk {
         _imageStatus(code);
         throw _failure(9);
       }
-      if (count.value < 1 || count.value > 2331) throw _failure(9);
+      if (count.value < 1 || count.value > 2331) {
+        throw _failure(9);
+      }
       final size = count.value, out = m.alloc<Uint8>(size);
       _imageStatus(
         _api.citizensdk_qr_image_decode_luminance(
@@ -780,7 +811,9 @@ extension Qr on CitizenSdk {
           count,
         ),
       );
-      if (count.value != size) throw _failure(9);
+      if (count.value != size) {
+        throw _failure(9);
+      }
       final raw = utf8.decode(out.asTypedList(size));
       final document = _document(
         m.text(
@@ -807,7 +840,9 @@ extension Qr on CitizenSdk {
       encodedImage,
       purpose.value,
     ]);
-    if (value.length != 1 || value[0] is! List<Object?>) throw _failure(9);
+    if (value.length != 1 || value[0] is! List<Object?>) {
+      throw _failure(9);
+    }
     return List.unmodifiable(
       (value[0]! as List<Object?>).map(
         (raw) => CitizenQrScanResult(
@@ -846,7 +881,9 @@ extension Qr on CitizenSdk {
     _requireOpen();
     return _ownUi(() async {
       final value = await _resource('openPrivateKey', [accountId]);
-      if (value.length != 1 || value[0] is! String) throw _failure(9);
+      if (value.length != 1 || value[0] is! String) {
+        throw _failure(9);
+      }
       return CitizenSdkPrivateKey._(this, value[0]! as String);
     });
   }
@@ -855,7 +892,7 @@ extension Qr on CitizenSdk {
       _operation(
         (m, out) => _api.citizensdk_review_qr_sign_request(
           _handle,
-          m.view(signRequest, 65536),
+          m.view(signRequest, _qrMessageBytes),
           out,
         ),
         (m, result) {
@@ -922,7 +959,9 @@ extension Qr on CitizenSdk {
 Map<String, Object?> _json(String text) {
   try {
     final value = jsonDecode(text);
-    if (value is! Map<String, Object?>) throw _failure(9);
+    if (value is! Map<String, Object?>) {
+      throw _failure(9);
+    }
     return value;
   } on FormatException {
     throw _failure(9);
@@ -937,7 +976,9 @@ String _jsonString(Object? value, int maximum) {
 }
 
 int _jsonInt(Object? value) {
-  if (value is! int || value < 0) throw _failure(9);
+  if (value is! int || value < 0) {
+    throw _failure(9);
+  }
   return value;
 }
 
@@ -947,7 +988,9 @@ BigInt _jsonUnsigned(Object? value) {
     throw _failure(9);
   }
   final number = BigInt.parse(text);
-  if (number.bitLength > 64) throw _failure(9);
+  if (number.bitLength > 64) {
+    throw _failure(9);
+  }
   return number;
 }
 
@@ -963,7 +1006,9 @@ CitizenQrDocument _documentMap(Map<String, Object?> value) {
     orElse: () => throw _failure(9),
   );
   final mask = _jsonInt(value['scan_purpose_mask']);
-  if (mask > 255) throw _failure(9);
+  if (mask > 255) {
+    throw _failure(9);
+  }
   final expiry = value['expires_at'] == null
       ? null
       : _jsonUnsigned(value['expires_at']);
@@ -972,15 +1017,16 @@ CitizenQrDocument _documentMap(Map<String, Object?> value) {
   }
   final result = CitizenQrDocument(
     kind: kind,
-    canonicalText: _jsonString(value['canonical_text'], 65536),
+    canonicalText: _jsonString(value['canonical_text'], _qrMessageBytes),
     requestId: string('request_id', 128),
     expiresAt: expiry?.toInt(),
     action: value['action'] == null ? null : _jsonInt(value['action']),
     signerAccountId: string('signer_account_id', 66),
-    reviewPayload: bytes('review_payload', 1920),
+    reviewPayload: bytes('review_payload', _qrMessageBytes),
+    algorithmHint: value['algorithm_hint'] as int?,
     signature: bytes('signature', 5261),
     accountId: string('account_id', 66),
-    signRequest: string('sign_request', 65536),
+    signRequest: string('sign_request', _qrMessageBytes),
     scanPurposeMask: mask,
     cidNumber: string('cid_number', 256),
     amount: string('amount', 2331),
@@ -990,10 +1036,15 @@ CitizenQrDocument _documentMap(Map<String, Object?> value) {
     currentAccountId: string('current_account_id', 66),
     currentAccountSignature: bytes('current_account_signature', 64),
   );
-  if (result.canonicalText.isEmpty) throw _failure(9);
+  if (result.canonicalText.isEmpty) {
+    throw _failure(9);
+  }
   switch (kind) {
     case CitizenQrKind.signRequest:
-      if (result.requestId == null ||
+      if (result.algorithmHint == null ||
+          result.algorithmHint! < 0 ||
+          result.algorithmHint! > 2 ||
+          result.requestId == null ||
           result.expiresAt == null ||
           result.action == null ||
           result.reviewPayload == null) {
@@ -1021,13 +1072,17 @@ CitizenQrDocument _documentMap(Map<String, Object?> value) {
         throw _failure(9);
       }
     case CitizenQrKind.accountId:
-      if (result.accountId == null) throw _failure(9);
+      if (result.accountId == null) {
+        throw _failure(9);
+      }
   }
   return result;
 }
 
 CitizenQrPreview _preview(List<Object?> fields) {
-  if (fields.length != 3 || fields.any((v) => v is! int)) throw _failure(9);
+  if (fields.length != 3 || fields.any((v) => v is! int)) {
+    throw _failure(9);
+  }
   final width = fields[0]! as int,
       height = fields[1]! as int,
       rotation = fields[2]! as int;
@@ -1061,7 +1116,7 @@ CitizenQrImage _encodeQr(_Memory m, String text, int scale) {
   final width = m.alloc<Uint32>(4),
       height = m.alloc<Uint32>(4),
       count = m.alloc<Size>(sizeOf<Size>()),
-      value = m.view(text, 65536);
+      value = m.view(text, _qrMessageBytes);
   final code = _api.citizensdk_qr_image_encode_text(
     value.data,
     value.len,
@@ -1123,7 +1178,9 @@ final class CitizenQrReview {
   String get signerAccountId => document.signerAccountId!;
   int get expiresAt => document.expiresAt!;
   Future<void> release() async {
-    if (_released) return;
+    if (_released) {
+      return;
+    }
     if (!_sdk._closed && !_sdk._detached) {
       _status(_api.citizensdk_result_release(_result));
     }
@@ -1150,7 +1207,9 @@ final class CitizenQrCapture {
         _preview = event.preview!;
         _previews.add(_preview);
       }
-      if (event.progress != null) _progress.add(event.progress!);
+      if (event.progress != null) {
+        _progress.add(event.progress!);
+      }
       if (event.result != null && !_closingRequested) {
         if (event.result!.purpose != _purpose) {
           _errors.add(
@@ -1164,17 +1223,23 @@ final class CitizenQrCapture {
           _results.add(event.result!);
         }
       }
-      if (event.error != null) _errors.add(event.error!);
+      if (event.error != null) {
+        _errors.add(event.error!);
+      }
       if (event.closed) {
         unawaited(
           close().catchError((Object error) {
-            if (!_closed && error is CitizenSdkException) _errors.add(error);
+            if (!_closed && error is CitizenSdkException) {
+              _errors.add(error);
+            }
           }),
         );
       }
     });
     _sdk._remember(close);
-    if (_sdk._resourceClosed(_id)) unawaited(close());
+    if (_sdk._resourceClosed(_id)) {
+      unawaited(close());
+    }
   }
   final CitizenSdk _sdk;
   final String _id;
@@ -1213,14 +1278,18 @@ final class CitizenQrCapture {
   }
 
   Future<void> close() {
-    if (_closed) return Future<void>.value();
+    if (_closed) {
+      return Future<void>.value();
+    }
     _closingRequested = true;
     return _closing ??= _close();
   }
 
   Future<void> _close() async {
     try {
-      if (!_sdk._closed) await _sdk._resource('closeQrCapture', [_id]);
+      if (!_sdk._closed) {
+        await _sdk._resource('closeQrCapture', [_id]);
+      }
       _closed = true;
       _sdk._forget(close);
       _sdk._acknowledge(_id);
@@ -1283,7 +1352,9 @@ final class CitizenSdkPrivateKey {
 
   Future<Uint8List> _reveal() async {
     final value = await _sdk._resource('revealPrivateKey', [_id]);
-    if (value.length != 1 || value[0] is! Uint8List) throw _failure(9);
+    if (value.length != 1 || value[0] is! Uint8List) {
+      throw _failure(9);
+    }
     final raw = value[0]! as Uint8List;
     try {
       if (_closeRequested) {
@@ -1306,7 +1377,9 @@ final class CitizenSdkPrivateKey {
   }
 
   Future<void> close() {
-    if (_closed.isCompleted) return _closed.future;
+    if (_closed.isCompleted) {
+      return _closed.future;
+    }
     return _closing ??= _close();
   }
 
@@ -1314,7 +1387,9 @@ final class CitizenSdkPrivateKey {
     _closeRequested = true;
     _bytes?.fillRange(0, _bytes!.length, 0);
     try {
-      if (!_sdk._closed) await _sdk._resource('closePrivateKey', [_id]);
+      if (!_sdk._closed) {
+        await _sdk._resource('closePrivateKey', [_id]);
+      }
       try {
         await _revealing;
       } on Object {
@@ -1333,4 +1408,312 @@ final class CitizenSdkPrivateKey {
 
   @override
   String toString() => 'CitizenSdkPrivateKey(redacted)';
+}
+
+/// 同一热账户的统一扫码签名会话。准备仅审阅公开数据；sign只在用户明确确认后调用。
+/// Unified incoming QR signing session. Preparation reads public facts; callers invoke sign only after user confirmation.
+final class CitizenQrSigningSession {
+  CitizenQrSigningSession._(this._sdk, this._request, this.accountId) {
+    _sdk._requireOpen();
+    _sdk._remember(close);
+    ready = _prepare();
+  }
+  final CitizenSdk _sdk;
+  final CitizenQrDocument _request;
+  final String accountId;
+  late final Future<protocol.OfflineSignVerification> ready;
+  protocol.OfflineSignVerification? _review;
+  CitizenQrDocument? _canonical;
+  CitizenSdkOperation<Object?>? _active;
+  bool _closed = false, _submitted = false;
+  Future<void>? _closeFuture;
+  static final _claims = Expando<Map<String, int>>();
+
+  void _ensureCurrent() {
+    _sdk._requireOpen();
+    if (_closed) {
+      throw _failure(22, '扫码签名已取消');
+    }
+    final expires = _canonical?.expiresAt ?? _request.expiresAt;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    if (expires == null || expires <= now || expires - now > 300) {
+      throw _failure(17, '签名请求已过期，请重新扫描');
+    }
+  }
+
+  protocol.SignReviewRequest _input(CitizenQrDocument document) =>
+      protocol.SignReviewRequest(
+        action: document.action!,
+        payloadBytes: document.reviewPayload!,
+        signerAccountId: document.signerAccountId ?? '',
+        expiresAt: document.expiresAt,
+        requestId: document.requestId,
+        algorithmHint: document.algorithmHint!,
+      );
+
+  Future<protocol.OfflineSignVerification> _prepare() async {
+    try {
+      _ensureCurrent();
+      final document = await _sdk.parseQr(_request.canonicalText);
+      _canonical = document;
+      if (document.kind != CitizenQrKind.signRequest ||
+          document.action == null ||
+          document.reviewPayload == null) {
+        throw _failure(1, '请扫描签名请求二维码');
+      }
+      _ensureCurrent();
+      final wallet = await _account();
+      if (wallet.signMode != CitizenWalletSignMode.hot) {
+        throw _failure(3, '所选账户没有本机签名私钥');
+      }
+      final countries = CitizenSdk.networks();
+      protocol.ReviewNetwork? byGenesis(String? hash) {
+        if (hash == null) {
+          return null;
+        }
+        for (final country in countries) {
+          if (country.genesisHash == hash) {
+            return country;
+          }
+        }
+        return null;
+      }
+
+      final context = protocol.ReviewContext(
+        networkByGenesis: byGenesis,
+        encodeAddress: protocol.encodeCc58Address,
+      );
+      final review = protocol.QrReviewService(
+        context: context,
+      ).verifyPayload(_input(document), accountId: accountId);
+      if (!review.canSign) {
+        throw _failure(16, review.rejectReason ?? '签名请求已拒绝');
+      }
+      _ensureCurrent();
+      final decoded = review.decoded;
+      _review = protocol.OfflineSignVerification(
+        status: review.status,
+        actionLabel: review.actionLabel,
+        rejectReason: review.rejectReason,
+        network: review.network,
+        recipientNetwork: review.recipientNetwork,
+        decoded: decoded == null
+            ? null
+            : protocol.DecodedPayload(
+                action: decoded.action,
+                summary: decoded.summary,
+                fields: Map.unmodifiable(decoded.fields),
+                reviewFields: Map.unmodifiable(decoded.reviewFields),
+              ),
+      );
+      return _review!;
+    } catch (_) {
+      await close();
+      rethrow;
+    } finally {
+      _active = null;
+    }
+  }
+
+  Future<CitizenWalletStateAccount> _account() async {
+    final operation = _sdk.getWalletState();
+    _active = operation;
+    final state = await operation.result;
+    _ensureCurrent();
+    for (final account in state.accounts) {
+      if (account.accountId == accountId) {
+        return account;
+      }
+    }
+    throw _failure(7, '此签名请求的账户不在本机');
+  }
+
+  List<(String, String)> get reviewEntries {
+    final review = _review ?? (throw _failure(3, '签名审阅尚未完成'));
+    final prefix = review.network?.cc58Format;
+    final signer = prefix == null
+        ? accountId
+        : protocol.encodeCc58Address([
+            for (var i = 2; i < 66; i += 2)
+              int.parse(accountId.substring(i, i + 2), radix: 16),
+          ], prefix);
+    final result = <(String, String)>[('签名账户', signer)];
+    for (final field
+        in review.decoded?.reviewFields.entries ??
+            const <MapEntry<String, String>>[]) {
+      final label = protocol.GeneratedQrActionRegistry.fieldLabelForKey(
+        field.key,
+      );
+      if (label == null) {
+        throw _failure(9, '签名字段缺少中文名称');
+      }
+      var value = field.value;
+      final network = field.key == 'recipient_account_id'
+          ? review.recipientNetwork ?? review.network
+          : review.network;
+      if (field.key == 'approve') {
+        value = value == 'true' ? '赞成' : '反对';
+      }
+      if ((field.key == 'account_id' || field.key.endsWith('_account_id')) &&
+          RegExp(r'^0x[0-9a-f]{64}$').hasMatch(value) &&
+          network?.cc58Format != null) {
+        value = protocol.encodeCc58Address([
+          for (var i = 2; i < 66; i += 2)
+            int.parse(value.substring(i, i + 2), radix: 16),
+        ], network!.cc58Format!);
+      }
+      result.add((label, value));
+    }
+    return List.unmodifiable(result);
+  }
+
+  Future<CitizenQrSigned> sign() async {
+    await ready;
+    _ensureCurrent();
+    if (_submitted) {
+      throw _failure(8, '该签名请求已处理');
+    }
+    _submitted = true;
+    final document = _canonical!;
+    final wallet = await _account();
+    if (wallet.signMode != CitizenWalletSignMode.hot) {
+      throw _failure(3, '所选账户没有本机签名私钥');
+    }
+    try {
+      final claims = _claims[_sdk] ??= <String, int>{};
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      claims.removeWhere((_, expires) => expires <= now);
+      if (claims.containsKey(document.requestId)) {
+        throw _failure(8, '该签名请求已处理');
+      }
+      if (claims.length >= 1024) {
+        throw _failure(19, '扫码签名会话已满');
+      }
+      claims[document.requestId!] = document.expiresAt!;
+      final bytes = protocol.qrSigningBytes(
+        _input(document),
+        accountId: accountId,
+      );
+      final signature = await _signBytes(accountId, bytes, document.action!);
+      if (!_input(document).acceptsAlgorithm(signature.length == 64 ? 1 : 2)) {
+        throw _failure(8, '签名算法与二维码要求不一致');
+      }
+      _ensureCurrent();
+      String? currentId;
+      Uint8List? currentSignature;
+      if (document.action == protocol.QrActions.citizenRebind) {
+        final template =
+            protocol.PayloadDecoder.readCidRebindAuthorizationTemplate(
+              document.reviewPayload!,
+            );
+        final candidate = template?.currentAccountId;
+        if (candidate != null) {
+          final operation = _sdk.getWalletState();
+          _active = operation;
+          final state = await operation.result;
+          _ensureCurrent();
+          if (state.accounts.any(
+            (account) =>
+                account.accountId == candidate &&
+                account.signMode == CitizenWalletSignMode.hot,
+          )) {
+            final accountBytes = Uint8List.fromList([
+              for (var i = 2; i < 66; i += 2)
+                int.parse(accountId.substring(i, i + 2), radix: 16),
+            ]);
+            final payload =
+                template!.materialize(accountBytes) ??
+                (throw _failure(9, '换绑授权模板无效'));
+            final current = protocol.SignReviewRequest(
+              action: protocol.QrActions.cidRebind,
+              payloadBytes: payload,
+              signerAccountId: candidate,
+              expiresAt: document.expiresAt,
+              requestId: document.requestId,
+            );
+            final proof = await _signBytes(
+              candidate,
+              protocol.qrSigningBytes(current, accountId: candidate),
+              protocol.QrActions.cidRebind,
+            );
+            if (proof.length == 64) {
+              currentId = candidate;
+              currentSignature = proof;
+            }
+          }
+        }
+      }
+      _ensureCurrent();
+      final response = await _sdk.encodeDocument(
+        CitizenQrContent.signResponse(
+          requestId: document.requestId!,
+          expiresAt: BigInt.from(document.expiresAt!),
+          signerAccountId: accountId,
+          signature: signature,
+          currentAccountId: currentId,
+          currentAccountSignature: currentSignature,
+        ),
+      );
+      _ensureCurrent();
+      return CitizenQrSigned(
+        canonicalText: response.canonicalText,
+        requestId: document.requestId!,
+        signerAccountId: accountId,
+        signature: signature,
+        signRequest: document.canonicalText,
+      );
+    } finally {
+      _active = null;
+    }
+  }
+
+  Future<Uint8List> _signBytes(
+    String account,
+    Uint8List bytes,
+    int action,
+  ) async {
+    _ensureCurrent();
+    final operation = _sdk.beginSigning(
+      CitizenSigningIntent(
+        accountId: account,
+        payload: bytes,
+        transform: protocol.QrActions.isChainAction(action)
+            ? CitizenSigningTransform.substrateSigningPayload()
+            : CitizenSigningTransform.raw(),
+        opaqueAction: action,
+        externalSignerTransport: CitizenExternalSignerTransport.qrV1,
+        ttlSeconds:
+            _canonical!.expiresAt! -
+            DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      ),
+    );
+    _active = operation;
+    final result = await operation.result;
+    if (result is CitizenExternalSigningPending) {
+      await _sdk.cancelSigning(result.sessionId);
+      throw _failure(3, '所选账户没有本机签名私钥');
+    }
+    return Uint8List.fromList((result as CitizenSigningCompleted).signature);
+  }
+
+  Future<void> close() => _closeFuture ??= () async {
+    _closed = true;
+    final operation = _active;
+    if (operation != null) {
+      await operation.cancel();
+      try {
+        await operation.result;
+      } on Object {
+        /* 原操作交付自己的错误。 / Original operation owns its error. */
+      }
+    }
+    _sdk._forget(close);
+  }();
+}
+
+extension CitizenQrSigning on CitizenSdk {
+  CitizenQrSigningSession openQrSigning(
+    CitizenQrDocument request, {
+    required String accountId,
+  }) => CitizenQrSigningSession._(this, request, accountId);
 }

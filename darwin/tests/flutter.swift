@@ -12,6 +12,18 @@ import Flutter
 import FlutterMacOS
 #endif
 final class CodecTests:XCTestCase {
+ func testCaptureProgressKeepsExactEnvelopeAndRejectsInvalidFacts()throws{
+  for progress in [0,1,37,99,100]{
+   let event=try Codec.event(session:"sdk",sequence:1,type:"qrCaptureProgress",payload:["camera",progress])
+   XCTAssertEqual(event[3] as? String,"qrCaptureProgress")
+   XCTAssertEqual((event[4] as? [Any?])?[1] as? Int,progress)
+  }
+  for payload:[Any?] in [["camera",-1],["camera",101],["camera",1.0],["camera",true],["camera"],["camera",1,"extra"]]{
+   XCTAssertThrowsError(try Codec.event(session:"sdk",sequence:1,type:"qrCaptureProgress",payload:payload))
+  }
+  XCTAssertThrowsError(try Codec.event(session:"sdk",sequence:0,type:"qrCaptureProgress",payload:["camera",0]))
+  XCTAssertThrowsError(try Codec.event(session:"sdk",sequence:1,type:"unknown",payload:[]))
+ }
  func testResourceInputsHaveOneExactShape()throws{
   guard case let .open(modules,_,_,_) = try Codec.decode(method:"open",arguments:[3,32,false,"",FlutterStandardTypedData(bytes:Data()),nil])else{return XCTFail()};XCTAssertEqual(modules,.qr)
   let account="0x"+String(repeating:"01",count:32)

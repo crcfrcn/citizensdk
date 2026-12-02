@@ -45,7 +45,8 @@ fn bytes(text: &str) -> Vec<u8> {
 fn fixture() -> (SignRequest, RuntimeContext, usize) {
     let vector: serde_json::Value = serde_json::from_str(VECTOR).unwrap();
     let request = SignRequest {
-        request_id: "0123456789abcdef".to_owned(),
+        algorithm_hint: 0,
+            request_id: "0123456789abcdef".to_owned(),
         expires_at: i64::MAX as u64,
         action: 0x0400,
         signer_account_id: Some(AccountId32::from_bytes(

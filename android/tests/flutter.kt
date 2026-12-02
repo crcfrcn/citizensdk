@@ -16,6 +16,17 @@ import org.junit.Test
 // 验证Flutter资源参数的准确形状及非法类型和业务调用拒绝。 / Verify the exact shape of Flutter resource parameters and the illegal type and business call rejection.
 
 class CodecTest {
+ @Test fun captureProgressCrossesFlutterEnvelopeWithoutWeakeningValidation(){
+  for(progress in listOf(0,1,37,99,100)){
+   assertEquals(listOf(3,"sdk",1L,"qrCaptureProgress",listOf("camera",progress)),
+    Codec.event("sdk",1L,"qrCaptureProgress",listOf("camera",progress)))
+  }
+  for(payload in listOf(listOf("camera",-1),listOf("camera",101),listOf("camera",1.0),listOf("camera",true),listOf("camera"),listOf("camera",1,"extra"))){
+   assertThrows(IllegalArgumentException::class.java){Codec.event("sdk",1L,"qrCaptureProgress",payload)}
+  }
+  assertThrows(IllegalArgumentException::class.java){Codec.event("sdk",1L,"unknown",emptyList())}
+  assertThrows(IllegalArgumentException::class.java){Codec.event("sdk",0L,"qrCaptureProgress",listOf("camera",0))}
+ }
  @Test fun resourcesUseExactShapes(){
   assertEquals(32,(Codec.decode("open",listOf(3,32,false,"",byteArrayOf(),null)) as Codec.Request.Open).modules)
   val request=Codec.decode("openPrivateKey",listOf(3,"sdk",1L,"0x"+"01".repeat(32))) as Codec.Request.Account

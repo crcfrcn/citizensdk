@@ -197,7 +197,8 @@ fn authorization_preparation_preserves_template_slots_and_rejects_malformed_inpu
 
 fn request() -> SignRequest {
     SignRequest {
-        request_id: "0123456789abcdef".to_owned(),
+        algorithm_hint: 0,
+            request_id: "0123456789abcdef".to_owned(),
         expires_at: 100,
         action: 0x0400,
         signer_account_id: Some(AccountId32::from_bytes([7; 32])),
@@ -394,9 +395,28 @@ fn expiry_uses_the_same_exact_positive_i64_domain_in_every_wire_kind() {
 #[test]
 fn chain_review_signature_message_binds_the_exact_account_and_full_payload() {
     let account = crate::chain::AccountId32::from_bytes([7; 32]);
-    let request = crate::qr::SignRequest { request_id: "v5-review".into(), expires_at: u64::MAX, action: 0x0400,
+    let request = crate::qr::SignRequest { algorithm_hint: 0,
+            request_id: "v5-review".into(), expires_at: u64::MAX, action: 0x0400,
         signer_account_id: Some(account), review_payload: vec![3; 400] };
     assert_eq!(request.signing_message().unwrap(), mldsa::review_message(account.as_bytes(), &request.review_payload));
     let mut changed = request.clone(); changed.signer_account_id = Some(crate::chain::AccountId32::from_bytes([8; 32]));
     assert_ne!(changed.signing_message().unwrap(), request.signing_message().unwrap());
+}
+
+
+#[test]
+fn qr_algorithm_hint_and_multi_frame_payload_survive_normalization() {
+    for hint in [0, 1, 2] {
+        let mut request = request();
+        request.algorithm_hint = hint;
+        request.review_payload = vec![0x31; 4096];
+        let text = request.encode().unwrap();
+        let parsed = parse_at(&text, request.expires_at - 1).unwrap();
+        let QrCode::SignRequest(parsed) = parsed else { panic!("request kind changed") };
+        assert_eq!(parsed.algorithm_hint, hint);
+        assert_eq!(parsed.review_payload, request.review_payload);
+        assert_eq!(serde_json::from_str::<Value>(&parsed.encode().unwrap()).unwrap()["b"]["g"], hint);
+    }
+    let mut request = request(); request.algorithm_hint = 3;
+    assert!(request.encode().is_err());
 }

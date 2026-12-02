@@ -54,7 +54,9 @@ pub fn countries()->FfiResult<Value> {
         let p=&v["properties"];
         let enabled=p["enabled"].as_bool().ok_or_else(||FfiError::invalid("国家启用标记无效"))?;
         let names=&p["countryName"];
-        list.push(serde_json::json!({"countryCode":code,"countryName":names,"enabled":enabled,"status":p["status"]}));
+        list.push(serde_json::json!({"id":v["id"],"name":v["name"],"countryCode":code,"countryName":names,
+            "enabled":enabled,"status":p["status"],"genesisHash":p["genesisHash"],"cc58Format":p["cc58Format"],
+            "tokenSymbol":p["tokenSymbol"],"tokenDecimals":p["tokenDecimals"]}));
     }
     Ok(Value::Array(list))
 }

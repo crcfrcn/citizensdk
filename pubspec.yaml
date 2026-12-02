@@ -8,6 +8,8 @@ environment:
   flutter: ">=3.32.0"
 
 dependencies:
+  citizen_protocol:
+    path: ../citizenchain/crates/protocol
   ffi: 2.2.0
   flutter:
     sdk: flutter

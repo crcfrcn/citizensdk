@@ -41,9 +41,15 @@ internal object Codec {
     /** [3, sessionId, eventSequence, type, 该类型对应的载荷元组]。 / [3, sessionId, eventSequence, type, type-specific payload tuple]. */
     fun event(sessionId: String, eventSequence: Long, type: String, payload: List<Any?>): List<Any?> {
         require(type in setOf(
-            "qrCaptureResult", "qrCaptureError", "qrCapturePreview", "qrCaptureClosed", "privateKeyClosed",
+            "qrCaptureResult", "qrCaptureError", "qrCaptureProgress", "qrCapturePreview", "qrCaptureClosed", "privateKeyClosed",
         ))
         require(eventSequence > 0)
+        // 进度是既有资源事件，必须保留整数边界；不能用放宽事件类型来修复扫码退出。
+        // Progress is an existing resource event; retain its exact integer bounds.
+        if (type == "qrCaptureProgress") {
+            require(payload.size == 2 && payload[0] is String &&
+                payload[1] is Int && payload[1] as Int in 0..100)
+        }
         return listOf(PROTOCOL_VERSION, sessionId, eventSequence, type, payload)
     }
 

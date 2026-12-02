@@ -630,6 +630,8 @@ jobs:
           cp "$CARGO_TARGET_DIR/$target/release/libcitizensdk.so" "$core"
           cp -R pubspec.yaml pubspec.lock LICENSE LICENSE-MIT lib include android "$output/"
           cp -R "$project/chains" "$output/"
+          protocol="$(cargo metadata --manifest-path "$project/Cargo.toml" --locked --format-version 1 | jq -er '.packages[] | select(.name=="qr-protocol") | .manifest_path')"
+          node "$GITHUB_WORKSPACE/scripts/build.mjs" protocol "$output" "$(dirname "$protocol")"
           cp -R core/cpp "$output/core/"
           verifier="$(cargo metadata --manifest-path "$project/Cargo.toml" --locked --format-version 1 --filter-platform "$target" | jq -er '.packages[] | select(.name=="rustls-platform-verifier-android") | .manifest_path')"
           cp -R "$(dirname "$verifier")/maven" "$output/android/maven"
@@ -1326,6 +1328,7 @@ jobs:
           cp -R "$RUNNER_TEMP/native/Android/chains" "$project/"
           cp target/dependencies/Cargo.lock "$project/Cargo.lock"
           cp -R "$RUNNER_TEMP/native/Android/android" "$RUNNER_TEMP/native/Apple/darwin" "$project/"
+          node "$GITHUB_WORKSPACE/scripts/build.mjs" protocol "$project" "$RUNNER_TEMP/native/Android/protocol"
           mkdir "$project/linux" "$project/windows"
           cp -R "$RUNNER_TEMP/native/LinuxARM/." "$project/linux/"
           cp -R "$RUNNER_TEMP/native/Windows/." "$project/windows/"
@@ -1369,7 +1372,7 @@ jobs:
            if(!version)throw Error('Android证书组件声明无效');
            const headers=['citizensdk.h','citizensdk_types.h','citizensdk_host.h','citizensdk_qr.h','citizensdk_dart.h'];
            requireFiles(headers.map(name=>'include/'+name));
-           requireFiles(['Cargo.lock','pubspec.yaml','pubspec.lock','lib/platform/bind.dart','android/citizensdk.aar',
+           requireFiles(['Cargo.lock','pubspec.yaml','pubspec.lock','protocol/pubspec.yaml','protocol/lib/review.dart','protocol/lib/model.dart','lib/platform/bind.dart','android/citizensdk.aar',
             ...['aar','pom'].map(ext=>'android/maven/rustls/rustls-platform-verifier/'+version+'/rustls-platform-verifier-'+version+'.'+ext),
             ...readdirSync(join(project,'chains')).filter(name=>/^citizenchain-[a-z]{2}[.]json$/u.test(name)).map(name=>'chains/'+name),
             'android/src/main/jniLibs/arm64-v8a/libcitizensdk.so','android/src/main/jniLibs/arm64-v8a/libcitizensdk_jni.so','darwin/CitizenSDK.xcframework/Info.plist',
@@ -1390,13 +1393,17 @@ jobs:
            verifyComplete(project);
            const installed=readFileSync(join(project,'pubspec.yaml'),'utf8');
            const actualVersion=version??/^version: (\S+)$/mu.exec(installed)?.[1];
-           if(!actualVersion||installed!==readFileSync(join(source,'pubspec.yaml'),'utf8').replace(/^version: .+$/mu,'version: '+actualVersion))throw Error('SDK包声明与锁定源码不符');
+           if(!actualVersion||installed!==readFileSync(join(source,'pubspec.yaml'),'utf8').replace(/(  citizen_protocol:\n    path:) [^\n]+/u,'$1 protocol').replace(/^version: .+$/mu,'version: '+actualVersion))throw Error('SDK包声明与锁定源码不符');
            const lock=readFileSync(join(project,'Cargo.lock'));
            if(dependency){
             if(createHash('sha256').update(lock).digest('hex')!==dependency.lock_sha256||!lock.toString().includes('#'+dependency.commit))
              throw Error('CC58交付锁与发布回执不一致');
            }else if(!lock.equals(readFileSync(join(source,'Cargo.lock'))))throw Error('SDK交付与锁定源码接口不一致：Cargo.lock');
-           for(const name of ['pubspec.lock','include/citizensdk.h','include/citizensdk_types.h','include/citizensdk_host.h','include/citizensdk_qr.h','include/citizensdk_dart.h','lib/platform/bind.dart']){
+           const dependencyRecords=value=>value.replace(/^  citizen_protocol:\n(?: {4}.*\n)*/m,'').split(/\r?\n/).filter(row=>row.trim()).join('\n');
+           if(dependencyRecords(readFileSync(join(project,'pubspec.lock'),'utf8'))!==dependencyRecords(readFileSync(join(source,'pubspec.lock'),'utf8')))throw Error('SDK交付改变其它Pub锁记录');
+           const protocolEntry=readFileSync(join(project,'pubspec.lock'),'utf8').match(/^  citizen_protocol:\n(?: {4}.*\n)*/m)?.[0];
+           if(!protocolEntry||!protocolEntry.includes('path: protocol')||!protocolEntry.includes('version: \"1.0.0\"'))throw Error('公共协议包锁与交付路径不符');
+           for(const name of ['include/citizensdk.h','include/citizensdk_types.h','include/citizensdk_host.h','include/citizensdk_qr.h','include/citizensdk_dart.h','lib/platform/bind.dart']){
             if(!readFileSync(join(project,name)).equals(readFileSync(join(source,name))))throw Error('SDK交付与锁定源码接口不一致：'+name);
            }
            return project;
