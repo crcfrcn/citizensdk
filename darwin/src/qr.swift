@@ -54,7 +54,6 @@ public struct CitizenQRAuthorization: Sendable {
     public let expectedBindingRevision: UInt64?
     public let expiresAt: UInt64?
     public let materializedPayload: Data?
-    public let algorithmHint: UInt8?
     @_spi(CitizenSDKFlutter) public let coreJSON: String
     internal init(coreJSON: String) throws {
         struct Fields: Decodable {
@@ -209,6 +208,7 @@ public struct CitizenQRDocument: Sendable, Equatable {
     public let kind: UInt32
     public let canonicalText: String
     public let content: Content
+    public let algorithmHint: UInt8?
     public let currentAccountID: String?
     public let currentAccountSignature: String?
     /// 仅签名成功结果携带原规范请求；普通解析结果不伪造关联信息。 / Only the signature success result carries the original specification request; the ordinary analysis result does not forge the related information.
