@@ -5,7 +5,7 @@ import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,cpSync,readd
 import {resolve,join,dirname} from 'node:path';
 const root=resolve(import.meta.dirname,'..'),tool='/Users/rhett/tataku',[command,target,input]=process.argv.slice(2);
 if(command!=='protocol'&&command!=='chains'&&(command!=='native'||!['Apple','Android'].includes(target)))throw Error('本机原生编译用法：native Apple|Android');
-const env=command==='chains'?{...process.env}:{...process.env,CARGO_HOME:join(tool,'rust/cargo'),RUSTUP_HOME:join(tool,'rust/rustup'),RUSTUP_TOOLCHAIN:'1.97.1',CARGO_PROFILE_RELEASE_STRIP:'none',FLUTTER_ROOT:join(tool,'flutter'),JAVA_HOME:join(tool,'java'),ANDROID_HOME:join(tool,'android'),DEVELOPER_DIR:join(tool,'Xcode.app/Contents/Developer'),PATH:join(tool,'bin')+':'+process.env.PATH};
+const env=['chains','protocol'].includes(command)?{...process.env}:{...process.env,CARGO_HOME:join(tool,'rust/cargo'),RUSTUP_HOME:join(tool,'rust/rustup'),RUSTUP_TOOLCHAIN:'1.97.1',CARGO_PROFILE_RELEASE_STRIP:'none',FLUTTER_ROOT:join(tool,'flutter'),JAVA_HOME:join(tool,'java'),ANDROID_HOME:join(tool,'android'),DEVELOPER_DIR:join(tool,'Xcode.app/Contents/Developer'),PATH:join(tool,'bin')+':'+process.env.PATH};
 const configIndex=process.argv.indexOf('--cargo-config'),cargoConfig=configIndex<0?null:process.argv[configIndex+1];
 if(configIndex>=0&&!cargoConfig)throw Error('缺少Cargo配置路径');
 const run=(cmd,args,cwd=root,extra={},capture=false)=>{if(cmd==='cargo'&&cargoConfig)args=['--config',resolve(cargoConfig),...args];const r=spawnSync(cmd,args,{cwd,env:{...env,...extra},encoding:'utf8',maxBuffer:64*1024*1024,stdio:capture?'pipe':['ignore',2,2]});if(r.error)throw r.error;if(r.status!==0)throw Error(cmd+'失败：'+(r.stderr||r.status));return r.stdout?.trim();};

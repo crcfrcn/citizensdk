@@ -260,20 +260,21 @@ int sensitive() {
 #include <random>
 #include <stdexcept>
 
-// 三处测试入口共用工作根读取；Windows副本由RAII释放，缺失或空值均失败。 / The three test entrances share working root reading; Windows copies are released by RAII, and both missing or empty values fail.
-std::string work() {
+// 测试入口共用路径环境读取；Windows副本由RAII释放，缺失或空值均失败。
+// Test paths share one environment reader; Windows copies are released by RAII.
+std::string environment(const char *name) {
 #if defined(_WIN32)
   char *copy = nullptr;
-  const auto code = _dupenv_s(&copy, nullptr, "CITIZENSDK_TEST_WORK_DIR");
+  const auto code = _dupenv_s(&copy, nullptr, name);
   const std::unique_ptr<char, decltype(&std::free)> owned(copy, &std::free);
   if (code != 0)
-    throw std::runtime_error("CitizenSDK test work root read failed");
+    throw std::runtime_error("CitizenSDK test path read failed");
   const char *value = owned.get();
 #else
-  const char *value = std::getenv("CITIZENSDK_TEST_WORK_DIR");
+  const char *value = std::getenv(name);
 #endif
   if (value == nullptr || *value == '\0')
-    throw std::runtime_error("CitizenSDK test work root is required");
+    throw std::runtime_error("CitizenSDK test path is required");
   return value;
 }
 
@@ -360,7 +361,7 @@ citizensdk_error_code_t forbidden(void *) {
   return 0;
 }
 int resource() {
-  const auto base = work();
+  const auto base = environment("CITIZENSDK_TEST_WORK_DIR");
   const auto directory = std::filesystem::u8path(base) /
                          ("cpp-" + std::to_string(std::random_device{}()));
   {
@@ -386,7 +387,7 @@ int resource() {
   return 0;
 }
 int metadata() {
-  const auto base = work();
+  const auto base = environment("CITIZENSDK_TEST_WORK_DIR");
   const auto directory = std::filesystem::u8path(base) /
                          ("vault-" + std::to_string(std::random_device{}()));
   {
@@ -700,7 +701,7 @@ extern "C" CITIZENSDK_TEST_EXPORT
     uint64_t citizensdk_test_open(uint32_t modules) {
   try {
     auto fixture = std::make_unique<FfiFixture>();
-    const auto base = work();
+    const auto base = environment("CITIZENSDK_TEST_WORK_DIR");
     fixture->directory = std::filesystem::path(base) /
                          ("ffi-" + std::to_string(std::random_device{}()));
     citizensdk_stores_v1_t stores{};
@@ -740,8 +741,7 @@ extern "C" CITIZENSDK_TEST_EXPORT
     const std::string country = "CN";
     std::string network, scope;
     if ((modules & ~CITIZENSDK_MODULE_QR) != 0) {
-      const auto *asset_root = std::getenv("CITIZENSDK_SOURCE_DIR");
-      if (!asset_root || !*asset_root) return 0;
+      const auto asset_root = environment("CITIZENSDK_SOURCE_DIR");
       const auto path = std::filesystem::path(asset_root) / "chains" / "citizenchain-cn.json";
       std::ifstream input(path, std::ios::binary);
       network.assign(std::istreambuf_iterator<char>(input), {});

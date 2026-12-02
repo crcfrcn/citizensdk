@@ -225,6 +225,8 @@ env:
      const windows=target==='Windows',platform=windows?'windows':'linux';
      const sdk=createFlutterSourceView(project,join(work,'flutter-sdk'));
      cpSync(installed,join(sdk,platform),{recursive:true,verbatimSymlinks:true});
+     // Flutter宿主复用本轮原生安装已交付的链规，不从SDK源码查找另一份。
+     cpSync(join(installed,'share/citizensdk/chains'),join(sdk,'chains'),{recursive:true});
      setVersion(sdk,env.SDK_VERSION);
      return configureDesktopFlutter({work,windows,platform,sdk,project,env,run:runImpl});
     }
