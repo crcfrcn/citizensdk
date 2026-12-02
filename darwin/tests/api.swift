@@ -13,7 +13,7 @@ final class ApiTests: XCTestCase {
         let arguments = "destination: 中文\\u0000\\n\namount: 123"
         let fields: [String: Any] = [
             "kind": 1, "canonical_text": "{}", "scan_purpose_mask": 66, "request_id": "test-public-request", "expires_at": 123,
-            "action": 1024, "signer_account_id": account, "review_payload": "0x0400",
+            "action": 1024, "algorithm_hint": 0, "signer_account_id": account, "review_payload": "0x0400",
             "pallet_name": "Balances", "call_name": "transfer", "call_arguments": arguments,
             "genesis_hash": account, "spec_version": 7, "transaction_version": 8,
             "era": "mortal(period=64,phase=1,birth=1)", "nonce": "9", "tip": "10", "block_hash": account,
@@ -21,6 +21,7 @@ final class ApiTests: XCTestCase {
         let json = String(decoding: try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]), as: UTF8.self)
         let document = try CitizenQRDocument(coreJSON: json)
         XCTAssertEqual(document.kind, 1)
+        XCTAssertEqual(document.algorithmHint, 0)
         let projection = try QrProjection.decode(json)
         XCTAssertEqual(projection.pallet_name, "Balances")
         XCTAssertEqual(projection.call_name, "transfer")
@@ -28,7 +29,9 @@ final class ApiTests: XCTestCase {
         XCTAssertEqual(projection.era, "mortal(period=64,phase=1,birth=1)")
         XCTAssertEqual(projection.nonce, "9"); XCTAssertEqual(projection.tip, "10")
         for invalid in ["{}", "[]", String(repeating: "x", count: 65_537),
-                        json.replacingOccurrences(of: "\"expires_at\":123", with: "\"expires_at\":9223372036854775808")] {
+                        json.replacingOccurrences(of: "\"expires_at\":123", with: "\"expires_at\":9223372036854775808"),
+                        json.replacingOccurrences(of: "\"algorithm_hint\":0,", with: ""),
+                        json.replacingOccurrences(of: "\"algorithm_hint\":0", with: "\"algorithm_hint\":3")] {
             XCTAssertThrowsError(try CitizenQRDocument(coreJSON: invalid)) {
                 XCTAssertEqual(($0 as? CitizenSDKError)?.code, .integrity)
             }
@@ -275,11 +278,18 @@ final class AbiTests: XCTestCase {
             signerAccountID: Data(repeating: 0x11, count: 32), reviewPayload: Data(repeating: 0, count: 1920))
         XCTAssertGreaterThan(text.utf8.count, 2331)
         guard case .signRequest(_, _, _, _, let payload) = try sdk.qrParse(text).content else {
-            return XCTFail("最大合法载荷必须保持签名请求码型")
+            return XCTFail("超过单图容量的合法载荷必须保持签名请求码型")
         }
         XCTAssertEqual(payload, "0x" + String(repeating: "00", count: 1920))
+        let larger = try sdk.qrCreateSignRequest(action: 1024,
+            signerAccountID: Data(repeating: 0x11, count: 32), reviewPayload: Data(repeating: 0, count: 1921))
+        guard case .signRequest(_, _, _, _, let largerPayload) = try sdk.qrParse(larger).content else {
+            return XCTFail("1921字节合法载荷不能被旧单图容量限制拒绝")
+        }
+        XCTAssertEqual(largerPayload, "0x" + String(repeating: "00", count: 1921))
+        // 公共协议整条消息上限为2MiB；载荷本身超出该值必然无法组成合法消息。
         XCTAssertThrowsError(try sdk.qrCreateSignRequest(action: 1024,
-            signerAccountID: Data(repeating: 0x11, count: 32), reviewPayload: Data(repeating: 0, count: 1921)))
+            signerAccountID: Data(repeating: 0x11, count: 32), reviewPayload: Data(repeating: 0, count: 2 * 1024 * 1024 + 1)))
     }
 
     func testQrOnlyRoundTripRequiresNoWalletVaultOrChain() throws {

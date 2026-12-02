@@ -303,5 +303,11 @@ int wmain(int count, wchar_t **arguments) {
   try { Cng("").decrypt_dek(citizen_sdk::VaultObject{}, citizen_sdk::Bytes{}, citizen_sdk::SensitiveBytes{}, output.data()); }
   catch (const citizen_sdk::HostError &error) { rejected = error.code() == CITIZENSDK_ERROR_INVALID_ARGUMENT; }
   assert(rejected && std::all_of(output.begin(), output.end(), [](uint8_t byte) { return byte == 0; }));
+  // 合法密文长度但命名空间错误时仍须拒绝并清零，不打开真实TPM。
+  output.fill(0xa5);
+  rejected = false;
+  try { Cng("").decrypt_dek(citizen_sdk::VaultObject{}, citizen_sdk::Bytes(256, 0), citizen_sdk::SensitiveBytes{}, output.data()); }
+  catch (const citizen_sdk::HostError &error) { rejected = error.code() == CITIZENSDK_ERROR_INTEGRITY; }
+  assert(rejected && std::all_of(output.begin(), output.end(), [](uint8_t byte) { return byte == 0; }));
   return 0;
 }

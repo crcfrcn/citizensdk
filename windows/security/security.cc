@@ -889,14 +889,14 @@ Bytes Cng::encrypt_dek(const VaultObject &object, const uint8_t plaintext[32]) c
 
 void Cng::decrypt_dek(const VaultObject &object, const Bytes &wrapped,
                       const SensitiveBytes &password, uint8_t output[32]) const {
-  require(object.key_name.rfind(cng_key_prefix(key_namespace_),0)==0,CITIZENSDK_ERROR_INTEGRITY,"TPM key belongs to another namespace");
   require(output != nullptr, CITIZENSDK_ERROR_INVALID_ARGUMENT,
           "CitizenSDK DEK output must be an exact Rust-owned 32-byte view");
   secure_zero(output, 32);
   try {
-    require(object.key_name.rfind(cng_key_prefix(key_namespace_),0)==0,CITIZENSDK_ERROR_INTEGRITY,"TPM key belongs to another namespace");
     require(wrapped.size() == kRsaBytes, CITIZENSDK_ERROR_INVALID_ARGUMENT,
             "CitizenSDK wrapped DEK must be an RSA-2048 block");
+    // 输出已清零后再检查命名空间，拒绝路径也不留下调用方缓冲区内容。
+    require(object.key_name.rfind(cng_key_prefix(key_namespace_),0)==0,CITIZENSDK_ERROR_INTEGRITY,"TPM key belongs to another namespace");
     SensitiveBytes pin = derive_pin(password, object.auth_salt);
     // 每次使用新 provider/key handle，且明确传入本次口令；没有 SDK 授权缓存。 / Use a new provider/key handle every time, and clearly pass this password; there is no SDK authorization cache.
     // 不调用未经 PCP 文档确认的清缓存属性，不声称操作系统缓存已被证明清空。 / Do not call the cache attribute that has not been confirmed by the PCP document, and do not claim that the operating system cache has been proven to be empty.
