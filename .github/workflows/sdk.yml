@@ -851,6 +851,7 @@ jobs:
           SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
         run: |
           set -euo pipefail
+          project="$SDK_WORK_DIRECTORY/source"
           harness="$SDK_WORK_DIRECTORY/apple-tests"
           public="$harness/Sources/CitizenSDKC/include"
           qr="$SDK_WORK_DIRECTORY/macosx/qr"
