@@ -34,7 +34,15 @@ final class CitizenSdk with WidgetsBindingObserver {
   );
 
   final CitizenNetwork? network;
-  late final CitizenStorageScope? storageScope = network == null ? null : CitizenStorageScope(network!, _networkText((out, cap, n) => _api.citizensdk_instance_scope(_handle, out, cap, n)));
+  late final CitizenStorageScope? storageScope = network == null
+      ? null
+      : CitizenStorageScope(
+          network!,
+          _networkText(
+            (out, cap, n) =>
+                _api.citizensdk_instance_scope(_handle, out, cap, n),
+          ),
+        );
   final CitizenBalanceStorage? _balanceStorage;
   late final balances = CitizenBalances(
     scope: storageScope ?? (throw _failure(4)),
@@ -97,19 +105,38 @@ final class CitizenSdk with WidgetsBindingObserver {
 
   static List<CitizenCountry> networks() {
     _checkAbi();
-    final values = jsonDecode(_networkText(_api.citizensdk_networks)) as List<dynamic>;
-    return List.unmodifiable(values.map((v) => CitizenCountry._(v as Map<String, dynamic>)));
+    final values =
+        jsonDecode(_networkText(_api.citizensdk_networks)) as List<dynamic>;
+    return List.unmodifiable(
+      values.map((v) => CitizenCountry._(v as Map<String, dynamic>)),
+    );
   }
 
-  static Future<CitizenNetwork> prepareNetwork(String countryCode,
-      {int modules = CitizenSdkModules.full}) async {
+  static Future<CitizenNetwork> prepareNetwork(
+    String countryCode, {
+    int modules = CitizenSdkModules.full,
+  }) async {
     _checkAbi();
     _status(_api.citizensdk_validate_modules(modules));
-    final raw = await _rawResource('validateNetwork', [3, countryCode, modules]);
-    if (raw is! List<Object?> || raw.length != 4 || raw[0] != 3 || raw[1] != '' || raw[2] != 0 || raw[3] is! List<Object?>) throw _failure(9);
+    final raw = await _rawResource('validateNetwork', [
+      3,
+      countryCode,
+      modules,
+    ]);
+    if (raw is! List<Object?> ||
+        raw.length != 4 ||
+        raw[0] != 3 ||
+        raw[1] != '' ||
+        raw[2] != 0 ||
+        raw[3] is! List<Object?>)
+      throw _failure(9);
     final value = raw[3]! as List<Object?>;
     if (value.length != 1 || value[0] is! Uint8List) throw _failure(9);
-    return CitizenNetwork.fromConfiguration(countryCode, value[0]! as Uint8List, modules: modules);
+    return CitizenNetwork.fromConfiguration(
+      countryCode,
+      value[0]! as Uint8List,
+      modules: modules,
+    );
   }
 
   static Future<CitizenSdk> open({
@@ -127,9 +154,17 @@ final class CitizenSdk with WidgetsBindingObserver {
     _checkAbi();
     _status(_api.citizensdk_validate_modules(modules));
     final needsNetwork = (modules & ~CitizenSdkModules.qr) != 0;
-    if (!needsNetwork && (network != null || storageRoot != null)) throw _failure(1);
-    final selected = needsNetwork ? network ?? await prepareNetwork('CN', modules: modules) : null;
-    if (selected != null) CitizenNetwork.fromConfiguration(selected.countryCode, selected.configurationData, modules: modules);
+    if (!needsNetwork && (network != null || storageRoot != null))
+      throw _failure(1);
+    final selected = needsNetwork
+        ? network ?? await prepareNetwork('CN', modules: modules)
+        : null;
+    if (selected != null)
+      CitizenNetwork.fromConfiguration(
+        selected.countryCode,
+        selected.configurationData,
+        modules: modules,
+      );
     if (_channelError != null) throw _channelError!;
     _nativeSubscription ??= _nativeEvents
         .receiveBroadcastStream(const [3])
@@ -175,7 +210,13 @@ final class CitizenSdk with WidgetsBindingObserver {
       final handle = _nativeId(value[2]! as String);
       if (handle == 0) throw _failure(9);
       _checkAbi();
-      sdk = CitizenSdk._(id, handle, credentialProvider, balanceStorage, selected);
+      sdk = CitizenSdk._(
+        id,
+        handle,
+        credentialProvider,
+        balanceStorage,
+        selected,
+      );
       sdk._attach();
       _instances[id] = sdk;
       sdk._foreground =
@@ -259,6 +300,17 @@ final class CitizenSdk with WidgetsBindingObserver {
     }
   }
 
+  /// Changes only the human-readable biometric prompt for this session.
+  Future<void> setWalletPrompt({
+    required String title,
+    required String addAccounts,
+    required String authorize,
+    required String cancel,
+  }) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    await _resource('setWalletPrompt', [title, addAccounts, authorize, cancel]);
+  }
+
   Future<List<Object?>> _resource(String method, List<Object?> fields) async {
     if (_closed) throw _failure(3);
     final sequence = _resourceSequence++;
@@ -280,6 +332,7 @@ final class CitizenSdk with WidgetsBindingObserver {
           'setQrCaptureTorch',
           'respondCredential',
           'cancelCredential',
+          'setWalletPrompt',
         }.contains(method) &&
         value.isNotEmpty) {
       throw _failure(9);
@@ -710,7 +763,9 @@ final class CitizenSdk with WidgetsBindingObserver {
   Future<void> _close() async {
     _closing = true;
     _sync.close();
-    final closingBalances = network == null ? Future<void>.value() : balances.close();
+    final closingBalances = network == null
+        ? Future<void>.value()
+        : balances.close();
     try {
       // 先请求取消，再等待提交资源释放；释放会等待真实终态，不能挡住取消本身。 / Request cancellation first, and then wait for the release of the submitted resource; the release will wait for the real final state and cannot block the cancellation itself.
       for (final id in _pending.keys.toList()) {

@@ -33,6 +33,18 @@ class CodecTest {
   assertEquals("sdk",request.sessionId);assertArrayEquals(ByteArray(32){1},request.accountId)
   for(method in listOf("close","readDiagnostics"))Codec.decode(method,listOf(3,"sdk",2L))
  }
+ @Test fun walletPromptIsScopedAndCarriesDisplayTextOnly() {
+  val fields = listOf(3, "sdk", 5L, "Vérification", "Ajouter les comptes", "Autoriser", "Annuler")
+  val prompt = Codec.decode("setWalletPrompt", fields) as Codec.Request.WalletPrompt
+  assertEquals("sdk", prompt.sessionId)
+  assertEquals(5L, prompt.requestSequence)
+  assertEquals("Ajouter les comptes", prompt.addAccounts)
+  assertEquals("Autoriser", prompt.authorize)
+  assertEquals("Annuler", prompt.cancel)
+  for (text in listOf("", "x\ny", "a".repeat(513))) {
+      assertTrue(runCatching { Codec.decode("setWalletPrompt", fields.dropLast(1) + text) }.isFailure)
+  }
+ }
  @Test fun resourceBoundaryRejectsWrongTypesAndBusinessRequests(){
   for(args in listOf(listOf(3,"sdk",true),listOf(3,"sdk",0L),listOf(3,"sdk",1.5)))assertTrue(runCatching{Codec.decode("close",args)}.isFailure)
   assertTrue(runCatching{Codec.decode("openPrivateKey",listOf(3,"sdk",1L,17))}.isFailure)

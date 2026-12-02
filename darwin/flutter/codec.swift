@@ -13,7 +13,7 @@ import FlutterMacOS
 internal enum Codec {
  static let methodChannel="citizen/sdk/core/v3",eventChannel="citizen/sdk/events/v3"
  static let version:Int64=3
- static let methods:Set<String>=["validateNetwork","open","diagnose","close","readDiagnostics","openPrivateKey","revealPrivateKey","closePrivateKey","respondCredential","cancelCredential","openQrCapture","closeQrCapture","pauseQrCapture","resumeQrCapture","setQrCaptureTorch","qrDecodeImage"]
+ static let methods:Set<String>=["validateNetwork","open","diagnose","close","readDiagnostics","openPrivateKey","revealPrivateKey","closePrivateKey","respondCredential","cancelCredential","openQrCapture","closeQrCapture","pauseQrCapture","resumeQrCapture","setQrCaptureTorch","qrDecodeImage","setWalletPrompt"]
  static let eventTypes:Set<String>=["qrCaptureResult","qrCaptureError","qrCaptureProgress","qrCapturePreview","qrCaptureClosed","privateKeyClosed"]
  enum Request {
   case open(modules:CitizenSDKModules,countryCode:String,data:Data,storageRoot:String?)
@@ -23,9 +23,10 @@ internal enum Codec {
   case account(method:String,session:String,sequence:Int64,accountID:Data)
   case resource(method:String,session:String,sequence:Int64,id:String)
   case qr(method:String,session:String,sequence:Int64,fields:[Any])
-  var sessionID:String?{switch self{case .open,.checkNetwork:return nil;case let .diagnostic(s,_):return s;case let .empty(_,s,_),let .account(_,s,_,_),let .resource(_,s,_,_),let .qr(_,s,_,_):return s}}
-  var sequence:Int64?{switch self{case .open,.checkNetwork,.diagnostic:return nil;case let .empty(_,_,n),let .account(_,_,n,_),let .resource(_,_,n,_),let .qr(_,_,n,_):return n}}
-  var method:String{switch self{case .open:return "open";case .checkNetwork:return "validateNetwork";case .diagnostic:return "diagnose";case let .empty(m,_,_),let .account(m,_,_,_),let .resource(m,_,_,_),let .qr(m,_,_,_):return m}}
+  case walletPrompt(session: String, sequence: Int64, addAccounts: String, authorize: String, cancel: String)
+  var sessionID:String?{switch self{case .open,.checkNetwork:return nil;case let .diagnostic(s,_):return s;case let .empty(_,s,_),let .account(_,s,_,_),let .resource(_,s,_,_),let .qr(_,s,_,_),let .walletPrompt(s,_,_,_,_):return s}}
+  var sequence:Int64?{switch self{case .open,.checkNetwork,.diagnostic:return nil;case let .empty(_,_,n),let .account(_,_,n,_),let .resource(_,_,n,_),let .qr(_,_,n,_),let .walletPrompt(_,n,_,_,_):return n}}
+  var method:String{switch self{case .open:return "open";case .checkNetwork:return "validateNetwork";case .diagnostic:return "diagnose";case .walletPrompt:return "setWalletPrompt";case let .empty(m,_,_),let .account(m,_,_,_),let .resource(m,_,_,_),let .qr(m,_,_,_):return m}}
  }
  struct ContractFailure:Error {let code:CitizenSDKErrorCode;let message:String;let session:String?;let sequence:Int64?;let stage:CitizenSDKFailureStage
   init(code:CitizenSDKErrorCode,message:String,session:String?=nil,sequence:Int64?=nil,stage:CitizenSDKFailureStage?=nil){self.code=code;self.message=message;self.session=session;self.sequence=sequence;self.stage=stage ?? .defaultStage(for:code)}
@@ -41,6 +42,17 @@ internal enum Codec {
   if method=="diagnose"{guard t.count==3,let row=t[2] as? [Any],row.count==6 else{throw invalid()};return .diagnostic(session:try id(t[1]),row:row)}
   let s=outer!.sessionID!,n=outer!.sequence!
   if method=="close"||method=="readDiagnostics"{guard t.count==3 else{throw invalid()};return .empty(method:method,session:s,sequence:n)}
+  if method == "setWalletPrompt" {
+      guard t.count == 7 else { throw invalid() }
+      func text(_ index: Int) throws -> String {
+          guard let value = t[index] as? String, value.utf16.count <= 512,
+                !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                value.unicodeScalars.allSatisfy({ $0.value >= 32 && !(127...159).contains($0.value) }) else { throw invalid() }
+          return value
+      }
+      _ = try text(3) // iOS draws its own system title.
+      return try .walletPrompt(session: s, sequence: n, addAccounts: text(4), authorize: text(5), cancel: text(6))
+  }
   if method=="openPrivateKey"{guard t.count==4,let hex=t[3] as? String,hex.range(of:"^0x[0-9a-f]{64}$",options:.regularExpression) != nil else{throw invalid()};var bytes=Data();var at=hex.index(hex.startIndex,offsetBy:2);for _ in 0..<32{let next=hex.index(at,offsetBy:2);bytes.append(UInt8(hex[at..<next],radix:16)!);at=next};return .account(method:method,session:s,sequence:n,accountID:bytes)}
   if method=="openQrCapture"{guard t.count==4 else{throw invalid()};let purpose=try integer(t[3]);guard [1,2,3,4,5,7,8].contains(purpose)else{throw invalid()};return .qr(method:method,session:s,sequence:n,fields:[purpose])}
   if method=="setQrCaptureTorch"{guard t.count==5,let enabled=t[4] as? NSNumber,CFGetTypeID(enabled)==CFBooleanGetTypeID()else{throw invalid()};return .qr(method:method,session:s,sequence:n,fields:[try id(t[3]),enabled.boolValue])}

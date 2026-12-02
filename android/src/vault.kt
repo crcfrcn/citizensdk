@@ -45,6 +45,8 @@ internal class Vault(
     private val context: Context,
     private val secureStore: Host,
 ) {
+    data class Prompt(val title: String, val addAccounts: String, val authorize: String, val cancel: String)
+
     private val activities = ActivityRegistry()
     // 仅由主线程访问；每个 prompt 的取消与销毁观察者都拥有同一 terminal owner。 / Only accessed by the main thread; the cancellation and destruction observer of each prompt has the same terminal owner.
     private val prompts = IdentityHashMap<FragmentActivity, MutableSet<() -> Unit>>()
@@ -267,10 +269,11 @@ internal class Vault(
                 prompts.getOrPut(host) { LinkedHashSet() }.add(cancel!!)
                 authenticationOperations[hostOperationId] = WeakReference(host) to cancel!!
                 host.lifecycle.addObserver(observer!!)
-                prompt!!.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("验证身份")
-                    .setSubtitle("验证身份以添加本批账户")
+                val text = secureStore.walletPrompt
+                prompt!!.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle(text.title)
+                    .setSubtitle(text.addAccounts)
                     .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-                    .setNegativeButtonText("取消").build())
+                    .setNegativeButtonText(text.cancel).build())
             } catch (_: Throwable) {
                 finish(CitizenSdkErrorCode.INTERNAL)
                 prompt?.cancelAuthentication()
@@ -368,11 +371,12 @@ internal class Vault(
                     prompts.getOrPut(host) { LinkedHashSet() }.add(cancel!!)
                     authenticationOperations[hostOperationId] = WeakReference(host) to cancel!!
                     host.lifecycle.addObserver(observer!!)
+                    val text = secureStore.walletPrompt
                     val promptInfo = BiometricPrompt.PromptInfo.Builder()
-                        .setTitle("验证身份")
-                        .setSubtitle("授权 CitizenSDK 钱包操作以继续")
+                        .setTitle(text.title)
+                        .setSubtitle(text.authorize)
                         .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-                        .setNegativeButtonText("取消")
+                        .setNegativeButtonText(text.cancel)
                         .build()
                     prompt!!.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
                 } catch (_: Throwable) {

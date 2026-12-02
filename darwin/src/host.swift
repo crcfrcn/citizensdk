@@ -17,6 +17,13 @@ internal final class Host {
     private let database: Database
     private let secureDatabase: Database
     private var vaultValue: Vault?
+    private var walletPrompt = Vault.defaultPrompt
+
+    func setWalletPrompt(_ value: Vault.Prompt) {
+        resourceLock.lock(); defer { resourceLock.unlock() }
+        walletPrompt = value
+        vaultValue?.setPrompt(value)
+    }
     private var privateKeyAuthentications: [UInt64: Bool] = [:]
     private var vaultVTable = citizensdk_host_secret_vault_v1_t()
 
@@ -55,7 +62,7 @@ internal final class Host {
     private func vault() throws -> Vault {
         resourceLock.lock(); defer { resourceLock.unlock() }
         if let value = vaultValue { return value }
-        let value = try Vault(secureStore: secureDatabase, applicationID: applicationID,namespace:keyNamespace)
+        let value = try Vault(secureStore: secureDatabase, applicationID: applicationID,namespace:keyNamespace, prompt: walletPrompt)
         vaultValue = value
         return value
     }

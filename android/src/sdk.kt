@@ -148,6 +148,13 @@ class CitizenSdk private constructor(
         }
     }
 
+    internal fun setWalletPrompt(title: String, addAccounts: String, authorize: String, cancel: String) {
+        synchronized(lifecycleGate) {
+            requireOpen()
+            hostServices.walletPrompt = org.citizen.sdk.internal.Vault.Prompt(title, addAccounts, authorize, cancel)
+        }
+    }
+
     fun attachActivity(activity: FragmentActivity) {
         synchronized(lifecycleGate) {
             requireOpen()

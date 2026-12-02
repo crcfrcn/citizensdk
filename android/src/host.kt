@@ -61,6 +61,10 @@ internal class Host(context: Context, private val modules: Int = CitizenSdkModul
         check(usesSecrets) { "secure store is not selected" }
         Database(File(root, "secure"), secure = true)
     }
+    @Volatile var walletPrompt = Vault.Prompt(
+        "Verify your identity", "Verify your identity to add these accounts.",
+        "Verify your identity to authorize this wallet operation.", context.getString(android.R.string.cancel),
+    )
     private val vaultDelegate = lazy { Vault(context, this) }
     private val database by databaseDelegate
     private val secureDatabase by secureDatabaseDelegate

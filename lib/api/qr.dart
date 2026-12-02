@@ -1413,7 +1413,12 @@ final class CitizenSdkPrivateKey {
 /// 同一热账户的统一扫码签名会话。准备仅审阅公开数据；sign只在用户明确确认后调用。
 /// Unified incoming QR signing session. Preparation reads public facts; callers invoke sign only after user confirmation.
 final class CitizenQrSigningSession {
-  CitizenQrSigningSession._(this._sdk, this._request, this.accountId) {
+  CitizenQrSigningSession._(
+    this._sdk,
+    this._request,
+    this.accountId,
+    this._translate,
+  ) {
     _sdk._requireOpen();
     _sdk._remember(close);
     ready = _prepare();
@@ -1421,6 +1426,8 @@ final class CitizenQrSigningSession {
   final CitizenSdk _sdk;
   final CitizenQrDocument _request;
   final String accountId;
+  final protocol.ReviewTranslation? _translate;
+  String _text(String copy) => _translate?.call(copy, const []) ?? copy;
   late final Future<protocol.OfflineSignVerification> ready;
   protocol.OfflineSignVerification? _review;
   CitizenQrDocument? _canonical;
@@ -1432,12 +1439,12 @@ final class CitizenQrSigningSession {
   void _ensureCurrent() {
     _sdk._requireOpen();
     if (_closed) {
-      throw _failure(22, '扫码签名已取消');
+      throw _failure(22, _text('扫码签名已取消'));
     }
     final expires = _canonical?.expiresAt ?? _request.expiresAt;
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     if (expires == null || expires <= now || expires - now > 300) {
-      throw _failure(17, '签名请求已过期，请重新扫描');
+      throw _failure(17, _text('签名请求已过期，请重新扫描'));
     }
   }
 
@@ -1459,12 +1466,12 @@ final class CitizenQrSigningSession {
       if (document.kind != CitizenQrKind.signRequest ||
           document.action == null ||
           document.reviewPayload == null) {
-        throw _failure(1, '请扫描签名请求二维码');
+        throw _failure(1, _text('请扫描签名请求二维码'));
       }
       _ensureCurrent();
       final wallet = await _account();
       if (wallet.signMode != CitizenWalletSignMode.hot) {
-        throw _failure(3, '所选账户没有本机签名私钥');
+        throw _failure(3, _text('所选账户没有本机签名私钥'));
       }
       final countries = CitizenSdk.networks();
       protocol.ReviewNetwork? byGenesis(String? hash) {
@@ -1482,12 +1489,13 @@ final class CitizenQrSigningSession {
       final context = protocol.ReviewContext(
         networkByGenesis: byGenesis,
         encodeAddress: protocol.encodeCc58Address,
+        translate: _translate,
       );
       final review = protocol.QrReviewService(
         context: context,
       ).verifyPayload(_input(document), accountId: accountId);
       if (!review.canSign) {
-        throw _failure(16, review.rejectReason ?? '签名请求已拒绝');
+        throw _failure(16, review.rejectReason ?? _text('签名请求已拒绝'));
       }
       _ensureCurrent();
       final decoded = review.decoded;
@@ -1525,11 +1533,11 @@ final class CitizenQrSigningSession {
         return account;
       }
     }
-    throw _failure(7, '此签名请求的账户不在本机');
+    throw _failure(7, _text('此签名请求的账户不在本机'));
   }
 
   List<(String, String)> get reviewEntries {
-    final review = _review ?? (throw _failure(3, '签名审阅尚未完成'));
+    final review = _review ?? (throw _failure(3, _text('签名审阅尚未完成')));
     final prefix = review.network?.cc58Format;
     final signer = prefix == null
         ? accountId
@@ -1537,7 +1545,7 @@ final class CitizenQrSigningSession {
             for (var i = 2; i < 66; i += 2)
               int.parse(accountId.substring(i, i + 2), radix: 16),
           ], prefix);
-    final result = <(String, String)>[('签名账户', signer)];
+    final result = <(String, String)>[(_text('签名账户'), signer)];
     for (final field
         in review.decoded?.reviewFields.entries ??
             const <MapEntry<String, String>>[]) {
@@ -1545,14 +1553,14 @@ final class CitizenQrSigningSession {
         field.key,
       );
       if (label == null) {
-        throw _failure(9, '签名字段缺少中文名称');
+        throw _failure(9, _text('签名字段缺少中文名称'));
       }
       var value = field.value;
       final network = field.key == 'recipient_account_id'
           ? review.recipientNetwork ?? review.network
           : review.network;
       if (field.key == 'approve') {
-        value = value == 'true' ? '赞成' : '反对';
+        value = _text(value == 'true' ? '赞成' : '反对');
       }
       if ((field.key == 'account_id' || field.key.endsWith('_account_id')) &&
           RegExp(r'^0x[0-9a-f]{64}$').hasMatch(value) &&
@@ -1562,7 +1570,7 @@ final class CitizenQrSigningSession {
             int.parse(value.substring(i, i + 2), radix: 16),
         ], network!.cc58Format!);
       }
-      result.add((label, value));
+      result.add((_text(label), value));
     }
     return List.unmodifiable(result);
   }
@@ -1571,23 +1579,23 @@ final class CitizenQrSigningSession {
     await ready;
     _ensureCurrent();
     if (_submitted) {
-      throw _failure(8, '该签名请求已处理');
+      throw _failure(8, _text('该签名请求已处理'));
     }
     _submitted = true;
     final document = _canonical!;
     final wallet = await _account();
     if (wallet.signMode != CitizenWalletSignMode.hot) {
-      throw _failure(3, '所选账户没有本机签名私钥');
+      throw _failure(3, _text('所选账户没有本机签名私钥'));
     }
     try {
       final claims = _claims[_sdk] ??= <String, int>{};
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       claims.removeWhere((_, expires) => expires <= now);
       if (claims.containsKey(document.requestId)) {
-        throw _failure(8, '该签名请求已处理');
+        throw _failure(8, _text('该签名请求已处理'));
       }
       if (claims.length >= 1024) {
-        throw _failure(19, '扫码签名会话已满');
+        throw _failure(19, _text('扫码签名会话已满'));
       }
       claims[document.requestId!] = document.expiresAt!;
       final bytes = protocol.qrSigningBytes(
@@ -1596,7 +1604,7 @@ final class CitizenQrSigningSession {
       );
       final signature = await _signBytes(accountId, bytes, document.action!);
       if (!_input(document).acceptsAlgorithm(signature.length == 64 ? 1 : 2)) {
-        throw _failure(8, '签名算法与二维码要求不一致');
+        throw _failure(8, _text('签名算法与二维码要求不一致'));
       }
       _ensureCurrent();
       String? currentId;
@@ -1623,7 +1631,7 @@ final class CitizenQrSigningSession {
             ]);
             final payload =
                 template!.materialize(accountBytes) ??
-                (throw _failure(9, '换绑授权模板无效'));
+                (throw _failure(9, _text('换绑授权模板无效')));
             final current = protocol.SignReviewRequest(
               action: protocol.QrActions.cidRebind,
               payloadBytes: payload,
@@ -1691,7 +1699,7 @@ final class CitizenQrSigningSession {
     final result = await operation.result;
     if (result is CitizenExternalSigningPending) {
       await _sdk.cancelSigning(result.sessionId);
-      throw _failure(3, '所选账户没有本机签名私钥');
+      throw _failure(3, _text('所选账户没有本机签名私钥'));
     }
     return Uint8List.fromList((result as CitizenSigningCompleted).signature);
   }
@@ -1715,5 +1723,6 @@ extension CitizenQrSigning on CitizenSdk {
   CitizenQrSigningSession openQrSigning(
     CitizenQrDocument request, {
     required String accountId,
-  }) => CitizenQrSigningSession._(this, request, accountId);
+    protocol.ReviewTranslation? translate,
+  }) => CitizenQrSigningSession._(this, request, accountId, translate);
 }

@@ -581,6 +581,10 @@ internal class Sessions(context: Context, private val textures: TextureRegistry?
          }
          is Codec.Request.Account->{val opened=sdk.openPrivateKey(request.accountId).thenCompose(session::adoptPrivate);complete(session,request,result,opened){listOf(it)}}
          is Codec.Request.Resource->routeResource(session,request,result)
+         is Codec.Request.WalletPrompt -> {
+             sdk.setWalletPrompt(request.title, request.addAccounts, request.authorize, request.cancel)
+             success(result, request.sessionId, request.requestSequence, emptyList())
+         }
          is Codec.Request.Qr->when(request.method){
           "openQrCapture"->openCapture(session,request,result)
           "setQrCaptureTorch"->{val capture=session.captures[request.fields[0] as String]?:throw CitizenSdkException(CitizenSdkErrorCode.NOT_FOUND,"capture unavailable");complete(session,request,result,capture.setTorch(request.fields[1] as Boolean)){emptyList()}}

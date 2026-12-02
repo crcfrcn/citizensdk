@@ -60,6 +60,16 @@ internal final class AcceptedVaultOperation: @unchecked Sendable {
 /// private key, or account child secret. It only wraps/unwraps one random
 /// 32-byte DEK whose authenticated secret envelope remains owned by Rust.
 internal final class Vault: @unchecked Sendable {
+    struct Prompt: Sendable {
+        let addAccounts: String
+        let authorize: String
+        let cancel: String?
+    }
+
+    static let defaultPrompt = Prompt(
+        addAccounts: "Verify your identity to add these accounts.",
+        authorize: "Verify your identity to authorize this wallet operation.", cancel: nil
+    )
     private static let dekBytes = 32
     private let secureStore: Database
     private let applicationID: String
@@ -67,6 +77,17 @@ internal final class Vault: @unchecked Sendable {
     private let queue = DispatchQueue(label: "org.citizen.sdk.apple-vault", qos: .userInitiated)
     private let operationLock = NSLock()
     private var pendingAuthentications: Set<UInt64> = []
+    private var prompt: Prompt
+
+    func setPrompt(_ value: Prompt) {
+        operationLock.lock(); defer { operationLock.unlock() }
+        prompt = value
+    }
+
+    private func promptSnapshot() -> Prompt {
+        operationLock.lock(); defer { operationLock.unlock() }
+        return prompt
+    }
     private var authenticationContexts: [UInt64: LAContext] = [:]
     private var cancelledAuthentications: Set<UInt64> = []
 
@@ -89,8 +110,9 @@ internal final class Vault: @unchecked Sendable {
         cancelledAuthentications.remove(operationID)
     }
 
-    init(secureStore: Database, applicationID: String,namespace:String) throws {
+    init(secureStore: Database, applicationID: String,namespace:String, prompt: Prompt = Vault.defaultPrompt) throws {
         self.namespace=namespace
+        self.prompt = prompt
         self.applicationID = try RecordKey.applicationID(applicationID)
         self.secureStore = secureStore
     }
@@ -248,6 +270,8 @@ internal final class Vault: @unchecked Sendable {
         let context = LAContext()
         context.touchIDAuthenticationAllowableReuseDuration = 0
         context.localizedFallbackTitle = ""
+        let copy = promptSnapshot()
+        context.localizedCancelTitle = copy.cancel
         operationLock.lock()
         guard pendingAuthentications.insert(operationID).inserted else {
             operationLock.unlock()
@@ -263,7 +287,7 @@ internal final class Vault: @unchecked Sendable {
                 context.invalidate()
             }, completion: completion)
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                               localizedReason: "验证身份以添加本批账户") { [self, accepted] success, failure in
+                               localizedReason: copy.addAccounts) { [self, accepted] success, failure in
             guard success else {
                 let code = (failure as? LAError)?.code
                 accepted.finish(code == .userCancel || code == .appCancel || code == .systemCancel
@@ -314,7 +338,9 @@ internal final class Vault: @unchecked Sendable {
                         throw CitizenSDKError(.keyInvalidated, "wallet KEK is unavailable")
                     }
                     let context = LAContext()
-                    context.localizedReason = "授权 CitizenSDK 钱包操作以继续"
+                    let copy = promptSnapshot()
+                    context.localizedReason = copy.authorize
+                    context.localizedCancelTitle = copy.cancel
                     context.touchIDAuthenticationAllowableReuseDuration = 0
                     self.operationLock.lock()
                     let cancelled = self.cancelledAuthentications.contains(operationID)

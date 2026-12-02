@@ -292,6 +292,11 @@ internal final class Sessions: NSObject, @preconcurrency FlutterStreamHandler {
         Task{@MainActor [weak self,weak session] in do{try await resource.closed}catch{};guard let self,let session else{return};self.emit(session,type:"privateKeyClosed",payload:[id])};return[id]
        }
        case let .resource(method,_,_,id):resource(session,request,result,method:method,id:id)
+       case let .walletPrompt(_, _, addAccounts, authorize, cancel):
+        do {
+            try session.sdk.setWalletPrompt(addAccounts: addAccounts, authorize: authorize, cancel: cancel)
+            success(result, request, [])
+        } catch { fail(result, error, request) }
        case let .qr(method,_,_,fields):
         if method=="openQrCapture"{openCapture(session,request,result,purpose:CitizenQRScanPurpose(rawValue:UInt8(fields[0] as! Int64))!)}
         else if method=="setQrCaptureTorch"{run(session,request,result){guard let value=session.captures[fields[0] as! String]else{throw CitizenSDKError(.notFound,"capture unavailable")};try await value.capture.setTorch(fields[1] as! Bool);return[]}}

@@ -16,7 +16,8 @@ export 'package:citizen_protocol/review.dart'
         OfflineSignVerification,
         SignDecisionStatus,
         DecodedPayload,
-        ReviewNetwork;
+        ReviewNetwork,
+        ReviewTranslation;
 import 'package:flutter/services.dart' hide Size;
 import 'package:flutter/widgets.dart' hide Size;
 

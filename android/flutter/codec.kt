@@ -5,7 +5,7 @@ package org.citizen.sdk
 /** 平台仅解资源与UI输入；业务参数和结果直接使用同一Rust C ABI。 / The platform only solves resources and UI input; business parameters and results directly use the same Rust C ABI. */
 internal object Codec {
  const val METHOD_CHANNEL="citizen/sdk/core/v3";const val EVENT_CHANNEL="citizen/sdk/events/v3";const val PROTOCOL_VERSION=3
- val methods=setOf("validateNetwork","open","diagnose","close","readDiagnostics","openPrivateKey","revealPrivateKey","closePrivateKey","respondCredential","cancelCredential","openQrCapture","closeQrCapture","pauseQrCapture","resumeQrCapture","setQrCaptureTorch","qrDecodeImage")
+ val methods=setOf("validateNetwork","open","diagnose","close","readDiagnostics","openPrivateKey","revealPrivateKey","closePrivateKey","respondCredential","cancelCredential","openQrCapture","closeQrCapture","pauseQrCapture","resumeQrCapture","setQrCaptureTorch","qrDecodeImage","setWalletPrompt")
  sealed interface Request {
   val sessionId:String?;val requestSequence:Long
   data class Open(val modules:Int,val countryCode:String="",val networkConfig:ByteArray=byteArrayOf(),val storageRoot:String?=null):Request{override val sessionId:String?=null;override val requestSequence=0L}
@@ -15,13 +15,15 @@ internal object Codec {
   data class Empty(val method:String,override val sessionId:String,override val requestSequence:Long):SessionRequest
   data class Account(val method:String,override val sessionId:String,override val requestSequence:Long,val accountId:ByteArray):SessionRequest
   data class Resource(val method:String,override val sessionId:String,override val requestSequence:Long,val resourceId:String):SessionRequest
+  data class WalletPrompt(override val sessionId: String, override val requestSequence: Long,
+      val title: String, val addAccounts: String, val authorize: String, val cancel: String):SessionRequest
   data class Qr(val method:String,override val sessionId:String,override val requestSequence:Long,val fields:List<Any>):SessionRequest
  }
  class ContractFailure(val errorCode:Int,val stableName:String,override val message:String,val sessionId:String?=null,val requestSequence:Long?=null,val stage:CitizenSdkFailureStage=CitizenSdkFailureStage.VALIDATION):RuntimeException(message)
  private fun invalid():Nothing=throw ContractFailure(1,"invalidArgument","Invalid platform resource request")
  private fun integer(v:Any?):Long=when(v){is Int->v.toLong();is Long->v;else->invalid()}
  private fun id(v:Any?):String{val value=v as? String?:invalid();if(!Regex("[A-Za-z0-9_-]{1,128}").matches(value))invalid();return value}
- fun requestMethod(r:Request):String=when(r){is Request.Open->"open";is Request.CheckNetwork->"validateNetwork";is Request.Diagnostic->"diagnose";is Request.Empty->r.method;is Request.Account->r.method;is Request.Resource->r.method;is Request.Qr->r.method}
+ fun requestMethod(r:Request):String=when(r){is Request.Open->"open";is Request.CheckNetwork->"validateNetwork";is Request.Diagnostic->"diagnose";is Request.Empty->r.method;is Request.Account->r.method;is Request.Resource->r.method;is Request.Qr->r.method;is Request.WalletPrompt->"setWalletPrompt"}
  fun envelope(method:String,rawArguments:Any?):Request.Empty?{val t=rawArguments as? List<*>?:invalid();if(t.isEmpty()||integer(t[0])!=3L)invalid();if(method=="open"||method=="validateNetwork"||method=="diagnose")return null;if(t.size<3)invalid();val s=id(t[1]);val n=integer(t[2]);if(n<=0)invalid();return Request.Empty(method,s,n)}
  fun decode(method:String,rawArguments:Any?):Request{val outer=envelope(method,rawArguments);val t=rawArguments as List<*>;if(method !in methods)throw ContractFailure(4,"unsupported","Unsupported platform operation");
  if(method=="validateNetwork"){if(t.size!=3)invalid();val code=t[1] as? String?:invalid();val mask=integer(t[2]);if(mask !in 1L..0xffffffffL)invalid();return Request.CheckNetwork(code,mask.toInt())}
@@ -29,6 +31,12 @@ internal object Codec {
  if(method=="diagnose"){if(t.size!=3)invalid();val row=t[2] as? List<*>?:invalid();if(row.size!=6)invalid();return Request.Diagnostic(id(t[1]),row.toList())}
  val s=outer!!.sessionId;val n=outer.requestSequence
  if(method=="close"||method=="readDiagnostics"){if(t.size!=3)invalid();return Request.Empty(method,s,n)}
+ if (method == "setWalletPrompt") {
+     if (t.size != 7) invalid()
+     fun text(index: Int): String = (t[index] as? String)
+         ?.takeIf { it.isNotBlank() && it.length <= 512 && it.none(Char::isISOControl) } ?: invalid()
+     return Request.WalletPrompt(s, n, text(3), text(4), text(5), text(6))
+ }
  if(method=="openPrivateKey"){if(t.size!=4)invalid();val hex=t[3] as? String?:invalid();if(!Regex("0x[0-9a-f]{64}").matches(hex))invalid();return Request.Account(method,s,n,ByteArray(32){hex.substring(2+it*2,4+it*2).toInt(16).toByte()})}
  if(method=="openQrCapture"){if(t.size!=4)invalid();val purpose=integer(t[3]);if(purpose !in listOf(1L,2L,3L,4L,5L,7L,8L))invalid();return Request.Qr(method,s,n,listOf(purpose.toInt()))}
  if(method=="setQrCaptureTorch"){if(t.size!=5||t[4] !is Boolean)invalid();return Request.Qr(method,s,n,listOf(id(t[3]),t[4] as Boolean))}

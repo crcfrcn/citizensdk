@@ -38,6 +38,19 @@ final class CodecTests:XCTestCase {
   XCTAssertThrowsError(try Codec.decode(method:"setQrCaptureTorch",arguments:[3,"sdk",1,"resource",1]))
   XCTAssertThrowsError(try Codec.decode(method:"revealPrivateKey",arguments:[3,"sdk",1,"resource",Data([1])]))
  }
+ func testWalletPromptIsScopedAndCarriesDisplayTextOnly() throws {
+  let fields: [Any] = [3, "sdk", 5, "Vérification", "Ajouter les comptes", "Autoriser", "Annuler"]
+  let decoded = try Codec.decode(method: "setWalletPrompt", arguments: fields)
+  guard case let .walletPrompt(session, sequence, addAccounts, authorize, cancel) = decoded else {
+    return XCTFail("Expected wallet prompt")
+  }
+  XCTAssertEqual(session, "sdk"); XCTAssertEqual(sequence, 5)
+  XCTAssertEqual(addAccounts, "Ajouter les comptes"); XCTAssertEqual(authorize, "Autoriser")
+  XCTAssertEqual(cancel, "Annuler")
+  for text in ["", "x\ny", String(repeating: "a", count: 513)] {
+    XCTAssertThrowsError(try Codec.decode(method: "setWalletPrompt", arguments: Array(fields.dropLast()) + [text]))
+  }
+ }
  func testOrdinaryRequestsAreRejectedAtTheResourceBoundary(){for method in ["getWalletState","cancelOperation"]{XCTAssertThrowsError(try Codec.decode(method:method,arguments:[3,"sdk",1])){XCTAssertEqual(($0 as? Codec.ContractFailure)?.code,.unsupported)}}}
 }
 

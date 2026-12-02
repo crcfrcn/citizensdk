@@ -624,6 +624,12 @@ internal final class Core: @unchecked Sendable {
     func isPrivateKeyAuthenticationActive(_ operationID: UInt64) -> Bool {
         callLock.withLock { abiResources?.hostSnapshot?.isAuthenticationActive(operationID) ?? false }
     }
+    func setWalletPrompt(_ prompt: Vault.Prompt) throws {
+        try callLock.withLock {
+            try requireOpen()
+            abiResources?.hostSnapshot?.setWalletPrompt(prompt)
+        }
+    }
     func cancelPrivateKeyAuthentication(_ operationID: UInt64) {
         let host = callLock.withLock { abiResources?.hostSnapshot }
         host?.cancelAuthentication(operationID)
@@ -1569,6 +1575,9 @@ if let handle=try? core.ffiHandle(){_ = citizensdk_detach(handle)}}
     @_spi(CitizenSDKFlutter) public func ffiHandle() throws -> UInt64 {
         let core=self.core
 return try core.ffiHandle()}
+    @_spi(CitizenSDKFlutter) public func setWalletPrompt(addAccounts: String, authorize: String, cancel: String) throws {
+        try core.setWalletPrompt(Vault.Prompt(addAccounts: addAccounts, authorize: authorize, cancel: cancel))
+    }
     public let sessionID = UUID().uuidString
     private let stateLock = NSLock()
     private let core: Core
