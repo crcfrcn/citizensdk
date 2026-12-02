@@ -34,6 +34,12 @@ void main() {
     expect(countries.length, 195);
     expect(countries.map((value) => value.countryCode).toSet().length, 195);
     expect(countries.where((value) => value.enabled).single.countryCode, 'CN');
+    const fields = {'full_name', 'short_name', 'full_name_zh', 'short_name_zh', 'full_name_en', 'short_name_en'};
+    for (final country in countries) {
+      expect(country.countryName.keys.toSet(), fields);
+      expect(country.countryName.values.every((name) => name.trim().isNotEmpty), isTrue);
+    }
+    expect(countries.singleWhere((country) => country.countryCode == 'CN').countryName['short_name_zh'], '中华联邦');
     final selected = await CitizenSdk.prepareNetwork('CN', modules: CitizenSdkModules.wallet);
     expect(selected.cc58Prefix, 2027);
     expect(() => selected.configurationData[0] = 0, throwsUnsupportedError);

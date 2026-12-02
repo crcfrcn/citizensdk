@@ -62,7 +62,18 @@ internal class Diagnostics(private val emit: (String) -> Unit) {
         }
 
     }
-    @Synchronized fun accept(row:List<Any?>){require(valid(row));append(row);persist(row)}
+    // Dart操作也输出同一闭集诊断；正式包可直接通过logcat定位启动阶段，不输出参数、标识或异常正文。
+    // Dart operations emit the same closed facts for release logcat inspection, without arguments, identities or exception text.
+    @Synchronized fun accept(row:List<Any?>){
+        val facts=row.toList()
+        require(valid(facts))
+        append(facts);persist(facts);emitRow(facts)
+    }
+    private fun emitRow(row:List<Any?>,lifecycle:CitizenSdkLifecycle?=null,sync:Sync=Sync.UNKNOWN){
+        val code=CitizenSdkErrorCode.fromValue(row[2] as Int)
+        val stage=CitizenSdkFailureStage.fromValue(row[3] as Int)
+        try {emit("method=${row[0]} phase=${row[1]} code=${code.name} stage=${stage?.name ?: "NONE"} lifecycle=${lifecycle?.name ?: "UNKNOWN"} sync=${sync.name} point=${row[4]} elapsed_ms=${row[5]}")} catch (_:Throwable) { }
+    }
     private fun append(row: List<Any?>) { records.addLast(row); while (records.size > 128) records.removeFirst() }
     @Synchronized fun snapshot(): List<List<Any?>> = synchronized(journalLock) {
         try { journal?.let(::readJournal) ?: records.toList() } catch (_: Throwable) { records.toList() }
@@ -81,7 +92,7 @@ internal class Diagnostics(private val emit: (String) -> Unit) {
         if (code == CitizenSdkErrorCode.OK && last[key] == signature) return
         last[key] = signature
         append(row)
-        try { emit("method=$method phase=${phase.name} code=${code.name} stage=${stage?.name ?: "NONE"} lifecycle=${lifecycle?.name ?: "UNKNOWN"} sync=${sync.name} point=$fixedPoint elapsed_ms=$millis") } catch (_: Throwable) {}
+        emitRow(row,lifecycle,sync)
         persist(row)
     }
     private fun persist(row:List<Any?>) {

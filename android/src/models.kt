@@ -620,6 +620,11 @@ object CitizenSdkEvents {
 class CitizenNetwork internal constructor(val countryCode: String, data: ByteArray, metadata: ByteArray) {
     private val encoded = data.copyOf()
     private val info = org.json.JSONObject(String(metadata, Charsets.UTF_8))
+    /** 同一国家文件的六字段名称，只读交付。 / Read-only six-field names from the same country file. */
+    val countryName: Map<String, String> get() {
+        val names = info.getJSONObject("countryName")
+        return java.util.Collections.unmodifiableMap(listOf("full_name", "short_name", "full_name_zh", "short_name_zh", "full_name_en", "short_name_en").associateWith(names::getString))
+    }
     val chainId: String get() = info.getString("chainId")
     val protocolId: String get() = info.getString("protocolId")
     val genesisHash: String get() = info.getString("genesisHash")

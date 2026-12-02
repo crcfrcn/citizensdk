@@ -28,13 +28,15 @@ void main() {
       expect(properties['enabled'], country == 'CN');
       if (country != 'CN') {
         expect(properties['status'], '待完善');
-        expect(spec.containsKey('genesis'), isFalse);
-        expect(properties.containsKey('cc58Format'), isFalse);
+        expect(spec['genesis'], isNull);
+        expect(properties['cc58Format'], isNotNull);
         continue;
       }
       expect(spec['protocolId'], 'citizenchain-cn');
       expect(properties['genesisHash'], '0x18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd');
-      expect(spec['genesis']['stateRootHash'], '0x1f74a2ca094fc3ebb2143f504d807a6b4f4f9b0a3d13ac808ae84efc7cb12111');
+      expect(spec['genesis']['runtimeGenesis']['code'], startsWith('0x'));
+      expect(spec['genesis']['runtimeGenesis']['patch'], isA<Map>());
+      expect(spec.keys.first, 'description');
       expect(spec['lightSyncState']['finalizedBlockHeader'], isNotEmpty);
       expect(spec['lightSyncState']['grandpaAuthoritySet'], isNotEmpty);
       expect(properties['cc58Format'], 2027);
@@ -81,7 +83,7 @@ void main() {
       'chain_id': spec['id'],
       'protocol_id': spec['protocolId'],
       'genesis_hash': spec['properties']['genesisHash'],
-      'state_root': (spec['genesis'] as Map<String, dynamic>)['stateRootHash'],
+      'state_root': '0x${((spec['lightSyncState'] as Map<String, dynamic>)['finalizedBlockHeader'] as String).substring(68, 132)}',
       'cc58_format': spec['properties']['cc58Format'],
       'token_symbol': spec['properties']['tokenSymbol'],
       'token_decimals': spec['properties']['tokenDecimals'],
@@ -89,7 +91,7 @@ void main() {
     expect(chain['genesis_hash'], spec['properties']['genesisHash']);
     expect(
       chain['state_root'],
-      (spec['genesis'] as Map<String, dynamic>)['stateRootHash'],
+      '0x${((spec['lightSyncState'] as Map<String, dynamic>)['finalizedBlockHeader'] as String).substring(68, 132)}',
     );
     final client = wire['light_client'] as Map<String, dynamic>;
     expect(client['api_is_truth'], isFalse);

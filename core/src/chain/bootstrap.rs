@@ -143,7 +143,7 @@ pub(crate) fn merge_bootnodes(configured:&crate::chain::assets::ChainConfig,chai
         || spec["id"] != chain["chain_id"]
         || spec["protocolId"] != chain["protocol_id"]
         || remote_genesis != genesis_hash
-        || spec["genesis"]["stateRootHash"] != remote_state
+        || chains::state_root(&spec).map_err(|_| invalid())? != remote_state
         || chain["cc58_format"] != configured.cc58_prefix
         || spec["properties"]["cc58Format"] != chain["cc58_format"]
         || chain["token_symbol"] != configured.token_symbol
@@ -269,7 +269,7 @@ mod tests {
 
 use super::*;
 
-const SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
+const SPEC: &str = chains::CN;
 const WIRE: &str = include_str!("../../tests/abi/bootstrap.json");
 
 fn manifest() -> Value {
@@ -279,7 +279,7 @@ fn manifest() -> Value {
     wire["chain"]["chain_id"] = config.identity.chain_id().into();
     wire["chain"]["protocol_id"] = config.identity.protocol_id().into();
     wire["chain"]["genesis_hash"] = format!("0x{}", hex::encode(config.identity.genesis_hash().as_bytes())).into();
-    wire["chain"]["state_root"] = spec["genesis"]["stateRootHash"].clone();
+    wire["chain"]["state_root"] = Value::String(chains::state_root(&spec).unwrap());
     wire["chain"]["cc58_format"] = config.cc58_prefix.into();
     wire["chain"]["token_symbol"] = config.token_symbol.clone().into();
     wire["chain"]["token_decimals"] = config.token_decimals.into();

@@ -31,6 +31,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub(super) struct ClientSpec {
+    /// 原样保留完整链规的简介。 / Preserve the complete chain description.
+    #[serde(default)]
+    pub(super) description: String,
     pub(super) name: String,
     pub(super) id: String,
     #[serde(default)]
@@ -103,6 +106,15 @@ impl Default for ChainType {
 pub(super) enum Genesis {
     Raw(RawGenesis),
     StateRootHash(HashHexString),
+    RuntimeGenesis(RuntimeGenesis),
+}
+
+/// 完整公民链创世原文；轻节点保留code及patch，不裁剪发行资料。 / Preserve complete runtime genesis data.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RuntimeGenesis {
+    pub(super) code: HexString,
+    pub(super) patch: Box<serde_json::value::RawValue>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

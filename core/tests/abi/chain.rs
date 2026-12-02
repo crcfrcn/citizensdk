@@ -716,7 +716,7 @@ fn transaction_watch_receiver_cancel_is_distinct_from_overflow() {
 fn v5_broadcast_provider() -> std::sync::Arc<SmoldotVerifiedChainClient> {
     SmoldotVerifiedChainClient::new(
         crate::chain::client::SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,
-            include_str!("../../../chains/citizenchain-cn.json"),
+            std::str::from_utf8(chains::country_bytes("CN").unwrap()).unwrap(),
             "V5 directed test",
             "1.0.0",
         )

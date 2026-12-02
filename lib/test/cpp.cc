@@ -455,11 +455,16 @@ struct FixtureStatus {
   void *context;
   citizensdk_host_status_completion_v1_t complete;
 };
+struct FfiFixture;
+struct FixtureStore {
+  FfiFixture *owner{};
+  citizensdk_store_v1_t sqlite{};
+};
 struct FfiFixture {
   std::unique_ptr<citizen_sdk::Database<Connection, citizen_sdk::HostError>>
-      secure;
+      secure, public_db;
   citizensdk_host_secret_vault_v1_t vault{};
-  citizensdk_store_v1_t sqlite{};
+  FixtureStore secure_sqlite{}, public_sqlite{};
   citizensdk_handle_t handle{};
   std::filesystem::path directory;
   std::mutex lock;
@@ -478,7 +483,8 @@ std::mutex ffi_fixture_lock;
 std::map<uint64_t, std::unique_ptr<FfiFixture>> ffi_fixtures;
 // 只控制同步SQLite物理边界；SQL、事务和业务结果仍由真实Core与数据库执行。 / Control only the synchronous physical SQLite boundary; actual Core and the database still execute SQL, transactions, and business results.
 int32_t fixture_store_run(void *raw, citizensdk_store_job_t job, void *context) {
-  auto &f = *static_cast<FfiFixture *>(raw);
+  auto &store = *static_cast<FixtureStore *>(raw);
+  auto &f = *store.owner;
   {
     std::unique_lock<std::mutex> guard(f.lock);
     ++f.store_calls;
@@ -492,7 +498,39 @@ int32_t fixture_store_run(void *raw, citizensdk_store_job_t job, void *context) 
       return CITIZENSDK_ERROR_STORAGE;
     }
   }
-  return f.sqlite.run(f.sqlite.context, job, context);
+  return store.sqlite.run(store.sqlite.context, job, context);
+}
+
+citizensdk_store_v1_t fixture_config(FixtureStore &store) {
+  auto config = store.sqlite;
+  config.context = &store;
+      config.run = fixture_store_run;
+      config.execute = [](void *raw, citizensdk_bytes_view_t sql,
+                          const citizensdk_sql_value_t *values, uint64_t count,
+                          uint64_t *changes) {
+        auto &db = static_cast<FixtureStore *>(raw)->sqlite;
+        return db.execute(db.context, sql, values, count, changes);
+      };
+      config.query = [](void *raw, citizensdk_bytes_view_t sql,
+                        const citizensdk_sql_value_t *values, uint64_t count,
+                        uint64_t maximum, uint64_t budget,
+                        citizensdk_store_row_t row, void *context) {
+        auto &db = static_cast<FixtureStore *>(raw)->sqlite;
+        return db.query(db.context, sql, values, count, maximum, budget, row, context);
+      };
+      config.begin = [](void *raw) {
+        auto &db = static_cast<FixtureStore *>(raw)->sqlite;
+        return db.begin(db.context);
+      };
+      config.end = [](void *raw, uint8_t commit) {
+        auto &db = static_cast<FixtureStore *>(raw)->sqlite;
+        return db.end(db.context, commit);
+      };
+      config.wal = [](void *raw) {
+        auto &db = static_cast<FixtureStore *>(raw)->sqlite;
+        return db.wal(db.context);
+      };
+  return config;
 }
 
 void fixture_event(void *, const citizensdk_event_t *event) {
@@ -668,40 +706,20 @@ extern "C" CITIZENSDK_TEST_EXPORT
     citizensdk_stores_v1_t stores{};
     stores.struct_size = sizeof(stores);
     stores.abi_version = CITIZENSDK_ABI_VERSION;
-    citizensdk_store_v1_t config{};
+    citizensdk_store_v1_t config{}, public_config{};
+    // 链模块使用真实公共SQLite；密钥模块仍使用独立安全SQLite，不伪造业务结果。
+    if (modules & CITIZENSDK_MODULE_CHAIN) {
+      fixture->public_db = std::make_unique<citizen_sdk::Database<Connection, citizen_sdk::HostError>>(fixture->directory, false);
+      fixture->public_sqlite = {fixture.get(), fixture->public_db->config()};
+      public_config = fixture_config(fixture->public_sqlite);
+      stores.public_store = &public_config;
+    }
     if (modules & (CITIZENSDK_MODULE_WALLET | CITIZENSDK_MODULE_SIGNING)) {
       fixture->secure = std::make_unique<
           citizen_sdk::Database<Connection, citizen_sdk::HostError>>(
           fixture->directory, true);
-      fixture->sqlite = fixture->secure->config();
-      config = fixture->sqlite;
-      config.context = fixture.get();
-      config.run = fixture_store_run;
-      config.execute = [](void *raw, citizensdk_bytes_view_t sql,
-                          const citizensdk_sql_value_t *values, uint64_t count,
-                          uint64_t *changes) {
-        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
-        return db.execute(db.context, sql, values, count, changes);
-      };
-      config.query = [](void *raw, citizensdk_bytes_view_t sql,
-                        const citizensdk_sql_value_t *values, uint64_t count,
-                        uint64_t maximum, uint64_t budget,
-                        citizensdk_store_row_t row, void *context) {
-        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
-        return db.query(db.context, sql, values, count, maximum, budget, row, context);
-      };
-      config.begin = [](void *raw) {
-        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
-        return db.begin(db.context);
-      };
-      config.end = [](void *raw, uint8_t commit) {
-        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
-        return db.end(db.context, commit);
-      };
-      config.wal = [](void *raw) {
-        auto &db = static_cast<FfiFixture *>(raw)->sqlite;
-        return db.wal(db.context);
-      };
+      fixture->secure_sqlite = {fixture.get(), fixture->secure->config()};
+      config = fixture_config(fixture->secure_sqlite);
       stores.secure_store = &config;
       fixture->vault = {sizeof(fixture->vault),
                         CITIZENSDK_ABI_VERSION,
@@ -722,7 +740,9 @@ extern "C" CITIZENSDK_TEST_EXPORT
     const std::string country = "CN";
     std::string network, scope;
     if ((modules & ~CITIZENSDK_MODULE_QR) != 0) {
-      const auto path = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "chains" / "citizenchain-cn.json";
+      const auto *asset_root = std::getenv("CITIZENSDK_SOURCE_DIR");
+      if (!asset_root || !*asset_root) return 0;
+      const auto path = std::filesystem::path(asset_root) / "chains" / "citizenchain-cn.json";
       std::ifstream input(path, std::ios::binary);
       network.assign(std::istreambuf_iterator<char>(input), {});
       if (!input || network.empty()) return 0;

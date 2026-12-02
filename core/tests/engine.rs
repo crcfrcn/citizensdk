@@ -172,8 +172,8 @@ impl ChainDatabaseStore for FakeChainDatabase {
                 ));
             }
             if matches!(self.failure, StoreFailure::ConcurrentReplacement) {
-                let candidate = state.as_ref().unwrap_or_else(|| {
-                    panic!("concurrent replacement fixture requires an imported state")
+                let candidate = state.as_ref().or_else(|| snapshot.state()).unwrap_or_else(|| {
+                    panic!("concurrent replacement fixture requires a candidate or stored state")
                 });
                 let replacement = ExportedChainState::try_new(
                     candidate.identity().clone(),
@@ -681,17 +681,98 @@ fn stored_chain_database_is_restored_and_revision_committed_before_start() {
 #[test]
 fn corrupt_persisted_chain_state_is_rejected_before_provider_import() {
     let corrupt = ExportedChainState::try_new(
-        identity(0x44),
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
         CHAIN_STATE_FORMAT_VERSION,
-        FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 100),
+        FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 0),
         vec![1],
     )
     .unwrap_or_else(|error| panic!("corrupt state fixture failed: {error}"));
     let (engine, _, _, counters) =
-        engine_with_options(None, false, Some(corrupt), StoreFailure::None);
+        engine_with_options(None, false, Some(corrupt.clone()), StoreFailure::None);
 
     assert!(futures::executor::block_on(engine.restore_state_from_store()).is_err());
     assert_eq!(counters.imports.load(Ordering::SeqCst), 0);
+    assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Created));
+    assert_eq!(counters.chain_database.snapshot(), ChainDatabaseSnapshot::new(0, Some(corrupt)));
+}
+
+#[test]
+fn foreign_public_snapshot_is_invalidated_before_clean_start() {
+    for failure in [StoreFailure::None, StoreFailure::AfterWrite] {
+        let foreign = foreign_snapshot();
+        let (engine, _, _, counters) = engine_with_options(None, false, Some(foreign), failure);
+        assert!(futures::executor::block_on(engine.restore_state_from_store()).unwrap().is_none());
+        assert_eq!(counters.chain_database.snapshot(), ChainDatabaseSnapshot::new(1, None));
+        assert_eq!(counters.imports.load(Ordering::SeqCst), 0);
+        assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Created));
+        // 空快照重复恢复不再写入；新同步仍须通过原启动身份及锚点校验。
+        // Repeated empty restore does not write; clean startup keeps its original validation.
+        assert!(futures::executor::block_on(engine.restore_state_from_store()).unwrap().is_none());
+        assert_eq!(counters.chain_database.snapshot(), ChainDatabaseSnapshot::new(1, None));
+        start_engine(&engine);
+        assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Running));
+    }
+}
+
+fn foreign_snapshot() -> ExportedChainState {
+    ExportedChainState::try_new(
+        identity(0x44),
+        CHAIN_STATE_FORMAT_VERSION,
+        FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 100),
+        vec![1],
+    ).unwrap()
+}
+
+#[test]
+fn foreign_snapshot_reset_preserves_failed_or_competing_writes() {
+    for failure in [StoreFailure::BeforeWrite, StoreFailure::ConcurrentReplacement] {
+        let foreign = foreign_snapshot();
+        let (engine, _, _, counters) = engine_with_options(None, false, Some(foreign.clone()), failure);
+        assert!(futures::executor::block_on(engine.restore_state_from_store()).is_err());
+        assert_eq!(counters.imports.load(Ordering::SeqCst), 0);
+        assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Created));
+        let observed = counters.chain_database.snapshot();
+        if matches!(failure, StoreFailure::BeforeWrite) {
+            assert_eq!(observed, ChainDatabaseSnapshot::new(0, Some(foreign)));
+        } else {
+            assert_eq!(observed.revision(), 1);
+            assert_eq!(observed.state().unwrap().database(), &[0x77]);
+        }
+    }
+}
+
+#[test]
+fn foreign_snapshot_reset_rejects_exhausted_revision_and_started_engine() {
+    let foreign = foreign_snapshot();
+    let (engine, _, _, counters) = engine_with_options(None, false, Some(foreign.clone()), StoreFailure::None);
+    let exhausted = ChainDatabaseSnapshot::new(u64::MAX, Some(foreign.clone()));
+    counters.chain_database.replace_snapshot(exhausted.clone());
+    assert!(futures::executor::block_on(engine.restore_state_from_store()).is_err());
+    assert_eq!(counters.chain_database.snapshot(), exhausted);
+    assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Created));
+    counters.chain_database.replace_snapshot(ChainDatabaseSnapshot::new(0, Some(foreign.clone())));
+    engine.begin_provider_start().unwrap();
+    assert!(futures::executor::block_on(engine.restore_state_from_store()).is_err());
+    assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Starting));
+    assert_eq!(counters.chain_database.snapshot(), ChainDatabaseSnapshot::new(0, Some(foreign)));
+    assert_eq!(counters.imports.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn foreign_snapshot_reset_cannot_discard_an_existing_provider_import() {
+    let (engine, context, _, counters) = engine(None);
+    let imported = ExportedChainState::try_new(
+        citizensdk::chain::assets::network("CN").unwrap().config.identity().clone(),
+        CHAIN_STATE_FORMAT_VERSION,
+        context.block().require_finalized().unwrap(),
+        vec![1],
+    ).unwrap();
+    futures::executor::block_on(engine.import_state(imported)).unwrap();
+    let foreign = ChainDatabaseSnapshot::new(2, Some(foreign_snapshot()));
+    counters.chain_database.replace_snapshot(foreign.clone());
+    assert!(futures::executor::block_on(engine.restore_state_from_store()).is_err());
+    assert_eq!(counters.chain_database.snapshot(), foreign);
+    assert_eq!(counters.imports.load(Ordering::SeqCst), 1);
     assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Created));
 }
 

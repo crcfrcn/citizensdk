@@ -997,6 +997,30 @@ pub(crate) fn lease_for_scope(scope:&str)->Option<std::sync::Arc<StorageLease>> 
     storage_leases().lock().ok()?.values().find(|lease|lease.scope==scope).cloned()
 }
 fn scope_io(error:std::io::Error)->FfiError {FfiError::new(crate::abi::value::CitizenSdkErrorCode::Storage,format!("SDK空间I/O失败: {error}"))}
+// Android的标准库不实现File::try_lock，使用同一文件描述符的系统排他锁，关闭时释放。 / Android uses a descriptor-owned system lock because std File::try_lock is unsupported there.
+fn lock_storage(file: &std::fs::File) -> FfiResult<()> {
+    #[cfg(target_os = "android")]
+    let result = {
+        use std::os::fd::AsRawFd;
+        loop {
+            // SAFETY: 只借用仍由File持有的有效描述符，不转移所有权。 / Borrow a live File descriptor without transferring ownership.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 { break Ok(()); }
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::Interrupted { break Err(error); }
+        }
+    };
+    #[cfg(not(target_os = "android"))]
+    let result = file.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => std::io::Error::from(std::io::ErrorKind::WouldBlock),
+        std::fs::TryLockError::Error(error) => error,
+    });
+    result.map_err(storage_lock_error)
+}
+fn storage_lock_error(error: std::io::Error) -> FfiError {
+    if error.kind() == std::io::ErrorKind::WouldBlock {
+        FfiError::new(crate::abi::value::CitizenSdkErrorCode::Conflict, "SDK存储空间正在使用")
+    } else { scope_io(error) }
+}
 pub(crate) fn open_storage(network:&crate::chain::assets::ChainConfig,base:&str,isolated:bool)->FfiResult<u64> {
     use std::io::{Read,Seek,Write};
     let base=std::path::PathBuf::from(base);
@@ -1021,8 +1045,24 @@ pub(crate) fn open_storage(network:&crate::chain::assets::ChainConfig,base:&str,
     } else {
         std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&marker)
     }.map_err(scope_io)?;
-    file.try_lock().map_err(|_|FfiError::new(crate::abi::value::CitizenSdkErrorCode::Conflict,"SDK存储空间正在使用"))?;
-    let (space,legacy)=if existing.is_some() {
+    lock_storage(&file)?;
+    // 创建标记后、写入归属前中断不构成已认领空间；只按首次认领原准入规则完成空标记。 / An interrupted empty marker can complete initial claiming under the original admission rules.
+    let initialized = file.metadata().map_err(scope_io)?.len() != 0;
+    if !initialized && !(network.country_code == "CN" && !isolated)
+        && std::fs::read_dir(&root).map_err(scope_io)?.any(|entry| entry.map_or(true, |entry| entry.file_name() != "scope")) {
+        return Err(FfiError::new(crate::abi::value::CitizenSdkErrorCode::Integrity,"不能认领无归属的非空SDK空间"));
+    }
+    #[cfg(unix)] {
+        use std::os::unix::fs::{PermissionsExt,MetadataExt};
+        let before=file.metadata().map_err(scope_io)?;
+        let current=std::fs::symlink_metadata(&marker).map_err(scope_io)?;
+        if current.file_type().is_symlink() || !current.is_file() || current.dev()!=before.dev() || current.ino()!=before.ino() || before.nlink()!=1 {
+            return Err(FfiError::invalid("SDK归属标记被替换或具有多重链接"));
+        }
+        std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).map_err(scope_io)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(scope_io)?;
+    }
+    let (space,legacy)=if initialized {
         let mut bytes=String::new();file.read_to_string(&mut bytes).map_err(scope_io)?;
         let value:serde_json::Value=serde_json::from_str(&bytes).map_err(|_|FfiError::invalid("SDK空间归属损坏"))?;
         if value["version"]!=1 || value["network"]!=network.scope() {
@@ -1047,16 +1087,6 @@ pub(crate) fn open_storage(network:&crate::chain::assets::ChainConfig,base:&str,
     };
     let scope=format!("{}/{}",network.scope(),space);
     crate::chain::assets::validate_scope(network,&scope)?;
-    #[cfg(unix)] {
-        use std::os::unix::fs::{PermissionsExt,MetadataExt};
-        let before=file.metadata().map_err(scope_io)?;
-        let current=std::fs::symlink_metadata(&marker).map_err(scope_io)?;
-        if current.file_type().is_symlink() || !current.is_file() || current.dev()!=before.dev() || current.ino()!=before.ino() || before.nlink()!=1 {
-            return Err(FfiError::invalid("SDK归属标记被替换或具有多重链接"));
-        }
-        std::fs::set_permissions(&root,std::fs::Permissions::from_mode(0o700)).map_err(scope_io)?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(scope_io)?;
-    }
     let mut leases=storage_leases().lock().map_err(|_|FfiError::internal("SDK空间锁损坏"))?;
     if leases.values().any(|l|l.scope==scope) {
         return Err(FfiError::new(crate::abi::value::CitizenSdkErrorCode::Conflict,"SDK空间ID已在使用"));
@@ -1102,5 +1132,35 @@ fn country_storage_claims_preserve_legacy_and_reject_foreign_or_busy_spaces() {
     assert!(open_storage(&networks[1].config,isolated.to_str().unwrap(),true).is_err());
     assert_eq!(std::fs::read(isolated.join("scope")).unwrap(),before);
     assert!(open_storage(&networks[0].config,legacy.to_str().unwrap(),true).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn storage_lock_errors_and_interrupted_claims_remain_distinct() {
+    use crate::abi::value::CitizenSdkErrorCode;
+    assert_eq!(storage_lock_error(std::io::ErrorKind::WouldBlock.into()).code, CitizenSdkErrorCode::Conflict);
+    assert_eq!(storage_lock_error(std::io::ErrorKind::Unsupported.into()).code, CitizenSdkErrorCode::Storage);
+    assert_eq!(storage_lock_error(std::io::ErrorKind::PermissionDenied.into()).code, CitizenSdkErrorCode::Storage);
+    let mut random=[0u8;16];getrandom::fill(&mut random).unwrap();
+    let root=std::env::temp_dir().join(format!("citizensdk-claim-{}",hex::encode(random)));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("scope"),b"").unwrap();
+    std::fs::write(root.join("existing"),b"synthetic public data").unwrap();
+    let cn=crate::chain::assets::network("CN").unwrap().config;
+    let first=open_storage(&cn,root.to_str().unwrap(),false).unwrap();
+    assert!(storage_info(first).unwrap()["scope"].as_str().unwrap().ends_with("/legacy"));
+    assert_eq!(open_storage(&cn,root.to_str().unwrap(),false).unwrap_err().code,CitizenSdkErrorCode::Conflict);
+    close_storage(first).unwrap();
+    assert_eq!(std::fs::read(root.join("existing")).unwrap(),b"synthetic public data");
+    let reopened=open_storage(&cn,root.to_str().unwrap(),false).unwrap();close_storage(reopened).unwrap();
+    std::fs::write(root.join("scope"),b"").unwrap();
+    assert!(open_storage(&cn,root.to_str().unwrap(),true).is_err());
+    assert_eq!(std::fs::read(root.join("scope")).unwrap(),b"");
+    std::fs::remove_file(root.join("existing")).unwrap();
+    let isolated=open_storage(&cn,root.to_str().unwrap(),true).unwrap();close_storage(isolated).unwrap();
+    std::fs::write(root.join("scope"),b"invalid").unwrap();
+    assert!(open_storage(&cn,root.to_str().unwrap(),false).is_err());
+    assert_eq!(std::fs::read(root.join("scope")).unwrap(),b"invalid");
     std::fs::remove_dir_all(root).unwrap();
 }

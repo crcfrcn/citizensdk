@@ -283,7 +283,11 @@ fn personal_metadata_keeps_pallet_and_call_contract() {
         call_indices(&current, "Personal", "propose_admin_set_change"),
         (7, 3)
     );
-    assert!(current.pallet_by_index(29).is_none());
+    // 旧29号模块不得复活；当前编译Runtime在该槽位使用上游AssetConversion。
+    // Preserve historical retirement while checking the actual current runtime contract.
+    let retired = fixture_pallet_name(&metadata(), 29);
+    assert!(current.pallet_by_name(&retired).is_none());
+    assert_eq!(current.pallet_by_index(29).map(|p|p.name()), Some("AssetConversion"));
     let pallet = current
         .pallet_by_name("Personal")
         .expect("single personal pallet");

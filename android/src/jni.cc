@@ -295,7 +295,16 @@ jbyteArray native_network_info(JNIEnv*env,jobject,jstring country,jbyteArray dat
 jlong native_storage_open(JNIEnv*env,jobject,jstring country,jbyteArray data,jbyteArray root,jboolean isolated,jint modules) {
   std::vector<uint8_t> c,b,r;if(!take_ascii(env,country,&c,2)||!take_bytes(env,data,&b)||!take_bytes(env,root,&r)){throw_sdk(env,CITIZENSDK_ERROR_INVALID_ARGUMENT,"空间输入无效");return 0;}
   uint64_t handle=0;auto code=citizensdk_storage_open(network_view(c),network_view(b),network_view(r),isolated?1:0,static_cast<uint32_t>(modules),&handle);
-  if(code!=CITIZENSDK_OK){throw_sdk(env,code,"SDK空间认领失败");return 0;}return static_cast<jlong>(handle);
+  if(code!=CITIZENSDK_OK){
+    uint64_t required=0;
+    if(citizensdk_last_error_copy(nullptr,0,&required)==CITIZENSDK_OK && required>0 && required<4096){
+      std::vector<uint8_t> message(static_cast<size_t>(required)+1,0);
+      if(citizensdk_last_error_copy(message.data(),required,&required)==CITIZENSDK_OK){
+        throw_sdk(env,code,reinterpret_cast<const char*>(message.data()));return 0;
+      }
+    }
+    throw_sdk(env,code,"SDK空间认领失败");return 0;
+  }return static_cast<jlong>(handle);
 }
 jbyteArray native_storage_info(JNIEnv*env,jobject,jlong handle) {
   return network_output(env,[&](uint8_t*out,uint64_t cap,uint64_t*n){return citizensdk_storage_info(static_cast<uint64_t>(handle),out,cap,n);});

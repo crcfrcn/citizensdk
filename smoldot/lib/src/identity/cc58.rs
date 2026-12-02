@@ -24,7 +24,7 @@ pub struct Decoded<P> {
     /// Identifier indicating which chain is concerned.
     ///
     /// The mapping between chains and this prefix can be found in this central registry:
-    /// <https://github.com/crcfrcn/cc58/blob/main/cc58-registry.json>.
+    /// <https://github.com/crcfrcn/cc58/blob/main/cc58.json>.
     pub chain_prefix: ChainPrefix,
 
     /// Public key of the account.
@@ -34,7 +34,7 @@ pub struct Decoded<P> {
 /// Identifier indicating which chain is concerned.
 ///
 /// The mapping between chains and this prefix can be found in this central registry:
-/// <https://github.com/crcfrcn/cc58/blob/main/cc58-registry.json>.
+/// <https://github.com/crcfrcn/cc58/blob/main/cc58.json>.
 ///
 /// This prefix is a 14 bits unsigned integer.
 //

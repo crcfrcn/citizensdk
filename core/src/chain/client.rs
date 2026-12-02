@@ -680,13 +680,13 @@ mod tests {
 use super::*;
 
 fn valid_spec() -> String {
-    include_str!("../../../chains/citizenchain-cn.json").to_owned()
+    chains::CN.to_owned()
 }
 
 #[test]
 fn selected_bootnode_keeps_identity_and_cannot_reenable_bootstrap() {
     let mut spec: Value =
-        serde_json::from_str(include_str!("../../../chains/citizenchain-cn.json")).expect("spec");
+        serde_json::from_str(chains::CN).expect("spec");
     let original = spec.clone();
     let node = spec["bootNodes"][0].as_str().expect("bootnode").to_owned();
     let selected = SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config, spec.to_string(), "test", "1")

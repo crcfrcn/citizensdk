@@ -10,7 +10,7 @@ use crate::chain::ExportedChainState;
 use crate::chain::FinalizedBlockRef;
 use crate::chain::VerifiedChainClient;
 
-const CHAIN_SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &str = chains::CN;
 fn invalid_chain_spec() -> String {
     serde_json::json!({"name":"IncompleteTestChain", "id":"citizenchain-cn", "protocolId":"citizenchain-cn"}).to_string()
 }
@@ -67,7 +67,7 @@ fn require_err<T, E>(result: Result<T, E>, context: &str) -> E {
 fn live_config(name: &str) -> SmoldotProviderConfig {
     let mut spec: serde_json::Value = require_ok(serde_json::from_str(CHAIN_SPEC), "chainspec");
     spec["lightSyncState"] = require_ok(
-        serde_json::from_str::<serde_json::Value>(include_str!("../../../chains/citizenchain-cn.json")).map(|v| v["lightSyncState"].clone()),
+        serde_json::from_str::<serde_json::Value>(chains::CN).map(|v| v["lightSyncState"].clone()),
         "checkpoint",
     );
     let nodes: Vec<_> = spec["bootNodes"]
@@ -278,7 +278,7 @@ fn nonce_without_proof_never_returns_a_cached_or_fabricated_value() {
     let mut spec: serde_json::Value = require_ok(serde_json::from_str(CHAIN_SPEC), "chainspec");
     spec["bootNodes"] = serde_json::json!([]);
     spec["lightSyncState"] = require_ok(
-        serde_json::from_str::<serde_json::Value>(include_str!("../../../chains/citizenchain-cn.json")).map(|v| v["lightSyncState"].clone()),
+        serde_json::from_str::<serde_json::Value>(chains::CN).map(|v| v["lightSyncState"].clone()),
         "light sync state",
     );
     let provider = require_ok(
@@ -504,7 +504,7 @@ fn real_smoldot_subscription_drops_and_drains_without_peers() {
     let mut spec: serde_json::Value = serde_json::from_str(CHAIN_SPEC).unwrap();
     spec["bootNodes"] = serde_json::json!([]);
     spec["lightSyncState"] =
-        serde_json::from_str::<serde_json::Value>(include_str!("../../../chains/citizenchain-cn.json")).map(|v| v["lightSyncState"].clone()).unwrap();
+        serde_json::from_str::<serde_json::Value>(chains::CN).map(|v| v["lightSyncState"].clone()).unwrap();
     let provider = SmoldotVerifiedChainClient::new(
         SmoldotProviderConfig::try_new(crate::chain::assets::network("CN").unwrap().config,spec.to_string(), "CitizenSDK offline test", "2.4.0")
             .unwrap(),

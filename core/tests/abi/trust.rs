@@ -14,7 +14,7 @@ use citizensdk::abi::value::CitizenSdkHandle;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 use {citizensdk::abi, citizensdk::store};
 
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 
 fn view(bytes: &[u8]) -> CitizenSdkBytesView {
     CitizenSdkBytesView {

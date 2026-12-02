@@ -2510,11 +2510,11 @@ impl CitizenEngine {
         })
     }
 
-    /// 恢复由配置选择的精确不透明光客户端状态 输入商店。 空荡荡的商店是一个成功的无机。 每个非空值 通过相同的导入门，提供商收据检查，修订版CAS和 单向后提供商失败语义作为显式导入。
-    /// Restore the exact opaque light-client state selected by the configured
-    /// typed store. An empty store is a successful no-op. Every non-empty value
-    /// passes the same import gates, provider receipt check, revision CAS and
-    /// one-way post-provider failure semantics as an explicit import.
+    /// 启动前恢复公开轻节点快照；异链快照仅以精确 revision CAS 作废后重新同步。
+    /// 同链快照沿用显式导入的验证、收据及单向失败规则；不触及钱包或历史数据。
+    /// Restore the public light-client snapshot before startup. Invalidate a
+    /// foreign-chain snapshot with an exact revision CAS and synchronize anew.
+    /// Matching snapshots retain explicit-import validation and failure rules.
     pub fn restore_state_from_store(&self) -> EngineFuture<'_, Option<StateImportReceipt>> {
         Box::pin(async move {
             let store = Arc::clone(self.chain_database().ok_or_else(|| {
@@ -2536,6 +2536,27 @@ impl CitizenEngine {
                 }
                 return Ok(None);
             };
+            if imported.identity() != &self.network()?.identity {
+                let mut reservation = {
+                    let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
+                    if state.lifecycle != EngineLifecycle::Created
+                        || state.export_in_progress
+                        || state.provisional_import.is_some()
+                    {
+                        return Err(lifecycle_error(
+                            "foreign state reset requires a never-imported, never-started Engine",
+                        ));
+                    }
+                    require_no_inflight_history_operations(&state, "foreign state reset")?;
+                    state.generation = next_generation(state.generation)?;
+                    state.lifecycle = EngineLifecycle::ImportingState;
+                    StateImportReservation::new(Arc::clone(&self.state), state.generation)
+                };
+                let expected = next_chain_database_snapshot(&stored, None)?;
+                persist_chain_database_exact(&store, stored.revision(), expected).await?;
+                reservation.commit(None)?;
+                return Ok(None);
+            }
             let (reservation, provisional_finalized) = self.prepare_state_import(&imported)?;
             self.complete_state_import(imported, reservation, provisional_finalized, store, stored)
                 .await
@@ -2568,7 +2589,7 @@ impl CitizenEngine {
             ));
         }
         // 在不可逆的提供商导入之前证明修订能力。 / Prove revision capacity before the irreversible provider import.
-        let expected_persisted = next_chain_database_snapshot(&stored, imported.clone())?;
+        let expected_persisted = next_chain_database_snapshot(&stored, Some(imported.clone()))?;
         let expected = imported.finalized();
         reservation.mark_provider_invoked()?;
         let receipt = self
@@ -2585,7 +2606,7 @@ impl CitizenEngine {
         // Even when the loaded state equals the candidate, CAS proves no other
         // process changed that revision while provider import was in flight.
         persist_chain_database_exact(&store, stored.revision(), expected_persisted).await?;
-        reservation.commit(expected)?;
+        reservation.commit(Some(expected))?;
         Ok(receipt)
     }
 
@@ -2689,7 +2710,7 @@ impl CitizenEngine {
                         "chain database store disappeared during persistent export".to_owned(),
                     )
                 })?;
-                let expected_persisted = next_chain_database_snapshot(&stored, exported.clone())?;
+                let expected_persisted = next_chain_database_snapshot(&stored, Some(exported.clone()))?;
                 persist_chain_database_exact(store, stored.revision(), expected_persisted).await?;
             }
             reservation.commit(after)?;
@@ -3574,7 +3595,7 @@ impl StateImportReservation {
         Ok(())
     }
 
-    fn commit(&mut self, finalized: FinalizedBlockRef) -> Result<(), EngineError> {
+    fn commit(&mut self, finalized: Option<FinalizedBlockRef>) -> Result<(), EngineError> {
         let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
         if state.lifecycle != EngineLifecycle::ImportingState || state.generation != self.generation
         {
@@ -3583,7 +3604,7 @@ impl StateImportReservation {
             ));
         }
         state.lifecycle = EngineLifecycle::Created;
-        state.provisional_import = Some(finalized);
+        state.provisional_import = finalized;
         self.committed = true;
         Ok(())
     }
@@ -3689,13 +3710,13 @@ fn validate_persisted_chain_state(
 /// provider receives the irreversible database mutation.
 fn next_chain_database_snapshot(
     current: &ChainDatabaseSnapshot,
-    candidate: ExportedChainState,
+    candidate: Option<ExportedChainState>,
 ) -> Result<ChainDatabaseSnapshot, EngineError> {
     let revision = current
         .revision()
         .checked_add(1)
         .ok_or_else(|| lifecycle_error("chain database revision is exhausted"))?;
-    Ok(ChainDatabaseSnapshot::new(revision, Some(candidate)))
+    Ok(ChainDatabaseSnapshot::new(revision, candidate))
 }
 
 /// 坚持一个精确的链数据库候选，只收敛模棱两可的 “写已提交，然后主机报告失败”案例。 仅限州的比赛在 另一个修订是故意不充分的：修订是 持久的事实，并防止竞争作家被误认为是这个 操作。
@@ -3709,14 +3730,8 @@ async fn persist_chain_database_exact(
     expected_revision: u64,
     expected: ChainDatabaseSnapshot,
 ) -> Result<(), EngineError> {
-    let candidate = expected.state().cloned().ok_or_else(|| {
-        EngineError::contract(
-            ContractErrorCode::Internal,
-            "persistent chain database candidate unexpectedly omitted state",
-        )
-    })?;
     match store
-        .compare_and_swap(expected_revision, Some(candidate))
+        .compare_and_swap(expected_revision, expected.state().cloned())
         .await
     {
         Ok(observed) if observed == expected => Ok(()),

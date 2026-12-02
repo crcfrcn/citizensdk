@@ -31,7 +31,7 @@ class CitizenSdkTestFixture {
     metadata: _runtimeMetadata,
   );
 
-  static Uint8List _loadRuntimeMetadata() {
+  static File _sourceFile(String relative) {
     // Flutter tester 不提供 Isolate 的包 URI 解析，直接使用 Pub 的装配记录。 / Flutter tester does not provide Isolate's package URI analysis, and directly uses Pub's assembly record.
     final config = File('.dart_tool/package_config.json').absolute;
     final data = jsonDecode(config.readAsStringSync()) as Map<String, Object?>;
@@ -42,7 +42,27 @@ class CitizenSdkTestFixture {
     final root = Directory.fromUri(
       config.uri.resolve(sdk['rootUri'] as String),
     );
-    final fixture = root.uri.resolve('core/tests/personal.hex');
+    return File.fromUri(root.uri.resolve(relative));
+  }
+
+  /// 测试消费者与SDK夹具读取相同的所属轻节点链规。
+  static CitizenNetwork network(
+    String countryCode, {
+    int modules = CitizenSdkModules.full,
+  }) {
+    if (!RegExp(r'^[A-Z]{2}$').hasMatch(countryCode))
+      throw ArgumentError('国家码无效');
+    return CitizenNetwork.fromConfiguration(
+      countryCode,
+      _sourceFile(
+        'chains/citizenchain-${countryCode.toLowerCase()}.json',
+      ).readAsBytesSync(),
+      modules: modules,
+    );
+  }
+
+  static Uint8List _loadRuntimeMetadata() {
+    final fixture = _sourceFile('core/tests/personal.hex').uri;
     final hex = File.fromUri(
       fixture,
     ).readAsStringSync().trim().replaceFirst(RegExp(r'^0x'), '');
@@ -220,13 +240,35 @@ class CitizenSdkTestFixture {
           final args = call.arguments! as List<Object?>;
           if (call.method == 'validateNetwork') {
             final country = args[1]! as String;
-            final bytes = File('chains/citizenchain-${country.toLowerCase()}.json').readAsBytesSync();
+            final bytes = _sourceFile(
+              'chains/citizenchain-${country.toLowerCase()}.json',
+            ).readAsBytesSync();
             try {
-              CitizenNetwork.fromConfiguration(country, bytes, modules: args[2]! as int);
+              CitizenNetwork.fromConfiguration(
+                country,
+                bytes,
+                modules: args[2]! as int,
+              );
             } on CitizenSdkException catch (error) {
-              throw PlatformException(code: 'citizensdk.${error.code.name}', details: [3, null, null, error.code.index + 1, error.stage.index + 1, call.method, error.message]);
+              throw PlatformException(
+                code: 'citizensdk.${error.code.name}',
+                details: [
+                  3,
+                  null,
+                  null,
+                  error.code.index + 1,
+                  error.stage.index + 1,
+                  call.method,
+                  error.message,
+                ],
+              );
             }
-            return [3, '', 0, [bytes]];
+            return [
+              3,
+              '',
+              0,
+              [bytes],
+            ];
           }
           if (call.method == 'open') {
             final handle = open(args[1]! as int);

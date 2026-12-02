@@ -67,7 +67,7 @@ use citizensdk::abi::value::CitizenSdkEventType;
 use citizensdk::abi::value::CitizenSdkResultInfo;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 static EVENTS: OnceLock<Mutex<Vec<CitizenSdkEvent>>> = OnceLock::new();
 
 unsafe extern "C" fn record_event(_context: *mut c_void, event: *const CitizenSdkEvent) {
@@ -93,7 +93,7 @@ fn options() -> CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
         country_code: view(b"CN"),
-        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
+        network_config: view(chains::CN.as_bytes()),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -200,7 +200,7 @@ use citizensdk::abi::value::CitizenSdkErrorCode;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 use {citizensdk::abi, citizensdk::store};
 
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 
 fn view(bytes: &[u8]) -> CitizenSdkBytesView {
     CitizenSdkBytesView {
@@ -214,7 +214,7 @@ fn options() -> CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
         country_code: view(b"CN"),
-        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
+        network_config: view(chains::CN.as_bytes()),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -292,7 +292,7 @@ use citizensdk::abi::value::CitizenSdkEvent;
 use citizensdk::abi::value::CitizenSdkEventType;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 static RESULT: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
 
 unsafe extern "C" fn capture_result(_context: *mut c_void, event: *const CitizenSdkEvent) {
@@ -319,7 +319,7 @@ fn options() -> CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
         country_code: view(b"CN"),
-        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
+        network_config: view(chains::CN.as_bytes()),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }
@@ -416,7 +416,7 @@ use citizensdk::abi::value::CitizenSdkEvent;
 use citizensdk::abi::value::CitizenSdkLifecycle;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 static HANDLE: AtomicU64 = AtomicU64::new(0);
 static DESTROY_CODE: AtomicI32 = AtomicI32::new(-1);
 
@@ -441,7 +441,7 @@ fn options() -> CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
         country_code: view(b"CN"),
-        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
+        network_config: view(chains::CN.as_bytes()),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }

@@ -40,7 +40,7 @@ use crate::chain::FinalizedBlockRef;
 use crate::chain::Hash32;
 use crate::chain::VerifiedBlockRef;
 
-const CHAIN_SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &str = chains::CN;
 
 fn require_ok<T, E>(result: Result<T, E>, context: &str) -> T {
     match result {
@@ -116,7 +116,7 @@ use crate::transaction::SignedExtrinsic;
 use crate::chain::VerifiedChainClient;
 use futures::StreamExt;
 
-const CHAIN_SPEC: &str = include_str!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &str = chains::CN;
 
 const SAMPLE_ROUNDS: usize = 20;
 
@@ -338,14 +338,57 @@ pub(crate) fn diagnose_start<T>(
     converge_panic: impl FnOnce(),
     operation: impl FnOnce() -> FfiResult<T>,
 ) -> FfiResult<T> {
-    catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|_| {
+    let result=catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|_| {
         // provider 已可能产生副作用；先单向收敛，再把固定阶段送出 JNI。 / The provider may have side effects; first converge in one direction, and then send JNI in the fixed stage.
         let _ = catch_unwind(AssertUnwindSafe(converge_panic));
         Err(FfiError::new(
             CitizenSdkErrorCode::Panic,
             format!("CitizenSDK start panicked at {}", step.get().token()),
         ))
-    })
+    });
+    #[cfg(target_os="android")]
+    if let Err(error)=&result { emit_start_failure(step.get(),error); }
+    result
+}
+
+// 校验原因只匹配Core固定模板，未知内容统一OTHER；原异常、标识和数据库正文从不进入日志。 / Match only fixed Core templates; never log original errors, identities or database content.
+#[cfg(all(feature="chain",any(target_os="android",test)))]
+fn start_failure_line(step:StartStep,error:&FfiError)->String {
+    let message=error.message.strip_prefix("integrity: ").unwrap_or(&error.message);
+    let reason=match message {
+        "public database schema version differs"=>"SCHEMA_VERSION",
+        "public database object set differs"=>"SCHEMA_OBJECTS",
+        "public database schema differs"=>"SCHEMA_DEFINITION",
+        "public database auto-vacuum differs"=>"SCHEMA_VACUUM",
+        "public database durability setting differs"=>"SCHEMA_DURABILITY",
+        "public database trusted-schema setting differs"=>"SCHEMA_TRUST",
+        "persisted chain identity is invalid"=>"STORED_IDENTITY",
+        "persisted chain state is invalid"=>"STORED_STATE",
+        "ChainIdentityMismatch"=>"CHAIN_IDENTITY",
+        "GenesisAnchorMismatch"=>"GENESIS_ANCHOR",
+        "FinalizedHeightRegression"=>"FINALIZED_HEIGHT",
+        "FinalizedHashConflict"=>"FINALIZED_HASH",
+        "StartupAnchorRegression"=>"STARTUP_ANCHOR",
+        "ExportAnchorMoved"=>"EXPORT_ANCHOR",
+        "ExportEnvelopeMismatch"=>"EXPORT_ENVELOPE",
+        "provider identity does not match CitizenChain"=>"PROVIDER_IDENTITY",
+        "provider identity changed away from CitizenChain during startup"=>"PROVIDER_IDENTITY",
+        "smoldot 解析出的 genesis hash 不是 CitizenChain"=>"GENESIS_IDENTITY",
+        "smoldot 未从导入数据库的准确 finalized 锚启动"=>"IMPORTED_ANCHOR",
+        "state import receipt changed the finalized anchor"=>"IMPORT_RECEIPT",
+        value if value.starts_with("smoldot 拒绝 CitizenChain 配置: ")=>"CHAIN_SPEC",
+        _=>"OTHER",
+    };
+    format!("method=start phase=COMPLETE code={} stage={} point={} reason={reason}",error.code as i32,error.stage as i32,step.token())
+}
+#[cfg(all(feature="chain",target_os="android"))]
+fn emit_start_failure(step:StartStep,error:&FfiError) {
+    #[link(name="log")]
+    extern "C" {fn __android_log_write(priority:std::ffi::c_int,tag:*const std::ffi::c_char,text:*const std::ffi::c_char)->std::ffi::c_int;}
+    if let Ok(line)=std::ffi::CString::new(start_failure_line(step,error)) {
+        // SAFETY: 固定标签和闭集记录均为本次调用期间有效、以NUL终止的只读字节。 / Both buffers are live NUL-terminated immutable bytes for this call.
+        unsafe {__android_log_write(4,b"CitizenSDK\0".as_ptr().cast(),line.as_ptr());}
+    }
 }
 
 /// 平台通道在方法参数解码前接纳准确序号；无业务、设备或网络副作用。 / The platform channel accepts the accurate serial number before decoding the method parameters; there are no business, equipment or network side effects.

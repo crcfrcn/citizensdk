@@ -57,6 +57,8 @@ mod tests;
 #[derive(Clone)]
 pub struct ChainSpec {
     client_spec: structs::ClientSpec,
+    // 运行时派生状态根来自同一完整文件的已校验块0头。 / Derive the state root from the same document's genesis checkpoint.
+    runtime_genesis_root: Option<[u8; 32]>,
 }
 
 impl ChainSpec {
@@ -70,6 +72,7 @@ impl ChainSpec {
         assert!(match &client_spec.genesis {
             structs::Genesis::Raw(genesis) => genesis.children_default.is_empty(),
             structs::Genesis::StateRootHash(_) => true,
+            structs::Genesis::RuntimeGenesis(_) => true,
         });
 
         if client_spec.relay_chain.is_some() != client_spec.para_id.is_some() {
@@ -77,12 +80,22 @@ impl ChainSpec {
         }
 
         // Make sure that the light sync state can be successfully decoded.
+        let mut runtime_genesis_root = None;
         if let Some(light_sync_state) = &client_spec.light_sync_state {
             // TODO: this "4" constant is repeated
-            light_sync_state.decode(client_spec.block_number_bytes.unwrap_or(4).into())?;
+            let decoded = light_sync_state.decode(client_spec.block_number_bytes.unwrap_or(4).into())?;
+            if let structs::Genesis::RuntimeGenesis(genesis) = &client_spec.genesis {
+                if genesis.code.0.is_empty() || decoded.finalized_block_header.number != 0 {
+                    return Err(ParseError(ParseErrorInner::Other));
+                }
+                runtime_genesis_root = Some(decoded.finalized_block_header.state_root);
+            }
         }
 
-        Ok(ChainSpec { client_spec })
+        if matches!(client_spec.genesis, structs::Genesis::RuntimeGenesis(_)) && runtime_genesis_root.is_none() {
+            return Err(ParseError(ParseErrorInner::Other));
+        }
+        Ok(ChainSpec { client_spec, runtime_genesis_root })
     }
 
     /// Turns this chain specification into a JSON document representing it.
@@ -315,6 +328,7 @@ impl ChainSpec {
         match &self.client_spec.genesis {
             structs::Genesis::Raw(raw) => GenesisStorage::Items(GenesisStorageItems { raw }),
             structs::Genesis::StateRootHash(hash) => GenesisStorage::TrieRootHash(&hash.0),
+            structs::Genesis::RuntimeGenesis(_) => GenesisStorage::TrieRootHash(self.runtime_genesis_root.as_ref().unwrap()),
         }
     }
 
@@ -502,10 +516,8 @@ impl LightSyncState {
                 finalized_next_epoch_transition: convert_epoch(next_epoch),
             }
         } else {
-            // PoW 共识链（无 BABE 数据）。CitizenApp 的 stateRootHash 轻形态 / PoW consensus chain (no BABE data). CitizenApp's stateRootHash light form
-            // 没有完整创世存储；正式链刚冻结且尚未出块时,只能用块 0 header / There is no complete creation storage; when the official chain has just been frozen and has not been blocked, only block 0 header can be used.
-            // 作为启动锚点。GRANDPA set_id=0 的 genesis checkpoint 由 / As a starting anchor point. The genesis checkpoint of GRANDPA set_id=0 by
-            // ChainInformation 校验继续约束。 / ChainInformation verification continues to constrain.
+            // 完整链规保留code与patch；轻节点用同文件块0锚启动，不构建完整创世存储。
+            // The complete document retains code and patch; light sync starts from its genesis checkpoint.
             ChainInformationConsensus::Pow
         };
 

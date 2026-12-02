@@ -1246,7 +1246,7 @@ mod tests {
         assert_eq!(identity.chain_id(), "citizenchain-cn");
         assert_eq!(identity.protocol_id(), "citizenchain-cn");
         assert_eq!(identity.genesis_hash(), crate::chain::assets::network("CN").unwrap().config.identity().genesis_hash());
-        let country: serde_json::Value = serde_json::from_str(include_str!("../../../chains/citizenchain-cn.json")).unwrap();
+        let country: serde_json::Value = serde_json::from_str(chains::CN).unwrap();
         assert_eq!(format!("0x{}", hex::encode(identity.genesis_hash().as_bytes())), country["properties"]["genesisHash"]);
     }
 

@@ -125,6 +125,26 @@ class SessionsTest {
     }
 
     @Test
+    fun acceptedDartDiagnosticsEmitOnlyClosedFactsAndRetainImmutableRows() {
+        val lines=mutableListOf<String>()
+        val diagnostic=Diagnostics(lines::add)
+        val row=mutableListOf<Any?>("start","COMPLETE",CitizenSdkErrorCode.PANIC.value,CitizenSdkFailureStage.TEARDOWN.value,"RESTORE",17)
+        diagnostic.accept(row)
+        assertEquals(listOf("method=start phase=COMPLETE code=PANIC stage=TEARDOWN lifecycle=UNKNOWN sync=UNKNOWN point=RESTORE elapsed_ms=17"),lines)
+        row[0]="synthetic private payload"
+        assertEquals("start",diagnostic.snapshot().single()[0])
+        for (bad in listOf(
+            listOf<Any?>("synthetic private payload","COMPLETE",20,8,"RESTORE",1),
+            listOf<Any?>("start","COMPLETE",20,8,"synthetic private payload",1),
+            listOf<Any?>("start","COMPLETE",20,8,"RESTORE",-1),
+            listOf<Any?>("start","COMPLETE",20,8,"RESTORE",1,"extra"),
+        )) assertThrows(IllegalArgumentException::class.java) {diagnostic.accept(bad)}
+        assertEquals(1,lines.size)
+        assertTrue(lines.none {it.contains("synthetic private payload")})
+        Diagnostics {throw IllegalStateException("synthetic sink failure")}.accept(listOf("start","ADMISSION",0,0,"ADMISSION",0))
+    }
+
+    @Test
     fun countryDiagnosticsKeepLegacyButSeparateNetworksAndSpaces() {
         val cn = "citizenchain-cn-" + "1".repeat(64)
         val xa = "citizenchain-xa-" + "2".repeat(64) + "/" + "a".repeat(32)

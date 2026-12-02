@@ -161,10 +161,9 @@ fn issue_598() {
 }
 
 #[test]
-fn pow_state_root_hash_allows_genesis_checkpoint() {
-    // CitizenChain PoW 的 App chainspec 只保存 stateRootHash。首个大于 0 的 / The App chainspec of CitizenChain PoW only saves stateRootHash. The first one greater than 0
-    // finalized block 出现前,smoldot 必须接受创世头 checkpoint,不能要求 / Before the appearance of finalized block, smoldot must accept the checkpoint of the creation head, and cannot ask for
-    // App 携带完整创世存储。 / The app carries a complete creation storage.
+fn complete_runtime_genesis_allows_pow_genesis_checkpoint() {
+    // 完整链规保留创世code和patch，轻节点使用同一文件中的块0同步锚。
+    // Complete runtime genesis is retained while light sync uses the same document's checkpoint.
     let chain_spec = ChainSpec::from_json_bytes(
         br#"{
             "name": "TestChain",
@@ -172,7 +171,7 @@ fn pow_state_root_hash_allows_genesis_checkpoint() {
             "bootNodes": [],
             "properties": null,
             "genesis": {
-              "stateRootHash": "0x4444444444444444444444444444444444444444444444444444444444444444"
+              "runtimeGenesis": {"code": "0x0061736d01000000", "patch": {}}
             },
             "lightSyncState": {
               "finalizedBlockHeader": "0x000000000000000000000000000000000000000000000000000000000000000000444444444444444444444444444444444444444444444444444444444444444403170a2e7597b7b7e3d84c05391d139a62b157e78786d8c082f29dcf4c11131400",
@@ -182,6 +181,7 @@ fn pow_state_root_hash_allows_genesis_checkpoint() {
     )
     .unwrap();
 
+    assert!(chain_spec.serialize().contains("0x0061736d01000000"));
     let info = chain_spec
         .light_sync_state()
         .unwrap()

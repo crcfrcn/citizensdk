@@ -630,6 +630,8 @@ internal func networkOutput(_ copy:(UnsafeMutablePointer<UInt8>?,UInt64,UnsafeMu
 /// 已校验国家单文件的值快照，不暴露可变配置。 / A validated value snapshot of the single country file, exposing no mutable configuration.
 public final class CitizenNetwork: @unchecked Sendable {
     public let countryCode:String
+    /// 本国语言、中文、英文的全称及简称；只读自已验证的国家文件。 / Six names from the validated country file.
+    public let countryName:[String:String]
     internal let data:Data
     public var configurationData:Data { data }
     public let chainID:String
@@ -644,12 +646,14 @@ public final class CitizenNetwork: @unchecked Sendable {
             try networkOutput { citizensdk_validate_network(views[0],views[1],modules.rawValue,$0,$1,$2) }
         }
         guard let info=try JSONSerialization.jsonObject(with:metadata) as? [String:Any],
+              let countryName=info["countryName"] as? [String:String],
               let chain=info["chainId"] as? String,let protocolID=info["protocolId"] as? String,
               let hash=info["genesisHash"] as? String,let prefix=info["cc58Format"] as? UInt16,
               let symbol=info["tokenSymbol"] as? String,let decimals=info["tokenDecimals"] as? UInt8 else {
             throw CitizenSDKError(.integrity,"国家信息格式无效")
         }
         self.countryCode=countryCode;self.data=data;self.chainID=chain;self.protocolID=protocolID
+        self.countryName=countryName
         self.genesisHash=hash;self.cc58Prefix=prefix;self.tokenSymbol=symbol;self.tokenDecimals=decimals
     }
 }

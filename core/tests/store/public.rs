@@ -900,7 +900,7 @@ mod contract {
         } else {
             (u16::from_be_bytes([address[1] & 63, (address[0] << 2) | (address[1] >> 6)]), 2)
         };
-        let spec: serde_json::Value = serde_json::from_str(include_str!("../../../chains/citizenchain-cn.json")).unwrap();
+        let spec: serde_json::Value = serde_json::from_str(chains::CN).unwrap();
         assert_eq!(u64::from(prefix), spec["properties"]["cc58Format"].as_u64().unwrap());
         assert_eq!(&address[offset..offset + 32], account_id.as_bytes());
         let secret_ref = SecretRef::account_mini_secret(

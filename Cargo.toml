@@ -28,6 +28,7 @@ qr = []
 chain = ["dep:blake2-rfc", "dep:bytes", "dep:http", "dep:http-body-util", "dep:hyper-rustls", "dep:hyper-util", "dep:parking_lot", "dep:rustls", "dep:smoldot-light", "dep:smoldot", "dep:subxt-core", "dep:tokio"]
 
 [dependencies]
+chains = { path = "../citizenchain/crates/chains" }
 qr-protocol = { path = "../citizenchain/crates/protocol", default-features = false, features = ["transport"] }
 mldsa = { path = "../citizenchain/runtime/transaction/mldsa", default-features = false, features = ["signing", "std", "ffi"] }
 aes = { version = "=0.8.4", features = ["zeroize"] }
@@ -71,6 +72,7 @@ zeroize = { version = "=1.9.0" }
 
 [target."cfg(target_os = \"android\")".dependencies]
 jni = "=0.22.4"
+libc = "=0.2.189"
 rustls-platform-verifier = "=0.7.0"
 
 [lints.rust]
@@ -173,4 +175,4 @@ path = "core/tests/abi/boundary.rs"
 
 [patch.crates-io]
 # CC58 地址注册表：固定依赖版本保证编码协议一致，发行链前缀由所选国家单文件确定。 / CC58 Address Registry: Fixed dependency version ensures that the coding protocol is consistent, and the prefix comes from the selected national file.
-cc58 = { git = "https://github.com/crcfrcn/cc58.git", rev = "20e1bc040416442663e528ce4294dd0f23e15356" }
+cc58 = { git = "https://github.com/crcfrcn/cc58.git", rev = "56d8a30c86dc18b2ec3237307b2018531abaa54f" }

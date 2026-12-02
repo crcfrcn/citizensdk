@@ -1013,8 +1013,8 @@ dependencies = [
 
 [[package]]
 name = "cc58"
-version = "1.51.2"
-source = "git+https://github.com/crcfrcn/cc58.git?rev=20e1bc040416442663e528ce4294dd0f23e15356#20e1bc040416442663e528ce4294dd0f23e15356"
+version = "1.51.5"
+source = "git+https://github.com/crcfrcn/cc58.git?rev=56d8a30c86dc18b2ec3237307b2018531abaa54f#56d8a30c86dc18b2ec3237307b2018531abaa54f"
 dependencies = [
  "Inflector",
  "num-format",
@@ -1082,6 +1082,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chains"
+version = "1.0.0"
+dependencies = [
+ "blake2",
+ "cc58",
+ "hex",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1129,6 +1140,7 @@ dependencies = [
  "blake2-rfc",
  "bs58",
  "bytes",
+ "chains",
  "frame-metadata",
  "futures",
  "futures-channel",
@@ -1144,6 +1156,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "jni",
+ "libc",
  "mldsa",
  "parking_lot 0.12.5",
  "pbkdf2",
@@ -5607,6 +5620,7 @@ dependencies = [
 name = "primitives"
 version = "1.0.0"
 dependencies = [
+ "cc58",
  "frame-support",
  "hex-literal",
  "parity-scale-codec",
@@ -7047,6 +7061,7 @@ version = "1.0.151"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
 dependencies = [
+ "indexmap 2.14.2",
  "itoa",
  "memchr",
  "serde",

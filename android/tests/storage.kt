@@ -93,6 +93,33 @@ class VaultTest {
     }
 
     @Test
+    fun interruptedStorageClaimCompletesAndExclusiveLeaseReopens() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val directory = File(context.noBackupFilesDir, "citizensdk-test/claim-${System.nanoTime()}")
+        val network = CitizenSdk.prepareNetwork(context, "CN")
+        directory.mkdirs()
+        val marker = File(directory, "scope")
+        marker.writeBytes(byteArrayOf())
+        try {
+            Host(context, storageRoot = directory, network = network).use {
+                assertTrue(marker.length() > 0)
+                val failure = runCatching { Host(context, storageRoot = directory, network = network) }.exceptionOrNull()
+                assertTrue(failure is CitizenSdkException)
+                assertEquals(CitizenSdkErrorCode.CONFLICT, (failure as CitizenSdkException).code)
+                assertEquals("SDK存储空间正在使用", failure.message)
+            }
+            val original = marker.readText()
+            Host(context, storageRoot = directory, network = network).use { assertEquals(original, marker.readText()) }
+            marker.writeBytes(byteArrayOf())
+            File(directory, "public").mkdirs()
+            val rejected = runCatching { Host(context, storageRoot = directory, network = network) }.exceptionOrNull()
+            assertTrue(rejected is CitizenSdkException)
+            assertEquals(CitizenSdkErrorCode.INTEGRITY, (rejected as CitizenSdkException).code)
+            assertEquals(0L, marker.length())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test
     fun vaultMutationLockSerializesOperationsAndRejectsDuplicateSpace() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val directory = File(context.noBackupFilesDir, "citizensdk-test/lock-${System.nanoTime()}")

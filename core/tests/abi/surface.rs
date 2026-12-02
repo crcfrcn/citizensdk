@@ -1628,7 +1628,7 @@ fn local_signing_create_rejects_absent_or_partial_secure_resources() {
         struct_size: size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: citizensdk::abi::value::CITIZENSDK_ABI_VERSION,
         country_code: citizensdk::abi::value::CitizenSdkBytesView {data:b"CN".as_ptr(),len:2},
-        network_config: citizensdk::abi::value::CitizenSdkBytesView {data:include_bytes!("../../../chains/citizenchain-cn.json").as_ptr(),len:include_bytes!("../../../chains/citizenchain-cn.json").len() as u64},
+        network_config: citizensdk::abi::value::CitizenSdkBytesView {data:chains::CN.as_bytes().as_ptr(),len:chains::CN.as_bytes().len() as u64},
         system_name: empty,
         system_version: empty,
     };

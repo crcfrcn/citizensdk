@@ -29,7 +29,7 @@ use citizensdk::abi::value::CitizenSdkErrorCode;
 use citizensdk::abi::value::CitizenSdkEvent;
 use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-const CHAIN_SPEC: &[u8] = include_bytes!("../../../chains/citizenchain-cn.json");
+const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 
 fn view(bytes: &[u8]) -> CitizenSdkBytesView {
     CitizenSdkBytesView {
@@ -43,7 +43,7 @@ fn options() -> CitizenSdkCreateOptions {
         struct_size: std::mem::size_of::<CitizenSdkCreateOptions>() as u32,
         abi_version: CITIZENSDK_ABI_VERSION,
         country_code: view(b"CN"),
-        network_config: view(include_bytes!("../../../chains/citizenchain-cn.json")),
+        network_config: view(chains::CN.as_bytes()),
         system_name: view(b"CitizenSDK-test"),
         system_version: view(b"1.0.0"),
     }

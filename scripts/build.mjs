@@ -3,13 +3,25 @@
 import {spawnSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,cpSync,readdirSync} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
-const root=resolve(import.meta.dirname,'..'),tool='/Users/rhett/tataku',[command,target]=process.argv.slice(2);
-if(command!=='native'||!['Apple','Android'].includes(target))throw Error('本机原生编译用法：native Apple|Android');
-const env={...process.env,CARGO_HOME:join(tool,'rust/cargo'),RUSTUP_HOME:join(tool,'rust/rustup'),RUSTUP_TOOLCHAIN:'1.97.1',CARGO_PROFILE_RELEASE_STRIP:'none',FLUTTER_ROOT:join(tool,'flutter'),JAVA_HOME:join(tool,'java'),ANDROID_HOME:join(tool,'android'),DEVELOPER_DIR:join(tool,'Xcode.app/Contents/Developer'),PATH:join(tool,'bin')+':'+process.env.PATH};
-const run=(cmd,args,cwd=root,extra={},capture=false)=>{const r=spawnSync(cmd,args,{cwd,env:{...env,...extra},encoding:'utf8',maxBuffer:64*1024*1024,stdio:capture?'pipe':['ignore',2,2]});if(r.error)throw r.error;if(r.status!==0)throw Error(cmd+'失败：'+(r.stderr||r.status));return r.stdout?.trim();};
+const root=resolve(import.meta.dirname,'..'),tool='/Users/rhett/tataku',[command,target,input]=process.argv.slice(2);
+if(command!=='chains'&&(command!=='native'||!['Apple','Android'].includes(target)))throw Error('本机原生编译用法：native Apple|Android');
+const env=command==='chains'?{...process.env}:{...process.env,CARGO_HOME:join(tool,'rust/cargo'),RUSTUP_HOME:join(tool,'rust/rustup'),RUSTUP_TOOLCHAIN:'1.97.1',CARGO_PROFILE_RELEASE_STRIP:'none',FLUTTER_ROOT:join(tool,'flutter'),JAVA_HOME:join(tool,'java'),ANDROID_HOME:join(tool,'android'),DEVELOPER_DIR:join(tool,'Xcode.app/Contents/Developer'),PATH:join(tool,'bin')+':'+process.env.PATH};
+const configIndex=process.argv.indexOf('--cargo-config'),cargoConfig=configIndex<0?null:process.argv[configIndex+1];
+if(configIndex>=0&&!cargoConfig)throw Error('缺少Cargo配置路径');
+const run=(cmd,args,cwd=root,extra={},capture=false)=>{if(cmd==='cargo'&&cargoConfig)args=['--config',resolve(cargoConfig),...args];const r=spawnSync(cmd,args,{cwd,env:{...env,...extra},encoding:'utf8',maxBuffer:64*1024*1024,stdio:capture?'pipe':['ignore',2,2]});if(r.error)throw r.error;if(r.status!==0)throw Error(cmd+'失败：'+(r.stderr||r.status));return r.stdout?.trim();};
 const put=(p,s)=>{mkdirSync(dirname(p),{recursive:true});writeFileSync(p,s);},copy=(a,b)=>{mkdirSync(dirname(b),{recursive:true});cpSync(a,b,{recursive:true});};
+// 链规通过公民链公共接口原样交付，SDK源码不保存另一份。 / Export verbatim owner data through the public chains interface.
+const exportChains=(directory,manifest=join(root,'Cargo.toml'))=>{
+ const metadata=JSON.parse(run('cargo',['metadata','--locked','--format-version','1','--manifest-path',manifest],dirname(manifest),{},true));
+ const owned=metadata.packages.find(p=>p.name==='chains');if(!owned)throw Error('缺少公民链公共链规模块声明');
+ run('cargo',['run','--locked','--release','--manifest-path',owned.manifest_path,'--bin','chains','--','export',directory],dirname(manifest));
+};
+if(command==='chains'){
+ if(!target)throw Error('缺少完整链规交付目录');exportChains(resolve(target),input?resolve(input):join(root,'Cargo.toml'));
+ console.log(JSON.stringify({output:resolve(target)}));
+}else{
 const base=join(root,'build');mkdirSync(base,{recursive:true});const work=mkdtempSync(join(base,target.toLowerCase()+'-')),output=join(work,'output');env.CARGO_TARGET_DIR=join(base,'rust');
-for(const name of ['pubspec.yaml','pubspec.lock','LICENSE','LICENSE-MIT','lib','include','chains','darwin','android'])if(existsSync(join(root,name)))copy(join(root,name),join(output,name));copy(join(root,'core/cpp'),join(output,'core/cpp'));
+for(const name of ['pubspec.yaml','pubspec.lock','LICENSE','LICENSE-MIT','lib','include','darwin','android'])if(existsSync(join(root,name)))copy(join(root,name),join(output,name));copy(join(root,'core/cpp'),join(output,'core/cpp'));exportChains(join(output,'chains'));
 const heads=join(work,'private');put(join(heads,'citizensdk_internal.h'),'#pragma once\n#include "citizensdk.h"\n#ifdef __cplusplus\nextern "C" {\n#endif\nint32_t citizensdk_store_generation(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,uint8_t*);\nint32_t citizensdk_store_generations(const citizensdk_store_v1_t*,citizensdk_host_wallet_key_ref_v1_t*,uint64_t,uint64_t*);\nint32_t citizensdk_store_object(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,const citizensdk_bytes_view_t*,const citizensdk_mutable_bytes_view_t*,uint64_t*,uint8_t*);\n#ifdef __cplusplus\n}\n#endif\n');put(join(heads,'module.modulemap'),'module CitizenSDKInternal { header "citizensdk_internal.h" export * }\n');
 const cargo=(triple,type,extra={},rustc=[])=>{run('cargo',['rustc','--locked','--release','--manifest-path',join(root,'Cargo.toml'),'--lib','--crate-type',type,'--target',triple,...(rustc.length?['--',...rustc]:[])],root,extra);return join(env.CARGO_TARGET_DIR,triple,'release');};
 const zxing=join(tool,'sources/zxing-cpp-3.1.1');if(!existsSync(join(zxing,'core/src/ZXingC.h')))throw Error('缺少完整ZXing-C++ 3.1.1源码');
@@ -18,7 +30,7 @@ if(target==='Apple'){
  const frames=[];for(const [triple,sdk,deployment]of [['aarch64-apple-ios','iphoneos','16.0'],['aarch64-apple-ios-sim','iphonesimulator','16.0'],['aarch64-apple-darwin','macosx','13.0']]){
  const sysroot=run('/usr/bin/xcrun',['--sdk',sdk,'--show-sdk-path'],root,{},true),core=cargo(triple,'staticlib',{IPHONEOS_DEPLOYMENT_TARGET:deployment,MACOSX_DEPLOYMENT_TARGET:'13.0'}),slice=join(work,triple),frame=join(slice,'CitizenSDK.framework');mkdirSync(join(frame,'Modules/CitizenSDK.swiftmodule'),{recursive:true});for(const name of ['citizensdk.h','citizensdk_types.h','citizensdk_qr.h','citizensdk_dart.h'])copy(join(root,'include',name),join(frame,'Headers',name));put(join(frame,'Headers/CitizenSDKPublic.h'),'#include "citizensdk.h"\n#include "citizensdk_qr.h"\n#include "citizensdk_dart.h"\n');put(join(frame,'Modules/module.modulemap'),'framework module CitizenSDK { umbrella header "CitizenSDKPublic.h" export * module * { export * } }\n');
  const libraries=[join(core,'libcitizensdk.a'),...qr(join(slice,'qr'),['-DCMAKE_SYSTEM_NAME='+(sdk==='macosx'?'Darwin':'iOS'),'-DCMAKE_OSX_SYSROOT='+sysroot,'-DCMAKE_OSX_ARCHITECTURES=arm64','-DCMAKE_OSX_DEPLOYMENT_TARGET='+deployment])],swiftTarget=sdk==='macosx'?'arm64-apple-macos13.0':sdk==='iphoneos'?'arm64-apple-ios16.0':'arm64-apple-ios16.0-simulator',module=sdk==='macosx'?'arm64-apple-macos':sdk==='iphoneos'?'arm64-apple-ios':'arm64-apple-ios-simulator';
- put(join(frame,'Info.plist'),JSON.stringify({CFBundleExecutable:'CitizenSDK',CFBundleIdentifier:'org.citizen.sdk',CFBundleName:'CitizenSDK',CFBundlePackageType:'FMWK',CFBundleVersion:'2.0.0',CFBundleShortVersionString:'2.0.0',MinimumOSVersion:deployment}));run('/usr/bin/plutil',['-convert','xml1',join(frame,'Info.plist')]);copy(join(root,'chains'),join(frame,'chains'));
+ put(join(frame,'Info.plist'),JSON.stringify({CFBundleExecutable:'CitizenSDK',CFBundleIdentifier:'org.citizen.sdk',CFBundleName:'CitizenSDK',CFBundlePackageType:'FMWK',CFBundleVersion:'2.0.0',CFBundleShortVersionString:'2.0.0',MinimumOSVersion:deployment}));run('/usr/bin/plutil',['-convert','xml1',join(frame,'Info.plist')]);copy(join(output,'chains'),join(frame,'chains'));
  run('/usr/bin/xcrun',['--sdk',sdk,'swiftc','-language-mode','5','-parse-as-library','-emit-library','-emit-module','-enable-library-evolution','-module-name','CitizenSDK','-target',swiftTarget,'-sdk',sysroot,'-F',slice,'-I',heads,'-Xcc','-I'+join(frame,'Headers'),'-import-underlying-module','-emit-module-path',join(frame,'Modules/CitizenSDK.swiftmodule',module+'.swiftmodule'),'-emit-module-interface-path',join(frame,'Modules/CitizenSDK.swiftmodule',module+'.swiftinterface'),...readdirSync(join(root,'darwin/src')).filter(n=>n.endsWith('.swift')).map(n=>join(root,'darwin/src',n)),...libraries.flatMap(p=>['-Xlinker','-force_load','-Xlinker',p]),'-framework','Security','-framework','LocalAuthentication','-framework','AVFoundation','-framework','CoreVideo','-framework','ImageIO','-lsqlite3','-lc++','-lz','-liconv','-lresolv','-Xlinker','-install_name','-Xlinker','@rpath/CitizenSDK.framework/CitizenSDK','-o',join(frame,'CitizenSDK')]);frames.push(frame);}
  run('/usr/bin/xcrun',['xcodebuild','-create-xcframework',...frames.flatMap(p=>['-framework',p]),'-output',join(output,'darwin/CitizenSDK.xcframework')]);
 }else{
@@ -39,3 +51,5 @@ if(target==='Apple'){
 }
 console.log(JSON.stringify({work,output}));
 // 消费者只使用本轮输出，不能用裸Rust库冒充完整平台SDK。 / Consumers only use this round of output, and cannot use the naked Rust library to pretend to be the complete platform SDK.
+
+}

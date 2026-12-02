@@ -503,3 +503,18 @@ fn panic_boundary_returns_stable_code_and_does_not_poison_next_call() {
     assert_eq!(panic_code, CitizenSdkErrorCode::Panic.as_i32());
     assert_eq!(ffi_status(|| Ok(())), CitizenSdkErrorCode::Ok.as_i32());
 }
+
+
+#[cfg(feature = "chain")]
+#[test]
+fn startup_failure_diagnostics_are_closed_and_keep_original_errors() {
+    let original=FfiError::new(CitizenSdkErrorCode::Integrity,"integrity: public database schema version differs");
+    let error=diagnose_start::<()>(&Cell::new(StartStep::Restore),||panic!("ordinary failure must not converge panic"),||Err(original.clone())).unwrap_err();
+    assert_eq!(error,original);
+    assert_eq!(start_failure_line(StartStep::Restore,&error),"method=start phase=COMPLETE code=9 stage=6 point=RESTORE reason=SCHEMA_VERSION");
+    let unlisted=FfiError::new(CitizenSdkErrorCode::Integrity,"synthetic private payload");
+    let line=start_failure_line(StartStep::ProviderStart,&unlisted);
+    assert!(line.ends_with("point=PROVIDER_START reason=OTHER"));
+    assert!(!line.contains("synthetic private payload"));
+    assert!(line.len()<256);
+}

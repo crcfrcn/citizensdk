@@ -81,10 +81,12 @@ final class CitizenBlockBody {
     }
     return _withMemory((m) {
       final hash = m.alloc<Uint8>(32);
-      _status(_api.citizensdk_hash_extrinsic(
-        m.view(extrinsics[index], 64 * 1024 * 1024),
-        hash,
-      ));
+      _status(
+        _api.citizensdk_hash_extrinsic(
+          m.view(extrinsics[index], 64 * 1024 * 1024),
+          hash,
+        ),
+      );
       return _payloadHex(hash.asTypedList(32));
     });
   }
@@ -176,54 +178,86 @@ final class CitizenRuntimeContext {
     ),
   );
 
-  Uint8List storageKey(String pallet, String entry, [List<Object> keys = const []]) =>
-      _chainCodec({'op': 'storage', 'pallet': pallet, 'entry': entry,
-        'keys': keys.map(_scaleField).toList()}, metadata);
+  Uint8List storageKey(
+    String pallet,
+    String entry, [
+    List<Object> keys = const [],
+  ]) => _chainCodec({
+    'op': 'storage',
+    'pallet': pallet,
+    'entry': entry,
+    'keys': keys.map(_scaleField).toList(),
+  }, metadata);
 
-  Object? decodeStorage(String pallet, String entry, Uint8List value) => jsonDecode(
-    utf8.decode(_chainCodec({'op': 'decode_storage', 'pallet': pallet,
-      'entry': entry, 'value': value}, metadata)),
-  );
+  Object? decodeStorage(String pallet, String entry, Uint8List value) =>
+      jsonDecode(
+        utf8.decode(
+          _chainCodec({
+            'op': 'decode_storage',
+            'pallet': pallet,
+            'entry': entry,
+            'value': value,
+          }, metadata),
+        ),
+      );
 
   /// 纯解码使用此 context 的 metadata，链上来源由 getFinalizedEvents 核验。 / Pure decoding uses the metadata of this context, and the on-chain source is verified by getFinalizedEvents.
-  List<CitizenSystemEvent> decodeSystemEvents(Uint8List bytes) => _withMemory((
-    m,
-  ) {
-    final context = m.view(metadata, 8 * 1024 * 1024);
-    final input = m.view(bytes, 16 * 1024 * 1024);
-    final decoded = jsonDecode(
-      m.text(
-        (out, capacity, count) => _api.citizensdk_decode_system_events(
-          context, input, out, capacity, count,
-        ),
-        64 * 1024 * 1024,
-      ),
-      reviver: (_, Object? value) => switch (value) {
-        final List<Object?> values => List<Object?>.unmodifiable(values),
-        final Map<String, Object?> values => Map<String, Object?>.unmodifiable(values),
-        _ => value,
-      },
-    ) as List<Object?>;
-    return List.unmodifiable(decoded.map((raw) {
-      final event = raw as Map<String, Object?>;
-      return CitizenSystemEvent(
-        eventIndex: event['event_index'] as int,
-        extrinsicIndex: event['extrinsic_index'] as int?,
-        pallet: event['pallet'] as String,
-        name: event['name'] as String,
-        fields: event['fields'],
-      );
-    }));
-  });
+  List<CitizenSystemEvent> decodeSystemEvents(Uint8List bytes) =>
+      _withMemory((m) {
+        final context = m.view(metadata, 8 * 1024 * 1024);
+        final input = m.view(bytes, 16 * 1024 * 1024);
+        final decoded =
+            jsonDecode(
+                  m.text(
+                    (out, capacity, count) =>
+                        _api.citizensdk_decode_system_events(
+                          context,
+                          input,
+                          out,
+                          capacity,
+                          count,
+                        ),
+                    64 * 1024 * 1024,
+                  ),
+                  reviver: (_, Object? value) => switch (value) {
+                    final List<Object?> values => List<Object?>.unmodifiable(
+                      values,
+                    ),
+                    final Map<String, Object?> values =>
+                      Map<String, Object?>.unmodifiable(values),
+                    _ => value,
+                  },
+                )
+                as List<Object?>;
+        return List.unmodifiable(
+          decoded.map((raw) {
+            final event = raw as Map<String, Object?>;
+            return CitizenSystemEvent(
+              eventIndex: event['event_index'] as int,
+              extrinsicIndex: event['extrinsic_index'] as int?,
+              pallet: event['pallet'] as String,
+              name: event['name'] as String,
+              fields: event['fields'],
+            );
+          }),
+        );
+      });
 
   Uint8List encodeCall(String pallet, String method, Object args) =>
-      _chainCodec({'op': 'call', 'pallet': pallet, 'method': method,
-        'args': _scaleField(args)}, metadata);
+      _chainCodec({
+        'op': 'call',
+        'pallet': pallet,
+        'method': method,
+        'args': _scaleField(args),
+      }, metadata);
 }
 
-
 /// 已验证的 EVM 地址映射及其准确 finalized 块。 / Verified EVM address mapping and its accurate finalized block.
-typedef CitizenEvmAccount = ({String accountId, String cc58Address, CitizenBlockRef block});
+typedef CitizenEvmAccount = ({
+  String accountId,
+  String cc58Address,
+  CitizenBlockRef block,
+});
 
 /// 可显式导入/导出的 smoldot finalized database；不是旧 App 钱包迁移格式。 / Smoldot finalized database that can be explicitly imported/exported; not the old App wallet migration format.
 final class CitizenChainState {
@@ -349,7 +383,6 @@ BigInt clearingFeeFen(BigInt amountFen, int rateBp, int minFeeFen) {
   return rounded < minimum ? minimum : rounded;
 }
 
-
 typedef CitizenScaleEncoded = ({Uint8List scale});
 typedef CitizenScaleVariant = ({String variant, List<Object> fields});
 
@@ -360,8 +393,10 @@ Map<String, Object> _scaleField(Object value) {
     BigInt() || int() => ('integer', value.toString()),
     bool() => ('bool', value),
     String() => ('text', value),
-    (variant: final String name, fields: final List<Object> fields) =>
-      ('variant', [name, fields.map(_scaleField).toList()]),
+    (variant: final String name, fields: final List<Object> fields) => (
+      'variant',
+      [name, fields.map(_scaleField).toList()],
+    ),
     List<Object>() => ('sequence', value.map(_scaleField).toList()),
     _ => throw ArgumentError('不支持的 SCALE 值'),
   };
@@ -370,9 +405,12 @@ Map<String, Object> _scaleField(Object value) {
 
 /// 不含业务字段的 SCALE 原语，交易和存储共享同一实现。 / The SCALE original language does not include business fields, and transactions and storage sharing are implemented in the same way.
 abstract final class CitizenScale {
-  static Uint8List twox128(String value) => _chainCodec({'op': 'twox128', 'value': value});
-  static Uint8List blake2b128(List<int> value) => _chainCodec({'op': 'blake2b128', 'value': value});
-  static Uint8List blake2b256(List<int> value) => _chainCodec({'op': 'blake2b256', 'value': value});
+  static Uint8List twox128(String value) =>
+      _chainCodec({'op': 'twox128', 'value': value});
+  static Uint8List blake2b128(List<int> value) =>
+      _chainCodec({'op': 'blake2b128', 'value': value});
+  static Uint8List blake2b256(List<int> value) =>
+      _chainCodec({'op': 'blake2b256', 'value': value});
 
   static Uint8List compact(Object value) {
     if (value is! int && value is! BigInt) throw ArgumentError('需要 SCALE 整数');
@@ -380,12 +418,20 @@ abstract final class CitizenScale {
   }
 
   static (int, int) readCompact(Uint8List input, int offset) {
-    if (offset < 0 || offset >= input.length) throw const FormatException('Compact 缺少输入');
+    if (offset < 0 || offset >= input.length)
+      throw const FormatException('Compact 缺少输入');
     final end = offset + 17 < input.length ? offset + 17 : input.length;
     try {
-      final value = jsonDecode(utf8.decode(_chainCodec({
-        'op': 'read_compact', 'value': Uint8List.sublistView(input, offset, end),
-      }))) as List;
+      final value =
+          jsonDecode(
+                utf8.decode(
+                  _chainCodec({
+                    'op': 'read_compact',
+                    'value': Uint8List.sublistView(input, offset, end),
+                  }),
+                ),
+              )
+              as List;
       final number = BigInt.parse(value.first as String);
       if (!number.isValidInt) throw const FormatException('Compact 超出整数范围');
       return (number.toInt(), value.last as int);
@@ -395,14 +441,22 @@ abstract final class CitizenScale {
   }
 
   static Uint8List unsigned(BigInt value, int width) {
-    if (width <= 0 || width > 16 || value.isNegative || value.bitLength > width * 8) {
+    if (width <= 0 ||
+        width > 16 ||
+        value.isNegative ||
+        value.bitLength > width * 8) {
       throw ArgumentError('SCALE 无符号整数超出范围');
     }
-    return Uint8List.fromList(List.generate(width, (i) => (value >> (8 * i)).toUnsigned(8).toInt()));
+    return Uint8List.fromList(
+      List.generate(width, (i) => (value >> (8 * i)).toUnsigned(8).toInt()),
+    );
   }
 
   static BigInt readUnsigned(Uint8List input, int offset, int width) {
-    if (offset < 0 || width <= 0 || width > 16 || width > input.length - offset) {
+    if (offset < 0 ||
+        width <= 0 ||
+        width > 16 ||
+        width > input.length - offset) {
       throw const FormatException('SCALE 无符号整数长度无效');
     }
     var value = BigInt.zero;
@@ -416,7 +470,6 @@ abstract final class CitizenScale {
       Uint8List.fromList([...twox128(pallet), ...twox128(entry)]);
 }
 
-
 /// 宿主按业务顺序交付字段；字节和固定宽度规则归 SDK。 / The host delivers fields in business order; bytes and fixed width rules belong to SDK.
 final class CitizenScaleWriter {
   final _bytes = BytesBuilder(copy: false);
@@ -425,11 +478,13 @@ final class CitizenScaleWriter {
     if (value < 0 || value > 255) throw ArgumentError('SCALE 字节超出范围');
     _bytes.addByte(value);
   }
+
   Uint8List toBytes() => _bytes.toBytes();
   CitizenScaleEncoded get fields => (scale: toBytes());
 }
 
-typedef CitizenCallBuilder = Future<Uint8List> Function(String pallet, String method, Object fields);
+typedef CitizenCallBuilder =
+    Future<Uint8List> Function(String pallet, String method, Object fields);
 
 // 网络快照只由Core校验；实例始终持有自己的不可变国家文件。 / Only Core validates network snapshots; each instance always owns its immutable country file.
 String _networkText(int Function(Pointer<Uint8>, int, Pointer<Uint64>) copy) =>
@@ -438,27 +493,52 @@ String _networkText(int Function(Pointer<Uint8>, int, Pointer<Uint64>) copy) =>
 final class CitizenCountry {
   CitizenCountry._(Map<String, dynamic> info)
     : countryCode = info['countryCode'] as String,
+      countryName = Map.unmodifiable(
+        Map<String, String>.from(info['countryName'] as Map),
+      ),
       enabled = info['enabled'] as bool,
       status = info['status'] as String;
   final String countryCode;
+
+  /// 本国语言、中文、英文的全称和简称，六字段名与登记表一致。 / Native, Chinese and English full/short names use the registry's six keys.
+  final Map<String, String> countryName;
   final bool enabled;
   final String status;
 }
 
 final class CitizenNetwork {
   CitizenNetwork._(this.countryCode, this.configurationData, this._info);
-  factory CitizenNetwork.fromConfiguration(String countryCode, Uint8List data,
-      {int modules = CitizenSdkModules.full}) {
+  factory CitizenNetwork.fromConfiguration(
+    String countryCode,
+    Uint8List data, {
+    int modules = CitizenSdkModules.full,
+  }) {
     CitizenSdk._checkAbi();
     final bytes = Uint8List.fromList(data).asUnmodifiableView();
-    final info = _withMemory((m) => jsonDecode(_networkText((out, cap, n) =>
-        _api.citizensdk_validate_network(m.view(countryCode), m.view(bytes), modules, out, cap, n)))) as Map<String, dynamic>;
+    final info =
+        _withMemory(
+              (m) => jsonDecode(
+                _networkText(
+                  (out, cap, n) => _api.citizensdk_validate_network(
+                    m.view(countryCode),
+                    m.view(bytes),
+                    modules,
+                    out,
+                    cap,
+                    n,
+                  ),
+                ),
+              ),
+            )
+            as Map<String, dynamic>;
     return CitizenNetwork._(countryCode, bytes, Map.unmodifiable(info));
   }
   final String countryCode;
   final Uint8List configurationData;
   final Map<String, dynamic> _info;
   String get chainId => _info['chainId'] as String;
+  Map<String, String> get countryName =>
+      Map.unmodifiable(Map<String, String>.from(_info['countryName'] as Map));
   String get protocolId => _info['protocolId'] as String;
   String get genesisHash => _info['genesisHash'] as String;
   int get cc58Prefix => _info['cc58Format'] as int;
@@ -473,13 +553,16 @@ final class CitizenNetwork {
 /// 网络身份和持久空间共同限定缓存与异步结果的归属。 / Network identity and persistent space jointly constrain ownership of caches and asynchronous results.
 final class CitizenStorageScope {
   CitizenStorageScope(this.network, this.value) {
-    if (!value.startsWith('${network._scope}/')) throw ArgumentError('存储空间不属于所选网络');
+    if (!value.startsWith('${network._scope}/'))
+      throw ArgumentError('存储空间不属于所选网络');
     final id = value.substring(network._scope.length + 1);
-    if (!(id == 'legacy' && network.countryCode == 'CN') && !RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
+    if (!(id == 'legacy' && network.countryCode == 'CN') &&
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
       throw ArgumentError('存储空间标识无效');
     }
   }
   final CitizenNetwork network;
   final String value;
-  bool get _legacyChina => network.countryCode == 'CN' && value.endsWith('/legacy');
+  bool get _legacyChina =>
+      network.countryCode == 'CN' && value.endsWith('/legacy');
 }
