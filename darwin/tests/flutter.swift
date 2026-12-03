@@ -12,6 +12,36 @@ import Flutter
 import FlutterMacOS
 #endif
 final class CodecTests:XCTestCase {
+ private func resourceArguments(_ arguments:[Any?])->Any?{
+  let codec=FlutterStandardMessageCodec.sharedInstance()
+  return codec.decode(codec.encode(arguments)!)
+ }
+ func testOpenPreservesNullAndStringStorageRootsThroughStandardCodec()throws{
+  for root:String? in [nil,"/tmp/citizensdk-codec-test"]{
+   let arguments=resourceArguments([3,Int(CitizenSDKModules.full.rawValue),false,"CN",FlutterStandardTypedData(bytes:Data([1])),root])
+   // 真实Flutter数组把Dart空值表示为NSNull，不能用直接传入Swift nil代替。
+   if root==nil{XCTAssertTrue((arguments as? [Any])?[5] is NSNull)}
+   guard case let .open(modules,country,bytes,storageRoot)=try Codec.decode(method:"open",arguments:arguments)else{return XCTFail()}
+   XCTAssertEqual(modules,.full);XCTAssertEqual(country,"CN");XCTAssertEqual(bytes,Data([1]));XCTAssertEqual(storageRoot,root)
+  }
+ }
+ func testStandardCodecStillRejectsInvalidRequiredFieldsAndStorageRoots(){
+  for root:Any in [true,17,1.5,Data([1]),["path"]]{
+   XCTAssertThrowsError(try Codec.decode(method:"open",arguments:resourceArguments([3,32,false,"",FlutterStandardTypedData(bytes:Data()),root])))
+  }
+  for mask:Any? in [nil,true,1.5,0]{
+   XCTAssertThrowsError(try Codec.decode(method:"open",arguments:resourceArguments([3,mask,false,"",FlutterStandardTypedData(bytes:Data()),nil])))
+  }
+  for index in [0,2,3,4]{
+   var arguments:[Any?]=[3,32,false,"",FlutterStandardTypedData(bytes:Data()),nil];arguments[index]=nil
+   XCTAssertThrowsError(try Codec.decode(method:"open",arguments:resourceArguments(arguments)))
+  }
+ }
+ func testCredentialNullSurvivesStandardCodec()throws{
+  let decoded=try Codec.decode(method:"respondCredential",arguments:resourceArguments([3,"sdk",1,"7",nil]))
+  guard case let .resource(method,session,sequence,id)=decoded else{return XCTFail()}
+  XCTAssertEqual(method,"respondCredential");XCTAssertEqual(session,"sdk");XCTAssertEqual(sequence,1);XCTAssertEqual(id,"7")
+ }
  func testCaptureProgressKeepsExactEnvelopeAndRejectsInvalidFacts()throws{
   for progress in [0,1,37,99,100]{
    let event=try Codec.event(session:"sdk",sequence:1,type:"qrCaptureProgress",payload:["camera",progress])
@@ -25,7 +55,7 @@ final class CodecTests:XCTestCase {
   XCTAssertThrowsError(try Codec.event(session:"sdk",sequence:1,type:"unknown",payload:[]))
  }
  func testResourceInputsHaveOneExactShape()throws{
-  guard case let .open(modules,_,_,_) = try Codec.decode(method:"open",arguments:[3,32,false,"",FlutterStandardTypedData(bytes:Data()),nil])else{return XCTFail()};XCTAssertEqual(modules,.qr)
+  guard case let .open(modules,_,_,_) = try Codec.decode(method:"open",arguments:resourceArguments([3,32,false,"",FlutterStandardTypedData(bytes:Data()),nil]))else{return XCTFail()};XCTAssertEqual(modules,.qr)
   let account="0x"+String(repeating:"01",count:32)
   guard case let .account(_,s,n,bytes)=try Codec.decode(method:"openPrivateKey",arguments:[3,"sdk",1,account])else{return XCTFail()};XCTAssertEqual(s,"sdk");XCTAssertEqual(n,1);XCTAssertEqual(bytes,Data(repeating:1,count:32))
   for method in ["close","readDiagnostics"]{_ = try Codec.decode(method:method,arguments:[3,"sdk",2])}

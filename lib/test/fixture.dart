@@ -50,8 +50,9 @@ class CitizenSdkTestFixture {
     String countryCode, {
     int modules = CitizenSdkModules.full,
   }) {
-    if (!RegExp(r'^[A-Z]{2}$').hasMatch(countryCode))
+    if (!RegExp(r'^[A-Z]{2}$').hasMatch(countryCode)) {
       throw ArgumentError('国家码无效');
+    }
     return CitizenNetwork.fromConfiguration(
       countryCode,
       _sourceFile(

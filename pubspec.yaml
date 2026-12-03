@@ -1,6 +1,7 @@
 name: citizen_sdk
 description: CitizenSDK light client, wallet, signing, transactions, and QR capabilities.
 version: 2.0.0
+publish_to: none
 repository: https://github.com/crcfrcn/citizensdk
 
 environment:

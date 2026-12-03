@@ -9,8 +9,13 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data' show ByteData, BytesBuilder, Endian;
 
-import 'package:ffi/ffi.dart';
 import 'package:citizen_protocol/review.dart' as protocol;
+import 'package:ffi/ffi.dart';
+import 'package:flutter/services.dart' hide Size;
+import 'package:flutter/widgets.dart' hide Size;
+
+import 'platform/bind.dart' as c;
+
 export 'package:citizen_protocol/review.dart'
     show
         OfflineSignVerification,
@@ -18,10 +23,6 @@ export 'package:citizen_protocol/review.dart'
         DecodedPayload,
         ReviewNetwork,
         ReviewTranslation;
-import 'package:flutter/services.dart' hide Size;
-import 'package:flutter/widgets.dart' hide Size;
-
-import 'platform/bind.dart' as c;
 
 part 'models/account.dart';
 part 'api/sdk.dart';

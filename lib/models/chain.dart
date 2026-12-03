@@ -418,8 +418,9 @@ abstract final class CitizenScale {
   }
 
   static (int, int) readCompact(Uint8List input, int offset) {
-    if (offset < 0 || offset >= input.length)
+    if (offset < 0 || offset >= input.length) {
       throw const FormatException('Compact 缺少输入');
+    }
     final end = offset + 17 < input.length ? offset + 17 : input.length;
     try {
       final value =
@@ -575,8 +576,9 @@ final class CitizenNetwork {
 /// 网络身份和持久空间共同限定缓存与异步结果的归属。 / Network identity and persistent space jointly constrain ownership of caches and asynchronous results.
 final class CitizenStorageScope {
   CitizenStorageScope(this.network, this.value) {
-    if (!value.startsWith('${network._scope}/'))
+    if (!value.startsWith('${network._scope}/')) {
       throw ArgumentError('存储空间不属于所选网络');
+    }
     final id = value.substring(network._scope.length + 1);
     if (!(id == 'legacy' && network.countryCode == 'CN') &&
         !RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {

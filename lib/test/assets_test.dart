@@ -35,7 +35,10 @@ void main() {
       expect(spec['protocolId'], 'citizenchain-cn');
       expect(properties['genesisHash'], '0x18847a5dfd263272f2e7727836fe6582f8c4463ff48609df7b96d5e4d9dd24dd');
       expect(spec['genesis']['runtimeGenesis']['code'], startsWith('0x'));
-      expect(spec['genesis']['runtimeGenesis']['patch'], isA<Map>());
+      expect(
+        spec['genesis']['runtimeGenesis']['patch'],
+        isA<Map<String, Object?>>(),
+      );
       expect(spec.keys.first, 'description');
       expect(spec['lightSyncState']['finalizedBlockHeader'], isNotEmpty);
       expect(spec['lightSyncState']['grandpaAuthoritySet'], isNotEmpty);

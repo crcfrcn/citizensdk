@@ -128,8 +128,9 @@ final class CitizenSdk with WidgetsBindingObserver {
         raw[0] != 3 ||
         raw[1] != '' ||
         raw[2] != 0 ||
-        raw[3] is! List<Object?>)
+        raw[3] is! List<Object?>) {
       throw _failure(9);
+    }
     final value = raw[3]! as List<Object?>;
     if (value.length != 1 || value[0] is! Uint8List) throw _failure(9);
     return CitizenNetwork.fromConfiguration(
@@ -154,17 +155,19 @@ final class CitizenSdk with WidgetsBindingObserver {
     _checkAbi();
     _status(_api.citizensdk_validate_modules(modules));
     final needsNetwork = (modules & ~CitizenSdkModules.qr) != 0;
-    if (!needsNetwork && (network != null || storageRoot != null))
+    if (!needsNetwork && (network != null || storageRoot != null)) {
       throw _failure(1);
+    }
     final selected = needsNetwork
         ? network ?? await prepareNetwork('CN', modules: modules)
         : null;
-    if (selected != null)
+    if (selected != null) {
       CitizenNetwork.fromConfiguration(
         selected.countryCode,
         selected.configurationData,
         modules: modules,
       );
+    }
     if (_channelError != null) throw _channelError!;
     _nativeSubscription ??= _nativeEvents
         .receiveBroadcastStream(const [3])
