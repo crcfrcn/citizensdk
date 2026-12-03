@@ -947,8 +947,9 @@ jobs:
             "-Wl,-force_load,$qr/libcitizensdk_qr.a" "-Wl,-force_load,$qr/libcitizensdk_dart.a" "-Wl,-force_load,$qr/zxing/core/libZXing.a" \
             -framework Security -framework SystemConfiguration -framework CoreFoundation -lsqlite3 -lc++ -lz -liconv -lresolv -o "$fixture"
           xcrun --sdk macosx clang++ -std=c++17 -UNDEBUG -Wall -Wextra -Werror -Iinclude core/tests/cpp/contracts.cc "$fixture" -o "$work/cpp-contracts"
-          "$work/cpp-contracts"
+          # C++合同从同一发行源码工程读取已装配的完整链规。
           cd "$project"
+          "$work/cpp-contracts"
           cargo test --manifest-path smoldot/Cargo.toml -p smoldot-light --lib --no-default-features --features std --locked runtime_query_tests -- --test-threads=1
           cargo test --workspace --locked -- --include-ignored --test-threads=1
           cat > analysis_options.yaml <<'SDK_DART_ANALYSIS'
