@@ -979,7 +979,7 @@ jobs:
             "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" "$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot" \
             test --no-pub --reporter=expanded lib/test
           cd "$GITHUB_WORKSPACE"
-          node --test lib/test/build.test.mjs
+          CITIZENSDK_SOURCE_DIR="$project" node --test lib/test/build.test.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
