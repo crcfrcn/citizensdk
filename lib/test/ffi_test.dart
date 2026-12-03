@@ -49,7 +49,7 @@ void main() {
     expect(fixture.handles, isEmpty);
     expect(fixture.calls, everyElement('validateNetwork'));
   });
-  test('合法最大审阅载荷生成的完整请求不再受单码2331字节限制', () async {
+  test('请求不再受旧单码限额限制，仍拒绝超出公开消息边界的载荷', () async {
     final sdk = await CitizenSdk.open(modules: CitizenSdkModules.qr);
     try {
       final payload = Uint8List(1920);
@@ -64,11 +64,26 @@ void main() {
         CitizenQrScanPurpose.signingRequest,
       );
       expect(parsed.document.reviewPayload, payload);
+      final expanded = await sdk.createSignRequest(
+        action: 0x0400,
+        signerAccountId: '0x${List.filled(32, '11').join()}',
+        reviewPayload: Uint8List(1921),
+      );
+      expect(
+        (await sdk.parseForPurpose(
+          expanded,
+          CitizenQrScanPurpose.signingRequest,
+        )).document.reviewPayload!.length,
+        1921,
+      );
+      final transport = sdk.qrEncoder('synthetic-message-limit');
+      final maximum = transport.profile.messageBytes;
+      transport.close();
       await expectLater(
         sdk.createSignRequest(
           action: 0x0400,
           signerAccountId: '0x${List.filled(32, '11').join()}',
-          reviewPayload: Uint8List(1921),
+          reviewPayload: Uint8List(maximum + 1),
         ),
         throwsA(isA<CitizenSdkException>()),
       );
@@ -348,6 +363,66 @@ void main() {
           ),
           isFalse,
         );
+      }
+    } finally {
+      await sdk.close();
+    }
+  });
+
+  test('Runtime hash-only扫码签名直接签原摘要，真实验签拒绝变化后的摘要', () async {
+    final sdk = await CitizenSdk.open(
+      modules:
+          CitizenSdkModules.wallet |
+          CitizenSdkModules.signing |
+          CitizenSdkModules.qr,
+    );
+    try {
+      expect(fixture.vault(fixture.handles.values.single, 1), 0);
+      final prepared = await sdk
+          .prepareWalletCreation(wordCount: CitizenWalletWordCount.words12)
+          .result;
+      await prepared.commit().result;
+      await prepared.release();
+      final account = (await sdk.getWalletState().result).accounts.firstWhere(
+        (value) => value.isDefault,
+      );
+      final digest = Uint8List.fromList(List.filled(32, 0x24));
+      for (final action in [7, 0x0c00, 0x0c02]) {
+        final document = await sdk.parseQr(
+          await sdk.createSignRequest(
+            action: action,
+            signerAccountId: account.accountId,
+            reviewPayload: digest,
+          ),
+        );
+        final session = sdk.openQrSigning(
+          document,
+          accountId: account.accountId,
+        );
+        try {
+          expect((await session.ready).canSign, isTrue);
+          final signed = await session.sign();
+          expect(
+            await CitizenSdk.verify(
+              accountId: account.accountId,
+              signature: signed.signature,
+              payload: digest,
+            ),
+            isTrue,
+            reason: 'Runtime动作$action必须签原摘要',
+          );
+          final changed = Uint8List.fromList(digest)..[0] ^= 1;
+          expect(
+            await CitizenSdk.verify(
+              accountId: account.accountId,
+              signature: signed.signature,
+              payload: changed,
+            ),
+            isFalse,
+          );
+        } finally {
+          await session.close();
+        }
       }
     } finally {
       await sdk.close();

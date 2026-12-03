@@ -1685,7 +1685,11 @@ final class CitizenQrSigningSession {
       CitizenSigningIntent(
         accountId: account,
         payload: bytes,
-        transform: protocol.QrActions.isChainAction(action)
+        // Runtime hash-only载荷已经是最终待签摘要；普通链交易仍只转换一次。
+        // Runtime hash-only payloads are final signing digests; transform ordinary chain reviews once.
+        transform:
+            protocol.QrActions.isChainAction(action) &&
+                !protocol.QrActions.isRuntimeHashOnly(action)
             ? CitizenSigningTransform.substrateSigningPayload()
             : CitizenSigningTransform.raw(),
         opaqueAction: action,
