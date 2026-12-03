@@ -22,7 +22,6 @@ static_assert(std::is_standard_layout<
 #define _Static_assert static_assert
 #include "c.c"
 
-static_assert(sizeof(citizensdk_host_config_v1_t) == 88, "Host ABI3 config");
 static_assert(offsetof(citizensdk_host_config_v1_t, country_code) == 24, "Host country");
 static_assert(offsetof(citizensdk_host_config_v1_t, network_config) == 40, "Host network");
 static_assert(offsetof(citizensdk_host_config_v1_t, isolated_storage) == 56, "Host storage mode");

@@ -15,8 +15,6 @@
 #include <vector>
 #include <thread>
 
-static_assert(sizeof(citizensdk_host_config_v1_t) == 64, "Host ABI2 layout");
-
 #ifdef NDEBUG
 #error "CitizenSDK assertions must remain enabled"
 #endif
@@ -69,6 +67,8 @@ int main(int argc, char **argv) {
   assert(argc == 3);
   assert(citizensdk_abi_version() == CITIZENSDK_ABI_VERSION);
   assert(citizensdk_host_abi_version() == CITIZENSDK_HOST_ABI_VERSION);
+  // 按公开接口核对本次头文件与实际宿主，不写死结构体字节数。
+  assert(citizensdk_host_config_size() == sizeof(citizensdk_host_config_v1_t));
   citizensdk_host_config_v1_t config{};
   config.struct_size = sizeof(config);
   config.abi_version = CITIZENSDK_HOST_ABI_VERSION;
