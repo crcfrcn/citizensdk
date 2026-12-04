@@ -91,6 +91,22 @@ int main() {
   Directory slashes(std::filesystem::u8path(root.generic_u8string()));
   assert(Directory::same_identity(Directory::identity(directory.handle()),
                                  Directory::identity(slashes.handle())));
+  // 通过与Rust canonicalize相同的系统入口取得规范路径，仍须访问同一目录对象。
+  // Resolve the canonical DOS path through the same system API used by Rust.
+  std::array<wchar_t, 32768> canonical_path{};
+  const DWORD canonical_size = GetFinalPathNameByHandleW(
+      directory.handle(), canonical_path.data(), static_cast<DWORD>(canonical_path.size()),
+      FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+  assert(canonical_size > 0 && canonical_size < canonical_path.size());
+  Directory canonical(std::filesystem::path(std::wstring(canonical_path.data(), canonical_size)));
+  assert(Directory::same_identity(Directory::identity(directory.handle()),
+                                 Directory::identity(canonical.handle())));
+  for (const auto *path : {L"\\\\server\\share\\state", L"\\\\?\\UNC\\server\\share\\state",
+                          L"\\\\.\\C:\\state", L"\\??\\C:\\state",
+                          L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\state",
+                          L"\\\\?\\C:relative", L"\\\\?\\1:\\state", L"\\\\?\\"}) {
+    rejects([&] { Directory invalid(path); }, CITIZENSDK_ERROR_INVALID_ARGUMENT);
+  }
   const auto unicode = Directory::utf16(u8"公开状态-公民-😀.bin");
   {
     auto file = directory.open(unicode, GENERIC_READ | GENERIC_WRITE, 2);
@@ -113,6 +129,9 @@ int main() {
   rejects([] { (void)Directory::utf16(std::string("\xc0\xaf", 2)); }, CITIZENSDK_ERROR_INVALID_ARGUMENT);
   rejects([&] { Directory relative("relative"); }, CITIZENSDK_ERROR_INVALID_ARGUMENT);
   rejects([&] { Directory traversing(root / ".." / "escape"); }, CITIZENSDK_ERROR_INVALID_ARGUMENT);
+  const std::wstring canonical_root(canonical_path.data(), canonical_size);
+  rejects([&] { Directory traversing(std::filesystem::path(canonical_root + L"\\..\\escape")); },
+          CITIZENSDK_ERROR_INVALID_ARGUMENT);
 
   // 同一个文件对象的额外硬链接须拒绝，包括已经打开后的 link count 变化。 / Additional hard links of the same file object must be rejected, including the change of link count after it has been opened.
   {

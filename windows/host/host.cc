@@ -220,7 +220,10 @@ Directory::Directory(const std::filesystem::path &path, bool private_state)
           CITIZENSDK_ERROR_UNSUPPORTED, "CitizenSDK requires Windows 11 or later");
   auto preferred = path;
   preferred.make_preferred();
-  const std::wstring input = preferred.native();
+  std::wstring input = preferred.native();
+  // Rust规范路径带有此Win32前缀；去除后仍执行原本地盘符与逐级句柄检查。
+  // Rust canonical paths use this prefix; retain local-drive and handle checks.
+  if (input.compare(0, 4, L"\\\\?\\") == 0) input.erase(0, 4);
   require(input.size() >= 3 && input.size() < 32760 &&
               ((input[0] >= L'A' && input[0] <= L'Z') || (input[0] >= L'a' && input[0] <= L'z')) &&
               input[1] == L':' && input[2] == L'\\' && input.find(L'\0') == std::wstring::npos &&
