@@ -1,0 +1,1049 @@
+# 四个平台独立交付；工具版本与消费接口归本仓声明。
+name: 公民SDK·Apple
+run-name: 公民SDK·Apple·v${{ github.run_number }}
+on:
+  workflow_dispatch: {}
+concurrency:
+  group: ${{ github.repository }}-apple
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_SHA: ${{ github.sha }}
+  SDK_KEY: apple
+  SDK_PLATFORM: Apple
+  SDK_HOST: darwin
+  SDK_WORKFLOW: apple.yml
+jobs:
+  select:
+    name: 公民SDK·Apple·版本
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      cc58: ${{ steps.selection.outputs.cc58 }}
+      chain: ${{ steps.selection.outputs.chain }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: tools
+        name: 读取工具声明
+        run: |
+          printf 'node=%s\n' "$(sed -n "s/.*node:'\([^']*\)'.*/\1/p" scripts/config.mjs)" >> "$GITHUB_OUTPUT"
+      - id: nodecache
+        name: 恢复官方Node缓存
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: sdk-node-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          check-latest: false
+      - if: ${{ steps.nodecache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: ${{ steps.nodecache.outputs.cache-primary-key }}
+      - id: version
+        name: 计算本次交付版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          node --input-type=module >> "$GITHUB_OUTPUT" <<'NODE'
+          import {readFileSync} from 'node:fs';
+          const releases=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/releases.json','utf8')).flat();
+          const valid=value=>typeof value==='string'&&/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u.test(value);
+          const versions=releases.flatMap(release=>{
+            if(release.draft||release.prerelease||!release.published_at)return [];
+            let proof;try{proof=JSON.parse(release.body);}catch{return [];}
+            return proof?.product_id==='citizensdk'&&proof.platform===process.env.SDK_KEY&&valid(proof.software_version)?[proof.software_version]:[];
+          }).sort((left,right)=>{
+            const a=left.split('.').map(BigInt),b=right.split('.').map(BigInt);
+            for(let i=0;i<3;i++)if(a[i]!==b[i])return a[i]>b[i]?-1:1;return 0;
+          });
+          let version=/^version: (\S+)$/mu.exec(readFileSync('pubspec.yaml','utf8'))[1];
+          if(!valid(version))throw Error('SDK版本声明无效');
+          if(versions.length){
+            const next=versions[0].split('.').map(BigInt);next[2]++;
+            const declared=version.split('.').map(BigInt);
+            for(let i=0;i<3;i++){if(next[i]===declared[i])continue;if(next[i]>declared[i])version=next.join('.');break;}
+          }
+          console.log('version='+version);
+          NODE
+      - name: 核对声明与锁指定的CC58正式版本
+        id: dependencies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          input="$GITHUB_WORKSPACE/target/dependencies"
+          mkdir -p "$input"
+          gh api --paginate --slurp 'repos/crcfrcn/cc58/releases?per_page=100' > "$input/releases.json"
+          export SDK_DEPENDENCY_INPUT="$input"
+          node --input-type=module <<'CC58_SELECTION'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const runner=await import((await import("node:url")).pathToFileURL(process.env.GITHUB_WORKSPACE+"/scripts/automation.mjs"));
+          const entry=readFileSync('Cargo.lock','utf8').split('[[package]]').find(block=>/^\s*name = "cc58"/u.test(block));
+          const version=entry?.match(/^version = "([^"]+)"/mu)?.[1];
+          const selected=runner.selectCc58(JSON.parse(readFileSync(process.env.SDK_DEPENDENCY_INPUT+'/releases.json')).flat(),version);
+          writeFileSync(process.env.SDK_DEPENDENCY_INPUT+'/cc58.json',JSON.stringify(selected));
+          CC58_SELECTION
+          tag="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.env.SDK_DEPENDENCY_INPUT+"/cc58.json")).tag')"
+          git init "$input/cc58"
+          git -C "$input/cc58" fetch --depth=1 https://github.com/crcfrcn/cc58.git "refs/tags/$tag"
+          git -C "$input/cc58" checkout --detach FETCH_HEAD
+          chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs";process.stdout.write(chainRepository)')"
+          git clone --depth=1 --branch main "https://github.com/$chain_repo.git" "$input/citizenchain"
+          git -C "$input/citizenchain" rev-parse HEAD > "$input/chain-commit"
+          mkdir "$input/source"
+          cp -R Cargo.toml Cargo.lock core smoldot "$input/source/"
+          export CC58_SOURCE_COMMIT="$(git -C "$input/cc58" rev-parse HEAD)"
+          node --input-type=module <<'CC58_MANIFEST'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const input=process.env.SDK_DEPENDENCY_INPUT,proof=JSON.parse(readFileSync(input+'/cc58.json'));
+          const crate=readFileSync(input+'/cc58/Cargo.toml','utf8');
+          if(!crate.includes('name = "cc58"')||!crate.includes('version = "'+proof.version+'"'))throw Error('CC58正式标签与crate版本不符');
+          proof.commit=process.env.CC58_SOURCE_COMMIT;
+          const path=input+'/source/Cargo.toml',original=readFileSync(path,'utf8');
+          const patch=/cc58 = [{] git = "https:[/][/]github[.]com[/]crcfrcn[/]cc58[.]git", rev = "([a-f0-9]{40})" [}]/gu;
+          const declared=[...original.matchAll(patch)];
+          if(declared.length!==1||declared[0][1]!==proof.commit)throw Error('CC58正式Tag与依赖声明不一致');
+          writeFileSync(input+'/cc58.json',JSON.stringify(proof));
+          CC58_MANIFEST
+          rustup toolchain install 1.97.1 --profile minimal
+          RUSTUP_TOOLCHAIN=1.97.1 cargo metadata --locked --format-version 1 --no-deps --manifest-path "$input/source/Cargo.toml" > /dev/null
+          cp "$input/source/Cargo.toml" "$input/source/Cargo.lock" "$input/"
+          node --input-type=module <<'CC58_LOCK'
+          import {createHash} from 'node:crypto';
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const input=process.env.SDK_DEPENDENCY_INPUT,path=input+'/cc58.json',proof=JSON.parse(readFileSync(path));
+          const lock=readFileSync(input+'/Cargo.lock');
+          if(!lock.toString().includes('#'+proof.commit))throw Error('CC58未进入公共Cargo锁');
+          proof.lock_sha256=createHash('sha256').update(lock).digest('hex');
+          writeFileSync(path,JSON.stringify(proof));
+          console.log('本轮CC58：'+proof.tag+' '+proof.commit);
+          CC58_LOCK
+      - id: selection
+        name: 输出本平台锁定依赖
+        run: node scripts/automation.mjs selection-output
+  native:
+    needs: select
+    name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+    env:
+      SDK_VERSION: ${{ needs.select.outputs.version }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: tools
+        name: 读取本产品工具声明
+        run: |
+          for name in node rust flutter ndk gradle cmake; do
+            value="$(sed -n "s/.*$name:'\([^']*\)'.*/\1/p" scripts/config.mjs)"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_OUTPUT"
+          done
+          for name in sqlite openssl tpm2-tss zxing; do
+            value="$(sed -n "s/^\"$name\":{.*\"version\": \"\([^\"]*\)\".*/\1/p" scripts/config.mjs)"
+            printf '%s=%s\n' "${name//-/_}" "$value" >> "$GITHUB_OUTPUT"
+          done
+      - id: cache
+        name: 恢复官方增量缓存
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        timeout-minutes: 10
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cache/rust
+            target/cache/gradle-home
+            target/cache/pub
+            target/cache/flutter
+            target/cache/sources
+            target/cache/native
+            target/cache/cmake
+            target/cache/gradle
+          key: sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-${{ hashFiles('Cargo.lock', 'pubspec.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-${{ hashFiles('Cargo.lock', 'pubspec.lock') }}-
+            sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-
+            sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-
+          fail-on-cache-miss: false
+      - id: nodecache
+        name: 恢复官方Node缓存
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: sdk-node-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          check-latest: false
+      - if: ${{ steps.nodecache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: ${{ steps.nodecache.outputs.cache-primary-key }}
+      - id: rust
+        name: 准备官方Rust与二维码源码
+        env:
+          PRODUCT_RUST: ${{ steps.tools.outputs.rust }}
+        run: |
+          set -euo pipefail
+          tool_cache="$GITHUB_WORKSPACE/target/cache/native/tools"
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rust_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          if [ "$RUNNER_OS" = Windows ]; then tool_cache="$(cygpath -u "$tool_cache")"; cargo_home="$(cygpath -u "$cargo_home")"; rust_home="$(cygpath -u "$rust_home")"; fi
+          mkdir -p "$tool_cache/bin" "$tool_cache/rustup/toolchains" "$tool_cache/rustup/update-hashes" "$cargo_home/bin"
+          for binary in "$tool_cache/bin/"*; do
+            if [ -f "$binary" ] && [ ! -e "$cargo_home/bin/$(basename "$binary")" ] && [ ! -L "$cargo_home/bin/$(basename "$binary")" ]; then cp -p "$binary" "$cargo_home/bin/"; fi
+          done
+          # 沿用已有的准确版本目录；仅将其放入原缓存范围，不探测或升级工具版本。 / Reuse the existing exact-version directories, adding them only to the original cache scope; do not probe or upgrade tool versions.
+          for chain in "$rust_home/toolchains/$PRODUCT_RUST-"*; do
+            if [ -d "$chain" ] && [ ! -d "$tool_cache/rustup/toolchains/$(basename "$chain")" ]; then
+              cp -Rp "$chain" "$tool_cache/rustup/toolchains/"
+              if [ -f "$rust_home/update-hashes/$(basename "$chain")" ]; then cp -p "$rust_home/update-hashes/$(basename "$chain")" "$tool_cache/rustup/update-hashes/"; fi
+            fi
+          done
+          export PATH="$cargo_home/bin:$PATH"
+          export RUSTUP_HOME="$tool_cache/rustup"
+          if [ "$RUNNER_OS" = Windows ]; then RUSTUP_HOME="$(cygpath -m "$RUSTUP_HOME")"; fi
+          printf 'RUSTUP_HOME=%s\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_DIR=%s/target/cache/rust\nGRADLE_USER_HOME=%s/target/cache/gradle-home\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          cargo_bin="$cargo_home/bin"
+          if [ "$RUNNER_OS" = Windows ]; then cargo_bin="$(cygpath -m "$cargo_bin")"; fi
+          printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null; then
+            curl --fail --location --proto '=https' --tlsv1.2 https://sh.rustup.rs -o "$RUNNER_TEMP/rustup.sh"
+            sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal --default-toolchain none --no-modify-path
+          fi
+          rustup toolchain install "$PRODUCT_RUST" --profile minimal --no-self-update
+          # 已有可执行缓存直接复用，避免覆盖恢复后只读的官方工具。 / Reuse executable cache entries directly to avoid overwriting restored official tools that are read-only.
+          for name in rustup cargo rustc rustdoc; do
+            binary="$(command -v "$name")"
+            if [ ! -x "$tool_cache/bin/$(basename "$binary")" ]; then cp -p "$binary" "$tool_cache/bin/"; fi
+          done
+          mkdir -p target/cache/sources
+          node --input-type=module -e 'import {nativeSources} from "./scripts/config.mjs";for(const [name,value] of Object.entries(nativeSources))console.log([name,value.url,value.archive_root].join(" "))' > "$RUNNER_TEMP/native-sources.txt"
+          while read -r source url directory; do
+            case "$RUNNER_OS-$RUNNER_ARCH-$source" in *-zxing|Linux-ARM64-*|Windows-X64-sqlite) ;; *) continue ;; esac
+            if [ ! -d "target/cache/sources/$directory" ]; then
+              case "$url" in *.zip) archive="$RUNNER_TEMP/$source.zip" ;; *) archive="$RUNNER_TEMP/$source.tar.gz" ;; esac
+              curl --fail --location --proto '=https' --tlsv1.2 "$url" -o "$archive"
+              case "$archive" in *.zip) unzip -q "$archive" -d target/cache/sources ;; *) if [ "$RUNNER_OS" = Windows ]; then tar --force-local -xzf "$archive" -C target/cache/sources; else tar -xzf "$archive" -C target/cache/sources; fi ;; esac
+              # 原生源缺失或换版时只重建原生依赖，保留工具及Cargo增量产物。 / When native sources are missing or change version, rebuild only native dependencies, preserving tools and incremental Cargo artifacts.
+              case "$source" in sqlite|openssl|tpm2-tss) rm -rf target/cache/native/lib target/cache/native/include ;; esac
+              for old in target/cache/sources/"${directory%-*}"-*; do
+                if [ "$old" != "target/cache/sources/$directory" ]; then rm -rf "$old"; fi
+              done
+            fi
+          done < "$RUNNER_TEMP/native-sources.txt"
+          printf 'CITIZENSDK_ZXING_SOURCE_DIR=%s/target/cache/sources/zxing-cpp-3.1.1\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: 准备官方CMake
+        env:
+          PRODUCT_CMAKE: ${{ steps.tools.outputs.cmake }}
+        run: |
+          set -euo pipefail
+          # 已有同版程序直接使用；其它版本不覆盖，缺件才恢复或下载固定官方包。 / Use an existing program of the same version directly; do not overwrite other versions, and restore or download the pinned official package only if the required program is missing.
+          binary="$(command -v cmake || true)"
+          if [ -n "$binary" ]; then
+            version="$("$binary" --version)"
+            if [ "${version%%$'\n'*}" != "cmake version $PRODUCT_CMAKE" ]; then binary=; fi
+          fi
+          if [ -z "$binary" ]; then
+            case "$RUNNER_OS-$RUNNER_ARCH" in
+              Linux-X64) machine=linux-x86_64; format=tar.gz; executable=bin/cmake ;;
+              Linux-ARM64) machine=linux-aarch64; format=tar.gz; executable=bin/cmake ;;
+              macOS-ARM64) machine=macos-universal; format=tar.gz; executable=CMake.app/Contents/bin/cmake ;;
+              Windows-X64) machine=windows-x86_64; format=zip; executable=bin/cmake.exe ;;
+              *) exit 1 ;;
+            esac
+            package="cmake-$PRODUCT_CMAKE-$machine.$format"
+            binary="$GITHUB_WORKSPACE/target/cache/cmake/cmake-$PRODUCT_CMAKE-$machine/$executable"
+            if [ ! -x "$binary" ]; then
+              mkdir -p target/cache/cmake
+              curl --fail --location --proto '=https' --tlsv1.2 "https://github.com/Kitware/CMake/releases/download/v$PRODUCT_CMAKE/$package" -o "$RUNNER_TEMP/$package"
+              case "$package" in *.zip) unzip -qo "$RUNNER_TEMP/$package" -d target/cache/cmake ;; *) tar -xzf "$RUNNER_TEMP/$package" -C target/cache/cmake ;; esac
+            fi
+            test -x "$binary"
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -m "$binary")"; fi
+          printf '%s\n' "${binary%/*}" >> "$GITHUB_PATH"
+      - name: 准备官方Flutter
+        env:
+          PRODUCT_FLUTTER: ${{ steps.tools.outputs.flutter }}
+        run: |
+          if [ ! -x target/cache/flutter/bin/flutter ]; then git clone --depth 1 --branch "$PRODUCT_FLUTTER" https://github.com/flutter/flutter.git target/cache/flutter; fi
+          printf 'FLUTTER_ROOT=%s/target/cache/flutter\nPUB_CACHE=%s/target/cache/pub\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: 准备官方Flutter宿主
+        run: "\"$FLUTTER_ROOT/bin/flutter\" precache --macos"
+      - name: 接收本轮唯一CC58版本和Cargo锁
+        env:
+          SDK_CC58: ${{ needs.select.outputs.cc58 }}
+          SDK_CHAIN: ${{ needs.select.outputs.chain }}
+        run: node scripts/automation.mjs selection
+      - name: 编译并验收本平台原生组件
+        id: build
+        env:
+          INTERNAL_TARGET: Apple
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS/$RUNNER_ARCH" != macOS/ARM64 ]]; then echo '当前宿主不能执行Apple回归' >&2; exit 1; fi
+          mkdir -p "$GITHUB_WORKSPACE/target/build"
+          work="$(mktemp -d "$GITHUB_WORKSPACE/target/build/sdk-XXXXXXXX")"
+          printf 'work=%s\n' "$work" >> "$GITHUB_OUTPUT"
+          project="$work/source"
+          output="$work/output"
+          mkdir -p "$project" "$output/darwin" "$work/private"
+          rmdir "$project"
+          node --input-type=module -e 'const m=await import((await import("node:url")).pathToFileURL(process.env.GITHUB_WORKSPACE+"/scripts/automation.mjs")); await m.runner(process.argv.slice(1));' source "$project"
+          chain_repo="$(node --input-type=module -e 'import {chainRepository} from "./scripts/config.mjs"; process.stdout.write(chainRepository)')"
+          git clone --depth 1 --branch main "https://github.com/$chain_repo.git" "$work/citizenchain"
+          chain_commit="$(cat "$GITHUB_WORKSPACE/target/dependencies/chain-commit")"
+          git -C "$work/citizenchain" fetch --depth=1 origin "$chain_commit"
+          git -C "$work/citizenchain" checkout --detach FETCH_HEAD
+          node --input-type=module -e 'const m=await import((await import("node:url")).pathToFileURL(process.env.GITHUB_WORKSPACE+"/scripts/automation.mjs"));await m.runner(["dependencies",process.argv[1]]);' "$project"
+          node "$GITHUB_WORKSPACE/scripts/build.mjs" chains "$project/chains" "$project/Cargo.toml"
+          node scripts/automation.mjs header > "$work/private/citizensdk_internal.h"
+          printf '%s\n' 'module CitizenSDKInternal { header "citizensdk_internal.h" export * }' > "$work/private/module.modulemap"
+          cp -R darwin/. "$output/darwin/"
+          frames=()
+          for sdk in iphoneos iphonesimulator macosx; do
+            case "$sdk" in
+              iphoneos) triple=aarch64-apple-ios; swift_target=arm64-apple-ios16.0; module=arm64-apple-ios; system=iOS; minimum=16.0 ;;
+              iphonesimulator) triple=aarch64-apple-ios-sim; swift_target=arm64-apple-ios16.0-simulator; module=arm64-apple-ios-simulator; system=iOS; minimum=16.0 ;;
+              macosx) triple=aarch64-apple-darwin; swift_target=arm64-apple-macos13.0; module=arm64-apple-macos; system=Darwin; minimum=13.0 ;;
+            esac
+            sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
+            rustup target add "$triple"
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 MACOSX_DEPLOYMENT_TARGET=13.0 cargo rustc --manifest-path "$project/Cargo.toml" --locked --release --lib --crate-type staticlib --target "$triple"
+            slice="$work/$sdk"
+            frame="$slice/CitizenSDK.framework"
+            content="$frame"
+            resources="$frame"
+            if [ "$sdk" = macosx ]; then
+              content="$frame/Versions/A"
+              resources="$content/Resources"
+            fi
+            modules="$content/Modules/CitizenSDK.swiftmodule"
+            qr="$slice/qr"
+            mkdir -p "$content/Headers" "$modules" "$resources"
+            cp include/citizensdk{,_types,_qr,_dart}.h "$content/Headers/"
+            printf '%s\n' '#include "citizensdk.h"' '#include "citizensdk_qr.h"' '#include "citizensdk_dart.h"' > "$content/Headers/CitizenSDKPublic.h"
+            printf '%s\n' 'framework module CitizenSDK { umbrella header "CitizenSDKPublic.h" export * module * { export * } }' > "$content/Modules/module.modulemap"
+            jq -n --arg version "$SDK_VERSION" --arg minimum "$minimum" '{CFBundleExecutable:"CitizenSDK",CFBundleIdentifier:"org.citizen.sdk",CFBundleName:"CitizenSDK",CFBundlePackageType:"FMWK",CFBundleVersion:$version,CFBundleShortVersionString:$version,MinimumOSVersion:$minimum}' > "$resources/Info.plist"
+            plutil -convert xml1 "$resources/Info.plist"
+            cp -R "$project/chains" "$resources/chains"
+            if [ "$sdk" = macosx ]; then
+              ln -s A "$frame/Versions/Current"
+              for name in Headers Modules Resources CitizenSDK; do
+                ln -s "Versions/Current/$name" "$frame/$name"
+              done
+            fi
+            cmake -S core/cpp -B "$qr" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              "-DCMAKE_SYSTEM_NAME=$system" "-DCMAKE_OSX_SYSROOT=$sysroot" -DCMAKE_OSX_ARCHITECTURES=arm64 "-DCMAKE_OSX_DEPLOYMENT_TARGET=$minimum" \
+              "-DCITIZENSDK_ZXING_SOURCE_DIR=$CITIZENSDK_ZXING_SOURCE_DIR" "-DCITIZENSDK_DART_INCLUDE_DIR=$FLUTTER_ROOT/bin/cache/dart-sdk/include"
+            cmake --build "$qr" --parallel
+            libraries="$(node --input-type=module - "$CARGO_TARGET_DIR/$triple/release" "$qr" <<'SDK_APPLE_LIBRARIES'
+          import {lstatSync} from 'node:fs';
+          import {join} from 'node:path';
+          function appleLibraries(core,qr){
+            const files=[join(core,'libcitizensdk.a'),join(qr,'libcitizensdk_qr.a'),join(qr,'libcitizensdk_dart.a'),join(qr,'zxing/core/libZXing.a')];
+            for(const path of files){
+              const file=lstatSync(path);
+              if(!file.isFile()||!file.size)throw Error('Apple静态库缺失或为空：'+path);
+            }
+            return files;
+          }
+          console.log(appleLibraries(process.argv[2],process.argv[3]).join('\n'));
+          SDK_APPLE_LIBRARIES
+            )"
+            links=()
+            while IFS= read -r lib; do
+              links+=(-Xlinker -force_load -Xlinker "$lib")
+            done <<< "$libraries"
+            xcrun --sdk "$sdk" swiftc -swift-version 5 -parse-as-library -emit-library -emit-module -enable-library-evolution \
+              -module-name CitizenSDK -target "$swift_target" -sdk "$sysroot" -F "$slice" -I "$work/private" -Xcc "-I$content/Headers" \
+              -import-underlying-module -emit-module-path "$modules/$module.swiftmodule" -emit-module-interface-path "$modules/$module.swiftinterface" \
+              darwin/src/*.swift "${links[@]}" -framework Security -framework LocalAuthentication -framework AVFoundation -framework CoreVideo -framework ImageIO \
+              -lsqlite3 -lc++ -lz -liconv -lresolv -Xlinker -install_name -Xlinker @rpath/CitizenSDK.framework/CitizenSDK -o "$content/CitizenSDK"
+            frames+=(-framework "$frame")
+          done
+          xcodebuild -create-xcframework "${frames[@]}" -output "$output/darwin/CitizenSDK.xcframework"
+          mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/artifact"
+          cp -R "$output/." "$RUNNER_TEMP/native/"
+          if [ "$RUNNER_OS" = Windows ]; then tar --force-local -czf "$RUNNER_TEMP/artifact/公民SDK·Apple·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; else tar -czf "$RUNNER_TEMP/artifact/公民SDK·Apple·v$SDK_VERSION.tgz" -C "$RUNNER_TEMP/native" .; fi
+      - name: 独立运行Apple原宿主回归
+        env:
+          SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
+        run: |
+          set -euo pipefail
+          project="$SDK_WORK_DIRECTORY/source"
+          harness="$SDK_WORK_DIRECTORY/apple-tests"
+          public="$harness/Sources/CitizenSDKC/include"
+          qr="$SDK_WORK_DIRECTORY/macosx/qr"
+          mkdir -p "$public" "$harness/Sources/CitizenSDK" "$harness/Sources/CitizenSDKFlutter" "$harness/Tests/Host" "$harness/Tests/Flutter" "$harness/Artifacts"
+          cp include/citizensdk{,_types,_qr,_dart}.h "$public/"
+          printf '%s\n' '#include "citizensdk.h"' 'int citizensdk_test_anchor(void){return 0;}' > "$harness/Sources/CitizenSDKC/anchor.c"
+          for file in darwin/src/*.swift; do
+            { printf 'import CitizenSDKC\n'; cat "$file"; } > "$harness/Sources/CitizenSDK/${file##*/}"
+          done
+          printf '%s\n' '@_exported import CitizenSDKC' > "$harness/Sources/CitizenSDK/CitizenSDKCExports.swift"
+          cp darwin/flutter/*.swift "$harness/Sources/CitizenSDKFlutter/"
+          for file in darwin/tests/*.swift; do
+            case "${file##*/}" in flutter.swift) folder=Flutter ;; *) folder=Host ;; esac
+            cp "$file" "$harness/Tests/$folder/"
+          done
+          shopt -s nullglob
+          flutter=("$FLUTTER_ROOT"/bin/cache/artifacts/engine/darwin-*-release/FlutterMacOS.xcframework)
+          test "${#flutter[@]}" = 1
+          cp -R "${flutter[0]}" "$harness/Artifacts/"
+          flutter_slices=("$harness"/Artifacts/FlutterMacOS.xcframework/*/FlutterMacOS.framework)
+          test "${#flutter_slices[@]}" = 1
+          export SDK_TEST_PRIVATE="$SDK_WORK_DIRECTORY/private"
+          export SDK_TEST_CORE="$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcitizensdk.a"
+          export SDK_TEST_QR="$qr"
+          export SDK_TEST_FLUTTER_SLICE="$(dirname "${flutter_slices[0]}")"
+          cat > "$harness/Package.swift" <<'SDK_APPLE_TEST_PACKAGE'
+          // swift-tools-version: 5.9
+          import Foundation
+          import PackageDescription
+          let env = ProcessInfo.processInfo.environment
+          let flags: [SwiftSetting] = [.unsafeFlags(["-enable-testing", "-warnings-as-errors", "-strict-concurrency=complete", "-I", env["SDK_TEST_PRIVATE"]!])]
+          let qr = env["SDK_TEST_QR"]!
+          let archives = [env["SDK_TEST_CORE"]!, qr+"/libcitizensdk_qr.a", qr+"/libcitizensdk_dart.a", qr+"/zxing/core/libZXing.a"]
+          let link = archives.flatMap { ["-Xlinker", "-force_load", "-Xlinker", $0] }
+          let package = Package(name: "CitizenSDKAppleTests", platforms: [.macOS(.v14)], targets: [
+            .binaryTarget(name:"FlutterMacOS",path:"Artifacts/FlutterMacOS.xcframework"),
+            .target(name:"CitizenSDKC",publicHeadersPath:"include"),
+            .target(name:"CitizenSDK",dependencies:["CitizenSDKC"],swiftSettings:flags,
+              linkerSettings:[.unsafeFlags(link),.linkedFramework("Security"),.linkedFramework("LocalAuthentication"),.linkedFramework("AVFoundation"),.linkedFramework("CoreVideo"),.linkedFramework("ImageIO"),.linkedLibrary("c++"),.linkedLibrary("sqlite3")]),
+            .target(name:"CitizenSDKFlutter",dependencies:["CitizenSDK","FlutterMacOS"],swiftSettings:flags),
+            .testTarget(name:"CitizenSDKTests",dependencies:["CitizenSDK"],path:"Tests/Host",swiftSettings:flags),
+            .testTarget(name:"CitizenSDKFlutterTests",dependencies:["CitizenSDK","CitizenSDKFlutter","FlutterMacOS"],path:"Tests/Flutter",swiftSettings:flags,
+              linkerSettings:[.unsafeFlags(["-Xlinker","-rpath","-Xlinker",env["SDK_TEST_FLUTTER_SLICE"]!])])
+          ],swiftLanguageVersions:[.v5])
+          SDK_APPLE_TEST_PACKAGE
+          args=(--package-path "$harness" --configuration release --scratch-path "$harness/build")
+          swift build --build-tests "${args[@]}"
+          bundles=0
+          while IFS= read -r bundle; do
+            mkdir -p "$bundle/Contents/Resources"
+            cp -R "$project/chains" "$bundle/Contents/Resources/"
+            cp include/citizensdk.h "$bundle/Contents/Resources/"
+            cp core/tests/abi/c.c "$bundle/Contents/Resources/abi.c"
+            bundles=$((bundles+1))
+          done < <(find "$harness/build" -name '*.xctest' -type d)
+          test "$bundles" -gt 0
+          if [ "${CITIZENSDK_HARDWARE:-false}" = true ]; then
+            swift test --skip-build "${args[@]}" --filter HardwareTests 2>&1 | tee "$harness/xctest.log"
+          else
+            echo '宿主回归：物理相机与安全硬件验收由显式硬件组执行'
+            swift test --skip-build "${args[@]}" --skip HardwareTests 2>&1 | tee "$harness/xctest.log"
+          fi
+          node --input-type=module - "$harness/xctest.log" <<'SDK_XCTEST_REPORT'
+          import {readFileSync} from 'node:fs';
+          function xctestReport(output){
+            const cases=[...output.matchAll(/^Test Case '([^'\n]+)' (passed|failed|skipped) \([^\n]*\)\.\s*$/gmu)];
+            const totals=[...output.matchAll(/Test Suite '(?:All tests|Selected tests)' (passed|failed) at[^\n]*\n\s*Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures?\b/gu)];
+            const result={passed:0,failed:0,skipped:0};
+            for(const entry of cases)result[entry[2]]++;
+            const count=totals.reduce((sum,entry)=>sum+Number(entry[2]),0);
+            const skipped=totals.reduce((sum,entry)=>sum+Number(entry[3]||0),0);
+            if(!totals.length||count!==cases.length||skipped!==result.skipped||totals.some(entry=>entry[1]!=='passed'||Number(entry[4])!==0)
+              ||new Set(cases.map(entry=>entry[1])).size!==cases.length||!result.passed||result.failed)
+              throw Error('XCTest数量或结果不符：'+JSON.stringify(result));
+            return result;
+          }
+          console.log(JSON.stringify(xctestReport(readFileSync(process.argv[2],'utf8'))));
+          SDK_XCTEST_REPORT
+      - name: 执行Apple原生、Rust、Dart和构建合同回归
+        env:
+          SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
+          CITIZENSDK_TRANSACTION_DIAGNOSTICS: "1"
+        run: |
+          set -euo pipefail
+          work="$SDK_WORK_DIRECTORY"
+          project="$work/source"
+          qr="$work/macosx/qr"
+          fixture="$work/ffi.dylib"
+          node --input-type=module -e 'const m=await import((await import("node:url")).pathToFileURL(process.env.GITHUB_WORKSPACE+"/scripts/automation.mjs")); await m.runner(process.argv.slice(1));' header
+          xcrun --sdk macosx clang++ -std=c++17 -dynamiclib -fPIC -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror \
+            -Iinclude -Icore/cpp "-I$work/private" lib/test/cpp.cc \
+            "-Wl,-force_load,$CARGO_TARGET_DIR/aarch64-apple-darwin/release/libcitizensdk.a" \
+            "-Wl,-force_load,$qr/libcitizensdk_qr.a" "-Wl,-force_load,$qr/libcitizensdk_dart.a" "-Wl,-force_load,$qr/zxing/core/libZXing.a" \
+            -framework Security -framework SystemConfiguration -framework CoreFoundation -lsqlite3 -lc++ -lz -liconv -lresolv -o "$fixture"
+          xcrun --sdk macosx clang++ -std=c++17 -UNDEBUG -Wall -Wextra -Werror -Iinclude core/tests/cpp/contracts.cc "$fixture" -o "$work/cpp-contracts"
+          # C++合同从同一发行源码工程读取已装配的完整链规。
+          cd "$project"
+          "$work/cpp-contracts"
+          cargo test --manifest-path smoldot/Cargo.toml -p smoldot-light --lib --no-default-features --features std --locked runtime_query_tests -- --test-threads=1
+          cargo test --workspace --locked -- --include-ignored --test-threads=1
+          cat > analysis_options.yaml <<'SDK_DART_ANALYSIS'
+          include: package:flutter_lints/flutter.yaml
+          analyzer:
+            language:
+              strict-casts: true
+              strict-inference: true
+              strict-raw-types: true
+            errors:
+              invalid_use_of_visible_for_testing_member: error
+              missing_required_param: error
+              missing_return: error
+          linter:
+            rules:
+              avoid_dynamic_calls: false
+              directives_ordering: true
+              discarded_futures: true
+              prefer_final_locals: true
+              unawaited_futures: true
+          SDK_DART_ANALYSIS
+          "$FLUTTER_ROOT/bin/flutter" pub get --enforce-lockfile
+          "$FLUTTER_ROOT/bin/flutter" analyze --fatal-infos
+          "$FLUTTER_ROOT/bin/dart" run ffigen
+          cmp lib/platform/bind.dart "$GITHUB_WORKSPACE/lib/platform/bind.dart"
+          DYLD_INSERT_LIBRARIES="$fixture" CITIZENSDK_SOURCE_DIR="$project" CITIZENSDK_TEST_LIBRARY="$fixture" CITIZENSDK_TEST_WORK_DIR="$work" \
+            "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" "$FLUTTER_ROOT/bin/cache/flutter_tools.snapshot" \
+            test --no-pub --reporter=expanded lib/test
+          cd "$GITHUB_WORKSPACE"
+          CITIZENSDK_SOURCE_DIR="$project" node --test lib/test/build.test.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+          path: ${{ runner.temp }}/artifact
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - name: 保存官方增量缓存
+        if: ${{ always() && steps.cache.outcome == 'success' && steps.rust.outcome == 'success' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cache/rust
+            target/cache/gradle-home
+            target/cache/pub
+            target/cache/flutter
+            target/cache/sources
+            target/cache/native
+            target/cache/cmake
+            target/cache/gradle
+          key: sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-${{ hashFiles('Cargo.lock', 'pubspec.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: 清理本轮独占现场
+        if: ${{ always() && steps.build.outputs.work != '' }}
+        env:
+          PRODUCT_WORK: ${{ steps.build.outputs.work }}
+        run: |
+          workspace="$GITHUB_WORKSPACE"
+          if [ "$RUNNER_OS" = Windows ]; then workspace="$(cygpath -u "$workspace")"; fi
+          [[ "$PRODUCT_WORK" = "$workspace"/target/build/sdk-* ]]
+          rm -rf "$PRODUCT_WORK"
+  complete:
+    needs:
+      - select
+      - native
+    name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+    env:
+      SDK_VERSION: ${{ needs.select.outputs.version }}
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      zip_sha256: ${{ steps.build.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: tools
+        name: 读取本产品工具声明
+        run: |
+          for name in node rust flutter ndk gradle cmake; do
+            value="$(sed -n "s/.*$name:'\([^']*\)'.*/\1/p" scripts/config.mjs)"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_OUTPUT"
+          done
+          for name in sqlite openssl tpm2-tss zxing; do
+            value="$(sed -n "s/^\"$name\":{.*\"version\": \"\([^\"]*\)\".*/\1/p" scripts/config.mjs)"
+            printf '%s=%s\n' "${name//-/_}" "$value" >> "$GITHUB_OUTPUT"
+          done
+      - id: cache
+        name: 恢复官方增量缓存
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        timeout-minutes: 10
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cache/rust
+            target/cache/gradle-home
+            target/cache/pub
+            target/cache/flutter
+            target/cache/sources
+            target/cache/native
+            target/cache/cmake
+            target/cache/gradle
+          key: sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-${{ hashFiles('Cargo.lock', 'pubspec.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-${{ hashFiles('Cargo.lock', 'pubspec.lock') }}-
+            sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-
+            sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-
+          fail-on-cache-miss: false
+      - id: nodecache
+        name: 恢复官方Node缓存
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: sdk-node-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          check-latest: false
+      - if: ${{ steps.nodecache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: ${{ steps.nodecache.outputs.cache-primary-key }}
+      - id: rust
+        name: 准备官方Rust与二维码源码
+        env:
+          PRODUCT_RUST: ${{ steps.tools.outputs.rust }}
+        run: |
+          set -euo pipefail
+          tool_cache="$GITHUB_WORKSPACE/target/cache/native/tools"
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rust_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          if [ "$RUNNER_OS" = Windows ]; then tool_cache="$(cygpath -u "$tool_cache")"; cargo_home="$(cygpath -u "$cargo_home")"; rust_home="$(cygpath -u "$rust_home")"; fi
+          mkdir -p "$tool_cache/bin" "$tool_cache/rustup/toolchains" "$tool_cache/rustup/update-hashes" "$cargo_home/bin"
+          for binary in "$tool_cache/bin/"*; do
+            if [ -f "$binary" ] && [ ! -e "$cargo_home/bin/$(basename "$binary")" ] && [ ! -L "$cargo_home/bin/$(basename "$binary")" ]; then cp -p "$binary" "$cargo_home/bin/"; fi
+          done
+          # 沿用已有的准确版本目录；仅将其放入原缓存范围，不探测或升级工具版本。 / Reuse the existing exact-version directories, adding them only to the original cache scope; do not probe or upgrade tool versions.
+          for chain in "$rust_home/toolchains/$PRODUCT_RUST-"*; do
+            if [ -d "$chain" ] && [ ! -d "$tool_cache/rustup/toolchains/$(basename "$chain")" ]; then
+              cp -Rp "$chain" "$tool_cache/rustup/toolchains/"
+              if [ -f "$rust_home/update-hashes/$(basename "$chain")" ]; then cp -p "$rust_home/update-hashes/$(basename "$chain")" "$tool_cache/rustup/update-hashes/"; fi
+            fi
+          done
+          export PATH="$cargo_home/bin:$PATH"
+          export RUSTUP_HOME="$tool_cache/rustup"
+          if [ "$RUNNER_OS" = Windows ]; then RUSTUP_HOME="$(cygpath -m "$RUSTUP_HOME")"; fi
+          printf 'RUSTUP_HOME=%s\n' "$RUSTUP_HOME" >> "$GITHUB_ENV"
+          printf 'CARGO_TARGET_DIR=%s/target/cache/rust\nGRADLE_USER_HOME=%s/target/cache/gradle-home\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          cargo_bin="$cargo_home/bin"
+          if [ "$RUNNER_OS" = Windows ]; then cargo_bin="$(cygpath -m "$cargo_bin")"; fi
+          printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
+          if ! command -v rustup >/dev/null; then
+            curl --fail --location --proto '=https' --tlsv1.2 https://sh.rustup.rs -o "$RUNNER_TEMP/rustup.sh"
+            sh "$RUNNER_TEMP/rustup.sh" -y --profile minimal --default-toolchain none --no-modify-path
+          fi
+          rustup toolchain install "$PRODUCT_RUST" --profile minimal --no-self-update
+          # 已有可执行缓存直接复用，避免覆盖恢复后只读的官方工具。 / Reuse executable cache entries directly to avoid overwriting restored official tools that are read-only.
+          for name in rustup cargo rustc rustdoc; do
+            binary="$(command -v "$name")"
+            if [ ! -x "$tool_cache/bin/$(basename "$binary")" ]; then cp -p "$binary" "$tool_cache/bin/"; fi
+          done
+          mkdir -p target/cache/sources
+          node --input-type=module -e 'import {nativeSources} from "./scripts/config.mjs";for(const [name,value] of Object.entries(nativeSources))console.log([name,value.url,value.archive_root].join(" "))' > "$RUNNER_TEMP/native-sources.txt"
+          while read -r source url directory; do
+            case "$RUNNER_OS-$RUNNER_ARCH-$source" in *-zxing|Linux-ARM64-*|Windows-X64-sqlite) ;; *) continue ;; esac
+            if [ ! -d "target/cache/sources/$directory" ]; then
+              case "$url" in *.zip) archive="$RUNNER_TEMP/$source.zip" ;; *) archive="$RUNNER_TEMP/$source.tar.gz" ;; esac
+              curl --fail --location --proto '=https' --tlsv1.2 "$url" -o "$archive"
+              case "$archive" in *.zip) unzip -q "$archive" -d target/cache/sources ;; *) if [ "$RUNNER_OS" = Windows ]; then tar --force-local -xzf "$archive" -C target/cache/sources; else tar -xzf "$archive" -C target/cache/sources; fi ;; esac
+              # 原生源缺失或换版时只重建原生依赖，保留工具及Cargo增量产物。 / When native sources are missing or change version, rebuild only native dependencies, preserving tools and incremental Cargo artifacts.
+              case "$source" in sqlite|openssl|tpm2-tss) rm -rf target/cache/native/lib target/cache/native/include ;; esac
+              for old in target/cache/sources/"${directory%-*}"-*; do
+                if [ "$old" != "target/cache/sources/$directory" ]; then rm -rf "$old"; fi
+              done
+            fi
+          done < "$RUNNER_TEMP/native-sources.txt"
+          printf 'CITIZENSDK_ZXING_SOURCE_DIR=%s/target/cache/sources/zxing-cpp-3.1.1\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: 准备官方CMake
+        env:
+          PRODUCT_CMAKE: ${{ steps.tools.outputs.cmake }}
+        run: |
+          set -euo pipefail
+          # 已有同版程序直接使用；其它版本不覆盖，缺件才恢复或下载固定官方包。 / Use an existing program of the same version directly; do not overwrite other versions, and restore or download the pinned official package only if the required program is missing.
+          binary="$(command -v cmake || true)"
+          if [ -n "$binary" ]; then
+            version="$("$binary" --version)"
+            if [ "${version%%$'\n'*}" != "cmake version $PRODUCT_CMAKE" ]; then binary=; fi
+          fi
+          if [ -z "$binary" ]; then
+            case "$RUNNER_OS-$RUNNER_ARCH" in
+              Linux-X64) machine=linux-x86_64; format=tar.gz; executable=bin/cmake ;;
+              Linux-ARM64) machine=linux-aarch64; format=tar.gz; executable=bin/cmake ;;
+              macOS-ARM64) machine=macos-universal; format=tar.gz; executable=CMake.app/Contents/bin/cmake ;;
+              Windows-X64) machine=windows-x86_64; format=zip; executable=bin/cmake.exe ;;
+              *) exit 1 ;;
+            esac
+            package="cmake-$PRODUCT_CMAKE-$machine.$format"
+            binary="$GITHUB_WORKSPACE/target/cache/cmake/cmake-$PRODUCT_CMAKE-$machine/$executable"
+            if [ ! -x "$binary" ]; then
+              mkdir -p target/cache/cmake
+              curl --fail --location --proto '=https' --tlsv1.2 "https://github.com/Kitware/CMake/releases/download/v$PRODUCT_CMAKE/$package" -o "$RUNNER_TEMP/$package"
+              case "$package" in *.zip) unzip -qo "$RUNNER_TEMP/$package" -d target/cache/cmake ;; *) tar -xzf "$RUNNER_TEMP/$package" -C target/cache/cmake ;; esac
+            fi
+            test -x "$binary"
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then binary="$(cygpath -m "$binary")"; fi
+          printf '%s\n' "${binary%/*}" >> "$GITHUB_PATH"
+      - name: 准备官方Flutter
+        env:
+          PRODUCT_FLUTTER: ${{ steps.tools.outputs.flutter }}
+        run: |
+          if [ ! -x target/cache/flutter/bin/flutter ]; then git clone --depth 1 --branch "$PRODUCT_FLUTTER" https://github.com/flutter/flutter.git target/cache/flutter; fi
+          printf 'FLUTTER_ROOT=%s/target/cache/flutter\nPUB_CACHE=%s/target/cache/pub\n' "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: 准备官方Flutter宿主
+        run: "\"$FLUTTER_ROOT/bin/flutter\" precache --macos"
+      - name: 接收本轮唯一CC58版本和Cargo锁
+        env:
+          SDK_CC58: ${{ needs.select.outputs.cc58 }}
+          SDK_CHAIN: ${{ needs.select.outputs.chain }}
+        run: node scripts/automation.mjs selection
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+          path: ${{ runner.temp }}/previous
+      - name: 装配并验收本平台完整SDK
+        id: build
+        run: node scripts/automation.mjs package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+          path: ${{ steps.build.outputs.path }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - name: 保存官方增量缓存
+        if: ${{ always() && steps.cache.outcome == 'success' && steps.rust.outcome == 'success' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        continue-on-error: true
+        timeout-minutes: 10
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cache/rust
+            target/cache/gradle-home
+            target/cache/pub
+            target/cache/flutter
+            target/cache/sources
+            target/cache/native
+            target/cache/cmake
+            target/cache/gradle
+          key: sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.rust }}-${{ steps.tools.outputs.flutter }}-${{ steps.tools.outputs.ndk }}-${{ steps.tools.outputs.node }}-${{ steps.tools.outputs.gradle }}-${{ steps.tools.outputs.cmake }}-${{ steps.tools.outputs.sqlite }}-${{ steps.tools.outputs.openssl }}-${{ steps.tools.outputs.tpm2_tss }}-${{ steps.tools.outputs.zxing }}-${{ hashFiles('Cargo.lock', 'pubspec.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: 清理本轮SDK编译现场
+        continue-on-error: true
+        if: ${{ always() && steps.build.outputs.work != '' }}
+        env:
+          SDK_WORK_DIRECTORY: ${{ steps.build.outputs.work }}
+        run: |
+          [[ "${SDK_WORK_DIRECTORY%/*}" = "$GITHUB_WORKSPACE/target/build" && "${SDK_WORK_DIRECTORY##*/}" =~ ^sdk-[A-Za-z0-9]+$ ]]
+          test "$(cd "$SDK_WORK_DIRECTORY" && pwd -P)" = "$SDK_WORK_DIRECTORY"
+          rm -rf "$SDK_WORK_DIRECTORY"
+  consume_zip:
+    needs:
+      - select
+      - complete
+    name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+    runs-on: xcode-27
+    defaults:
+      run:
+        shell: bash
+    env:
+      SDK_VERSION: ${{ needs.select.outputs.version }}
+      ZIP_SHA256: ${{ needs.complete.outputs.zip_sha256 }}
+      SDK_PLATFORM: Apple
+      SDK_HOST: darwin
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: "false"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: tools
+        name: 读取工具声明
+        run: |
+          printf 'node=%s\n' "$(sed -n "s/.*node:'\([^']*\)'.*/\1/p" scripts/config.mjs)" >> "$GITHUB_OUTPUT"
+      - id: nodecache
+        name: 恢复官方Node缓存
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: sdk-node-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          check-latest: false
+      - if: ${{ steps.nodecache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: ${{ steps.nodecache.outputs.cache-primary-key }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+          path: ${{ runner.temp }}/candidate
+      - name: 准备 Linux 消费者的 GStreamer 运行库
+        if: env.SDK_KEY == 'linux-arm'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
+      - name: 解包本平台候选ZIP并验收公开入口
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then tmp="$(cygpath -u "$tmp")"; fi
+          work="$(mktemp -d "$tmp/sdk-consume-XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          archive="$tmp/candidate/公民SDK·$SDK_PLATFORM·v$SDK_VERSION.zip"
+          [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          if [ "$RUNNER_OS" = macOS ]; then
+            printf '%s  %s\n' "$ZIP_SHA256" "$archive" | shasum -a 256 -c -
+          else
+            printf '%s  %s\n' "$ZIP_SHA256" "$archive" | sha256sum -c -
+          fi
+          node scripts/automation.mjs consume "$tmp/candidate" "$work/installed" "$GITHUB_WORKSPACE"
+          if [ "$SDK_PLATFORM" = Apple ]; then
+            framework="$work/installed/darwin/CitizenSDK.xcframework/macos-arm64"
+            cat > "$work/consumer.c" <<'SDK_APPLE_CONSUMER'
+          #include <CitizenSDK/citizensdk.h>
+          int main(void) {
+            return citizensdk_abi_version() == CITIZENSDK_ABI_VERSION ? 0 : 1;
+          }
+          SDK_APPLE_CONSUMER
+            xcrun --sdk macosx clang -arch arm64 -std=c11 "$work/consumer.c" \
+              -F "$framework" -framework CitizenSDK -Wl,-rpath,"$framework" -o "$work/sdk-consumer"
+            "$work/sdk-consumer"
+            exit
+          fi
+          if [ "$SDK_PLATFORM" = Android ]; then
+            sdk="$work/installed/android"
+            aar="$sdk/citizensdk.aar"
+            unzip -p "$aar" classes.jar > "$work/classes.jar"
+            for library in libcitizensdk.so libcitizensdk_jni.so; do
+              unzip -p "$aar" "jni/arm64-v8a/$library" > "$work/$library"
+              cmp "$work/$library" "$sdk/src/main/jniLibs/arm64-v8a/$library"
+              readelf -h "$work/$library" > "$work/$library.header"
+              grep -Eq 'Machine:[[:space:]]*AArch64' "$work/$library.header"
+            done
+            cat > "$work/SdkConsumer.java" <<'SDK_ANDROID_CONSUMER'
+          import org.citizen.sdk.CitizenSdk;
+          public final class SdkConsumer {
+              public static Object readCapabilities(CitizenSdk sdk) {
+                  return sdk.getCapabilities();
+              }
+          }
+          SDK_ANDROID_CONSUMER
+            javac -cp "$work/classes.jar" -d "$work" "$work/SdkConsumer.java"
+            exit
+          fi
+          prefix="$work/installed/$SDK_HOST"
+          state="$work/state"
+          if [ "$RUNNER_OS" = Windows ]; then
+            prefix="$(cygpath -m "$prefix")"
+            state="$(cygpath -m "$state")"
+          fi
+          node --input-type=module -e 'const m=await import((await import("node:url")).pathToFileURL(process.env.GITHUB_WORKSPACE+"/scripts/automation.mjs")); await m.runner(process.argv.slice(1));' test-directory "$state"
+          cmake -S "$SDK_HOST/consumer" -B "$work/consumer" -DCMAKE_BUILD_TYPE=Release \
+            "-DCITIZENSDK_PLATFORM=$SDK_PLATFORM" "-DCITIZENSDK_CONSUMER_VERSION=$SDK_VERSION" \
+            "-DCITIZENSDK_CONSUMER_PREFIX=$prefix" "-DCITIZENSDK_TEST_WORK_DIR=$state" \
+            "-DCITIZENSDK_ASSET_DIR=$prefix/share/citizensdk/chains"
+          cmake --build "$work/consumer" --config Release --parallel
+          ctest --test-dir "$work/consumer" -C Release --no-tests=error --output-on-failure
+  publish:
+    needs:
+      - select
+      - complete
+      - consume_zip
+    name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+    runs-on: xcode-27
+    timeout-minutes: 240
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SDK_VERSION: ${{ needs.select.outputs.version }}
+      ZIP_SHA256: ${{ needs.complete.outputs.zip_sha256 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: tools
+        name: 读取工具声明
+        run: |
+          printf 'node=%s\n' "$(sed -n "s/.*node:'\([^']*\)'.*/\1/p" scripts/config.mjs)" >> "$GITHUB_OUTPUT"
+      - id: nodecache
+        name: 恢复官方Node缓存
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: sdk-node-${{ runner.os }}-${{ runner.arch }}-${{ steps.tools.outputs.node }}
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: ${{ steps.tools.outputs.node }}
+          check-latest: false
+      - if: ${{ steps.nodecache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.tool_cache }}/node/${{ steps.tools.outputs.node }}
+          key: ${{ steps.nodecache.outputs.cache-primary-key }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: 公民SDK·Apple·v${{ needs.select.outputs.version }}
+          path: ${{ runner.temp }}/candidate
+      - name: 核对即将发布的同一候选ZIP
+        run: |
+          set -euo pipefail
+          name="公民SDK·$SDK_PLATFORM·v$SDK_VERSION"
+          artifact="$RUNNER_TEMP/candidate"
+          [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$ZIP_SHA256" "$artifact/$name.zip" | shasum -a 256 -c -
+          printf 'SDK_NAME=%s\n' "$name" >> "$GITHUB_ENV"
+      - name: 生成并核对正式Release与Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_ARTIFACT_DIRECTORY: ${{ runner.temp }}/candidate
+        run: |
+          set -euo pipefail
+          encoded="$(jq -rn --arg name "$SDK_NAME" '$name|@uri')"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/sdk-releases.json"
+          previous="$(jq '[.[][]|select(.tag_name==env.SDK_NAME)]' "$RUNNER_TEMP/sdk-releases.json")"
+          test "$(printf '%s' "$previous" | jq length)" -le 1
+          if [ "$(printf '%s' "$previous" | jq length)" -eq 1 ]; then
+            proof="$(printf '%s' "$previous" | jq '.[0].body|fromjson')"
+            old_run="$(printf '%s' "$proof" | jq -r .producer_run_id)"
+            old_attempt="$(printf '%s' "$proof" | jq -r .producer_run_attempt)"
+            old_sha="$(printf '%s' "$proof" | jq -r .git_commit_sha)"
+            printf '%s' "$proof" | jq -e '.product_id=="citizensdk" and .platform==env.SDK_KEY and .software_version==env.SDK_VERSION' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$old_run/attempts/$old_attempt" | jq -e --arg sha "$old_sha" '.status=="completed" and .conclusion!="success" and .head_sha==$sha and .path==".github/workflows/apple.yml"' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$encoded" | jq -e --arg sha "$old_sha" '.object.type=="commit" and .object.sha==$sha' >/dev/null
+            gh release delete "$SDK_NAME" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
+          # GraphQL变量由gh参数传入，查询字符串必须保持原文。 / GraphQL variables are passed from gh parameters, and the query string must remain in the original text.
+          # shellcheck disable=SC2016
+          ref="$(gh api graphql -f query='query($owner:String!,$repo:String!,$tag:String!){repository(owner:$owner,name:$repo){ref(qualifiedName:$tag){target{oid}}}}' -f owner="$GITHUB_REPOSITORY_OWNER" -f repo="${GITHUB_REPOSITORY#*/}" -f tag="refs/tags/$SDK_NAME" --jq '.data.repository.ref.target.oid // ""')"
+          test -z "$ref"
+          tag_created=false
+          rollback() {
+            release_status=$?
+            id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]|select(.tag_name==env.SDK_NAME and .target_commitish==env.GITHUB_SHA)|select((.body|fromjson?|.producer_run_id)==(env.GITHUB_RUN_ID|tonumber))|.id')"
+            if [ -n "$id" ]; then gh release delete "$SDK_NAME" --repo "$GITHUB_REPOSITORY" --yes || printf '本次Release撤销未完成\n' >&2; fi
+            if [ "$tag_created" = true ]; then
+              if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$encoded" --jq .object.sha | grep -Fxq "$GITHUB_SHA"; then
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$encoded" || printf '本次Tag撤销未完成\n' >&2
+              fi
+            fi
+            exit "$release_status"
+          }
+          trap rollback ERR
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$SDK_NAME" -f sha="$GITHUB_SHA" > "$RUNNER_TEMP/sdk-tag.json"
+          tag_created=true
+          jq -e '.object.sha==env.GITHUB_SHA' "$RUNNER_TEMP/sdk-tag.json" >/dev/null
+          # GitHub会规范化下载文件名；官方label保留准确的产品、平台和版本显示名。 / GitHub will standardize the download file name; the official label retains the accurate product, platform and version display name.
+          files=()
+          for file in "$SDK_ARTIFACT_DIRECTORY/"*; do files+=("$file#$(basename "$file")"); done
+          gh release create "$SDK_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" --verify-tag --target "$GITHUB_SHA" --title "$SDK_NAME" --notes-file "$SDK_ARTIFACT_DIRECTORY/$SDK_NAME.json" --draft
+          back="$RUNNER_TEMP/sdk-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$back"
+          gh release view "$SDK_NAME" --repo "$GITHUB_REPOSITORY" --json assets > "$RUNNER_TEMP/sdk-assets.json"
+          for file in "$SDK_ARTIFACT_DIRECTORY/"*; do
+            label="$(basename "$file")"
+            remote="$(jq -er --arg label "$label" '[.assets[]|select(.label==$label and .state=="uploaded")]|if length==1 then .[0].name else error("附件标签不唯一") end' "$RUNNER_TEMP/sdk-assets.json")"
+            gh release download "$SDK_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$remote" --output "$back/$label"
+            cmp "$file" "$back/$label"
+          done
+          gh release edit "$SDK_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$encoded" | jq -e '.draft==false and .prerelease==false and .published_at!=null and .name==env.SDK_NAME and .tag_name==env.SDK_NAME and .target_commitish==env.GITHUB_SHA and (.assets|length)==3' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$encoded" | jq -e '.object.type=="commit" and .object.sha==env.GITHUB_SHA' >/dev/null
+          trap - ERR
+  records:
+    needs:
+      - select
+      - native
+      - complete
+      - consume_zip
+      - publish
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    name: 公民SDK·Apple·收尾
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: write
+    env:
+      SDK_RESULTS: "{\"select\":\"${{ needs.select.result }}\",\"native\":\"${{ needs.native.result }}\",\"complete\":\"${{ needs.complete.result }}\",\"consume_zip\":\"${{ needs.consume_zip.result }}\",\"publish\":\"${{ needs.publish.result }}\"}"
+    steps:
+      - name: 保留最新成功失败记录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/$SDK_WORKFLOW/runs?per_page=100" > "$RUNNER_TEMP/runs.json"
+          result="$(jq -r 'if all(.[]; .=="success") then "success" else "failure" end' <<<"$SDK_RESULTS")"
+          jq --argjson current "$GITHUB_RUN_ID" --arg result "$result" '
+            [.[].workflow_runs[] | select(.status=="completed" or .id==$current) |
+             . + {state:(if .id==$current then $result elif .conclusion=="success" then "success" else "failure" end)}] |
+            group_by(.state) | map(max_by(.run_number).id)' "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/keep.json"
+          jq -r --argjson current "$GITHUB_RUN_ID" --slurpfile keep "$RUNNER_TEMP/keep.json" '
+            [.[].workflow_runs[] | select(.status=="completed" and .id!=$current)][] |
+            select(.id as $id | $keep[0] | index($id) | not) | .id' "$RUNNER_TEMP/runs.json" |
+          while IFS= read -r run; do gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$run"; done
+          repo="repos/$GITHUB_REPOSITORY"
+          releases="$(gh api --paginate --slurp "$repo/releases?per_page=100")"
+          obsolete="$(jq -r '
+            [.[][] | select((.tag_name // "")|startswith(("公民SDK·"+env.SDK_PLATFORM+"·v")))
+              | . + {proof:(.body|fromjson)}
+              | if .proof.product_id=="citizensdk" and .proof.platform==env.SDK_KEY
+                and (.proof.git_commit_sha|test("^[0-9a-f]{40}$"))
+                and .target_commitish==.proof.git_commit_sha
+                and .tag_name==(("公民SDK·"+env.SDK_PLATFORM+"·v")+.proof.software_version)
+                and (.id|type)=="number" then . else error("SDK历史Release归属不符") end]
+            | (map(select(.draft==false and .prerelease==false and .published_at!=null))
+               | max_by([.published_at,.id]) | .id) as $latest
+            | .[] | select(.id!=$latest) | [.id,(.tag_name|@uri),.proof.git_commit_sha] | @tsv' <<< "$releases")"
+          gone() {
+            local path="$1" reply status
+            for attempt in 1 2 3; do
+              status=0
+              reply="$(gh api --method GET --include --silent "$path" 2>&1)" || status=$?
+              if [ "$status" -ne 0 ] && grep -Eq '^HTTP/[0-9.]+[[:space:]]+404([[:space:]]|$)' <<< "$reply"; then return; fi
+              if [ "$status" -ne 0 ] || [ "$attempt" -eq 3 ]; then echo "无法确认旧SDK交付已删除：$path" >&2; return 1; fi
+              sleep 1
+            done
+          }
+          if [ -n "$obsolete" ]; then
+            while IFS=$'\t' read -r id tag sha; do
+              path="$repo/git/ref/tags/$tag"
+              if ref="$(gh api "$path")"; then
+                jq -e --arg sha "$sha" '.object.type=="commit" and .object.sha==$sha' <<< "$ref" >/dev/null
+                gh api --method DELETE "$repo/git/refs/tags/$tag"
+              fi
+              gone "$path"
+              gh api --method DELETE "$repo/releases/$id"
+              gone "$repo/releases/$id"
+            done <<< "$obsolete"
+          fi
+defaults:
+  run:
+    shell: bash

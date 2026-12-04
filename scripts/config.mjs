@@ -12,7 +12,7 @@ export const manifest=Object.freeze({
 });
 export function describeConfiguration(){return JSON.parse(JSON.stringify(manifest));}
 
-// SDK是唯一公开平台；其它名称仅为包内真实宿主编译目标。 / SDK is the only public platform; other names are only the real host compilation targets in the package.
+// 四个平台各自拥有版本、验收和交付，不等待其它平台。 / Each platform owns its version, validation and release.
 export const repository='crcfrcn/citizensdk';
 // 共享交易认证核心的源码仓库；构建时优先复用本机公民链源码。 / Share the source code repository of the transaction authentication core; reuse the native CitizenChain source code when building.
 export const chainRepository='crcfrcn/citizenchain';
@@ -27,7 +27,18 @@ export const nativeSources=Object.freeze({
 });
 
 // 本产品Workflow坐标声明。 / Workflow-coordinate declarations for this product.
-export const workflows=Object.freeze({"sdk":"sdk.yml"});
+export const platforms=Object.freeze({
+ android:Object.freeze({name:'Android',host:'android',runner:'ubuntu-24.04',workflow:'android.yml'}),
+ apple:Object.freeze({name:'Apple',host:'darwin',runner:'xcode-27',workflow:'apple.yml'}),
+ windows:Object.freeze({name:'Windows',host:'windows',runner:'windows-2025',workflow:'windows.yml'}),
+ 'linux-arm':Object.freeze({name:'LinuxARM',host:'linux',runner:'ubuntu-24.04-arm',workflow:'linuxarm.yml'})
+});
+export const workflows=Object.freeze(Object.fromEntries(Object.entries(platforms).map(([key,value])=>[key,value.workflow])));
+export function platformDetails(platform){
+ const value=Object.hasOwn(platforms,platform)&&platforms[platform];
+ if(!value)throw Error('SDK平台无效：'+platform);
+ return value;
+}
 
 // 只返回声明数据；派发与观察归通用调用方，版本及交付归本仓YAML。 / Return declaration data only; the shared caller owns dispatch/observation, and this repository's YAML owns versions and delivery.
 export function describeAction({flow,platform}){
