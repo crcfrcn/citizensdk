@@ -418,7 +418,7 @@ export function assemblePackage({source,native,output,version,platform,protocol,
   cpSync(join(native,'android'),join(output,'android'),{recursive:true});
   mkdirSync(join(output,'core'),{recursive:true});cpSync(join(source,'core/cpp'),join(output,'core/cpp'),{recursive:true});
  }
- else if(platform==='apple')cpSync(join(native,'darwin'),join(output,'darwin'),{recursive:true});
+ else if(platform==='apple')cpSync(join(native,'darwin'),join(output,'darwin'),{recursive:true,verbatimSymlinks:true});
  else cpSync(native,join(output,platformDetails(platform).host),{recursive:true});
  if(['android','apple'].includes(platform)){
   mkdirSync(join(output,'testing/macos'),{recursive:true});cpSync(fixture,join(output,'testing/macos/ffi.dylib'));

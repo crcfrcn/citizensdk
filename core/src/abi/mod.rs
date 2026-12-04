@@ -346,13 +346,13 @@ pub(crate) fn diagnose_start<T>(
             format!("CitizenSDK start panicked at {}", step.get().token()),
         ))
     });
-    #[cfg(target_os="android")]
+    #[cfg(any(target_os="android",target_os="windows"))]
     if let Err(error)=&result { emit_start_failure(step.get(),error); }
     result
 }
 
 // 校验原因只匹配Core固定模板，未知内容统一OTHER；原异常、标识和数据库正文从不进入日志。 / Match only fixed Core templates; never log original errors, identities or database content.
-#[cfg(all(feature="chain",any(target_os="android",test)))]
+#[cfg(all(feature="chain",any(target_os="android",target_os="windows",test)))]
 fn start_failure_line(step:StartStep,error:&FfiError)->String {
     let message=error.message.strip_prefix("integrity: ").unwrap_or(&error.message);
     let reason=match message {
@@ -389,6 +389,14 @@ fn emit_start_failure(step:StartStep,error:&FfiError) {
         // SAFETY: 固定标签和闭集记录均为本次调用期间有效、以NUL终止的只读字节。 / Both buffers are live NUL-terminated immutable bytes for this call.
         unsafe {__android_log_write(4,b"CitizenSDK\0".as_ptr().cast(),line.as_ptr());}
     }
+}
+
+// Windows原生消费者通过stderr接收同一闭集诊断，写入失败不改变原错误。
+// Windows consumers receive the same closed diagnostic; logging cannot replace the original result.
+#[cfg(all(feature="chain",target_os="windows"))]
+fn emit_start_failure(step:StartStep,error:&FfiError) {
+    use std::io::Write;
+    let _=writeln!(std::io::stderr().lock(),"CitizenSDK {}",start_failure_line(step,error));
 }
 
 /// 平台通道在方法参数解码前接纳准确序号；无业务、设备或网络副作用。 / The platform channel accepts the accurate serial number before decoding the method parameters; there are no business, equipment or network side effects.

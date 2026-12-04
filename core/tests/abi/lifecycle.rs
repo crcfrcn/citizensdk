@@ -518,3 +518,17 @@ fn startup_failure_diagnostics_are_closed_and_keep_original_errors() {
     assert!(!line.contains("synthetic private payload"));
     assert!(line.len()<256);
 }
+
+
+#[cfg(feature = "chain")]
+#[test]
+fn invalid_argument_start_diagnostics_keep_each_stage_without_error_payloads() {
+    for step in [StartStep::Restore,StartStep::Begin,StartStep::PublishBegin,StartStep::ProviderStart,
+                 StartStep::Refresh,StartStep::Complete,StartStep::Services,StartStep::PublishComplete] {
+        let original=FfiError::new(CitizenSdkErrorCode::InvalidArgument,"synthetic private argument");
+        let error=diagnose_start::<()>(&Cell::new(step),||panic!("ordinary errors must not converge panic"),||Err(original.clone())).unwrap_err();
+        assert_eq!(error,original);
+        assert_eq!(start_failure_line(step,&error),format!("method=start phase=COMPLETE code=1 stage=2 point={} reason=OTHER",step.token()));
+        assert!(!start_failure_line(step,&error).contains("synthetic private argument"));
+    }
+}
