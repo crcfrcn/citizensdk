@@ -171,7 +171,7 @@ static citizensdk_request_id_t accept_request(
 
 static citizensdk_result_handle_t await_result(
     completion_t *completion, citizensdk_request_id_t request,
-    citizensdk_error_code_t expected_error) {
+    citizensdk_error_code_t expected_error, const char *operation) {
   const ULONGLONG deadline = GetTickCount64() + UINT64_C(60000);
   AcquireSRWLockExclusive(&completion->lock);
   while (completion->count == 0) {
@@ -183,6 +183,13 @@ static citizensdk_result_handle_t await_result(
                                     timeout, 0));
   }
   CHECK(completion->count == 1 && completion->request == request);
+  /* 只报告固定操作名和公开枚举；原错误码断言保持。 / Report only fixed operation names and public enums; preserve the error check. */
+  if (completion->info.error_code != expected_error) {
+    fprintf(stderr,
+            "CitizenSDK C consumer operation=%s expected_error=%d actual_error=%d result_kind=%u\n",
+            operation, (int)expected_error, (int)completion->info.error_code,
+            (unsigned)completion->info.kind);
+  }
   CHECK(completion->info.error_code == expected_error);
   if (expected_error == CITIZENSDK_OK) {
     CHECK(completion->info.kind == CITIZENSDK_RESULT_EMPTY);
@@ -303,12 +310,12 @@ int wmain(int argc, wchar_t **argv) {
   prepare(&completion);
   citizensdk_request_id_t request = accept_request(sdk, citizensdk_get_finalized_head);
   citizensdk_result_handle_t result =
-      await_result(&completion, request, CITIZENSDK_ERROR_NOT_READY);
+      await_result(&completion, request, CITIZENSDK_ERROR_NOT_READY, "get_finalized_head");
   release_result(result);
 
   prepare(&completion);
   request = accept_request(sdk, citizensdk_start);
-  result = await_result(&completion, request, CITIZENSDK_OK);
+  result = await_result(&completion, request, CITIZENSDK_OK, "start");
   release_result(result);
   CHECK(citizensdk_get_lifecycle(sdk, &lifecycle) == CITIZENSDK_OK);
   CHECK(lifecycle == CITIZENSDK_LIFECYCLE_RUNNING);
@@ -317,7 +324,7 @@ int wmain(int argc, wchar_t **argv) {
 
   prepare(&completion);
   request = accept_request(sdk, citizensdk_stop);
-  result = await_result(&completion, request, CITIZENSDK_OK);
+  result = await_result(&completion, request, CITIZENSDK_OK, "stop");
   CHECK(citizensdk_get_lifecycle(sdk, &lifecycle) == CITIZENSDK_OK);
   CHECK(lifecycle == CITIZENSDK_LIFECYCLE_STOPPED);
   /* Host-backed stop 的成功结果就是公开合同中的 durable checkpoint 完成点。 / The successful result of Host-backed stop is the durable checkpoint completion point in the public contract. */

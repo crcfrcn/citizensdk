@@ -57,7 +57,7 @@ void main() {
   test('第一方源码目录不超过三级，lib仅保留一级功能目录', () {
     const excluded = {
       '.git',
-      '.github', // GitHub工具配置在下方按唯一sdk.yml单独检查。 / The GitHub tool configuration is checked separately by the unique sdk.yml below.
+      '.github', // GitHub工具配置在下方按四个平台工作流单独检查。 / Check the four platform workflows separately below.
       'target',
       'build',
       '.dart_tool',
@@ -107,7 +107,7 @@ void main() {
             )
             .toList()
           ..sort();
-    expect(workflows, ['sdk.yml']);
+    expect(workflows, ['android.yml', 'apple.yml', 'linuxarm.yml', 'windows.yml']);
     visit(Directory('.'), 0);
     for (final name in ['api', 'models', 'platform']) {
       expect(Directory('lib/test/$name').existsSync(), isFalse);

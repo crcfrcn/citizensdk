@@ -701,7 +701,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then tmp="$(cygpath -u "$tmp")"; fi
           work="$(mktemp -d "$tmp/sdk-consume-XXXXXXXX")"
           trap 'rm -rf -- "$work"' EXIT
-          archive="$tmp/candidate/公民SDK·$SDK_PLATFORM·v$SDK_VERSION.zip"
+          archive="$tmp/candidate/公民SDK·${SDK_PLATFORM}·v${SDK_VERSION}.zip"
           [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
           if [ "$RUNNER_OS" = macOS ]; then
             printf '%s  %s\n' "$ZIP_SHA256" "$archive" | shasum -a 256 -c -
@@ -801,7 +801,7 @@ jobs:
       - name: 核对即将发布的同一候选ZIP
         run: |
           set -euo pipefail
-          name="公民SDK·$SDK_PLATFORM·v$SDK_VERSION"
+          name="公民SDK·${SDK_PLATFORM}·v${SDK_VERSION}"
           artifact="$RUNNER_TEMP/candidate"
           [[ "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
           printf '%s  %s\n' "$ZIP_SHA256" "$artifact/$name.zip" | shasum -a 256 -c -
