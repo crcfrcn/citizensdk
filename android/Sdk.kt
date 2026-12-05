@@ -243,6 +243,7 @@ internal object Bindings {
     @JvmStatic external fun nativeCommitPreparedWallet(bridge: Long, token: Long): Long
     @JvmStatic external fun nativeReleasePreparedWallet(bridge: Long, token: Long)
     @JvmStatic external fun nativeDestroy(bridge: Long)
+    @JvmStatic external fun nativeEstimateFee(bridge:Long,result:Long,low:Long,high:Long):Array<CitizenU128>
     @JvmStatic external fun nativeReadResult(bridge:Long,result:Long):Any?
     @JvmStatic external fun nativeReleaseCompletion(bridge:Long,result:Long,keep:Boolean)
 
@@ -1085,6 +1086,13 @@ class CitizenFeeSnapshot(
     val minimumFeeFen: CitizenU128,
     val existentialDepositFen: CitizenU128,
     val FLAT_FEE: CitizenU128,
+)
+
+/** 同一次Core费用快照的估算投影；舍入和最低自付金额由Core计算。 */
+class CitizenFeeEstimate(
+    val snapshot: CitizenFeeSnapshot,
+    val feeFen: CitizenU128,
+    val minimumSelfPayFen: CitizenU128,
 )
 
 class CitizenWalletAccount(
@@ -2726,6 +2734,14 @@ class CitizenSdk private constructor(
         request({ (call { Bindings.nativeGetFeeSnapshot(it) }) }) { (it.value as CitizenFeeSnapshot) }
 
     /** 所有目录事实均来自同一次Core快照，冷钱包同样满足初始化门禁。 / All directory facts come from the same Core snapshot; cold wallets satisfy the same initialization checks. */
+    /** 在结果仍归当前请求所有时调用Core估算，随后由原路由释放结果。 */
+    fun estimateFee(amountFen: CitizenU128): CompletableFuture<CitizenFeeEstimate> =
+        request({ call { Bindings.nativeGetFeeSnapshot(it) } }) { result ->
+            val values = call { Bindings.nativeEstimateFee(it, result.handle, amountFen.low, amountFen.high) }
+            check(values.size == 2) { "Core returned an invalid fee estimate" }
+            CitizenFeeEstimate(result.value as CitizenFeeSnapshot, values[0], values[1])
+        }
+
     fun getWalletState(): CitizenSdkOperation<CitizenWalletState> =
         requestOperation({ (call { Bindings.nativeGetWalletState(it) }) }) { (it.value as CitizenWalletState) }
 

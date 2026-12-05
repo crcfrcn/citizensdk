@@ -973,6 +973,13 @@ public struct CitizenFeeSnapshot: Equatable, Sendable {
     public let FLAT_FEE: CitizenU128
 }
 
+/// 同一份Core费用快照的估算结果；不在Swift复制收费算法。
+public struct CitizenFeeEstimate: Equatable, Sendable {
+    public let snapshot: CitizenFeeSnapshot
+    public let feeFen: CitizenU128
+    public let minimumSelfPayFen: CitizenU128
+}
+
 public struct CitizenWalletAccount: Equatable, Sendable {
     public let index: UInt32
     public let accountID: Data
@@ -5251,6 +5258,21 @@ var account = try core.cAccount((InputLimits.accountID(accountID)))
     public func feeSnapshot() async throws -> CitizenFeeSnapshot {
         let core=self.core
  return try await (core.begin(accept: { citizensdk_get_best_fee_snapshot(core.handle, $0) }, decode: Read.fee)).value() }
+    /// 在原请求释放结果前取得Core估算，沿用同一快照和精确u128。
+    public func estimateFee(amountFen: CitizenU128) async throws -> CitizenFeeEstimate {
+        let core = self.core
+        return try await core.begin(accept: { citizensdk_get_best_fee_snapshot(core.handle, $0) }, decode: { result in
+            let snapshot = try Read.fee(result)
+            var amount = citizensdk_u128_t()
+            amount.low = amountFen.low; amount.high = amountFen.high
+            var fee = citizensdk_u128_t(), minimum = citizensdk_u128_t()
+            try Checks.requireOK(citizensdk_result_estimate_fee(result, amount, &fee, &minimum), "Core fee estimation failed")
+            return CitizenFeeEstimate(snapshot: snapshot,
+                feeFen: CitizenU128(low: fee.low, high: fee.high),
+                minimumSelfPayFen: CitizenU128(low: minimum.low, high: minimum.high))
+        }).value()
+    }
+
     public func walletState() throws -> CitizenSDKOperation<CitizenWalletState> {
         let core=self.core
  return try (core.begin(accept: { citizensdk_get_wallet_state(core.handle, $0) }, decode: Read.walletState)) }

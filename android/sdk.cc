@@ -4190,6 +4190,27 @@ jobject native_capabilities(JNIEnv *env, jclass, jlong raw) {
   auto bridge = bridge_from(env, raw);
   return bridge ? read_capabilities(env, bridge->handle()) : nullptr;
 }
+jobjectArray native_estimate_fee(JNIEnv *env, jclass, jlong raw, jlong result,
+                               jlong low, jlong high) {
+  auto bridge = bridge_from(env, raw);
+  if (!bridge) return nullptr;
+  try {
+    const citizensdk_u128_t input{static_cast<uint64_t>(low), static_cast<uint64_t>(high)};
+    citizensdk_u128_t fee{}, minimum{};
+    require(env, citizensdk_result_estimate_fee(static_cast<uint64_t>(result), input, &fee, &minimum));
+    auto clazz = type(env, "org/citizen/sdk/CitizenU128");
+    auto values = env->NewObjectArray(2, clazz, nullptr);
+    checked(env);
+    auto fee_value = amount(env, fee), minimum_value = amount(env, minimum);
+    env->SetObjectArrayElement(values, 0, fee_value);
+    env->SetObjectArrayElement(values, 1, minimum_value);
+    env->DeleteLocalRef(fee_value); env->DeleteLocalRef(minimum_value); env->DeleteLocalRef(clazz);
+    checked(env);
+    return values;
+  } catch (const JavaFailure &) { return nullptr; }
+  catch (...) { throw_sdk(env, CITIZENSDK_ERROR_INTERNAL, "Core fee estimation failed"); return nullptr; }
+}
+
 jobject native_read_result(JNIEnv *env, jclass, jlong raw, jlong result) {
   auto bridge = bridge_from(env, raw);
   return bridge ? read_result(env, bridge.get(), static_cast<uint64_t>(result))
@@ -5753,6 +5774,8 @@ void native_complete_vault_status(JNIEnv *env, jclass, jlong raw,
 }
 
 const JNINativeMethod kMethods[] = {
+    {const_cast<char *>("nativeEstimateFee"), const_cast<char *>("(JJJJ)[Lorg/citizen/sdk/CitizenU128;"),
+     reinterpret_cast<void *>(native_estimate_fee)},
     {const_cast<char *>("nativeReadResult"),
      const_cast<char *>("(JJ)Ljava/lang/Object;"),
      reinterpret_cast<void *>(native_read_result)},
