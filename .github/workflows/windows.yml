@@ -119,7 +119,7 @@ jobs:
       - name: 运行 Rust 回归
         run: |
           set -euo pipefail
-          RUSTFLAGS="$RUSTFLAGS -l static:-bundle=sqlite3" \
+          RUSTFLAGS="$RUSTFLAGS -l static=sqlite3" \
             cargo +1.97.1 test --locked --manifest-path "$SDK_DIR/Cargo.toml" --lib
       - name: 准备 ZXing
         run: |
