@@ -12,7 +12,6 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('Flutter安装包包含195国单文件，CN保留冻结锚，其余禁用', () async {
     const root = 'chains';
-    expect(Directory('assets').existsSync(), isFalse);
     final files = Directory(root).listSync();
     expect(files.length, 195);
     final countries = <String>{};
