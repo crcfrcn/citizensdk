@@ -6,7 +6,7 @@ Copyright (c) 2024 VoyagerRhett
 CitizenSDK is distributed as a collection of components with different
 licenses. No single license replaces the component-specific terms below.
 
-1. CitizenSDK-authored Rust, C/C++, Dart, platform adapters, build orchestration,
+1. CitizenSDK-authored Rust, native platform code, build orchestration,
    and the sr25519 signer component are licensed under the MIT License. The
    complete text is in LICENSE-MIT.
 

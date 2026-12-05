@@ -1,0 +1,306 @@
+name: 公民SDK·macOS
+run-name: 公民SDK·macOS · ${{ github.run_number }}
+on:
+  workflow_dispatch: {}
+concurrency:
+  group: citizensdk-macos
+  cancel-in-progress: false
+permissions:
+  contents: write
+env:
+  SDK_NAME: macOS
+  SDK_DIR: macos
+  SDK_KEY: macos
+  CHAIN_COMMIT: 3b939a19c53d3693868818d3f67c47948d2f2f58
+  PYTHON: python3
+jobs:
+  release:
+    runs-on: xcode-27
+    defaults:
+      run:
+        shell: bash
+        working-directory: citizensdk
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: citizensdk
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: crcfrcn/citizenchain
+          ref: ${{ env.CHAIN_COMMIT }}
+          path: citizenchain
+          persist-credentials: false
+      - name: 准备平台工具
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/citizensdk.XXXXXX")"
+          mkdir "$work/out" "$work/dist"
+          printf 'SDK_BUILD=%s\nCARGO_TARGET_DIR=%s/cargo\n' "$work" "$work" >> "$GITHUB_ENV"
+          rustup toolchain install 1.97.1 --profile minimal --no-self-update
+      - name: 计算平台版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$SDK_BUILD/releases.json"
+          "$PYTHON" - "$SDK_BUILD/releases.json" <<'PYTHON'
+          import json, os, re, sys
+          platform = os.environ["SDK_NAME"]
+          prefix = "公民SDK·" + platform + "·v"
+          versions = [(2, 0, 1)]
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              for page in json.load(handle):
+                  for release in page:
+                      if release["draft"]:
+                          try:
+                              proof = json.loads(release.get("body") or "")
+                          except ValueError:
+                              proof = {}
+                          if isinstance(proof, dict) and proof.get("git_commit_sha") == os.environ["GITHUB_SHA"]:
+                              continue
+                      match = re.fullmatch(re.escape(prefix) + r"(\d+)\.(\d+)\.(\d+)", release["tag_name"])
+                      if match:
+                          versions.append(tuple(map(int, match.groups())))
+          major, minor, patch = max(versions)
+          version = f"{major}.{minor}.{patch + 1}"
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as handle:
+              handle.write(f"SDK_VERSION={version}\nSDK_TAG={prefix}{version}\n")
+
+          from pathlib import Path
+          root = Path(os.environ["SDK_DIR"])
+          manifest = root / "Cargo.toml"
+          lock = root / "Cargo.lock"
+          package_version = r'(?m)^version = "[^"]+"$'
+          lock_version = r'(?m)^(name = "citizensdk"\n)version = "[^"]+"$'
+          text, count = re.subn(package_version, f'version = "{version}"',
+                                manifest.read_text(encoding="utf-8"), count=1)
+          locked, lock_count = re.subn(lock_version, lambda match: match[1] + f'version = "{version}"',
+                                     lock.read_text(encoding="utf-8"))
+          if count != 1 or lock_count != 1:
+              raise ValueError("Missing platform package version")
+          manifest.write_text(text, encoding="utf-8")
+          lock.write_text(locked, encoding="utf-8")
+          PYTHON
+      - name: 运行 Rust 回归
+        run: |
+          set -euo pipefail
+          cargo +1.97.1 test --locked --manifest-path "$SDK_DIR/Cargo.toml" --lib
+      - name: 准备 ZXing
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --proto '=https' https://github.com/zxing-cpp/zxing-cpp/releases/download/v3.1.1/zxing-cpp-3.1.1.tar.gz -o "$SDK_BUILD/zxing.tgz"
+          tar -xzf "$SDK_BUILD/zxing.tgz" -C "$SDK_BUILD"
+          test -f "$SDK_BUILD/zxing-cpp-3.1.1/core/src/ZXingC.h"
+      - name: 构建并核验 XCFramework
+        run: |
+          set -euo pipefail
+          sdk=macosx
+          test "$(uname -m)" = arm64
+          target=arm64-apple-macos13.0
+          module=arm64-apple-macos
+          system=Darwin
+          minimum=13.0
+            sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
+            export CFLAGS_aarch64_apple_darwin="-mmacosx-version-min=$minimum"
+            cargo +1.97.1 rustc --locked --manifest-path "$SDK_DIR/Cargo.toml" \
+                --release --features image --lib --crate-type staticlib
+            qr="$SDK_BUILD/$sdk/zxing"
+            cmake -S "$SDK_BUILD/zxing-cpp-3.1.1/core" -B "$qr" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
+            -DZXING_C_API=ON -DZXING_READERS=ON -DZXING_WRITERS=NEW -DZXING_USE_BUNDLED_ZINT=ON \
+            -DZXING_DEPENDENCIES=LOCAL -DZXING_ENABLE_1D=OFF -DZXING_ENABLE_AZTEC=OFF \
+            -DZXING_ENABLE_DATAMATRIX=OFF -DZXING_ENABLE_MAXICODE=OFF -DZXING_ENABLE_PDF417=OFF \
+              "-DCMAKE_SYSTEM_NAME=$system" "-DCMAKE_OSX_SYSROOT=$sysroot" \
+              -DCMAKE_OSX_ARCHITECTURES=arm64 "-DCMAKE_OSX_DEPLOYMENT_TARGET=$minimum"
+            cmake --build "$qr" --parallel
+
+            slice="$SDK_BUILD/$sdk"
+            frame="$slice/CitizenSDK.framework"
+            content="$frame/Versions/A"
+            resources="$content/Resources"
+            modules="$content/Modules/CitizenSDK.swiftmodule"
+            mkdir -p "$content/Headers" "$modules" "$resources/chains"
+            cp "$SDK_DIR/sdk.h" "$content/Headers/"
+            printf 'framework module CitizenSDK { umbrella header "sdk.h" export * }\n' > "$content/Modules/module.modulemap"
+            ln -sfn A "$frame/Versions/Current"
+            for entry in Headers Modules Resources CitizenSDK; do ln -sfn "Versions/Current/$entry" "$frame/$entry"; done
+            mkdir "$slice/private"
+            printf 'module CitizenSDKInternal { header "store.h" export * }\n' > "$slice/private/module.modulemap"
+            cat > "$slice/private/store.h" <<'C'
+          #include "sdk.h"
+          #pragma once
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          int32_t citizensdk_store_generation(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,uint8_t*);
+          int32_t citizensdk_store_generations(const citizensdk_store_v1_t*,const citizensdk_host_wallet_key_ref_v1_t*,uint64_t,uint64_t*);
+          int32_t citizensdk_store_object(const citizensdk_store_v1_t*,uint32_t,const citizensdk_host_wallet_key_ref_v1_t*,const citizensdk_host_id128_t*,const citizensdk_bytes_view_t*,const citizensdk_mutable_bytes_view_t*,uint64_t*,uint8_t*);
+          #ifdef __cplusplus
+          }
+          #endif
+          C
+            "$PYTHON" - "$resources" "$minimum" <<'PYTHON'
+          import os, plistlib, sys
+          from pathlib import Path
+          version = os.environ["SDK_VERSION"]
+          root = Path(sys.argv[1])
+          info = dict(CFBundleExecutable="CitizenSDK", CFBundleIdentifier="org.citizen.sdk",
+                      CFBundleName="CitizenSDK", CFBundlePackageType="FMWK", CFBundleVersion=version,
+                      CFBundleShortVersionString=version, MinimumOSVersion=sys.argv[2])
+          (root / "Info.plist").write_bytes(plistlib.dumps(info))
+          (root / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(dict(
+              NSPrivacyAccessedAPITypes=[], NSPrivacyCollectedDataTypes=[],
+              NSPrivacyTracking=False, NSPrivacyTrackingDomains=[])))
+          PYTHON
+            chain_dir="$resources/chains"
+            found=0
+          for file in ../citizenchain/chains/citizenchain-??.json; do
+            test -s "$file"
+            cp "$file" "$chain_dir/"
+            found=$((found + 1))
+          done
+          test "$found" -eq 195
+            xcrun --sdk "$sdk" swiftc -swift-version 5 -parse-as-library -emit-library -emit-module \
+              -enable-library-evolution -module-name CitizenSDK -target "$target" -sdk "$sysroot" \
+              -F "$slice" -I "$slice/private" -Xcc "-I$content/Headers" -import-underlying-module \
+              -emit-module-path "$modules/$module.swiftmodule" \
+              -emit-module-interface-path "$modules/$module.swiftinterface" \
+              "$SDK_DIR/sdk.swift" -Xlinker -force_load -Xlinker "$CARGO_TARGET_DIR/release/libcitizensdk.a" \
+              -Xlinker -unexported_symbol -Xlinker _citizensdk_store_generation \
+              -Xlinker -unexported_symbol -Xlinker _citizensdk_store_generations \
+              -Xlinker -unexported_symbol -Xlinker _citizensdk_store_object \
+              "$qr/libZXing.a" -framework Security -framework LocalAuthentication -framework AVFoundation \
+              -framework CoreVideo -framework ImageIO -lsqlite3 -lc++ -lz -liconv -lresolv \
+              -Xlinker -install_name -Xlinker @rpath/CitizenSDK.framework/CitizenSDK -o "$content/CitizenSDK"
+            cat > "$slice/check.swift" <<'SWIFT'
+          import CitizenSDK
+          precondition(citizensdk_abi_version() == CITIZENSDK_ABI_VERSION)
+          SWIFT
+            xcrun --sdk "$sdk" swiftc -typecheck -target "$target" -sdk "$sysroot" -F "$slice" "$slice/check.swift"
+            cat > "$slice/check.c" <<'C'
+          #include "sdk.h"
+          #include <stdint.h>
+          #include <stdlib.h>
+          #include <string.h>
+
+          int main(void) {
+            const uint8_t message[] = "CitizenSDK";
+            uint32_t width = 0, height = 0;
+            size_t length = 0, written = 0;
+            int code = citizensdk_qr_image_encode_text(message, sizeof message - 1, 4,
+                NULL, 0, &width, &height, &length);
+            if (citizensdk_abi_version() != CITIZENSDK_ABI_VERSION || code != 6 ||
+                width == 0 || height == 0 || length == 0) return 1;
+            uint8_t *pixels = malloc(length);
+            if (pixels == NULL) return 2;
+            code = citizensdk_qr_image_encode_text(message, sizeof message - 1, 4,
+                pixels, length, &width, &height, &length);
+            uint8_t decoded[sizeof message] = {0};
+            if (code == 0)
+                code = citizensdk_qr_image_decode_luminance(pixels, length, width, height,
+                    width, decoded, sizeof decoded, &written);
+            free(pixels);
+            return code != 0 || written != sizeof message - 1 || memcmp(decoded, message, written) != 0;
+          }
+          C
+            xcrun --sdk macosx clang "$slice/check.c" -I "$content/Headers" -F "$slice" \
+              -framework CitizenSDK -Wl,-rpath,"$slice" -o "$slice/check"
+            "$slice/check"
+          xcodebuild -create-xcframework -framework "$frame" -output "$SDK_BUILD/out/CitizenSDK.xcframework"
+      - name: 生成平台包和摘要
+        run: |
+          set -euo pipefail
+          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0 "$SDK_BUILD/out/"
+          cp "$SDK_BUILD/zxing-cpp-3.1.1/LICENSE" "$SDK_BUILD/out/LICENSE-ZXing"
+          "$PYTHON" - <<'PYTHON'
+          from pathlib import Path
+          import hashlib, json, os, re, stat, zipfile
+
+          work = Path(os.environ["SDK_BUILD"])
+          platform = os.environ["SDK_KEY"]
+          version = os.environ["SDK_VERSION"]
+          stem = f"citizensdk-{platform}-{version}"
+          root = work / "out"
+          dist = work / "dist"
+          archive = dist / f"{stem}.zip"
+
+          with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
+              for path in sorted(root.rglob("*")):
+                  name = path.relative_to(root).as_posix()
+                  if path.is_symlink():
+                      info = zipfile.ZipInfo(name)
+                      info.create_system = 3
+                      info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                      output.writestr(info, os.readlink(path))
+                  elif path.is_file():
+                      output.write(path, name)
+          with zipfile.ZipFile(archive) as output:
+              if output.testzip() is not None:
+                  raise ValueError("SDK archive failed its CRC check")
+
+          def digest(file):
+              with file.open("rb") as handle:
+                  return hashlib.file_digest(handle, "sha256").hexdigest()
+
+          lock = Path(os.environ["SDK_DIR"], "Cargo.lock")
+          cc58 = re.search(r'\[\[package\]\]\nname = "cc58"\nversion = "([^"]+)"\nsource = "[^"]+#([a-f0-9]{40})"', lock.read_text(encoding="utf-8"))
+          if cc58 is None:
+              raise ValueError("CC58 is missing from the platform lock")
+          receipt = dist / f"{stem}.json"
+          receipt.write_text(json.dumps({
+              "product_id": "citizensdk",
+              "platform": platform,
+              "software_version": version,
+              "git_commit_sha": os.environ["GITHUB_SHA"],
+              "producer_run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "producer_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "dependencies": {
+                  "cc58": {"version": cc58[1], "tag": "v" + cc58[1], "commit": cc58[2], "lock_sha256": digest(lock)},
+                  "citizenchain": {"commit": os.environ["CHAIN_COMMIT"]},
+              },
+              "assets": [{"name": archive.name, "sha256": digest(archive)}],
+          }, indent=2) + "\n", encoding="utf-8")
+          (dist / f"{stem}.sha256").write_text(
+              f"{digest(archive)}  {archive.name}\n{digest(receipt)}  {receipt.name}\n", encoding="ascii")
+          PYTHON
+      - name: 发布并回读平台附件
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$SDK_BUILD/dist"
+          stem="citizensdk-$SDK_KEY-$SDK_VERSION"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$SDK_BUILD/publish-releases.json"
+          state="$("$PYTHON" - "$SDK_BUILD/publish-releases.json" <<'PYTHON'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              matches = [release for page in json.load(handle) for release in page
+                         if release["tag_name"] == os.environ["SDK_TAG"]]
+          if not matches:
+              print("new")
+          elif len(matches) == 1 and matches[0]["draft"]:
+              proof = json.loads(matches[0]["body"])
+              if (proof.get("product_id"), proof.get("platform"), proof.get("git_commit_sha")) != (
+                  "citizensdk", os.environ["SDK_KEY"], os.environ["GITHUB_SHA"]
+              ):
+                  raise ValueError("SDK tag has a draft from a different source")
+              print("retry")
+          else:
+              raise ValueError("SDK tag has already been published")
+          PYTHON
+          )"
+          if [[ "$state" = new ]]; then
+            gh release create "$SDK_TAG" "$stem.zip" "$stem.json" "$stem.sha256" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$SDK_TAG" \
+              --notes-file "$stem.json" --draft
+          else
+            gh release edit "$SDK_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$stem.json"
+            gh release upload "$SDK_TAG" "$stem.zip" "$stem.json" "$stem.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+          mkdir "$SDK_BUILD/readback"
+          gh release download "$SDK_TAG" --repo "$GITHUB_REPOSITORY" --dir "$SDK_BUILD/readback" --pattern "$stem.*"
+          for artifact in "$stem.zip" "$stem.json" "$stem.sha256"; do
+            cmp "$artifact" "$SDK_BUILD/readback/$artifact"
+          done
+          gh release edit "$SDK_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
