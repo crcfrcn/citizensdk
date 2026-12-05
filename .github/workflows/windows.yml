@@ -116,6 +116,8 @@ jobs:
           }
           $linker = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/link.exe'
           "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $compiler = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/cl.exe'
+          "SDK_CL=$($compiler.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RUSTFLAGS=-L native=$($env:SDK_BUILD)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $env:PATH.Split(';') | ForEach-Object { if ($_ -and (Test-Path $_)) { $_ | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 } }
       - name: 运行 Rust 回归
@@ -134,6 +136,7 @@ jobs:
           set -euo pipefail
           qr="$SDK_BUILD/zxing"
           cmake -S "$SDK_BUILD/zxing-cpp-3.1.1/core" -B "$qr" -G Ninja \
+            "-DCMAKE_C_COMPILER:FILEPATH=$SDK_CL" "-DCMAKE_CXX_COMPILER:FILEPATH=$SDK_CL" \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
             -DZXING_C_API=ON -DZXING_READERS=ON -DZXING_WRITERS=NEW -DZXING_USE_BUNDLED_ZINT=ON \
             -DZXING_DEPENDENCIES=LOCAL -DZXING_ENABLE_1D=OFF -DZXING_ENABLE_AZTEC=OFF \
@@ -202,7 +205,8 @@ jobs:
           )))
           (root / "exports.def").write_text("LIBRARY citizensdk\nEXPORTS\n" + "\n".join(api) + "\n")
           PYTHON
-          cmake -S "$project" -B "$SDK_BUILD/native-build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DSDK_BUILD=$SDK_BUILD"
+          cmake -S "$project" -B "$SDK_BUILD/native-build" -G Ninja \
+            "-DCMAKE_CXX_COMPILER:FILEPATH=$SDK_CL" -DCMAKE_BUILD_TYPE=Release "-DSDK_BUILD=$SDK_BUILD"
           cmake --build "$SDK_BUILD/native-build" --parallel
           ctest --test-dir "$SDK_BUILD/native-build" --output-on-failure --no-tests=error
           cmake --install "$SDK_BUILD/native-build" --prefix "$SDK_BUILD/out"
