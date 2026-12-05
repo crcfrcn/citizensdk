@@ -285,3 +285,68 @@ jobs:
             cmp "$artifact" "$SDK_BUILD/readback/$artifact"
           done
           gh release edit "$SDK_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+
+  # 按 TATA.md 第28条执行任务历史保留。
+  records:
+    needs: release
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    name: 公民SDK·LinuxARM·收尾
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: write
+    env:
+      SDK_WORKFLOW: linuxarm.yml
+      SDK_RESULTS: '{"release":"${{ needs.release.result }}"}'
+    steps:
+      - name: 保留最新成功失败记录
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/$SDK_WORKFLOW/runs?per_page=100" > "$RUNNER_TEMP/runs.json"
+          result="$(jq -r 'if all(.[]; .=="success") then "success" else "failure" end' <<<"$SDK_RESULTS")"
+          jq --argjson current "$GITHUB_RUN_ID" --arg result "$result" '
+            [.[].workflow_runs[] | select(.status=="completed" or .id==$current) |
+             . + {state:(if .id==$current then $result elif .conclusion=="success" then "success" else "failure" end)}] |
+            group_by(.state) | map(max_by(.run_number).id)' "$RUNNER_TEMP/runs.json" > "$RUNNER_TEMP/keep.json"
+          jq -r --argjson current "$GITHUB_RUN_ID" --slurpfile keep "$RUNNER_TEMP/keep.json" '
+            [.[].workflow_runs[] | select(.status=="completed" and .id!=$current)][] |
+            select(.id as $id | $keep[0] | index($id) | not) | .id' "$RUNNER_TEMP/runs.json" |
+          while IFS= read -r run; do gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$run"; done
+          repo="repos/$GITHUB_REPOSITORY"
+          releases="$(gh api --paginate --slurp "$repo/releases?per_page=100")"
+          obsolete="$(jq -r '
+            [.[][] | select((.tag_name // "")|startswith(("公民SDK·"+env.SDK_NAME+"·v")))
+              | . + {proof:(.body|fromjson)}
+              | if .proof.product_id=="citizensdk" and .proof.platform==env.SDK_KEY
+                and (.proof.git_commit_sha|test("^[0-9a-f]{40}$"))
+                and .target_commitish==.proof.git_commit_sha
+                and .tag_name==(("公民SDK·"+env.SDK_NAME+"·v")+.proof.software_version)
+                and (.id|type)=="number" then . else error("SDK历史Release归属不符") end]
+            | (map(select(.draft==false and .prerelease==false and .published_at!=null))
+               | max_by([.published_at,.id]) | .id) as $latest
+            | .[] | select(.id!=$latest) | [.id,(.tag_name|@uri),.proof.git_commit_sha] | @tsv' <<< "$releases")"
+          gone() {
+            local path="$1" reply status
+            for attempt in 1 2 3; do
+              status=0
+              reply="$(gh api --method GET --include --silent "$path" 2>&1)" || status=$?
+              if [ "$status" -ne 0 ] && grep -Eq '^HTTP/[0-9.]+[[:space:]]+404([[:space:]]|$)' <<< "$reply"; then return; fi
+              if [ "$status" -ne 0 ] || [ "$attempt" -eq 3 ]; then echo "无法确认旧SDK交付已删除：$path" >&2; return 1; fi
+              sleep 1
+            done
+          }
+          if [ -n "$obsolete" ]; then
+            while IFS=$'\t' read -r id tag sha; do
+              path="$repo/git/ref/tags/$tag"
+              if ref="$(gh api "$path")"; then
+                jq -e --arg sha "$sha" '.object.type=="commit" and .object.sha==$sha' <<< "$ref" >/dev/null
+                gh api --method DELETE "$repo/git/refs/tags/$tag"
+              fi
+              gone "$path"
+              gh api --method DELETE "$repo/releases/$id"
+              gone "$repo/releases/$id"
+            done <<< "$obsolete"
+          fi
