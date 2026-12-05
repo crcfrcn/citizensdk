@@ -112,6 +112,8 @@ jobs:
           Get-ChildItem Env: | Where-Object Name -in @('INCLUDE','LIB','LIBPATH','VCToolsInstallDir','VCINSTALLDIR','WindowsSdkDir','WindowsSDKVersion') | ForEach-Object {
               "$($_.Name)=$($_.Value)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           }
+          $linker = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/link.exe'
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RUSTFLAGS=-L native=$($env:SDK_BUILD)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $env:PATH.Split(';') | ForEach-Object { if ($_ -and (Test-Path $_)) { $_ | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 } }
       - name: 运行 Rust 回归
