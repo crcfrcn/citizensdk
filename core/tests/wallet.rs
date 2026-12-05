@@ -4045,7 +4045,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
                 }),
             );
             let result = engine
-                .finish_identity_rebind(&before, cid, 1, &completed, || {
+                .finish_identity_rebind(&before, cid, 1, None, &completed, || {
                     if case == "cancelled" {
                         Err(EngineError::Cancelled)
                     } else {
@@ -4069,7 +4069,7 @@ fn finalized_rebind_proof_commits_one_catalog_without_another_authorization() {
                 assert_eq!(committed.ordered_account_ids(), expected);
                 assert_eq!(committed.revision(), before.revision() + 1);
                 assert!(engine
-                    .finish_identity_rebind(&before, cid, 1, &completed, || Ok(()))
+                    .finish_identity_rebind(&before, cid, 1, None, &completed, || Ok(()))
                     .await
                     .is_err());
                 assert_eq!(h.profiles.snapshot(), committed, "重复完成不能再次改目录");

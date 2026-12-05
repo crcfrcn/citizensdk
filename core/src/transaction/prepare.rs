@@ -64,7 +64,9 @@ impl core::fmt::Debug for PreparedTransaction {
 
 impl PreparedTransaction {
     /// 用真实 metadata 识别自助换绑；SCALE 仍由官方 Decode 完整消费。 / Use real metadata to identify self-service binding; SCALE is still completely consumed by the official Decode.
-    pub(crate) fn rebind_parameters(&self) -> Result<Option<(Vec<u8>, u64)>, EngineError> {
+    pub(crate) fn rebind_parameters(
+        &self,
+    ) -> Result<Option<(Vec<u8>, u64, Option<AccountId32>)>, EngineError> {
         let metadata = decode_metadata_strict(self.runtime_context.metadata())?;
         let bytes = self.call_data();
         let Some(pallet) = metadata.pallet_by_index(bytes[0]) else {
@@ -73,19 +75,49 @@ impl PreparedTransaction {
         let Some(call) = pallet.call_variant_by_index(bytes[1]) else {
             return Ok(None);
         };
-        if pallet.name() != "Identity" || call.name != "self_rebind_cid_account_id" {
+        if pallet.name() != "Identity" {
             return Ok(None);
         }
         let mut remaining = &bytes[2..];
-        let (cid, revision, _signature) = <(Vec<u8>, u64, Vec<u8>)>::decode(&mut remaining)
-            .map_err(|error| EngineError::InvalidMetadata(error.to_string()))?;
-        if !remaining.is_empty() || cid.is_empty() || revision == 0 || revision == u64::MAX {
+        let invalid = |error: subxt_core::ext::codec::Error| EngineError::InvalidMetadata(error.to_string());
+        let (cid, slot, revision, target) = match call.name.as_str() {
+            "self_rebind_cid_account_id" => {
+                let (cid, slot, revision, _) =
+                    <(Vec<u8>, u8, u64, Vec<u8>)>::decode(&mut remaining).map_err(invalid)?;
+                (cid, slot, revision, None)
+            }
+            "dual_rebind_cid_account_id" => {
+                let (cid, slot, target, revision, _) =
+                    <(Vec<u8>, u8, [u8; 32], u64, Vec<u8>)>::decode(&mut remaining).map_err(invalid)?;
+                (cid, slot, revision, Some(AccountId32::from_bytes(target)))
+            }
+            _ => return Ok(None),
+        };
+        if !remaining.is_empty() || cid.is_empty() || slot > 2 || revision == 0 || revision == u64::MAX {
             return Err(EngineError::contract(
                 ContractErrorCode::Integrity,
                 "自助换绑参数不完整",
             ));
         }
-        Ok(Some((cid, revision)))
+        Ok((slot == 0).then_some((cid, revision, target)))
+    }
+
+    pub(crate) fn register_parameters(&self) -> Result<Option<(Vec<u8>, [[u8; 32]; 2])>, EngineError> {
+        let metadata = decode_metadata_strict(self.runtime_context.metadata())?;
+        let bytes = self.call_data();
+        let Some(pallet) = metadata.pallet_by_index(bytes[0]).filter(|pallet| pallet.name() == "Identity") else {
+            return Ok(None);
+        };
+        if !pallet.call_variant_by_index(bytes[1]).is_some_and(|call| call.name == "self_occupy_cid") {
+            return Ok(None);
+        }
+        let mut pending = &bytes[2..];
+        let (cid, backups, _, _) = <(Vec<u8>, [[u8; 32]; 2], u64, [Vec<u8>; 2])>::decode(&mut pending)
+            .map_err(|error| EngineError::InvalidMetadata(error.to_string()))?;
+        if !pending.is_empty() || cid.is_empty() || backups[0] == backups[1] {
+            return Err(EngineError::contract(ContractErrorCode::Integrity, "三账户注册载荷不完整"));
+        }
+        Ok(Some((cid, backups)))
     }
 
     pub(crate) fn freeze_rebind_wallet(

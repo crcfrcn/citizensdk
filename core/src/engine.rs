@@ -853,11 +853,10 @@ impl CitizenEngine {
                     call,
                 )
                 .await?;
-                if prepared.rebind_parameters()?.is_some() {
+                if let Some((_, _, target)) = prepared.rebind_parameters()? {
                     let wallet = self.wallet_state().await?;
                     if wallet.cleanup_pending()
                         || wallet.default_account_id().is_none()
-                        || wallet.default_account_id() == Some(source_account_id)
                         || !wallet.ordered_account_ids().contains(&source_account_id)
                     {
                         return Err(EngineError::contract(
@@ -865,7 +864,18 @@ impl CitizenEngine {
                             "自助换绑必须从当前默认账户切换到另一本机账户",
                         ));
                     }
-                    prepared.freeze_rebind_wallet(wallet);
+                    let effective = target.filter(|target| wallet.ordered_account_ids().contains(target))
+                        .unwrap_or(source_account_id);
+                    if wallet.default_account_id() != Some(effective) {
+                        prepared.freeze_rebind_wallet(wallet);
+                    }
+                } else if prepared.register_parameters()?.is_some() {
+                    let wallet = self.wallet_state().await?;
+                    if !wallet.cleanup_pending() && wallet.default_account_id() != Some(source_account_id)
+                        && wallet.ordered_account_ids().contains(&source_account_id)
+                    {
+                        prepared.freeze_rebind_wallet(wallet);
+                    }
                 }
                 Ok(prepared)
             }
@@ -1164,6 +1174,7 @@ impl CitizenEngine {
 
         let generation = prepared.generation();
         let rebind = prepared.rebind_parameters()?;
+        let registration = prepared.register_parameters()?;
         let wallet = prepared.rebind_wallet().cloned();
         let build = prepared.complete_with_signature(signature)?;
         let result = persist_submit_and_verify_exact(
@@ -1183,13 +1194,13 @@ impl CitizenEngine {
         .await;
         let outcome = async {
             let completed = result?;
-            if let (Some((cid, revision)), Some(wallet)) = (rebind, wallet) {
+            if let (Some((cid, revision, target)), Some(wallet)) = (rebind, wallet.as_ref()) {
                 // 冷热共用此收尾；链上成功事实先持久保存，目录失败不能重写为交易失败。 / Hot and cold share this closing; the success fact on the chain is saved permanently first, and the failure of the directory cannot be rewritten as a transaction failure.
                 if let crate::transaction::TransactionExecutionResolution::Finalized(
                     ExecutionConclusion::Success { .. },
                 ) = completed.resolution()
                 {
-                    self.finish_identity_rebind(&wallet, &cid, revision, &completed, || {
+                    self.finish_identity_rebind(wallet, &cid, revision, target, &completed, || {
                         if cancellation.is_some_and(TransactionExecutionCancellation::is_cancelled)
                         {
                             return Err(EngineError::Cancelled);
@@ -1206,6 +1217,47 @@ impl CitizenEngine {
                         Ok(())
                     })
                     .await?;
+                }
+            }
+            if let (Some((cid, backups)), Some(wallet)) = (registration, wallet.as_ref()) {
+                if let crate::transaction::TransactionExecutionResolution::Finalized(
+                    ExecutionConclusion::Success { block, .. },
+                ) = completed.resolution() {
+                    let client = self.chain_client()?;
+                    let finalized = client.resolve_finalized_block(block.hash(), block.number()).await?;
+                    if finalized.verified() != *block {
+                        return Err(EngineError::contract(ContractErrorCode::Integrity, "注册最终区块不一致"));
+                    }
+                    let runtime = client.get_finalized_runtime_context_at(finalized).await?;
+                    let metadata = crate::chain::codec::decode_metadata_strict(runtime.metadata())?;
+                    let keys = ["AccountIdByCid", "BackupAccountsByCid", "BindingRevisionByCid"]
+                        .into_iter()
+                        .map(|entry| {
+                            let address = subxt_core::dynamic::storage(
+                                "Identity", entry, vec![subxt_core::dynamic::Value::from_bytes(&cid)],
+                            );
+                            subxt_core::storage::get_address_bytes(&address, &metadata)
+                                .map_err(|error| EngineError::InvalidMetadata(error.to_string()))
+                        }).collect::<Result<Vec<_>, _>>()?;
+                    let rows = client.get_finalized_storage_batch_at(finalized, keys).await?;
+                    if rows.as_slice() != [
+                        Some(source.as_bytes().to_vec()),
+                        Some(backups.concat()),
+                        Some(1u64.to_le_bytes().to_vec()),
+                    ] {
+                        return Err(EngineError::contract(ContractErrorCode::Integrity,
+                            "注册已上链，三账户结果不一致，禁止重发交易"));
+                    }
+                    self.local_wallet_read_service()?.commit_finalized_rebind(wallet, source, || {
+                        if cancellation.is_some_and(TransactionExecutionCancellation::is_cancelled) {
+                            return Err(EngineError::Cancelled);
+                        }
+                        let state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
+                        if state.lifecycle != EngineLifecycle::Running || state.generation != generation {
+                            return Err(EngineError::Cancelled);
+                        }
+                        Ok(())
+                    }).await?;
                 }
             }
             Ok(completed)
@@ -1226,6 +1278,7 @@ impl CitizenEngine {
         before: &WalletStateSnapshot,
         cid: &[u8],
         revision: u64,
+        target: Option<AccountId32>,
         completed: &TransactionExecutionCompleted,
         ensure_current: impl Fn() -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
@@ -1244,7 +1297,8 @@ impl CitizenEngine {
         else {
             return Err(invalid());
         };
-        let (block, index, target) = (*block, *index, completed.source_account_id());
+        let recovering = target.is_some();
+        let (block, index, target) = (*block, *index, target.unwrap_or(completed.source_account_id()));
         let client = self.chain_client()?;
         let finalized = client
             .resolve_finalized_block(block.hash(), block.number())
@@ -1294,10 +1348,12 @@ impl CitizenEngine {
                 })
                 .collect()
         };
-        let previous = before.default_account_id().ok_or_else(invalid)?;
         let fields = &event["fields"];
+        let previous = AccountId32::from_bytes(
+            bytes(&fields["previous_account_id"])?.try_into().map_err(|_| invalid())?,
+        );
         if bytes(&fields["cid_number"])? != cid
-            || bytes(&fields["previous_account_id"])? != previous.as_bytes()
+            || (!recovering && before.default_account_id() != Some(previous))
             || bytes(&fields["new_account_id"])? != target.as_bytes()
             || fields["binding_revision"]
                 .as_str()
@@ -1356,8 +1412,13 @@ impl CitizenEngine {
         {
             return Err(invalid());
         }
+        let effective = if before.ordered_account_ids().contains(&target) {
+            target
+        } else {
+            completed.source_account_id()
+        };
         self.local_wallet_read_service()?
-            .commit_finalized_rebind(before, target, ensure_current)
+            .commit_finalized_rebind(before, effective, ensure_current)
             .await?;
         Ok(())
     }

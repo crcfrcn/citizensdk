@@ -285,11 +285,10 @@ fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
     .unwrap();
     let snapshot = WalletStateSnapshot::from_state(&wallet).unwrap();
     for revision in [0u64, 1, u64::MAX] {
-        let request = serde_json::json!({"op":"call","pallet":"Identity","method":"self_rebind_cid_account_id",
-            "args":{"kind":"sequence","value":[{"kind":"bytes","value":b"CN583-CTZN2-763721825-2026"},
-                {"kind":"integer","value":revision.to_string()},{"kind":"bytes","value":vec![1u8;64]}]}});
-        let call = crate::chain::codec::chain_codec(&metadata, &serde_json::to_vec(&request).unwrap())
-            .unwrap();
+        let call = [
+            vec![10, 9],
+            (b"CN583-CTZN2-763721825-2026".to_vec(), 0u8, revision, vec![1u8; 64]).encode(),
+        ].concat();
         let mut registry = PreparedTransactionRegistry::default();
         let id = registry.reserve(target).unwrap();
         let block = crate::chain::VerifiedBlockRef::best(Hash32::from_bytes([3; 32]), 42);
@@ -329,7 +328,7 @@ fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
         }
         assert_eq!(
             prepared.rebind_parameters().unwrap(),
-            Some((b"CN583-CTZN2-763721825-2026".to_vec(), 1))
+            Some((b"CN583-CTZN2-763721825-2026".to_vec(), 1, None))
         );
         prepared.freeze_rebind_wallet(snapshot.clone());
         registry.commit(target, id, prepared).unwrap();
