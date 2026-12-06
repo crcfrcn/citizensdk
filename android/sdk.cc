@@ -6142,3 +6142,39 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
   env->DeleteLocalRef(type);
   return result == JNI_OK ? JNI_VERSION_1_6 : JNI_ERR;
 }
+
+// 公开同步纯值入口：只展平C参数，CC58、SCALE和事件校验仍由同一Core执行。
+// 输入仅在调用期间借用；输出沿Core的空缓冲查询合同，不含终止NUL。
+extern "C" JNIEXPORT int32_t citizensdk_cc58_encode_flat(
+    const uint8_t *country, uint64_t country_size,
+    const uint8_t *config, uint64_t config_size,
+    const uint8_t *account, uint8_t *output, uint64_t capacity,
+    uint64_t *required) {
+  return citizensdk_cc58_encode({country, country_size}, {config, config_size},
+      reinterpret_cast<const citizensdk_account_id_t *>(account), output,
+      capacity, required);
+}
+
+extern "C" JNIEXPORT int32_t citizensdk_cc58_decode_flat(
+    const uint8_t *country, uint64_t country_size,
+    const uint8_t *config, uint64_t config_size,
+    const uint8_t *address, uint64_t address_size, uint8_t *account) {
+  return citizensdk_cc58_decode({country, country_size}, {config, config_size},
+      {address, address_size}, reinterpret_cast<citizensdk_account_id_t *>(account));
+}
+
+extern "C" JNIEXPORT int32_t citizensdk_chain_codec_flat(
+    const uint8_t *metadata, uint64_t metadata_size,
+    const uint8_t *request, uint64_t request_size,
+    uint8_t *output, uint64_t capacity, uint64_t *required) {
+  return citizensdk_chain_codec({metadata, metadata_size}, {request, request_size},
+      output, capacity, required);
+}
+
+extern "C" JNIEXPORT int32_t citizensdk_decode_system_events_flat(
+    const uint8_t *metadata, uint64_t metadata_size,
+    const uint8_t *events, uint64_t events_size,
+    uint8_t *output, uint64_t capacity, uint64_t *required) {
+  return citizensdk_decode_system_events({metadata, metadata_size}, {events, events_size},
+      output, capacity, required);
+}
