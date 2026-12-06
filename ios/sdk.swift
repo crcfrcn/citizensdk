@@ -2354,12 +2354,22 @@ internal enum Read {
             }
             let coldWalletIndices = accounts.filter { $0.signMode == .cold }.map(\.walletIndex)
             let hotAccountIndices = accounts.filter { $0.signMode == .hot }.compactMap(\.accountIndex)
-            guard accounts.allSatisfy({ $0.signMode == .cold || ($0.accountIndex ?? UInt32.max) <= InputLimits.maximumAccountIndex }),
-                  Set(accounts.map(\.accountID)).count == accounts.count,
-                  Set(coldWalletIndices).count == coldWalletIndices.count,
-                  Set(hotAccountIndices).count == hotAccountIndices.count,
-                  stateInfo.has_default_account == 0 || accounts.first?.accountID == fixed(stateInfo.default_account_id.bytes, 32) else {
-                throw CitizenSDKError(.integrity, "Core wallet state order or default is inconsistent")
+            guard accounts.allSatisfy({ $0.signMode == .cold || ($0.accountIndex ?? UInt32.max) <= InputLimits.maximumAccountIndex }) else {
+                throw CitizenSDKError(.integrity, "Core wallet state account index exceeds the limit")
+            }
+            guard Set(accounts.map(\.accountID)).count == accounts.count else {
+                throw CitizenSDKError(.integrity, "Core wallet state account ID is duplicated")
+            }
+            guard Set(coldWalletIndices).count == coldWalletIndices.count else {
+                throw CitizenSDKError(.integrity, "Core wallet state cold wallet index is duplicated")
+            }
+            // Core 允许同一热钱包的经典和抗量子账户共享派生序号。
+            let hotIndexCounts = Dictionary(hotAccountIndices.map { ($0, 1) }, uniquingKeysWith: +)
+            guard hotIndexCounts.values.allSatisfy({ $0 <= 2 }) else {
+                throw CitizenSDKError(.integrity, "Core wallet state hot account index appears more than twice")
+            }
+            guard stateInfo.has_default_account == 0 || accounts.first?.accountID == fixed(stateInfo.default_account_id.bytes, 32) else {
+                throw CitizenSDKError(.integrity, "Core wallet state default account differs from the first account")
             }
             var profileInfo = citizensdk_wallet_profile_info_t()
             prepare(&profileInfo.struct_size, &profileInfo.abi_version, citizensdk_wallet_profile_info_t.self)

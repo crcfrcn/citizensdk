@@ -93,18 +93,28 @@ jobs:
           tar -xzf "$SDK_BUILD/zxing.tgz" -C "$SDK_BUILD"
           test -f "$SDK_BUILD/zxing-cpp-3.1.1/core/src/ZXingC.h"
       - name: 构建并核验 AAR
+        id: native
         run: |
           set -euo pipefail
-          rustup target add --toolchain 1.97.1 aarch64-linux-android
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'ndk;28.2.13676358'
           ndk="$ANDROID_HOME/ndk/28.2.13676358"
-          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          # 两种宿主使用同一原生装配。本机只复用现有工具和依赖。
+          # Both hosts share the native build. Local builds use installed tools and dependencies.
+          gradle_args=(--no-daemon)
+          if [ "${GITHUB_ACTIONS:-}" = true ]; then
+            rustup target add --toolchain 1.97.1 aarch64-linux-android
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'ndk;28.2.13676358'
+            bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          else
+            bin="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+            export CARGO_NET_OFFLINE=true
+            gradle_args+=(--offline)
+          fi
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
           export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
           export AR_aarch64_linux_android="$bin/llvm-ar"
 
           qr="$SDK_BUILD/zxing"
-          cmake -S "$SDK_BUILD/zxing-cpp-3.1.1/core" -B "$qr" -G Ninja \
+          cmake -S "${SDK_ZXING_ROOT:-$SDK_BUILD/zxing-cpp-3.1.1}/core" -B "$qr" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
             -DZXING_C_API=ON -DZXING_READERS=ON -DZXING_WRITERS=NEW -DZXING_USE_BUNDLED_ZINT=ON \
             -DZXING_DEPENDENCIES=LOCAL -DZXING_ENABLE_1D=OFF -DZXING_ENABLE_AZTEC=OFF \
@@ -154,13 +164,23 @@ jobs:
           RULES
           cp "$SDK_DIR/build.gradle" "$project/"
           verifier="$(cargo +1.97.1 metadata --manifest-path "$SDK_DIR/Cargo.toml" --locked --format-version 1 \
-            --filter-platform aarch64-linux-android | jq -er '.packages[] | select(.name=="rustls-platform-verifier-android") | .manifest_path')"
+            --filter-platform aarch64-linux-android | "$PYTHON" -c '
+          import json, sys
+          verifier, = [p["manifest_path"] for p in json.load(sys.stdin)["packages"]
+                       if p["name"] == "rustls-platform-verifier-android"]
+          print(verifier)
+          ')"
           cp -R "$(dirname "$verifier")/maven" "$project/"
-          curl -fsSL --retry 3 --proto '=https' https://services.gradle.org/distributions/gradle-9.1.0-bin.zip -o "$SDK_BUILD/gradle.zip"
-          curl -fsSL --retry 3 --proto '=https' https://services.gradle.org/distributions/gradle-9.1.0-bin.zip.sha256 -o "$SDK_BUILD/gradle.sha256"
-          printf '%s  %s\n' "$(cat "$SDK_BUILD/gradle.sha256")" "$SDK_BUILD/gradle.zip" | sha256sum -c -
-          unzip -q "$SDK_BUILD/gradle.zip" -d "$SDK_BUILD"
-          "$SDK_BUILD/gradle-9.1.0/bin/gradle" --no-daemon -p "$project" \
+          if [ "${GITHUB_ACTIONS:-}" = true ]; then
+            curl -fsSL --retry 3 --proto '=https' https://services.gradle.org/distributions/gradle-9.1.0-bin.zip -o "$SDK_BUILD/gradle.zip"
+            curl -fsSL --retry 3 --proto '=https' https://services.gradle.org/distributions/gradle-9.1.0-bin.zip.sha256 -o "$SDK_BUILD/gradle.sha256"
+            printf '%s  %s\n' "$(cat "$SDK_BUILD/gradle.sha256")" "$SDK_BUILD/gradle.zip" | sha256sum -c -
+            unzip -q "$SDK_BUILD/gradle.zip" -d "$SDK_BUILD"
+            gradle="$SDK_BUILD/gradle-9.1.0/bin/gradle"
+          else
+            gradle=gradle
+          fi
+          "$gradle" "${gradle_args[@]}" -p "$project" \
             "-PsdkSource=$PWD/$SDK_DIR" "-PsdkVersion=$SDK_VERSION" assembleRelease generatePomFileForReleasePublication
           aar="$project/build/outputs/aar/citizensdk-release.aar"
           unzip -p "$aar" classes.jar > "$project/classes.jar"

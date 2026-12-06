@@ -3516,12 +3516,10 @@ void failure(JNIEnv *env, uint64_t result, int32_t code) {
   auto exception = model(
       env, "CitizenSdkException",
       "(Lorg/citizen/sdk/CitizenSdkErrorCode;Ljava/lang/String;Ljava/lang/"
-      "Throwable;Lorg/citizen/sdk/CitizenSdkFailureStage;Ljava/lang/"
-      "String;Ljava/lang/String;Ljava/lang/Long;)V",
+      "Throwable;Lorg/citizen/sdk/CitizenSdkFailureStage;)V",
       enumeration(env, "CitizenSdkErrorCode", static_cast<uint32_t>(code), 0),
       text(env, message), nullptr,
-      enumeration(env, "CitizenSdkFailureStage", stage), nullptr, nullptr,
-      nullptr);
+      enumeration(env, "CitizenSdkFailureStage", stage));
   env->Throw(static_cast<jthrowable>(exception));
   throw JavaFailure{};
 }
