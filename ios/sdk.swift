@@ -4972,6 +4972,13 @@ public final class CitizenWalletInspection: @unchecked Sendable {
 /// 不暴露Core裸句柄，不提供页面或窗口。显式钱包输入和受控备份资源可短时 / Do not expose Core bare handles, and do not provide pages or windows. Emplicit wallet input and controlled backup resources can be short-time
 /// 携带敏感内容；普通签名只引用SDK金库，界面与展示文案由宿主负责。 / Carry sensitive content; ordinary signatures only refer to the SDK vault, and the host is responsible for the interface and display copy.
 public final class CitizenSdk: @unchecked Sendable {
+    /// 派生默认值只读Core编译能力，不在产品重建算法选择策略。
+    public static func defaultAccountDerivation() throws -> CitizenAccountDerivation {
+        guard let value = CitizenAccountDerivation(rawValue: citizensdk_default_account_algorithm()), value != .automatic else {
+            throw CitizenSDKError(.integrity, "Core returned an invalid default derivation")
+        }
+        return value
+    }
     public func setWalletPrompt(addAccounts: String, authorize: String, cancel: String) throws {
         try core.setWalletPrompt(Vault.Prompt(addAccounts: addAccounts, authorize: authorize, cancel: cancel))
     }

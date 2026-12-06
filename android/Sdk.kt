@@ -84,6 +84,8 @@ internal object Bindings {
 
         init { System.loadLibrary("citizensdk_jni") }
 
+        @JvmStatic external fun defaultAccountDerivation(): Int
+
 
 
         // 中文注释：类本身仍是SDK内部实现；这些@JvmStatic JNI成员必须使用JVM public名称， / Chinese annotation: The class itself is still an internal implementation of SDK; these @JvmStatic JNI members must use the JVM public name,
@@ -3558,6 +3560,10 @@ class CitizenSdk private constructor(
 
     companion object {
         private val PREPARATION_ID = Regex("^0x[0-9a-f]{32}$")
+
+        /** 派生默认值只读Core编译能力，产品不根据算法名称自行推断。 */
+        val defaultAccountDerivation: CitizenAccountDerivation get() =
+            CitizenAccountDerivation.entries.single { it.value == Bindings.defaultAccountDerivation() }
 
         @JvmStatic
         @JvmOverloads

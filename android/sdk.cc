@@ -5773,7 +5773,13 @@ void native_complete_vault_status(JNIEnv *env, jclass, jlong raw,
   }
 }
 
+jint native_default_derivation(JNIEnv *, jclass) {
+  return static_cast<jint>(citizensdk_default_account_algorithm());
+}
+
 const JNINativeMethod kMethods[] = {
+    {const_cast<char *>("defaultAccountDerivation"), const_cast<char *>("()I"),
+     reinterpret_cast<void *>(native_default_derivation)},
     {const_cast<char *>("nativeEstimateFee"), const_cast<char *>("(JJJJ)[Lorg/citizen/sdk/CitizenU128;"),
      reinterpret_cast<void *>(native_estimate_fee)},
     {const_cast<char *>("nativeReadResult"),
