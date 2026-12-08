@@ -14,7 +14,6 @@ permissions:
   contents: write
 env:
   SDK_NAME: Windows
-  SDK_DIR: windows
   SDK_KEY: windows
   CHAIN_COMMIT: 3b939a19c53d3693868818d3f67c47948d2f2f58
   PYTHON: python
@@ -78,7 +77,7 @@ jobs:
               handle.write(f"SDK_VERSION={version}\nSDK_TAG={prefix}{version}\n")
               handle.write(f"PYTHON={Path(sys.executable).as_posix()}\n")
 
-          root = Path(os.environ["SDK_DIR"])
+          root = Path("core")
           manifest = root / "Cargo.toml"
           lock = root / "Cargo.lock"
           package_version = r'(?m)^version = "[^"]+"$'
@@ -124,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           RUSTFLAGS="$RUSTFLAGS -l static=sqlite3" \
-            cargo +1.97.1 test --locked --manifest-path "$SDK_DIR/Cargo.toml" --lib
+            cargo +1.97.1 test --locked --manifest-path core/Cargo.toml --lib
       - name: 准备 ZXing
         run: |
           set -euo pipefail
@@ -142,11 +141,13 @@ jobs:
             -DZXING_DEPENDENCIES=LOCAL -DZXING_ENABLE_1D=OFF -DZXING_ENABLE_AZTEC=OFF \
             -DZXING_ENABLE_DATAMATRIX=OFF -DZXING_ENABLE_MAXICODE=OFF -DZXING_ENABLE_PDF417=OFF
           cmake --build "$qr" --parallel
-          cargo +1.97.1 rustc --manifest-path "$SDK_DIR/Cargo.toml" --locked --release --features image --lib --crate-type staticlib
+          cargo +1.97.1 rustc --manifest-path core/Cargo.toml --locked --release --features image --lib --crate-type staticlib
 
           project="$SDK_BUILD/native"
-          mkdir "$project"
-          cp "$SDK_DIR/sdk.cc" "$SDK_DIR/sdk.h" "$SDK_DIR/check.cc" "$project/"
+          mkdir -p "$project/desktop" "$project/core"
+          cp desktop/windows.cc desktop/check.cc desktop/desktop.cc desktop/desktop.h "$project/desktop/"
+          cp core/abi.h core/store.h "$project/core/"
+          { cat core/abi.h; tail -n +2 desktop/desktop.h; } > "$project/sdk.h"
           cat > "$project/CMakeLists.txt" <<'CMAKE'
           cmake_minimum_required(VERSION 3.24)
           project(CitizenSDK LANGUAGES CXX)
@@ -156,14 +157,14 @@ jobs:
 
           add_library(citizensdk SHARED exports.def)
           set_target_properties(citizensdk PROPERTIES LINKER_LANGUAGE CXX)
-          add_library(platform OBJECT sdk.cc)
+          add_library(platform OBJECT desktop/windows.cc)
           set_target_properties(platform PROPERTIES CXX_EXTENSIONS OFF)
           target_compile_features(platform PRIVATE cxx_std_17)
           target_compile_definitions(platform PRIVATE
               CITIZENSDK_HOST_BUILDING=1 CITIZENSDK_HOST_VERSION="$ENV{SDK_VERSION}"
               WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00)
           target_compile_options(platform PRIVATE /W4 /EHsc /permissive- /utf-8)
-          target_include_directories(platform PRIVATE "${SDK_BUILD}/sqlite-amalgamation-3530400")
+          target_include_directories(platform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${SDK_BUILD}/sqlite-amalgamation-3530400")
           target_link_libraries(platform PUBLIC
               "${SDK_BUILD}/cargo/release/citizensdk.lib" "${SDK_BUILD}/zxing/ZXing.lib"
               "${SDK_BUILD}/sqlite3.lib" bcrypt ncrypt winbio tbs advapi32 user32 gdi32
@@ -176,13 +177,13 @@ jobs:
           set(number 0)
           foreach(case IN LISTS cases)
               math(EXPR number "${number} + 1")
-              add_executable(check-${case} check.cc)
+              add_executable(check-${case} desktop/check.cc)
               target_compile_features(check-${case} PRIVATE cxx_std_17)
               target_compile_definitions(check-${case} PRIVATE
                   CITIZENSDK_CHECK=${number} CITIZENSDK_HOST_BUILDING=1
                   WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00)
               target_compile_options(check-${case} PRIVATE /UNDEBUG /W4 /EHsc /permissive- /utf-8)
-              target_include_directories(check-${case} PRIVATE "${SDK_BUILD}/sqlite-amalgamation-3530400")
+              target_include_directories(check-${case} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${SDK_BUILD}/sqlite-amalgamation-3530400")
               target_link_libraries(check-${case} PRIVATE platform)
               add_test(NAME windows-${case} COMMAND check-${case})
               set_tests_properties(windows-${case} PROPERTIES TIMEOUT 120
@@ -280,7 +281,7 @@ jobs:
               with file.open("rb") as handle:
                   return hashlib.file_digest(handle, "sha256").hexdigest()
 
-          lock = Path(os.environ["SDK_DIR"], "Cargo.lock")
+          lock = Path("core/Cargo.lock")
           cc58 = re.search(r'\[\[package\]\]\nname = "cc58"\nversion = "([^"]+)"\nsource = "[^"]+#([a-f0-9]{40})"', lock.read_text(encoding="utf-8"))
           if cc58 is None:
               raise ValueError("CC58 is missing from the platform lock")

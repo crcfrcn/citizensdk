@@ -68,7 +68,7 @@ jobs:
               handle.write(f"SDK_VERSION={version}\nSDK_TAG={prefix}{version}\n")
 
           from pathlib import Path
-          root = Path(os.environ["SDK_DIR"])
+          root = Path("core")
           manifest = root / "Cargo.toml"
           lock = root / "Cargo.lock"
           package_version = r'(?m)^version = "[^"]+"$'
@@ -85,7 +85,7 @@ jobs:
       - name: 运行 Rust 回归
         run: |
           set -euo pipefail
-          cargo +1.97.1 test --locked --manifest-path "$SDK_DIR/Cargo.toml" --lib
+          cargo +1.97.1 test --locked --manifest-path core/Cargo.toml --lib
       - name: 准备 ZXing
         run: |
           set -euo pipefail
@@ -121,7 +121,7 @@ jobs:
             -DZXING_ENABLE_DATAMATRIX=OFF -DZXING_ENABLE_MAXICODE=OFF -DZXING_ENABLE_PDF417=OFF \
             "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24
           cmake --build "$qr" --parallel
-          cargo +1.97.1 rustc --locked --manifest-path "$SDK_DIR/Cargo.toml" --release \
+          cargo +1.97.1 rustc --locked --manifest-path core/Cargo.toml --release \
             --target aarch64-linux-android --features image --lib --crate-type staticlib
 
           project="$SDK_BUILD/gradle"
@@ -163,7 +163,7 @@ jobs:
           -keepclassmembers class org.citizen.sdk.CitizenSdk { private *** onNative*(...); }
           RULES
           cp "$SDK_DIR/build.gradle" "$project/"
-          verifier="$(cargo +1.97.1 metadata --manifest-path "$SDK_DIR/Cargo.toml" --locked --format-version 1 \
+          verifier="$(cargo +1.97.1 metadata --manifest-path core/Cargo.toml --locked --format-version 1 \
             --filter-platform aarch64-linux-android | "$PYTHON" -c '
           import json, sys
           verifier, = [p["manifest_path"] for p in json.load(sys.stdin)["packages"]
@@ -228,7 +228,7 @@ jobs:
               with file.open("rb") as handle:
                   return hashlib.file_digest(handle, "sha256").hexdigest()
 
-          lock = Path(os.environ["SDK_DIR"], "Cargo.lock")
+          lock = Path("core/Cargo.lock")
           cc58 = re.search(r'\[\[package\]\]\nname = "cc58"\nversion = "([^"]+)"\nsource = "[^"]+#([a-f0-9]{40})"', lock.read_text(encoding="utf-8"))
           if cc58 is None:
               raise ValueError("CC58 is missing from the platform lock")

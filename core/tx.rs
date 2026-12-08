@@ -1226,13 +1226,57 @@ pub(crate) mod diagnostic {
 
     pub(crate) fn event(stage: &'static str) {
         if enabled() {
-            eprintln!("CITIZENSDK_TX_DIAG at_ms={} stage={stage}", timestamp());
+            emit(format_args!("CITIZENSDK_TX_DIAG at_ms={} stage={stage}", timestamp()));
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn enabled() -> bool {
         std::env::var_os("CITIZENSDK_TRANSACTION_DIAGNOSTICS").as_deref()
             == Some(std::ffi::OsStr::new("1"))
+    }
+
+    #[cfg(target_os = "android")]
+    const ANDROID_TAG: &std::ffi::CStr = c"CitizenSdkTx";
+
+    #[cfg(target_os = "android")]
+    const ANDROID_DEBUG: std::ffi::c_int = 3;
+
+    #[cfg(target_os = "android")]
+    #[allow(unsafe_code)]
+    #[link(name = "log")]
+    extern "C" {
+        fn __android_log_is_loggable(
+            priority: std::ffi::c_int,
+            tag: *const std::ffi::c_char,
+            default_priority: std::ffi::c_int,
+        ) -> std::ffi::c_int;
+        fn __android_log_write(
+            priority: std::ffi::c_int,
+            tag: *const std::ffi::c_char,
+            text: *const std::ffi::c_char,
+        ) -> std::ffi::c_int;
+    }
+
+    #[cfg(target_os = "android")]
+    #[allow(unsafe_code)]
+    fn enabled() -> bool {
+        // Android 默认仅记录 INFO 及以上级别，设备可临时打开指定日志标签。
+        unsafe { __android_log_is_loggable(ANDROID_DEBUG, ANDROID_TAG.as_ptr(), 4) != 0 }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn emit(message: std::fmt::Arguments<'_>) {
+        eprintln!("{message}");
+    }
+
+    #[cfg(target_os = "android")]
+    #[allow(unsafe_code)]
+    fn emit(message: std::fmt::Arguments<'_>) {
+        if let Ok(message) = std::ffi::CString::new(message.to_string()) {
+            // 两个指针在同步 liblog 调用返回前都有效。
+            unsafe { __android_log_write(ANDROID_DEBUG, ANDROID_TAG.as_ptr(), message.as_ptr()) };
+        }
     }
 
     fn timestamp() -> u128 {
@@ -1245,10 +1289,10 @@ pub(crate) mod diagnostic {
     pub(crate) fn elapsed(stage: &'static str, elapsed: std::time::Duration) {
         if enabled() {
             let at_ms = timestamp();
-            eprintln!(
+            emit(format_args!(
                 "CITIZENSDK_TX_DIAG at_ms={at_ms} stage={stage} elapsed_us={}",
                 elapsed.as_micros()
-            );
+            ));
         }
     }
 
@@ -1273,13 +1317,13 @@ pub(crate) mod diagnostic {
     impl Drop for Span {
         fn drop(&mut self) {
             if let Some(started) = self.started {
-                eprintln!(
+                emit(format_args!(
                     "CITIZENSDK_TX_DIAG at_ms={} stage={} elapsed_us={} completed={}",
                     timestamp(),
                     self.stage,
                     started.elapsed().as_micros(),
                     self.completed
-                );
+                ));
             }
         }
     }
@@ -1310,7 +1354,7 @@ pub mod execution {
     use crate::transaction::outcome::verify_transaction_outcome;
     use crate::transaction::outcome::TransactionEvidence;
 
-    /// 接受冷签后，合作取消一次通用执行。 / Cooperative cancellation for one generic execution after a cold signature is accepted.
+    /// 取消进行中的交易执行。宿主已开始的写入仍会完成。
     ///
     /// 已输入的商店写入始终允许返回。 取消可以防止以后 广播，仅中断提供商读取/观看投票，并且从不删除持久事实。
     /// Store writes already entered are always allowed to return. Cancellation prevents a later
@@ -1330,7 +1374,7 @@ pub mod execution {
             self.signal.is_cancelled()
         }
 
-        fn ensure_active(&self) -> Result<(), EngineError> {
+        pub(crate) fn ensure_active(&self) -> Result<(), EngineError> {
             if self.signal.is_cancelled() {
                 Err(cancelled())
             } else {
@@ -1367,6 +1411,7 @@ pub mod execution {
         nonce: u64,
         signed_extrinsic: SignedExtrinsic,
         cancellation: Option<&TransactionExecutionCancellation>,
+        notify: Option<&(dyn Fn() + Sync)>,
     ) -> Result<TransactionExecutionCompleted, EngineError> {
         let execution_span = crate::transaction::diagnostic::Span::start("submit_and_observe");
         let persist_span = crate::transaction::diagnostic::Span::start("persist_before_broadcast");
@@ -1403,6 +1448,9 @@ pub mod execution {
         }
 
         persist_span.finish();
+        if let Some(notify) = notify {
+            notify();
+        }
         crate::transaction::diagnostic::event("watch_open");
         let mut watch = chain.watch_extrinsic(signed_extrinsic.clone());
         loop {
@@ -1974,6 +2022,26 @@ pub(crate) mod prepare {
         let runtime_span = crate::transaction::diagnostic::Span::start("prepare_runtime");
         let runtime_context = verified_runtime_context(chain_client, best).await?;
         runtime_span.finish();
+        let prepared = build_prepared_transaction_at(
+            chain_client, nonce_source, preparation_id, generation, source_account_id,
+            call, identity, runtime_context, None,
+        ).await?;
+        preparation_span.finish();
+        Ok(prepared)
+    }
+
+    pub(crate) async fn build_prepared_transaction_at(
+        chain_client: &dyn VerifiedChainClient,
+        nonce_source: &dyn AccountNonceSource,
+        preparation_id: TransactionPreparationId,
+        generation: u64,
+        source_account_id: AccountId32,
+        call: OpaqueTransactionCall,
+        identity: ChainIdentity,
+        runtime_context: RuntimeContext,
+        registered: Option<bool>,
+    ) -> Result<PreparedTransaction, EngineError> {
+        let best = runtime_context.block();
         let metadata_span = crate::transaction::diagnostic::Span::start("prepare_metadata_decode");
         let metadata = decode_metadata_strict(runtime_context.metadata())?;
         validate_opaque_runtime_call(&metadata, &call)?;
@@ -1990,22 +2058,20 @@ pub(crate) mod prepare {
                 "AccountNonceSource 返回了不同账户或不同 best 块的 nonce",
             ));
         }
-        let full_metadata = &metadata;
         crate::chain::codec::native_extensions(&metadata)?;
-        let address = subxt_core::dynamic::storage(
-            "Mldsa",
-            "PqPublicKey",
-            vec![subxt_core::dynamic::Value::from_bytes(
-                source_account_id.as_bytes(),
-            )],
-        );
-        let key = subxt_core::storage::get_address_bytes(&address, full_metadata)
-            .map_err(|e| EngineError::InvalidMetadata(e.to_string()))?;
-        let finalized = chain_client.get_finalized_head().await?;
-        let pq_registered = chain_client
-            .get_finalized_storage_at(finalized, key)
-            .await?
-            .is_some();
+        let pq_registered = match registered {
+            Some(value) => value,
+            None => {
+                let address = subxt_core::dynamic::storage(
+                    "Mldsa", "PqPublicKey",
+                    vec![subxt_core::dynamic::Value::from_bytes(source_account_id.as_bytes())],
+                );
+                let key = subxt_core::storage::get_address_bytes(&address, &metadata)
+                    .map_err(|e| EngineError::InvalidMetadata(e.to_string()))?;
+                let finalized = chain_client.get_finalized_head().await?;
+                chain_client.get_finalized_storage_at(finalized, key).await?.is_some()
+            }
+        };
         let extensions = signed_extension_identifiers(&metadata);
         let (extension_bytes, implicit) = crate::chain::codec::native_extension_bytes(
             &metadata,
@@ -2038,7 +2104,6 @@ pub(crate) mod prepare {
             generation,
             rebind_wallet: None,
         };
-        preparation_span.finish();
         Ok(prepared)
     }
 
@@ -2871,7 +2936,7 @@ mod history_tests {
 
     use crate::sign::blake2_256;
     use crate::chain::AccountId32;
-    use crate::chain::ChainIdentity;
+
     use crate::error::ContractErrorCode;
     use crate::chain::Hash32;
     use crate::transaction::HistoryTransactionStatus;
@@ -3131,6 +3196,729 @@ mod prepare_tests {
     }
 }
 
+#[cfg(feature = "chain")]
+pub(crate) mod transfer {
+    // CitizenChain transfer review and proof reads shared by both native hosts.
+
+    use serde::Deserialize;
+    use serde_json::{json, Value};
+
+    use crate::chain::account::{
+        decode_best_fee_snapshot, decode_finalized_account_balance, decode_integer_constant,
+        system_account_storage_key, verified_runtime_context,
+    };
+    use crate::chain::codec::{chain_codec, decode_metadata_strict};
+    use crate::chain::{
+        AccountId32, ChainIdentity, FinalizedBlockRef, RuntimeContext, VerifiedChainClient,
+    };
+    use crate::error::{ContractErrorCode, EngineError};
+    use crate::transaction::TransactionPreparationId;
+    use crate::wallet::model::{citizen_cc58_address, parse_citizen_cc58_address};
+    use subxt_core::ext::codec::{Decode, Encode};
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub(crate) struct TransferDraft {
+        pub source_account_id: String,
+        pub address: String,
+        pub recipient_cid: Option<String>,
+        pub payer_cid: Option<String>,
+        pub amount_fen: String,
+        pub remark: String,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+    pub(crate) enum TransferRequest {
+        #[serde(rename_all = "camelCase")]
+        Preview { draft: TransferDraft },
+        #[serde(rename_all = "camelCase")]
+        Confirm { transfer_id: String },
+        #[serde(rename_all = "camelCase")]
+        Cancel { transfer_id: String },
+        #[serde(rename_all = "camelCase")]
+        Record { transfer_id: String },
+    }
+
+    pub(crate) fn transfer_id(value: &str) -> Result<TransactionPreparationId, EngineError> {
+        let mut bytes = [0; 16];
+        hex::decode_to_slice(
+            value
+                .strip_prefix("0x")
+                .ok_or_else(|| invalid("Invalid transfer ID"))?,
+            &mut bytes,
+        )
+        .map_err(|_| invalid("Invalid transfer ID"))?;
+        Ok(TransactionPreparationId::try_new(bytes)?)
+    }
+
+    fn field(kind: &str, value: impl serde::Serialize) -> Value {
+        json!({"kind": kind, "value": value})
+    }
+
+    fn codec(context: &RuntimeContext, request: Value) -> Result<Vec<u8>, EngineError> {
+        let request =
+            serde_json::to_vec(&request).map_err(|_| invalid("Cannot encode transfer fields"))?;
+        chain_codec(context.metadata(), &request)
+    }
+
+    fn invalid(message: &str) -> EngineError {
+        EngineError::contract(ContractErrorCode::InvalidArgument, message)
+    }
+
+    pub(crate) fn needs_review() -> EngineError {
+        EngineError::contract(
+            ContractErrorCode::Conflict,
+            "Transfer facts changed; review the transfer again",
+        )
+    }
+
+    fn account(bytes: &[u8]) -> Result<AccountId32, EngineError> {
+        Ok(AccountId32::from_bytes(
+            bytes
+                .try_into()
+                .map_err(|_| invalid("Invalid transfer account"))?,
+        ))
+    }
+
+    fn cid(value: &str) -> Result<&str, EngineError> {
+        let value = value.trim();
+        if value.is_empty() || value.len() > 32 {
+            return Err(invalid("Invalid CID"));
+        }
+        Ok(value)
+    }
+
+    fn identity_key(metadata: &[u8], entry: &str, key: Value) -> Result<Vec<u8>, EngineError> {
+        let request = json!({"op":"storage","pallet":"Identity","entry":entry,"keys":[key]});
+        chain_codec(metadata, request.to_string().as_bytes())
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) struct Binding {
+        account: AccountId32,
+        revision: u64,
+        backups: Vec<AccountId32>,
+    }
+
+    impl Binding {
+        pub(crate) fn wire(&self) -> Value {
+            json!({
+                "account": self.account.as_bytes(),
+                "revision": self.revision.to_string(),
+                "backups": self.backups.iter().map(|account| account.as_bytes()).collect::<Vec<_>>(),
+            })
+        }
+    }
+
+    pub(crate) fn cid_binding_keys(
+        metadata: &[u8],
+        number: &str,
+    ) -> Result<Vec<Vec<u8>>, EngineError> {
+        let scale = cid(number)?.as_bytes().to_vec().encode();
+        let key = |entry| identity_key(metadata, entry, field("encoded", &scale));
+        // 旧块没有此条目的 metadata 时，仍可验证固定副账户存储键的缺失证明。
+        let prefix = |name: &str| {
+            chain_codec(
+                metadata,
+                json!({"op":"twox128","value":name}).to_string().as_bytes(),
+            )
+        };
+        let mut backups = prefix("Identity")?;
+        backups.extend(prefix("BackupAccountsByCid")?);
+        backups.extend(crate::chain::blake2b::<16>(&scale));
+        backups.extend(&scale);
+        Ok(vec![
+            key("AccountIdByCid")?,
+            key("CidRegistry")?,
+            key("BindingRevisionByCid")?,
+            backups,
+        ])
+    }
+
+    pub(crate) fn decode_cid_binding(
+        metadata: &[u8],
+        rows: &[Option<Vec<u8>>],
+    ) -> Result<Option<Binding>, EngineError> {
+        let [Some(primary), Some(record), Some(rev), backups] = rows else {
+            return Ok(None);
+        };
+        let Ok(primary) = account(primary) else {
+            return Ok(None);
+        };
+        let Ok(rev) = <[u8; 8]>::try_from(rev.as_slice()) else {
+            return Ok(None);
+        };
+        let revision = i64::from_le_bytes(rev);
+        let request =
+            json!({"op":"decode_storage","pallet":"Identity","entry":"CidRegistry","value":record});
+        let decoded: Value =
+            serde_json::from_slice(&chain_codec(metadata, request.to_string().as_bytes())?)
+                .map_err(|_| invalid("Invalid CID registry value"))?;
+        if revision <= 0
+            || decoded["status"]["variant"] != "Active"
+            || decoded["revoked_at"]["variant"] != "None"
+        {
+            return Ok(None);
+        }
+        let mut members = Vec::new();
+        if let Some(backups) = backups {
+            let bytes: &[u8; 64] = backups
+                .as_slice()
+                .try_into()
+                .map_err(|_| invalid("Invalid CID backups"))?;
+            let first = account(&bytes[..32])?;
+            let second = account(&bytes[32..])?;
+            if primary == first || primary == second || first == second {
+                return Err(invalid("CID accounts must be distinct"));
+            }
+            members.extend([first, second]);
+        }
+        Ok(Some(Binding {
+            account: primary,
+            revision: revision as u64,
+            backups: members,
+        }))
+    }
+
+    pub(crate) fn verify_cid_reverse(
+        number: &str,
+        count: usize,
+        rows: &[Option<Vec<u8>>],
+    ) -> Result<bool, EngineError> {
+        let id = cid(number)?;
+        Ok((1..=3).contains(&count)
+            && rows.len() == count
+            && rows.iter().all(|raw| {
+                let Some(mut input) = raw.as_deref() else {
+                    return false;
+                };
+                Vec::<u8>::decode(&mut input).is_ok_and(|value| {
+                    input.is_empty()
+                        && std::str::from_utf8(&value).is_ok_and(|value| value.trim() == id)
+                })
+            }))
+    }
+
+    async fn binding(
+        chain: &dyn VerifiedChainClient,
+        at: FinalizedBlockRef,
+        runtime: &RuntimeContext,
+        number: &str,
+    ) -> Result<Binding, EngineError> {
+        let metadata = runtime.metadata();
+        let rows = chain
+            .get_finalized_storage_batch_at(at, cid_binding_keys(metadata, number)?)
+            .await?;
+        let binding = decode_cid_binding(metadata, &rows)?
+            .ok_or_else(|| invalid("CID has no active account"))?;
+        let mut keys = Vec::with_capacity(binding.backups.len() + 1);
+        for member in std::iter::once(&binding.account).chain(&binding.backups) {
+            keys.push(identity_key(
+                metadata,
+                "CidByAccountId",
+                field("bytes", member.as_bytes()),
+            )?);
+        }
+        let count = keys.len();
+        let reverse = chain.get_finalized_storage_batch_at(at, keys).await?;
+        if !verify_cid_reverse(number, count, &reverse)? {
+            return Err(invalid("CID reverse binding does not match"));
+        }
+        Ok(binding)
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct Recipient {
+        account: AccountId32,
+        payer: Option<Binding>,
+        recipient: Option<Binding>,
+    }
+
+    async fn recipient(
+        chain: &dyn VerifiedChainClient,
+        at: FinalizedBlockRef,
+        runtime: &RuntimeContext,
+        prefix: u16,
+        draft: &TransferDraft,
+        source: AccountId32,
+    ) -> Result<Recipient, EngineError> {
+        let payer = if let Some(value) = &draft.payer_cid {
+            let value = binding(chain, at, runtime, value).await?;
+            if value.account != source || draft.recipient_cid.is_none() {
+                return Err(needs_review());
+            }
+            Some(value)
+        } else {
+            None
+        };
+        let recipient = if let Some(number) = &draft.recipient_cid {
+            Some(binding(chain, at, runtime, number).await?)
+        } else {
+            None
+        };
+        let address = draft.address.trim();
+        let target = if let Some(bound) = &recipient {
+            bound.account
+        } else if address.starts_with("0x") {
+            let evm = codec(runtime, json!({"op":"evm_address","address":address}))?;
+            let key = codec(runtime, json!({"op":"evm_key","address":evm}))?;
+            let rows = chain
+                .get_finalized_storage_batch_at(
+                    at,
+                    vec![
+                        key,
+                        b":citizenchain:evm-account-mapping:progress:v1".to_vec(),
+                    ],
+                )
+                .await?;
+            match rows.as_slice() {
+                [Some(mapped), _] => account(mapped)?,
+                [None, None] => account(&[evm.as_slice(), &[0xee; 12]].concat())?,
+                [None, Some(_)] => {
+                    return Err(EngineError::contract(
+                        ContractErrorCode::NotReady,
+                        "EVM address mapping is being migrated",
+                    ))
+                }
+                _ => return Err(invalid("Invalid EVM mapping proof")),
+            }
+        } else {
+            parse_citizen_cc58_address(address, prefix)?
+        };
+        Ok(Recipient {
+            account: target,
+            payer,
+            recipient,
+        })
+    }
+
+    struct FinalizedFacts {
+        block: FinalizedBlockRef,
+        recipient: Recipient,
+        free: u128,
+        pq_registered: bool,
+    }
+
+    async fn finalized_facts(
+        chain: &dyn VerifiedChainClient,
+        identity: &ChainIdentity,
+        at: FinalizedBlockRef,
+        best: &RuntimeContext,
+        prefix: u16,
+        draft: &TransferDraft,
+        source: AccountId32,
+    ) -> Result<FinalizedFacts, EngineError> {
+        let exact;
+        let runtime = if at.hash() == best.block().hash() && at.number() == best.block().number() {
+            best
+        } else {
+            exact = verified_runtime_context(chain, at.into()).await?;
+            &exact
+        };
+        let metadata = decode_metadata_strict(runtime.metadata())?;
+        let balance = system_account_storage_key(&metadata, source)?;
+        let pq = codec(
+            runtime,
+            json!({
+                "op":"storage","pallet":"Mldsa","entry":"PqPublicKey",
+                "keys":[field("bytes", source.as_bytes())],
+            }),
+        )?;
+        let (rows, recipient) = futures_util::try_join!(
+            async {
+                Ok::<_, EngineError>(
+                    chain
+                        .get_finalized_storage_batch_at(at, vec![balance, pq])
+                        .await?,
+                )
+            },
+            recipient(chain, at, runtime, prefix, draft, source),
+        )?;
+        let [balance, pq] = rows.as_slice() else {
+            return Err(invalid("Invalid finalized transfer proof"));
+        };
+        let free =
+            decode_finalized_account_balance(identity, at, source, balance.as_deref())?.free_fen();
+        Ok(FinalizedFacts {
+            block: at,
+            recipient,
+            free,
+            pq_registered: pq.is_some(),
+        })
+    }
+
+    pub(crate) struct TransferReview {
+        draft: TransferDraft,
+        pub(crate) source: AccountId32,
+        pub(crate) generation: u64,
+        prefix: u16,
+        identity: ChainIdentity,
+        amount: u128,
+        fee: u128,
+        existential: u128,
+        runtime: RuntimeContext,
+        finalized: FinalizedFacts,
+        call: Vec<u8>,
+    }
+
+    impl TransferReview {
+        pub(crate) fn requires_default(&self) -> bool {
+            self.draft.payer_cid.is_some()
+        }
+
+        pub(crate) async fn preview(
+            chain: &dyn VerifiedChainClient,
+            identity: ChainIdentity,
+            prefix: u16,
+            generation: u64,
+            source: AccountId32,
+            draft: TransferDraft,
+        ) -> Result<Self, EngineError> {
+            let amount = draft
+                .amount_fen
+                .parse::<u128>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| invalid("Invalid transfer amount"))?;
+            let status = chain.get_sync_status().await?;
+            if !status.is_usable() {
+                return Err(EngineError::contract(
+                    ContractErrorCode::NotReady,
+                    "Light client is not ready",
+                ));
+            }
+            let runtime = verified_runtime_context(chain, status.best()).await?;
+            let metadata = decode_metadata_strict(runtime.metadata())?;
+            let remark = draft.remark.as_bytes();
+            if remark.len() as u128
+                > decode_integer_constant(&metadata, "Onchain", "MaxTransferRemarkLen")?
+            {
+                return Err(invalid("Transfer memo exceeds runtime limit"));
+            }
+            let fees = decode_best_fee_snapshot(&identity, &runtime)?;
+            let fee = fees
+                .estimate_fee_fen(amount)?
+                .checked_add(if remark.is_empty() {
+                    0
+                } else {
+                    fees.FLAT_FEE()
+                })
+                .ok_or_else(|| invalid("Transfer fee overflow"))?;
+            let existential = fees.existential_deposit_fen();
+            let finalized = finalized_facts(
+                chain,
+                &identity,
+                status.finalized(),
+                &runtime,
+                prefix,
+                &draft,
+                source,
+            )
+            .await?;
+            verify_balance(finalized.free, amount, fee, existential)?;
+            let call = codec(
+                &runtime,
+                json!({
+                    "op":"call","pallet":"Onchain","method":"transfer_with_remark",
+                    "args":field("sequence", [
+                        field("bytes", finalized.recipient.account.as_bytes()),
+                        field("integer", amount.to_string()),
+                        field("bytes", remark),
+                    ]),
+                }),
+            )?;
+            Ok(Self {
+                draft,
+                source,
+                generation,
+                prefix,
+                identity,
+                amount,
+                fee,
+                existential,
+                runtime,
+                finalized,
+                call,
+            })
+        }
+
+        pub(crate) fn snapshot(&self, id: TransactionPreparationId) -> Result<Value, EngineError> {
+            Ok(json!({
+                "transferId": format!("0x{}", hex::encode(id.into_bytes())),
+                "genesisHash": format!("0x{}", hex::encode(self.identity.genesis_hash().as_bytes())),
+                "payerAccountId": self.source.to_string(),
+                "payerAddress": citizen_cc58_address(self.source, self.prefix),
+                "recipientAccountId": self.finalized.recipient.account.to_string(),
+                "recipientAddress": citizen_cc58_address(self.finalized.recipient.account, self.prefix),
+                "recipientCid": self.draft.recipient_cid.as_deref().map(str::trim),
+                "sourceAddress": self.draft.address.trim(),
+                "amountFen": self.amount.to_string(),
+                "feeFen": self.fee.to_string(),
+                "balanceFen": self.finalized.free.to_string(),
+                "existentialDepositFen": self.existential.to_string(),
+                "remark": self.draft.remark,
+                "callDataHash": format!("0x{}", hex::encode(crate::sign::blake2_256(&self.call)?)),
+            }))
+        }
+
+        pub(crate) async fn confirm(
+            self,
+            chain: &dyn VerifiedChainClient,
+        ) -> Result<(ChainIdentity, RuntimeContext, Vec<u8>, bool), EngineError> {
+            let status = chain.get_sync_status().await?;
+            if !status.is_usable() {
+                return Err(EngineError::contract(
+                    ContractErrorCode::NotReady,
+                    "Light client is not ready",
+                ));
+            }
+            let runtime = if status.best() == self.runtime.block() {
+                self.runtime.clone()
+            } else {
+                let current = verified_runtime_context(chain, status.best()).await?;
+                if current.version() != self.runtime.version()
+                    || current.metadata() != self.runtime.metadata()
+                {
+                    return Err(needs_review());
+                }
+                current
+            };
+            let finalized = if status.finalized() == self.finalized.block {
+                self.finalized
+            } else {
+                let current = finalized_facts(
+                    chain,
+                    &self.identity,
+                    status.finalized(),
+                    &runtime,
+                    self.prefix,
+                    &self.draft,
+                    self.source,
+                )
+                .await?;
+                if current.recipient != self.finalized.recipient {
+                    return Err(needs_review());
+                }
+                verify_balance(current.free, self.amount, self.fee, self.existential)?;
+                current
+            };
+            Ok((self.identity, runtime, self.call, finalized.pq_registered))
+        }
+    }
+
+    fn verify_balance(
+        free: u128,
+        amount: u128,
+        fee: u128,
+        existential: u128,
+    ) -> Result<(), EngineError> {
+        let required = amount
+            .checked_add(fee)
+            .and_then(|value| value.checked_add(existential))
+            .ok_or_else(|| invalid("Transfer total overflow"))?;
+        if free < required {
+            return Err(invalid("Insufficient available balance"));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::chain::{
+            ChainSyncStatus, FinalizedBlockRef, Hash32, RuntimeVersion, VerifiedBlockRef,
+        };
+        use crate::ContractFuture;
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+
+        struct Light {
+            identity: ChainIdentity,
+            metadata: Vec<u8>,
+            height: AtomicU64,
+            runtime_reads: AtomicUsize,
+            state_reads: AtomicUsize,
+            balance_reads: AtomicUsize,
+        }
+
+        impl Light {
+            fn head(&self) -> (VerifiedBlockRef, FinalizedBlockRef) {
+                let number = self.height.load(SeqCst);
+                let hash = Hash32::from_bytes([number as u8; 32]);
+                (
+                    VerifiedBlockRef::best(hash, number),
+                    FinalizedBlockRef::from_parts(hash, number),
+                )
+            }
+        }
+
+        impl VerifiedChainClient for Light {
+            fn export_state(&self) -> ContractFuture<'_, crate::chain::ExportedChainState> {
+                panic!("transfer must not export chain state")
+            }
+
+            fn import_state(
+                &self,
+                _: crate::chain::ExportedChainState,
+            ) -> ContractFuture<'_, crate::chain::StateImportReceipt> {
+                panic!("transfer must not import chain state")
+            }
+
+            fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
+                Box::pin(async { Ok(self.identity.clone()) })
+            }
+
+            fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
+                panic!("transfer must use the light client's combined snapshot")
+            }
+
+            fn get_finalized_head(&self) -> ContractFuture<'_, FinalizedBlockRef> {
+                panic!("transfer must use the light client's combined snapshot")
+            }
+
+            fn get_sync_status(&self) -> ContractFuture<'_, ChainSyncStatus> {
+                Box::pin(async move {
+                    self.state_reads.fetch_add(1, SeqCst);
+                    let (best, finalized) = self.head();
+                    ChainSyncStatus::try_new(1, false, true, best, finalized)
+                })
+            }
+
+            fn get_storage_at(
+                &self,
+                _: VerifiedBlockRef,
+                _: Vec<u8>,
+            ) -> ContractFuture<'_, Option<Vec<u8>>> {
+                panic!("transfer proofs use the batch API")
+            }
+
+            fn get_storage_batch_at(
+                &self,
+                at: VerifiedBlockRef,
+                keys: Vec<Vec<u8>>,
+            ) -> ContractFuture<'_, Vec<Option<Vec<u8>>>> {
+                Box::pin(async move {
+                    assert_eq!(at, self.head().1.verified());
+                    assert_eq!(keys.len(), 2);
+                    self.balance_reads.fetch_add(1, SeqCst);
+                    let mut balance = vec![0; 48];
+                    balance[16..32].copy_from_slice(&1_000_000_u128.to_le_bytes());
+                    Ok(vec![Some(balance), None])
+                })
+            }
+
+            fn get_runtime_context_at(
+                &self,
+                at: VerifiedBlockRef,
+            ) -> ContractFuture<'_, RuntimeContext> {
+                Box::pin(async move {
+                    self.runtime_reads.fetch_add(1, SeqCst);
+                    RuntimeContext::try_new(at, RuntimeVersion::new(0, 0), self.metadata.clone())
+                })
+            }
+
+            fn get_block_extrinsics_at(
+                &self,
+                _: VerifiedBlockRef,
+            ) -> ContractFuture<'_, Vec<Vec<u8>>> {
+                panic!("review and preparation must not broadcast")
+            }
+
+            fn submit_extrinsic(
+                &self,
+                _: crate::transaction::SignedExtrinsic,
+            ) -> ContractFuture<'_, crate::transaction::SubmittedExtrinsic> {
+                panic!("review and preparation must not broadcast")
+            }
+
+            fn watch_extrinsic(
+                &self,
+                _: crate::transaction::SignedExtrinsic,
+            ) -> crate::ContractStream<'_, crate::transaction::ExtrinsicWatchEvent> {
+                panic!("review and preparation must not broadcast")
+            }
+        }
+
+        #[test]
+        fn native_review_reuses_exact_light_context_and_preserves_transfer_fields() {
+            let vector: Value =
+                serde_json::from_str(crate::fixtures::FIXTURE_TRANSFER_JSON).unwrap();
+            let light = Light {
+                identity: crate::chain::assets::network("CN")
+                    .unwrap()
+                    .config
+                    .identity()
+                    .clone(),
+                metadata: hex::decode(
+                    crate::fixtures::FIXTURE_PERSONAL_HEX
+                        .trim()
+                        .trim_start_matches("0x"),
+                )
+                .unwrap(),
+                height: AtomicU64::new(77),
+                runtime_reads: AtomicUsize::new(0),
+                state_reads: AtomicUsize::new(0),
+                balance_reads: AtomicUsize::new(0),
+            };
+            let prefix = crate::chain::assets::network("CN")
+                .unwrap()
+                .config
+                .cc58_prefix();
+            let to: AccountId32 = format!(
+                "0x{}",
+                vector["transfer"]["destination_account_id"]
+                    .as_str()
+                    .unwrap()
+            )
+            .parse()
+            .unwrap();
+            let draft = TransferDraft {
+                source_account_id: format!(
+                    "0x{}",
+                    vector["transfer"]["source_account_id"].as_str().unwrap()
+                ),
+                address: citizen_cc58_address(to, prefix),
+                recipient_cid: None,
+                payer_cid: None,
+                amount_fen: vector["transfer"]["amount_fen"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+                remark: vector["transfer"]["remark_utf8"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            };
+            futures::executor::block_on(async {
+                let source = draft.source_account_id.parse().unwrap();
+                let review = TransferReview::preview(
+                    &light,
+                    light.identity.clone(),
+                    prefix,
+                    1,
+                    source,
+                    draft,
+                )
+                .await
+                .unwrap();
+                let (_, runtime, call, registered) = review.confirm(&light).await.unwrap();
+                assert_eq!(runtime.block(), light.head().0);
+                assert!(!registered);
+                let mut expected =
+                    hex::decode(vector["expected"]["call_data"].as_str().unwrap()).unwrap();
+                let metadata = decode_metadata_strict(runtime.metadata()).unwrap();
+                let pallet = metadata.pallet_by_name("Onchain").unwrap();
+                let transfer = pallet.call_variant_by_name("transfer_with_remark").unwrap();
+                expected[..2].copy_from_slice(&[pallet.index(), transfer.index]);
+                assert_eq!(call, expected);
+                assert_eq!(light.state_reads.load(SeqCst), 2);
+                assert_eq!(light.runtime_reads.load(SeqCst), 1);
+                assert_eq!(light.balance_reads.load(SeqCst), 1);
+            });
+        }
+    }
+}
+
 #[allow(unsafe_code)]
 pub mod abi {
     //! 提供不透明交易准备、冷热签执行、历史读取及绑定实例的安全结果复制接口。 / Provide a secure result replication interface for non-transparent transaction preparation, hot and cold signature execution, historical reading and binding instances.
@@ -3139,7 +3927,7 @@ pub mod abi {
     const TRANSACTION_QR_TTL_SECONDS: u64 = 300;
 
     use std::collections::HashMap;
-    #[cfg(all(feature = "transactions", feature = "qr"))]
+    #[cfg(feature = "transactions")]
     use std::future::Future;
     use std::ptr;
     use std::sync::atomic::AtomicU64;
@@ -3514,14 +4302,12 @@ pub mod abi {
                         ));
                     }
                 }
-                accept_and_write(runtime, out_request_id, move |runtime, _, _| {
+                accept_and_write_watch(runtime, out_request_id, move |runtime, _, cancellation| {
                     let id = lock_prepared_transactions()?.get(&prepared_transaction)
                         .ok_or_else(|| FfiError::new(CitizenSdkErrorCode::InvalidHandle, "prepared transaction 已消费或不存在"))?.preparation_id;
                     let before = runtime.engine().transaction_rebind_wallet(id.into_bytes())?;
                     track_wallet_change(runtime, before, || {
-                    // 被拒绝的排队入场不得消耗准备工作。 消费发生 在被认可的工作内，因此在赛车呼叫者下正好保持一次。
-                    // A rejected queue admission must not consume the preparation. Consumption occurs
-                    // inside the admitted job and therefore remains exactly-once under racing callers.
+                    // 请求成功入队后才消费准备句柄，并发确认只能消费一次。
                     let entry = {
                         let mut registry = lock_prepared_transactions()?;
                         let entry = registry.remove(&prepared_transaction).ok_or_else(|| {
@@ -3540,89 +4326,159 @@ pub mod abi {
                         entry
                     };
                     runtime.refresh_provider_capabilities()?;
-                    let start = match runtime.drive(
-                        runtime
-                            .engine()
-                            .execute_prepared_transaction(entry.preparation_id),
-                    )? {
-                        Ok(start) => start,
+                    execute_transaction(runtime, entry.preparation_id, cancellation)
+                    })
+                })
+            })
+        }
+    }
+
+    #[cfg(feature = "transactions")]
+    fn execute_transaction(
+        runtime: &std::sync::Arc<crate::runtime::Runtime>,
+        id: TransactionPreparationId,
+        cancellation: Option<crate::abi::requests::RequestCancellation>,
+    ) -> FfiResult<ResultPayload> {
+        use crate::transaction::execution::TransactionExecutionCancellation;
+        let request = cancellation.ok_or_else(|| FfiError::internal("transaction cancellation channel is missing"))?;
+        let cancellation = TransactionExecutionCancellation::default();
+        let notify = || { let _ = runtime.publish_history_changed(); };
+        let start = match runtime.drive(transaction_execution_or_cancellation(
+            runtime.engine().execute_prepared_with_notification(id, Some(&cancellation), Some(&notify)),
+            request,
+            cancellation.clone(),
+        ))? {
+            Ok(start) => start,
+            Err(error) => {
+                let _ = runtime
+                    .engine()
+                    .cancel_prepared_transaction(id);
+                return Err(FfiError::from(error));
+            }
+        };
+        match start {
+            crate::engine::TransactionExecutionStart::Completed(completed) => {
+                Ok(ResultPayload::TransactionExecution(
+                    TransactionExecutionPayload::Completed(completed),
+                ))
+            }
+            crate::engine::TransactionExecutionStart::ExternalSigning {
+                execution_id,
+                source_account_id,
+                call_data_hash,
+                action,
+                intent,
+            } => {
+                #[cfg(not(feature = "qr"))]
+                {
+                    let _ = (source_account_id, call_data_hash, action, intent);
+                    let _ = runtime.engine().cancel_transaction_execution(execution_id);
+                    Err(FfiError::new(
+                        CitizenSdkErrorCode::Unsupported,
+                        "当前构建不包含 QR_V1",
+                    ))
+                }
+                #[cfg(feature = "qr")]
+                {
+                    let external = match crate::abi::qr::create_external_qr_session(
+                        runtime.handle(),
+                        action,
+                        &intent,
+                        TRANSACTION_QR_TTL_SECONDS,
+                    ) {
+                        Ok(external) => external,
                         Err(error) => {
-                            let _ = runtime
-                                .engine()
-                                .cancel_prepared_transaction(entry.preparation_id);
-                            return Err(FfiError::from(error));
+                            let _ =
+                                runtime.engine().cancel_transaction_execution(execution_id);
+                            return Err(error);
                         }
                     };
-                    match start {
-                        crate::engine::TransactionExecutionStart::Completed(completed) => {
-                            Ok(ResultPayload::TransactionExecution(
-                                TransactionExecutionPayload::Completed(completed),
-                            ))
+                    let registry_entry = ExternalExecutionEntry {
+                        owner: runtime.handle(),
+                        session_id: external.session_id.clone(),
+                        attempt: 0,
+                        state: ExternalExecutionState::AwaitingResponse,
+                    };
+                    if lock_external_executions()?
+                        .insert(execution_id, registry_entry)
+                        .is_some()
+                    {
+                        let _ = crate::abi::qr::cancel_unified_signing_session(
+                            runtime.handle(),
+                            &external.session_id,
+                        );
+                        let _ = runtime.engine().cancel_transaction_execution(execution_id);
+                        return Err(FfiError::internal(
+                            "transaction execution id registry collision",
+                        ));
+                    }
+                    Ok(ResultPayload::TransactionExecution(
+                        TransactionExecutionPayload::ExternalPending(
+                            TransactionExternalSigningPending {
+                                execution_id,
+                                source_account_id,
+                                call_data_hash,
+                                external,
+                            },
+                        ),
+                    ))
+                }
+            }
+        }
+    }
+
+    /// Drive a reviewed CitizenChain transfer on this SDK instance. Operations
+    /// return a preview, a transaction execution, an acknowledgement or one history record.
+    ///
+    /// # Safety
+    /// The request view and request-ID output must be valid during the call.
+    #[no_mangle]
+    pub unsafe extern "C" fn citizensdk_onchain_transfer(
+        handle: CitizenSdkHandle,
+        request: CitizenSdkBytesView,
+        out_request_id: *mut CitizenSdkRequestId,
+    ) -> i32 {
+        #[cfg(not(feature = "transactions"))]
+        {
+            let _ = (handle, request, out_request_id);
+            ffi_status(|| Err(FfiError::new(CitizenSdkErrorCode::Unsupported, "Transactions unavailable")))
+        }
+        #[cfg(feature = "transactions")]
+        {
+            use crate::transaction::transfer::{transfer_id, TransferRequest};
+            ffi_status(|| {
+                let runtime = ownership::get_instance(handle)?;
+                let request: TransferRequest = serde_json::from_slice(&copy_view(request, "transfer request", 4096)?)
+                    .map_err(|_| FfiError::invalid("Invalid transfer request"))?;
+                // 确认可能一直等待交易终态，预览和历史查询使用短队列。
+                let accept = if matches!(&request, TransferRequest::Confirm { .. }) {
+                    accept_and_write_watch
+                } else {
+                    accept_and_write
+                };
+                accept(runtime, out_request_id, move |runtime: &std::sync::Arc<crate::runtime::Runtime>, _, cancellation| {
+                    match request {
+                        TransferRequest::Preview { draft } => {
+                            let preview = runtime.drive(runtime.engine().preview_onchain_transfer(draft))??;
+                            let data = serde_json::to_vec(&preview)
+                                .map_err(|_| FfiError::internal("Cannot encode transfer preview"))?;
+                            Ok(ResultPayload::Storage(Some(data)))
                         }
-                        crate::engine::TransactionExecutionStart::ExternalSigning {
-                            execution_id,
-                            source_account_id,
-                            call_data_hash,
-                            action,
-                            intent,
-                        } => {
-                            #[cfg(not(feature = "qr"))]
-                            {
-                                let _ = (source_account_id, call_data_hash, action, intent);
-                                let _ = runtime.engine().cancel_transaction_execution(execution_id);
-                                Err(FfiError::new(
-                                    CitizenSdkErrorCode::Unsupported,
-                                    "当前构建不包含 QR_V1",
-                                ))
-                            }
-                            #[cfg(feature = "qr")]
-                            {
-                                let external = match crate::abi::qr::create_external_qr_session(
-                                    runtime.handle(),
-                                    action,
-                                    &intent,
-                                    TRANSACTION_QR_TTL_SECONDS,
-                                ) {
-                                    Ok(external) => external,
-                                    Err(error) => {
-                                        let _ =
-                                            runtime.engine().cancel_transaction_execution(execution_id);
-                                        return Err(error);
-                                    }
-                                };
-                                let registry_entry = ExternalExecutionEntry {
-                                    owner: runtime.handle(),
-                                    session_id: external.session_id.clone(),
-                                    attempt: 0,
-                                    state: ExternalExecutionState::AwaitingResponse,
-                                };
-                                if lock_external_executions()?
-                                    .insert(execution_id, registry_entry)
-                                    .is_some()
-                                {
-                                    let _ = crate::abi::qr::cancel_unified_signing_session(
-                                        runtime.handle(),
-                                        &external.session_id,
-                                    );
-                                    let _ = runtime.engine().cancel_transaction_execution(execution_id);
-                                    return Err(FfiError::internal(
-                                        "transaction execution id registry collision",
-                                    ));
-                                }
-                                Ok(ResultPayload::TransactionExecution(
-                                    TransactionExecutionPayload::ExternalPending(
-                                        TransactionExternalSigningPending {
-                                            execution_id,
-                                            source_account_id,
-                                            call_data_hash,
-                                            external,
-                                        },
-                                    ),
-                                ))
-                            }
+                        TransferRequest::Confirm { transfer_id: value } => {
+                            let id = transfer_id(&value)?;
+                            runtime.drive(runtime.engine().confirm_onchain_transfer(id))??;
+                            execute_transaction(runtime, id, cancellation)
+                        }
+                        TransferRequest::Cancel { transfer_id: value } => {
+                            runtime.engine().cancel_onchain_transfer(transfer_id(&value)?)?;
+                            Ok(ResultPayload::Storage(None))
+                        }
+                        TransferRequest::Record { transfer_id: value } => {
+                            let id = TransactionExecutionId::try_new(transfer_id(&value)?.into_bytes())?;
+                            let page = runtime.drive_local(runtime.engine().onchain_transfer_record(id))??;
+                            Ok(ResultPayload::TransactionHistoryPage(page))
                         }
                     }
-                    })
                 })
             })
         }
@@ -3693,9 +4549,7 @@ pub mod abi {
                 let worker_cancellation = execution_cancellation.clone();
                 let worker_session_id = session_id.clone();
                 let mut request_id = 0;
-                // 冷完成可以等到经过验证的接线端子。 它属于有界 观察池，而不是生命周期和有限读取所需的短操作工人。
-                // Cold completion can wait until a proven terminal block. It belongs to the bounded
-                // watch pool, not the short-operation workers needed by lifecycle and finite reads.
+                // 冷签回扫和热签确认都在观察池等待链上终态。
                 let admission = accept_and_write_watch(
                     runtime.clone(),
                     &mut request_id,
@@ -3731,11 +4585,13 @@ pub mod abi {
                                     "transaction execution cancellation channel is missing",
                                 )
                             })?;
+                            let notify = || { let _ = runtime.publish_history_changed(); };
                             let completed = runtime.drive(transaction_execution_or_cancellation(
-                                runtime.engine().complete_external_transaction_execution(
+                                runtime.engine().complete_external_with_notification(
                                     id,
                                     completion.signature(),
                                     worker_cancellation.clone(),
+                                    Some(&notify),
                                 ),
                                 request_cancellation,
                                 worker_cancellation.clone(),
@@ -3887,18 +4743,15 @@ pub mod abi {
         }
     }
 
-    /// 协作取消一项已受理的冷交易执行，随后排空同一个 Engine future。因此，已经进入的宿主 CAS 可在释放请求所有权前实际返回；Engine 令牌会阻止后续 provider 读取或广播。
-    /// Cooperatively cancels one admitted cold transaction execution and then drains the same Engine
-    /// future. An already-entered host CAS is therefore allowed to return before request ownership is
-    /// released, while the Engine token prevents a later provider read or broadcast.
-    #[cfg(all(feature = "transactions", feature = "qr"))]
-    async fn transaction_execution_or_cancellation<F>(
+    /// 等待已经进入的宿主操作返回，再释放请求所有权。
+    #[cfg(feature = "transactions")]
+    async fn transaction_execution_or_cancellation<F, T>(
         execution: F,
         cancellation: crate::abi::requests::RequestCancellation,
         execution_cancellation: crate::transaction::execution::TransactionExecutionCancellation,
-    ) -> FfiResult<crate::transaction::TransactionExecutionCompleted>
+    ) -> FfiResult<T>
     where
-        F: Future<Output = Result<crate::transaction::TransactionExecutionCompleted, crate::error::EngineError>>,
+        F: Future<Output = Result<T, crate::error::EngineError>>,
     {
         use futures_util::FutureExt;
 
@@ -3908,7 +4761,6 @@ pub mod abi {
         futures_util::select_biased! {
             _ = cancellation => {
                 execution_cancellation.cancel();
-                // 不要放弃可能拥有机上商店操作的引擎未来。 / Do not drop an Engine future that may own an in-flight store operation.
                 let _ = execution.await;
                 Err(FfiError::new(
                     CitizenSdkErrorCode::Cancelled,

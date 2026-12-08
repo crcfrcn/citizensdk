@@ -366,6 +366,17 @@ impl TransactionHistoryService {
         Ok((index, batch.records().to_vec()))
     }
 
+    pub(crate) async fn execution_page(
+        &self,
+        id: TransactionExecutionId,
+    ) -> Result<TransactionHistoryPage, EngineError> {
+        let index = self.index().await?;
+        let records = self.record_at(index, id).await?
+            .map(|record| TransactionHistoryRecord::from(&record))
+            .into_iter().collect();
+        Ok(TransactionHistoryPage::new(index.revision(), records, None))
+    }
+
     async fn record_at(
         &self,
         index: TransactionHistoryIndex,

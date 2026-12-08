@@ -1,5 +1,5 @@
 // Windows resource contracts link the same native objects as the packaged DLL.
-#include "sdk.cc"
+#include "windows.cc"
 
 #ifndef CITIZENSDK_CHECK
 #error "Select a Windows native contract"

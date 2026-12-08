@@ -7,56 +7,6 @@ internal import CitizenSDKInternal
 import SQLite3
 import Darwin
 
-// 公开同步纯值入口，与Android同名同参；只转调Core，不复制CC58或SCALE算法。
-// 账户指针为32字节；输出沿Core空缓冲查询合同，不含终止NUL。
-@_cdecl("citizensdk_cc58_encode_flat")
-public func citizenCc58EncodeFlat(
-    _ country: UnsafePointer<UInt8>?, _ countrySize: UInt64,
-    _ config: UnsafePointer<UInt8>?, _ configSize: UInt64,
-    _ account: UnsafePointer<UInt8>?, _ output: UnsafeMutablePointer<UInt8>?,
-    _ capacity: UInt64, _ required: UnsafeMutablePointer<UInt64>?
-) -> Int32 {
-    citizensdk_cc58_encode(citizensdk_bytes_view_t(data: country, len: countrySize),
-        citizensdk_bytes_view_t(data: config, len: configSize),
-        account.map { UnsafeRawPointer($0).assumingMemoryBound(to: citizensdk_account_id_t.self) },
-        output, capacity, required)
-}
-
-@_cdecl("citizensdk_cc58_decode_flat")
-public func citizenCc58DecodeFlat(
-    _ country: UnsafePointer<UInt8>?, _ countrySize: UInt64,
-    _ config: UnsafePointer<UInt8>?, _ configSize: UInt64,
-    _ address: UnsafePointer<UInt8>?, _ addressSize: UInt64,
-    _ account: UnsafeMutablePointer<UInt8>?
-) -> Int32 {
-    citizensdk_cc58_decode(citizensdk_bytes_view_t(data: country, len: countrySize),
-        citizensdk_bytes_view_t(data: config, len: configSize),
-        citizensdk_bytes_view_t(data: address, len: addressSize),
-        account.map { UnsafeMutableRawPointer($0).assumingMemoryBound(to: citizensdk_account_id_t.self) })
-}
-
-@_cdecl("citizensdk_chain_codec_flat")
-public func citizenChainCodecFlat(
-    _ metadata: UnsafePointer<UInt8>?, _ metadataSize: UInt64,
-    _ request: UnsafePointer<UInt8>?, _ requestSize: UInt64,
-    _ output: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64,
-    _ required: UnsafeMutablePointer<UInt64>?
-) -> Int32 {
-    citizensdk_chain_codec(citizensdk_bytes_view_t(data: metadata, len: metadataSize),
-        citizensdk_bytes_view_t(data: request, len: requestSize), output, capacity, required)
-}
-
-@_cdecl("citizensdk_decode_system_events_flat")
-public func citizenDecodeSystemEventsFlat(
-    _ metadata: UnsafePointer<UInt8>?, _ metadataSize: UInt64,
-    _ events: UnsafePointer<UInt8>?, _ eventsSize: UInt64,
-    _ output: UnsafeMutablePointer<UInt8>?, _ capacity: UInt64,
-    _ required: UnsafeMutablePointer<UInt64>?
-) -> Int32 {
-    citizensdk_decode_system_events(citizensdk_bytes_view_t(data: metadata, len: metadataSize),
-        citizensdk_bytes_view_t(data: events, len: eventsSize), output, capacity, required)
-}
-
 private final class VaultLockRegistry: @unchecked Sendable {
     private let guardLock = NSLock()
     private var locks: [String: NSLock] = [:]
@@ -302,10 +252,9 @@ internal class SQLite {
         var mutableDirectory = directory
         try? mutableDirectory.setResourceValues(values)
 
-        try FileManager.default.setAttributes(
-            [.protectionKey: secure ? FileProtectionType.complete : FileProtectionType.completeUntilFirstUserAuthentication],
-            ofItemAtPath: directory.path
-        )
+#if os(iOS)
+        try ApplePlatform.protectStore(at: directory, secure: secure)
+#endif
 
         let file = directory.appendingPathComponent(fileName, isDirectory: false)
         var opened: OpaquePointer?
@@ -316,9 +265,11 @@ internal class SQLite {
             throw CitizenSDKError(.storage, "CitizenSDK could not open its state store")
         }
         database = opened
+#if os(iOS)
         do {
-            try FileManager.default.setAttributes([.protectionKey: secure ? FileProtectionType.complete : FileProtectionType.completeUntilFirstUserAuthentication],ofItemAtPath:file.path)
+            try ApplePlatform.protectStore(at: file, secure: secure)
         } catch {sqlite3_close_v2(opened);database=nil;throw error}
+#endif
     }
 
     deinit { close() }
@@ -755,30 +706,20 @@ internal enum Assets {
 
 private final class BundleMarker: NSObject {}
 
-// 报告Apple前后台及录屏状态，向宿主提供屏幕安全事实。 / Report the front-end and screen recording status of Apple to provide the host with screen security facts.
-
-import UIKit
-
-/// 只报告系统前后台/录屏事实，不创建遮罩、窗口、文本或约束；原UI保护层属于宿主。 / Only report the front-back/screen recording facts of the system, and do not create masks, windows, text or constraints; the original UI protection layer belongs to the host.
+/// 将系统屏幕状态通知转给宿主，统一管理观察者的生命周期。
 @MainActor
 internal final class ScreenSecurity {
     enum Change: Sendable { case inactive, background, capture }
     private var tokens: [NSObjectProtocol] = []
 
-    var allowsDelivery: Bool {
-        return UIApplication.shared.applicationState == .active && !UIScreen.main.isCaptured
-    }
+    var allowsDelivery: Bool { ApplePlatform.allowsScreenDelivery }
 
     init(changed: @escaping @MainActor @Sendable (Change) -> Void) {
-        func observe(_ name: Notification.Name, _ value: Change) {
+        for (name, value) in ApplePlatform.screenChanges {
             tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 Task { @MainActor in changed(value) }
             })
         }
-        observe(UIApplication.willResignActiveNotification, .inactive)
-        observe(UIApplication.didEnterBackgroundNotification, .background)
-        observe(UIApplication.protectedDataWillBecomeUnavailableNotification, .background)
-        observe(UIScreen.capturedDidChangeNotification, .capture)
     }
 
     func finish() {
@@ -786,7 +727,6 @@ internal final class ScreenSecurity {
         tokens.removeAll()
     }
 }
-// 归并同功能Apple SDK声明与实现，保持原接口、访问边界和资源生命周期。 / The declaration and implementation of Apple SDK with the same function, maintaining the original interface, access boundary and resource lifecycle.
 
 // 定义Apple绑定的公开钱包、账户、模块和链状态模型。 / Define the public wallet, account, module and chain status model bound by Apple.
 
@@ -1023,12 +963,14 @@ public struct CitizenFeeSnapshot: Equatable, Sendable {
     public let FLAT_FEE: CitizenU128
 }
 
+#if os(iOS)
 /// 同一份Core费用快照的估算结果；不在Swift复制收费算法。
 public struct CitizenFeeEstimate: Equatable, Sendable {
     public let snapshot: CitizenFeeSnapshot
     public let feeFen: CitizenU128
     public let minimumSelfPayFen: CitizenU128
 }
+#endif
 
 public struct CitizenWalletAccount: Equatable, Sendable {
     public let index: UInt32
@@ -1983,7 +1925,9 @@ public final class CitizenSDKQrCapture: NSObject, AVCaptureVideoDataOutputSample
             output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             output.setSampleBufferDelegate(self, queue: queue)
             session.addOutput(output)
-            if let connection = output.connection(with: .video), connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
+#if os(iOS)
+            ApplePlatform.orientCapture(output)
+#endif
             session.commitConfiguration()
             self.device = device
             let center = NotificationCenter.default
@@ -4982,6 +4926,7 @@ public final class CitizenWalletInspection: @unchecked Sendable {
 /// 不暴露Core裸句柄，不提供页面或窗口。显式钱包输入和受控备份资源可短时 / Do not expose Core bare handles, and do not provide pages or windows. Emplicit wallet input and controlled backup resources can be short-time
 /// 携带敏感内容；普通签名只引用SDK金库，界面与展示文案由宿主负责。 / Carry sensitive content; ordinary signatures only refer to the SDK vault, and the host is responsible for the interface and display copy.
 public final class CitizenSdk: @unchecked Sendable {
+#if os(iOS)
     /// 派生默认值只读Core编译能力，不在产品重建算法选择策略。
     public static func defaultAccountDerivation() throws -> CitizenAccountDerivation {
         guard let value = CitizenAccountDerivation(rawValue: citizensdk_default_account_algorithm()), value != .automatic else {
@@ -4989,6 +4934,8 @@ public final class CitizenSdk: @unchecked Sendable {
         }
         return value
     }
+#endif
+
     public func setWalletPrompt(addAccounts: String, authorize: String, cancel: String) throws {
         try core.setWalletPrompt(Vault.Prompt(addAccounts: addAccounts, authorize: authorize, cancel: cancel))
     }
@@ -5325,6 +5272,7 @@ var account = try core.cAccount((InputLimits.accountID(accountID)))
     public func feeSnapshot() async throws -> CitizenFeeSnapshot {
         let core=self.core
  return try await (core.begin(accept: { citizensdk_get_best_fee_snapshot(core.handle, $0) }, decode: Read.fee)).value() }
+#if os(iOS)
     /// 在原请求释放结果前取得Core估算，沿用同一快照和精确u128。
     public func estimateFee(amountFen: CitizenU128) async throws -> CitizenFeeEstimate {
         let core = self.core
@@ -5339,6 +5287,7 @@ var account = try core.cAccount((InputLimits.accountID(accountID)))
                 minimumSelfPayFen: CitizenU128(low: minimum.low, high: minimum.high))
         }).value()
     }
+#endif
 
     public func walletState() throws -> CitizenSDKOperation<CitizenWalletState> {
         let core=self.core
@@ -5711,14 +5660,7 @@ guard let first = try core.qrDecodeLuminanceAll(data, width: width, height: heig
 
     public func signQrRequest(_ review:CitizenQRReview)throws->CitizenSDKOperation<CitizenQRSigned> {
         let core=self.core
-        let operation=try review.withResult(owner:core){result in
-            try core.begin(accept:{citizensdk_sign_qr_request(core.handle,result,$0)},decode:{
-                let value=try CitizenQRDocument(coreJSON:Read.qr($0,kind:20))
-                guard value.kind==2,let request=value.signRequest,!request.isEmpty,request.utf8.count<=65_536 else {throw CitizenSDKError(.integrity,"Core QR签名结果缺少原请求关联")}
-                return value
-            })
-        }
-        return operation.map{ document in CitizenQRSigned(document:document) }
+        return try core.signQrRequest(review).map { CitizenQRSigned(document: $0) }
     }
     public func resetQrScan() throws {try core.callLock.withLock {
         try core.requireOpen();try Checks.requireOK(citizensdk_qr_reset_scan(core.handle),"QR scan reset failed")
@@ -5852,6 +5794,36 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         let core=self.core
 
         return try await core.executePreparedTransaction(preparationID).value()
+    }
+
+    private func onchainTransfer<T: Sendable>(
+        _ request: Data, decode: @escaping (UInt64) throws -> T
+    ) throws -> CitizenSDKOperation<T> {
+        guard (1...4096).contains(request.count) else {
+            throw CitizenSDKError(.invalidArgument, "Invalid transfer request size")
+        }
+        return try core.withView(request) { view in
+            try core.begin(accept: { citizensdk_onchain_transfer(core.handle, view, $0) }, decode: decode)
+        }
+    }
+
+    public func previewOnchainTransfer(_ request: Data) async throws -> Data {
+        guard let preview = try await onchainTransfer(request, decode: Read.storage).value() else {
+            throw CitizenSDKError(.integrity, "Missing transfer preview")
+        }
+        return preview
+    }
+
+    public func confirmOnchainTransfer(_ request: Data) async throws -> CitizenTransactionExecution {
+        try await onchainTransfer(request, decode: Read.transactionExecution).value()
+    }
+
+    public func cancelOnchainTransfer(_ request: Data) async throws {
+        _ = try await onchainTransfer(request, decode: Read.storage).value()
+    }
+
+    public func getOnchainTransferRecord(_ request: Data) async throws -> CitizenTransactionHistoryPage {
+        try await onchainTransfer(request, decode: Read.transactionHistoryPage).value()
     }
 
     public func consumePreparedTransactionQrResponse(executionID: String, response: String)
@@ -6474,11 +6446,7 @@ internal final class Vault: @unchecked Sendable {
     }
 
     func availability() -> VaultAvailability {
-        #if targetEnvironment(simulator)
-        return .unsupported
-        #elseif os(macOS) && arch(x86_64)
-        return .unsupported
-        #else
+        guard ApplePlatform.supportsSecureEnclave else { return .unsupported }
         var error: Unmanaged<CFError>?
         guard SecAccessControlCreateWithFlags(
             nil,
@@ -6497,7 +6465,6 @@ internal final class Vault: @unchecked Sendable {
         case .biometryNotAvailable: return .unsupported
         default: return .unavailable
         }
-        #endif
     }
 
     func ensureWalletKEK(walletIndex: UInt32, generation: Data, provisioningOperationID: Data) throws {

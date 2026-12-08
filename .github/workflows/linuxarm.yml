@@ -9,7 +9,6 @@ permissions:
   contents: write
 env:
   SDK_NAME: LinuxARM
-  SDK_DIR: linux
   SDK_KEY: linux-arm
   CHAIN_COMMIT: 3b939a19c53d3693868818d3f67c47948d2f2f58
   PYTHON: python3
@@ -68,7 +67,7 @@ jobs:
               handle.write(f"SDK_VERSION={version}\nSDK_TAG={prefix}{version}\n")
 
           from pathlib import Path
-          root = Path(os.environ["SDK_DIR"])
+          root = Path("core")
           manifest = root / "Cargo.toml"
           lock = root / "Cargo.lock"
           package_version = r'(?m)^version = "[^"]+"$'
@@ -92,7 +91,7 @@ jobs:
       - name: 运行 Rust 回归
         run: |
           set -euo pipefail
-          cargo +1.97.1 test --locked --manifest-path "$SDK_DIR/Cargo.toml" --lib
+          cargo +1.97.1 test --locked --manifest-path core/Cargo.toml --lib
       - name: 准备 ZXing
         run: |
           set -euo pipefail
@@ -109,11 +108,13 @@ jobs:
             -DZXING_DEPENDENCIES=LOCAL -DZXING_ENABLE_1D=OFF -DZXING_ENABLE_AZTEC=OFF \
             -DZXING_ENABLE_DATAMATRIX=OFF -DZXING_ENABLE_MAXICODE=OFF -DZXING_ENABLE_PDF417=OFF
           cmake --build "$qr" --parallel
-          cargo +1.97.1 rustc --manifest-path "$SDK_DIR/Cargo.toml" --locked --release --features image --lib --crate-type staticlib
+          cargo +1.97.1 rustc --manifest-path core/Cargo.toml --locked --release --features image --lib --crate-type staticlib
 
           project="$SDK_BUILD/native"
-          mkdir "$project"
-          cp "$SDK_DIR/sdk.cc" "$SDK_DIR/sdk.h" "$project/"
+          mkdir -p "$project/desktop" "$project/core"
+          cp desktop/linux.cc desktop/desktop.cc desktop/desktop.h "$project/desktop/"
+          cp core/abi.h core/store.h "$project/core/"
+          { cat core/abi.h; tail -n +2 desktop/desktop.h; } > "$project/sdk.h"
           cat > "$project/check.c" <<'C'
           #include "sdk.h"
           #include <stdint.h>
@@ -147,7 +148,7 @@ jobs:
           find_package(PkgConfig REQUIRED)
           pkg_check_modules(SYSTEM REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0 gtk+-3.0 gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0 openssl sqlite3 tss2-esys tss2-mu tss2-rc tss2-tcti-device)
 
-          add_library(citizensdk SHARED sdk.cc)
+          add_library(citizensdk SHARED desktop/linux.cc)
           set_target_properties(citizensdk PROPERTIES CXX_EXTENSIONS OFF)
           target_compile_features(citizensdk PRIVATE cxx_std_17)
           target_compile_definitions(citizensdk PRIVATE _GNU_SOURCE=1 CITIZENSDK_ENABLE_QR_CAPTURE=1
@@ -224,7 +225,7 @@ jobs:
               with file.open("rb") as handle:
                   return hashlib.file_digest(handle, "sha256").hexdigest()
 
-          lock = Path(os.environ["SDK_DIR"], "Cargo.lock")
+          lock = Path("core/Cargo.lock")
           cc58 = re.search(r'\[\[package\]\]\nname = "cc58"\nversion = "([^"]+)"\nsource = "[^"]+#([a-f0-9]{40})"', lock.read_text(encoding="utf-8"))
           if cc58 is None:
               raise ValueError("CC58 is missing from the platform lock")

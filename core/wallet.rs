@@ -3910,7 +3910,6 @@ mod tests {
             let harness = Harness::new();
             let profile = harness.service.import(&known_mnemonic(), "").await.unwrap();
             let hot = profile.master_account_id();
-            let quantum = profile.accounts()[1].account_id();
             let cold = AccountId32::from_bytes([0xaf; 32]);
             harness
                 .service
@@ -15788,7 +15787,7 @@ pub mod abi {
                 use crate::abi::ownership::OwnedResult;
                 use crate::abi::ownership::ResultPayload;
                 use crate::abi::value::CitizenSdkAccountBalanceInfo;
-                use crate::chain::{AccountId32, ChainIdentity, FinalizedAccountBalance, FinalizedBlockRef};
+                use crate::chain::{AccountId32, FinalizedAccountBalance, FinalizedBlockRef};
                 let block = FinalizedBlockRef::from_parts(Hash32::from_bytes([0xaa; 32]), 77);
                 let first = FinalizedAccountBalance::try_new(
                     &crate::chain::assets::network("CN").unwrap().config.identity().clone(),

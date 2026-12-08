@@ -620,6 +620,8 @@ pub mod engine {
                 #[cfg(feature = "chain")]
                 prepared_transactions: Mutex::new(PreparedTransactionRegistry::default()),
                 #[cfg(feature = "chain")]
+                transfer_reviews: Mutex::new(HashMap::new()),
+                #[cfg(feature = "chain")]
                 transaction_executions: Mutex::new(HashMap::new()),
             }
         }
@@ -787,6 +789,8 @@ pub mod engine {
         /// 不持久化、仅属于当前实例的交易准备资源；条目不包含钱包秘密。 / Non-persistent, instance-scoped transaction preparations. Entries contain no wallet secret.
         #[cfg(feature = "chain")]
         prepared_transactions: Mutex<PreparedTransactionRegistry>,
+        #[cfg(feature = "chain")]
+        transfer_reviews: Mutex<HashMap<TransactionPreparationId, crate::transaction::transfer::TransferReview>>,
         /// 声称的冷签名执行；每个价值都是其冻结签名材料的唯一所有者。 / Claimed cold-sign executions; each value is the sole owner of its frozen signer material.
         #[cfg(feature = "chain")]
         transaction_executions: Mutex<HashMap<TransactionExecutionId, ClaimedTransactionExecution>>,
@@ -1273,6 +1277,109 @@ pub mod engine {
             })
         }
 
+        #[cfg(feature = "chain")]
+        pub(crate) async fn preview_onchain_transfer(
+            &self, draft: crate::transaction::transfer::TransferDraft,
+        ) -> Result<serde_json::Value, EngineError> {
+            use crate::transaction::transfer::TransferReview;
+            self.require_capabilities(&[CapabilityName::ChainRead, CapabilityName::TransactionBuild])?;
+            let generation = {
+                let state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
+                if state.lifecycle != EngineLifecycle::Running {
+                    return Err(lifecycle_error("transfer preview requires a running Engine"));
+                }
+                state.generation
+            };
+            let source = draft.source_account_id.parse()?;
+            self.check_transfer_payer(source, draft.payer_cid.is_some()).await?;
+            let review = TransferReview::preview(
+                self.chain_client()?.as_ref(), self.network_identity()?,
+                self.network()?.cc58_prefix, generation, source, draft,
+            ).await?;
+            let state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
+            if state.lifecycle != EngineLifecycle::Running || state.generation != generation {
+                return Err(crate::transaction::transfer::needs_review());
+            }
+            let mut prepared = self.prepared_transactions.lock().map_err(|_| EngineError::StatePoisoned)?;
+            let mut reviews = self.transfer_reviews.lock().map_err(|_| EngineError::StatePoisoned)?;
+            let id = prepared.reserve(review.source)?;
+            match review.snapshot(id) {
+                Ok(snapshot) => {
+                    reviews.insert(id, review);
+                    Ok(snapshot)
+                }
+                Err(error) => {
+                    prepared.release_reservation(review.source, id);
+                    Err(error)
+                }
+            }
+        }
+
+        #[cfg(feature = "chain")]
+        pub(crate) fn cancel_onchain_transfer(&self, id: TransactionPreparationId) -> Result<(), EngineError> {
+            let mut prepared = self.prepared_transactions.lock().map_err(|_| EngineError::StatePoisoned)?;
+            let mut reviews = self.transfer_reviews.lock().map_err(|_| EngineError::StatePoisoned)?;
+            if let Some(review) = reviews.remove(&id) {
+                prepared.release_reservation(review.source, id);
+            }
+            Ok(())
+        }
+
+        #[cfg(feature = "chain")]
+        async fn check_transfer_payer(&self, source: AccountId32, requires_default: bool) -> Result<(), EngineError> {
+            let wallet = self.wallet_state().await?;
+            if wallet.cleanup_pending()
+                || !wallet.ordered_account_ids().contains(&source)
+                || (requires_default && wallet.default_account_id() != Some(source))
+            {
+                return Err(crate::transaction::transfer::needs_review());
+            }
+            Ok(())
+        }
+
+        #[cfg(feature = "chain")]
+        pub(crate) async fn confirm_onchain_transfer(
+            &self, id: TransactionPreparationId,
+        ) -> Result<PreparedTransactionSummary, EngineError> {
+            let review = self.transfer_reviews.lock().map_err(|_| EngineError::StatePoisoned)?
+                .remove(&id).ok_or_else(crate::transaction::transfer::needs_review)?;
+            let (source, generation) = (review.source, review.generation);
+            let result = async {
+                let requires_default = review.requires_default();
+                let chain = self.chain_client()?;
+                let (identity, runtime, call, registered) = review.confirm(chain.as_ref()).await?;
+                let nonce = self.account_nonce_source().ok_or_else(|| {
+                    EngineError::CapabilityUnavailable("account_nonce_source_missing".to_owned())
+                })?;
+                let prepared = crate::transaction::prepare::build_prepared_transaction_at(
+                    chain.as_ref(), nonce.as_ref(), id, generation, source,
+                    OpaqueTransactionCall::try_new(call)?, identity, runtime, Some(registered),
+                ).await?;
+                if requires_default {
+                    self.check_transfer_payer(source, true).await?;
+                }
+                let state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
+                if state.lifecycle != EngineLifecycle::Running || state.generation != generation {
+                    return Err(crate::transaction::transfer::needs_review());
+                }
+                self.prepared_transactions.lock().map_err(|_| EngineError::StatePoisoned)?
+                    .commit(source, id, prepared)
+            }.await;
+            if result.is_err() {
+                self.prepared_transactions.lock().map_err(|_| EngineError::StatePoisoned)?
+                    .release_reservation(source, id);
+            }
+            result
+        }
+
+        #[cfg(feature = "chain")]
+        pub(crate) async fn onchain_transfer_record(
+            &self, id: TransactionExecutionId,
+        ) -> Result<crate::transaction::TransactionHistoryPage, EngineError> {
+            self.require_capabilities(&[CapabilityName::History])?;
+            self.history_service()?.execution_page(id).await
+        }
+
         /// 准备一项应用拥有的不透明 RuntimeCall，不读取或使用任何钱包密钥。 / Prepare one application-owned opaque RuntimeCall without reading or using any wallet key.
         ///
         /// 该准备工作是非持久的、实例绑定和一次性的。 一个来源帐户可能 只有一个机上或准备好的条目；不相关的来源帐户保持并行。
@@ -1439,6 +1546,16 @@ pub mod engine {
             &self,
             preparation_id: TransactionPreparationId,
         ) -> EngineFuture<'_, TransactionExecutionStart> {
+            self.execute_prepared_with_notification(preparation_id, None, None)
+        }
+
+        #[cfg(feature = "chain")]
+        pub(crate) fn execute_prepared_with_notification<'a>(
+            &'a self,
+            preparation_id: TransactionPreparationId,
+            cancellation: Option<&'a TransactionExecutionCancellation>,
+            notify: Option<&'a (dyn Fn() + Sync)>,
+        ) -> EngineFuture<'a, TransactionExecutionStart> {
             let claimed = (|| {
                 self.require_capabilities(&[
                     CapabilityName::ChainRead,
@@ -1488,6 +1605,9 @@ pub mod engine {
                             "transaction execution outlived its Engine generation",
                         ));
                     }
+                    if let Some(cancellation) = cancellation {
+                        cancellation.ensure_active()?;
+                    }
                     let sign_mode = self.wallet_account_sign_mode(source).await?;
                     self.history_service()?
                         .preflight_execution_before_signing(
@@ -1499,12 +1619,15 @@ pub mod engine {
                     // 同一随机标识贯穿准备、执行与历史，观察者可精确关联本次签名。 / The same random identification runs through preparation, execution and history, and the observer can accurately associate this signature.
                     let execution_id = TransactionExecutionId::try_new(preparation_id.into_bytes())?;
                     let intent = prepared.signing_intent()?;
+                    if let Some(cancellation) = cancellation {
+                        cancellation.ensure_active()?;
+                    }
                     match sign_mode {
                         Some(WalletSignMode::Hot) => {
+                            let payload_hash = intent.payload_hash()?;
                             let completion = self.sign_wallet_intent(intent).await?;
                             if completion.account_id() != source
-                                || completion.payload_hash()
-                                    != prepared.signing_intent()?.payload_hash()?
+                                || completion.payload_hash() != payload_hash
                             {
                                 return Err(EngineError::contract(
                                     ContractErrorCode::Integrity,
@@ -1517,7 +1640,8 @@ pub mod engine {
                                     preparation_id,
                                     prepared,
                                     completion.signature(),
-                                    None,
+                                    cancellation,
+                                    notify,
                                 )
                                 .await?;
                             Ok(TransactionExecutionStart::Completed(completed))
@@ -1567,6 +1691,17 @@ pub mod engine {
             signature: AccountSignature,
             cancellation: TransactionExecutionCancellation,
         ) -> EngineFuture<'_, TransactionExecutionCompleted> {
+            self.complete_external_with_notification(execution_id, signature, cancellation, None)
+        }
+
+        #[cfg(feature = "chain")]
+        pub(crate) fn complete_external_with_notification<'a>(
+            &'a self,
+            execution_id: TransactionExecutionId,
+            signature: AccountSignature,
+            cancellation: TransactionExecutionCancellation,
+            notify: Option<&'a (dyn Fn() + Sync)>,
+        ) -> EngineFuture<'a, TransactionExecutionCompleted> {
             let claimed = self
                 .transaction_executions
                 .lock()
@@ -1590,6 +1725,7 @@ pub mod engine {
                         claimed.prepared,
                         signature,
                         Some(&cancellation),
+                        notify,
                     )
                     .await;
                 if result.is_err() {
@@ -1637,6 +1773,7 @@ pub mod engine {
             prepared: PreparedTransaction,
             signature: AccountSignature,
             cancellation: Option<&TransactionExecutionCancellation>,
+            notify: Option<&(dyn Fn() + Sync)>,
         ) -> Result<TransactionExecutionCompleted, EngineError> {
             let summary = prepared.summary();
             let source = summary.source_account_id();
@@ -1663,6 +1800,7 @@ pub mod engine {
                 nonce,
                 build.extrinsic().clone(),
                 cancellation,
+                notify,
             )
             .await;
             let outcome = async {
@@ -2813,6 +2951,8 @@ pub mod engine {
                 .lock()
                 .map_err(|_| EngineError::StatePoisoned)?
                 .clear();
+            #[cfg(feature = "chain")]
+            self.transfer_reviews.lock().map_err(|_| EngineError::StatePoisoned)?.clear();
             self.refresh_capabilities_while_state_locked(EngineLifecycle::Stopped)
         }
 
@@ -2843,6 +2983,8 @@ pub mod engine {
                 .lock()
                 .map_err(|_| EngineError::StatePoisoned)?
                 .clear();
+            #[cfg(feature = "chain")]
+            self.transfer_reviews.lock().map_err(|_| EngineError::StatePoisoned)?.clear();
             self.refresh_capabilities_while_state_locked(EngineLifecycle::Disposed)
         }
 
@@ -10820,6 +10962,9 @@ pub mod chain {
             AccountEvmAddress {
                 account_id: Vec<u8>,
             },
+            CidBindingKeys { cid: String },
+            DecodeCidBinding { rows: Vec<Option<Vec<u8>>> },
+            VerifyCidBinding { cid: String, count: usize, rows: Vec<Option<Vec<u8>>> },
         }
 
         #[derive(serde::Deserialize)]
@@ -10964,6 +11109,20 @@ pub mod chain {
             let request: CodecRequest =
                 serde_json::from_slice(request).map_err(|error| invalid_call(error.to_string()))?;
             let request = match request {
+                CodecRequest::VerifyCidBinding { cid, count, rows } => {
+                    return Ok(vec![u8::from(crate::transaction::transfer::verify_cid_reverse(
+                        &cid, count, &rows,
+                    )?)]);
+                }
+                CodecRequest::CidBindingKeys { cid } => {
+                    let keys = crate::transaction::transfer::cid_binding_keys(metadata, &cid)?;
+                    return serde_json::to_vec(&keys).map_err(|error| invalid_call(error.to_string()));
+                }
+                CodecRequest::DecodeCidBinding { rows } => {
+                    let binding = crate::transaction::transfer::decode_cid_binding(metadata, &rows)?;
+                    return serde_json::to_vec(&binding.map(|value| value.wire()))
+                        .map_err(|error| invalid_call(error.to_string()));
+                }
                 CodecRequest::Twox128 { value } => {
                     return Ok(
                         storage::get_address_root_bytes(&storage::address::dynamic(value, "", ()))[..16]
@@ -26961,471 +27120,7 @@ pub(crate) mod runtime {
     mod tests {
         //! 验证实例请求序号、完成预算、生命周期排空及撤销接收者的资源回收。 / Verify instance request sequences, completion budgets, lifecycle draining, and resource reclamation for revoked receivers.
 
-        use crate::{abi, chain, error, sign, store, transaction};
-        mod db {
-            //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-            #![allow(unsafe_code)]
-            use super::store::error;
-            use super::store::sqlite::Connection;
-            use super::store::sqlite::Database;
-            use super::store::sqlite::Row;
-            use super::store::sqlite::Value;
-            use super::error::ContractErrorCode;
-            use super::error::ContractResult;
-            use std::ffi::c_char;
-            use std::ffi::c_int;
-            use std::ffi::c_void;
-            use std::ffi::CString;
-            use std::ptr;
-            use std::sync::Arc;
-            use std::sync::Mutex;
-
-            #[link(name = "sqlite3")]
-            unsafe extern "C" {
-                fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-                fn sqlite3_close(db: *mut c_void) -> c_int;
-                fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-                fn sqlite3_prepare_v2(
-                    db: *mut c_void,
-                    sql: *const c_char,
-                    len: c_int,
-                    out: *mut *mut c_void,
-                    tail: *mut *const c_char,
-                ) -> c_int;
-                fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-                fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-                fn sqlite3_bind_text(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_char,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_bind_blob(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_void,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_step(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-                fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-                fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_changes64(db: *mut c_void) -> i64;
-                fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-                fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-            }
-            fn failure() -> super::error::ContractError {
-                error(ContractErrorCode::Storage, "test SQLite failed")
-            }
-            // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-            fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-                let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                    else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                    else if sql == "BEGIN IMMEDIATE" { "begin" }
-                    else { "statement" };
-                super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-            }
-            struct Statement(*mut c_void);
-            impl Drop for Statement {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_finalize(self.0);
-                    }
-                }
-            }
-            pub struct Sqlite {
-                db: *mut c_void,
-                persistent: bool,
-                pub commit_error: bool,
-                pub commit_landed: bool,
-            }
-
-            /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-            pub struct Resource {
-                db: Db,
-                current: std::cell::Cell<*mut Sqlite>,
-            }
-            // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-            unsafe impl Send for Resource {}
-            unsafe impl Sync for Resource {}
-            impl Resource {
-                pub fn new() -> Self {
-                    Self {
-                        db: Db::open(),
-                        current: std::cell::Cell::new(ptr::null_mut()),
-                    }
-                }
-                pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                    super::abi::value::CitizenSdkStoreV1 {
-                        struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                        abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                        context: (self as *const Self).cast_mut().cast(),
-                        run: Some(resource_run),
-                        execute: Some(resource_execute),
-                        query: Some(resource_query),
-                        begin: Some(resource_begin),
-                        end: Some(resource_end),
-                        wal: Some(resource_wal),
-                    }
-                }
-            }
-            unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-                let values = if count == 0 {
-                    &[]
-                } else {
-                    unsafe { std::slice::from_raw_parts(raw, count as usize) }
-                };
-                values
-                    .iter()
-                    .map(|v| {
-                        let bytes = if v.bytes.len == 0 {
-                            &[]
-                        } else {
-                            unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                        };
-                        match v.kind {
-                            0 => Value::Null,
-                            1 => Value::Integer(v.integer),
-                            2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                            3 => Value::Blob(bytes.to_vec()),
-                            _ => panic!("SQL资源参数类型无效"),
-                        }
-                    })
-                    .collect()
-            }
-            unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-                std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                    .unwrap()
-            }
-            unsafe extern "C" fn resource_run(
-                context: *mut c_void,
-                job: unsafe extern "C" fn(*mut c_void) -> i32,
-                argument: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let mut guard = resource.db.0.lock().unwrap();
-                assert!(resource.current.get().is_null());
-                resource.current.set(&mut *guard);
-                let result = unsafe { job(argument) };
-                resource.current.set(ptr::null_mut());
-                result
-            }
-            unsafe extern "C" fn resource_execute(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                changed: *mut u64,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                    resource_values(values, count)
-                }) {
-                    Ok(value) => {
-                        unsafe { *changed = value };
-                        0
-                    }
-                    Err(_) => 14,
-                }
-            }
-            unsafe extern "C" fn resource_query(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                rows: u64,
-                bytes: u64,
-                receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-                receiver: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let result = unsafe { &mut *resource.current.get() }.scan(
-                    unsafe { resource_sql(sql) },
-                    &unsafe { resource_values(values, count) },
-                    rows as usize,
-                    bytes as usize,
-                    &mut |row| {
-                        let values: Vec<_> = row
-                            .0
-                            .iter()
-                            .map(|v| {
-                                let (kind, integer, data, len) = match v {
-                                    Value::Null => (0, 0, ptr::null(), 0),
-                                    Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                    Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                    Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                                };
-                                super::abi::value::CitizenSdkSqlValue {
-                                    kind,
-                                    reserved: 0,
-                                    integer,
-                                    bytes: super::abi::value::CitizenSdkBytesView {
-                                        data,
-                                        len: len as u64,
-                                    },
-                                }
-                            })
-                            .collect();
-                        match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                            0 => Ok(false),
-                            22 => Ok(true),
-                            _ => Err(failure()),
-                        }
-                    },
-                );
-                if result.is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }
-                    .end(commit == 1)
-                    .is_ok()
-                {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-            unsafe impl Send for Sqlite {}
-            impl Drop for Sqlite {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_close(self.db);
-                    }
-                }
-            }
-            unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-                if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-            }
-            impl Sqlite {
-                pub fn ignore_wal_result(&mut self,enabled:bool) {
-                    assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-                }
-                fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                    let sql = CString::new(sql).map_err(|_| failure())?;
-                    let mut raw = ptr::null_mut();
-                    let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    if code != 0 {
-                        return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                    }
-                    let stmt = Statement(raw);
-                    for (i, value) in values.iter().enumerate() {
-                        let i = i as c_int + 1;
-                        let code = unsafe {
-                            match value {
-                                Value::Null => sqlite3_bind_null(raw, i),
-                                Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                                Value::Text(s) => {
-                                    sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                                }
-                                Value::Blob(b) => {
-                                    sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                                }
-                            }
-                        };
-                        if code != 0 {
-                            return Err(failure());
-                        }
-                    }
-                    Ok(stmt)
-                }
-            }
-            impl Connection for Sqlite {
-                fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                    let stmt = self.prepare(sql, values)?;
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            100 => {}
-                            101 => break,
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                    }
-                    Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-                }
-                fn scan(
-                    &mut self,
-                    sql: &str,
-                    values: &[Value],
-                    maximum: usize,
-                    budget: usize,
-                    visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-                ) -> ContractResult<()> {
-                    let stmt = self.prepare(sql, values)?;
-                    let mut rows = 0;
-
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            101 => break,
-                            100 => {}
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                        if rows >= maximum {
-                            return Err(failure());
-                        }
-                        let mut cells = vec![];
-                        let mut size = 0;
-                        for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                            let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                                5 => Value::Null,
-                                1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                                kind @ (3 | 4) => {
-                                    let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                    size += n;
-                                    if size > budget {
-                                        return Err(failure());
-                                    }
-                                    let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                    let bytes = if n == 0 {
-                                        vec![]
-                                    } else {
-                                        unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                    };
-                                    if kind == 3 {
-                                        Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                    } else {
-                                        Value::Blob(bytes)
-                                    }
-                                }
-                                _ => return Err(failure()),
-                            };
-                            cells.push(value);
-                        }
-                        rows += 1;
-                        if visitor(&Row(cells))? {
-                            break;
-                        }
-                    }
-                    Ok(())
-                }
-                fn begin(&mut self) -> ContractResult<()> {
-                    self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-                }
-                fn end(&mut self, commit: bool) -> ContractResult<()> {
-                    if commit && self.commit_error {
-                        self.commit_error = false;
-                        if self.commit_landed {
-                            self.execute("COMMIT", &[])?;
-                        }
-                        return Err(failure());
-                    }
-                    self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                        .map(|_| ())
-                }
-                fn wal(&mut self) -> ContractResult<()> {
-                    // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                    if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                    let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                    let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                    struct Restore { database: *mut c_void, timeout: i32 }
-                    impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                    let _restore = Restore { database: self.db, timeout: budget };
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                    loop {
-                        let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                        if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                        let mut raw = ptr::null_mut();
-                        let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                        {
-                            let stmt = Statement(raw);
-                            if code == 0 {
-                                code = unsafe { sqlite3_step(stmt.0) };
-                                if code == 101 { return Err(failure()); }
-                                if code == 100 {
-                                    let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                    let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                    if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                    code = unsafe { sqlite3_step(stmt.0) };
-                                }
-                            }
-                        }
-                        if code == 101 { return Ok(()); }
-                        if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                            return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
-                }
-            }
-            #[derive(Clone)]
-            pub struct Db(pub Arc<Mutex<Sqlite>>);
-            impl Db {
-                pub fn open() -> Self {
-                    Self::named(c":memory:")
-                }
-                pub fn named(name: &std::ffi::CStr) -> Self {
-                    let mut db = ptr::null_mut();
-                    assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                    Self(Arc::new(Mutex::new(Sqlite {
-                        db,
-                        persistent: name.to_bytes() != b":memory:",
-                        commit_error: false,
-                        commit_landed: false,
-                    })))
-                }
-            }
-            impl Database for Db {
-                fn run(
-                    &self,
-                    job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-                ) -> ContractResult<()> {
-                    job(&mut *self.0.lock().unwrap())
-                }
-            }
-
-            pub fn record(
-                id: usize,
-                time: u64,
-                status: super::transaction::HistoryTransactionStatus,
-            ) -> super::transaction::TransactionExecutionRecord {
-                use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-                let call = vec![4, 0, (id % 256) as u8];
-                let mut hash = [0; 32];
-                hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-                TransactionExecutionRecord::try_new(
-                    TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                    AccountId32::from_bytes([1; 32]),
-                    Hash32::from_bytes(blake2_256(&call).unwrap()),
-                    call,
-                    Hash32::from_bytes(hash),
-                    SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                    VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                    RuntimeVersion::new(100, 12),
-                    super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                    3,
-                    status,
-                    time,
-                    time,
-                )
-                .unwrap()
-            }
-        }
+        use crate::test_sqlite as db;
         use std::ffi::c_void;
         use std::sync::atomic::Ordering;
         use std::sync::mpsc;
@@ -30249,471 +29944,8 @@ mod test_access {
 
     #![cfg(feature = "chain")]
 
-    mod db {
-        //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
+    use crate::test_sqlite as db;
 
-        #![allow(unsafe_code)]
-        use super::store::error;
-        use super::store::sqlite::Connection;
-        use super::store::sqlite::Database;
-        use super::store::sqlite::Row;
-        use super::store::sqlite::Value;
-        use super::error::ContractErrorCode;
-        use super::error::ContractResult;
-        use std::ffi::c_char;
-        use std::ffi::c_int;
-        use std::ffi::c_void;
-        use std::ffi::CString;
-        use std::ptr;
-        use std::sync::Arc;
-        use std::sync::Mutex;
-
-        #[link(name = "sqlite3")]
-        unsafe extern "C" {
-            fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-            fn sqlite3_close(db: *mut c_void) -> c_int;
-            fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-            fn sqlite3_prepare_v2(
-                db: *mut c_void,
-                sql: *const c_char,
-                len: c_int,
-                out: *mut *mut c_void,
-                tail: *mut *const c_char,
-            ) -> c_int;
-            fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-            fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-            fn sqlite3_bind_text(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_char,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_bind_blob(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_void,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_step(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-            fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-            fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_changes64(db: *mut c_void) -> i64;
-            fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-            fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-        }
-        fn failure() -> super::error::ContractError {
-            error(ContractErrorCode::Storage, "test SQLite failed")
-        }
-        // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-        fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-            let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                else if sql == "BEGIN IMMEDIATE" { "begin" }
-                else { "statement" };
-            super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-        }
-        struct Statement(*mut c_void);
-        impl Drop for Statement {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_finalize(self.0);
-                }
-            }
-        }
-        pub struct Sqlite {
-            db: *mut c_void,
-            persistent: bool,
-            pub commit_error: bool,
-            pub commit_landed: bool,
-        }
-
-        /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-        pub struct Resource {
-            db: Db,
-            current: std::cell::Cell<*mut Sqlite>,
-        }
-        // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-        unsafe impl Send for Resource {}
-        unsafe impl Sync for Resource {}
-        impl Resource {
-            pub fn new() -> Self {
-                Self {
-                    db: Db::open(),
-                    current: std::cell::Cell::new(ptr::null_mut()),
-                }
-            }
-            pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                super::abi::value::CitizenSdkStoreV1 {
-                    struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                    abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                    context: (self as *const Self).cast_mut().cast(),
-                    run: Some(resource_run),
-                    execute: Some(resource_execute),
-                    query: Some(resource_query),
-                    begin: Some(resource_begin),
-                    end: Some(resource_end),
-                    wal: Some(resource_wal),
-                }
-            }
-        }
-        unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-            let values = if count == 0 {
-                &[]
-            } else {
-                unsafe { std::slice::from_raw_parts(raw, count as usize) }
-            };
-            values
-                .iter()
-                .map(|v| {
-                    let bytes = if v.bytes.len == 0 {
-                        &[]
-                    } else {
-                        unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                    };
-                    match v.kind {
-                        0 => Value::Null,
-                        1 => Value::Integer(v.integer),
-                        2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                        3 => Value::Blob(bytes.to_vec()),
-                        _ => panic!("SQL资源参数类型无效"),
-                    }
-                })
-                .collect()
-        }
-        unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-            std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                .unwrap()
-        }
-        unsafe extern "C" fn resource_run(
-            context: *mut c_void,
-            job: unsafe extern "C" fn(*mut c_void) -> i32,
-            argument: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let mut guard = resource.db.0.lock().unwrap();
-            assert!(resource.current.get().is_null());
-            resource.current.set(&mut *guard);
-            let result = unsafe { job(argument) };
-            resource.current.set(ptr::null_mut());
-            result
-        }
-        unsafe extern "C" fn resource_execute(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            changed: *mut u64,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                resource_values(values, count)
-            }) {
-                Ok(value) => {
-                    unsafe { *changed = value };
-                    0
-                }
-                Err(_) => 14,
-            }
-        }
-        unsafe extern "C" fn resource_query(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            rows: u64,
-            bytes: u64,
-            receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-            receiver: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let result = unsafe { &mut *resource.current.get() }.scan(
-                unsafe { resource_sql(sql) },
-                &unsafe { resource_values(values, count) },
-                rows as usize,
-                bytes as usize,
-                &mut |row| {
-                    let values: Vec<_> = row
-                        .0
-                        .iter()
-                        .map(|v| {
-                            let (kind, integer, data, len) = match v {
-                                Value::Null => (0, 0, ptr::null(), 0),
-                                Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                            };
-                            super::abi::value::CitizenSdkSqlValue {
-                                kind,
-                                reserved: 0,
-                                integer,
-                                bytes: super::abi::value::CitizenSdkBytesView {
-                                    data,
-                                    len: len as u64,
-                                },
-                            }
-                        })
-                        .collect();
-                    match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                        0 => Ok(false),
-                        22 => Ok(true),
-                        _ => Err(failure()),
-                    }
-                },
-            );
-            if result.is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }
-                .end(commit == 1)
-                .is_ok()
-            {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-        unsafe impl Send for Sqlite {}
-        impl Drop for Sqlite {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_close(self.db);
-                }
-            }
-        }
-        unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-            if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-        }
-        impl Sqlite {
-            pub fn ignore_wal_result(&mut self,enabled:bool) {
-                assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-            }
-            fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                let sql = CString::new(sql).map_err(|_| failure())?;
-                let mut raw = ptr::null_mut();
-                let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                if code != 0 {
-                    return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                }
-                let stmt = Statement(raw);
-                for (i, value) in values.iter().enumerate() {
-                    let i = i as c_int + 1;
-                    let code = unsafe {
-                        match value {
-                            Value::Null => sqlite3_bind_null(raw, i),
-                            Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                            Value::Text(s) => {
-                                sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                            }
-                            Value::Blob(b) => {
-                                sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                            }
-                        }
-                    };
-                    if code != 0 {
-                        return Err(failure());
-                    }
-                }
-                Ok(stmt)
-            }
-        }
-        impl Connection for Sqlite {
-            fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                let stmt = self.prepare(sql, values)?;
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        100 => {}
-                        101 => break,
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                }
-                Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-            }
-            fn scan(
-                &mut self,
-                sql: &str,
-                values: &[Value],
-                maximum: usize,
-                budget: usize,
-                visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-            ) -> ContractResult<()> {
-                let stmt = self.prepare(sql, values)?;
-                let mut rows = 0;
-
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        101 => break,
-                        100 => {}
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                    if rows >= maximum {
-                        return Err(failure());
-                    }
-                    let mut cells = vec![];
-                    let mut size = 0;
-                    for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                        let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                            5 => Value::Null,
-                            1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                            kind @ (3 | 4) => {
-                                let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                size += n;
-                                if size > budget {
-                                    return Err(failure());
-                                }
-                                let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                let bytes = if n == 0 {
-                                    vec![]
-                                } else {
-                                    unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                };
-                                if kind == 3 {
-                                    Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                } else {
-                                    Value::Blob(bytes)
-                                }
-                            }
-                            _ => return Err(failure()),
-                        };
-                        cells.push(value);
-                    }
-                    rows += 1;
-                    if visitor(&Row(cells))? {
-                        break;
-                    }
-                }
-                Ok(())
-            }
-            fn begin(&mut self) -> ContractResult<()> {
-                self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-            }
-            fn end(&mut self, commit: bool) -> ContractResult<()> {
-                if commit && self.commit_error {
-                    self.commit_error = false;
-                    if self.commit_landed {
-                        self.execute("COMMIT", &[])?;
-                    }
-                    return Err(failure());
-                }
-                self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                    .map(|_| ())
-            }
-            fn wal(&mut self) -> ContractResult<()> {
-                // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                struct Restore { database: *mut c_void, timeout: i32 }
-                impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                let _restore = Restore { database: self.db, timeout: budget };
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                loop {
-                    let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                    if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                    let mut raw = ptr::null_mut();
-                    let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    {
-                        let stmt = Statement(raw);
-                        if code == 0 {
-                            code = unsafe { sqlite3_step(stmt.0) };
-                            if code == 101 { return Err(failure()); }
-                            if code == 100 {
-                                let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                code = unsafe { sqlite3_step(stmt.0) };
-                            }
-                        }
-                    }
-                    if code == 101 { return Ok(()); }
-                    if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                        return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-        }
-        #[derive(Clone)]
-        pub struct Db(pub Arc<Mutex<Sqlite>>);
-        impl Db {
-            pub fn open() -> Self {
-                Self::named(c":memory:")
-            }
-            pub fn named(name: &std::ffi::CStr) -> Self {
-                let mut db = ptr::null_mut();
-                assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                Self(Arc::new(Mutex::new(Sqlite {
-                    db,
-                    persistent: name.to_bytes() != b":memory:",
-                    commit_error: false,
-                    commit_landed: false,
-                })))
-            }
-        }
-        impl Database for Db {
-            fn run(
-                &self,
-                job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-            ) -> ContractResult<()> {
-                job(&mut *self.0.lock().unwrap())
-            }
-        }
-
-        pub fn record(
-            id: usize,
-            time: u64,
-            status: super::transaction::HistoryTransactionStatus,
-        ) -> super::transaction::TransactionExecutionRecord {
-            use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-            let call = vec![4, 0, (id % 256) as u8];
-            let mut hash = [0; 32];
-            hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-            TransactionExecutionRecord::try_new(
-                TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                AccountId32::from_bytes([1; 32]),
-                Hash32::from_bytes(blake2_256(&call).unwrap()),
-                call,
-                Hash32::from_bytes(hash),
-                SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                RuntimeVersion::new(100, 12),
-                super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                3,
-                status,
-                time,
-                time,
-            )
-            .unwrap()
-        }
-    }
-    use citizensdk::{abi, chain, error, sign, store, transaction};
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
@@ -33478,16 +32710,16 @@ mod test_store_codec {
     use citizensdk::transaction::SignedExtrinsic;
     use citizensdk::transaction::TransactionExecutionId;
     use citizensdk::transaction::TransactionExecutionRecord;
-    use citizensdk::transaction::TransactionHistoryIndex;
-    use citizensdk::transaction::TransactionHistoryMutation;
-    use citizensdk::transaction::TransactionHistoryQueryKind;
+
+
+
     use citizensdk::wallet::vault::VaultGeneration;
     use citizensdk::chain::VerifiedBlockRef;
     use citizensdk::wallet::model::WalletDiagnosticReason;
     use citizensdk::wallet::model::WalletRecord;
     use citizensdk::wallet::model::WalletState;
     use citizensdk::store::contract::MAX_PERSISTED_RUNTIME_METADATA_BYTES;
-    use {citizensdk::abi, citizensdk::store};
+
 
     const HEADER_LEN: usize = 56;
 
@@ -34391,474 +33623,476 @@ mod test_store_key {
 }
 
 #[cfg(test)]
+mod test_sqlite {
+    //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
+
+    #![allow(unsafe_code)]
+    use super::store::error;
+    use super::store::sqlite::Connection;
+    use super::store::sqlite::Database;
+    use super::store::sqlite::Row;
+    use super::store::sqlite::Value;
+    use super::error::ContractErrorCode;
+    use super::error::ContractResult;
+    use std::ffi::c_char;
+    use std::ffi::c_int;
+    use std::ffi::c_void;
+    use std::ffi::CString;
+    use std::ptr;
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    #[link(name = "sqlite3")]
+    unsafe extern "C" {
+        fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
+        fn sqlite3_close(db: *mut c_void) -> c_int;
+        fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
+        fn sqlite3_prepare_v2(
+            db: *mut c_void,
+            sql: *const c_char,
+            len: c_int,
+            out: *mut *mut c_void,
+            tail: *mut *const c_char,
+        ) -> c_int;
+        fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
+        fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
+        fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
+        fn sqlite3_bind_text(
+            stmt: *mut c_void,
+            i: c_int,
+            p: *const c_char,
+            n: c_int,
+            d: Option<unsafe extern "C" fn(*mut c_void)>,
+        ) -> c_int;
+        fn sqlite3_bind_blob(
+            stmt: *mut c_void,
+            i: c_int,
+            p: *const c_void,
+            n: c_int,
+            d: Option<unsafe extern "C" fn(*mut c_void)>,
+        ) -> c_int;
+        fn sqlite3_step(stmt: *mut c_void) -> c_int;
+        fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
+        fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
+        fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
+        fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
+        fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
+        fn sqlite3_changes64(db: *mut c_void) -> i64;
+        fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
+        fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
+    }
+    fn failure() -> super::error::ContractError {
+        error(ContractErrorCode::Storage, "test SQLite failed")
+    }
+    // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
+    fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
+        let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
+            else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
+            else if sql == "BEGIN IMMEDIATE" { "begin" }
+            else { "statement" };
+        super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
+    }
+    struct Statement(*mut c_void);
+    impl Drop for Statement {
+        fn drop(&mut self) {
+            unsafe {
+                sqlite3_finalize(self.0);
+            }
+        }
+    }
+    pub struct Sqlite {
+        db: *mut c_void,
+        persistent: bool,
+        pub commit_error: bool,
+        pub commit_landed: bool,
+    }
+
+    /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
+    pub struct Resource {
+        db: Db,
+        current: std::cell::Cell<*mut Sqlite>,
+    }
+    // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
+    unsafe impl Send for Resource {}
+    unsafe impl Sync for Resource {}
+    impl Resource {
+        pub fn new() -> Self {
+            Self {
+                db: Db::open(),
+                current: std::cell::Cell::new(ptr::null_mut()),
+            }
+        }
+        pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
+            super::abi::value::CitizenSdkStoreV1 {
+                struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
+                abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
+                context: (self as *const Self).cast_mut().cast(),
+                run: Some(resource_run),
+                execute: Some(resource_execute),
+                query: Some(resource_query),
+                begin: Some(resource_begin),
+                end: Some(resource_end),
+                wal: Some(resource_wal),
+            }
+        }
+    }
+    unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
+        let values = if count == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(raw, count as usize) }
+        };
+        values
+            .iter()
+            .map(|v| {
+                let bytes = if v.bytes.len == 0 {
+                    &[]
+                } else {
+                    unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
+                };
+                match v.kind {
+                    0 => Value::Null,
+                    1 => Value::Integer(v.integer),
+                    2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
+                    3 => Value::Blob(bytes.to_vec()),
+                    _ => panic!("SQL资源参数类型无效"),
+                }
+            })
+            .collect()
+    }
+    unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
+        std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
+            .unwrap()
+    }
+    unsafe extern "C" fn resource_run(
+        context: *mut c_void,
+        job: unsafe extern "C" fn(*mut c_void) -> i32,
+        argument: *mut c_void,
+    ) -> i32 {
+        let resource = unsafe { &*context.cast::<Resource>() };
+        let mut guard = resource.db.0.lock().unwrap();
+        assert!(resource.current.get().is_null());
+        resource.current.set(&mut *guard);
+        let result = unsafe { job(argument) };
+        resource.current.set(ptr::null_mut());
+        result
+    }
+    unsafe extern "C" fn resource_execute(
+        context: *mut c_void,
+        sql: super::abi::value::CitizenSdkBytesView,
+        values: *const super::abi::value::CitizenSdkSqlValue,
+        count: u64,
+        changed: *mut u64,
+    ) -> i32 {
+        let resource = unsafe { &*context.cast::<Resource>() };
+        match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
+            resource_values(values, count)
+        }) {
+            Ok(value) => {
+                unsafe { *changed = value };
+                0
+            }
+            Err(_) => 14,
+        }
+    }
+    unsafe extern "C" fn resource_query(
+        context: *mut c_void,
+        sql: super::abi::value::CitizenSdkBytesView,
+        values: *const super::abi::value::CitizenSdkSqlValue,
+        count: u64,
+        rows: u64,
+        bytes: u64,
+        receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
+        receiver: *mut c_void,
+    ) -> i32 {
+        let resource = unsafe { &*context.cast::<Resource>() };
+        let result = unsafe { &mut *resource.current.get() }.scan(
+            unsafe { resource_sql(sql) },
+            &unsafe { resource_values(values, count) },
+            rows as usize,
+            bytes as usize,
+            &mut |row| {
+                let values: Vec<_> = row
+                    .0
+                    .iter()
+                    .map(|v| {
+                        let (kind, integer, data, len) = match v {
+                            Value::Null => (0, 0, ptr::null(), 0),
+                            Value::Integer(n) => (1, *n, ptr::null(), 0),
+                            Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
+                            Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
+                        };
+                        super::abi::value::CitizenSdkSqlValue {
+                            kind,
+                            reserved: 0,
+                            integer,
+                            bytes: super::abi::value::CitizenSdkBytesView {
+                                data,
+                                len: len as u64,
+                            },
+                        }
+                    })
+                    .collect();
+                match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
+                    0 => Ok(false),
+                    22 => Ok(true),
+                    _ => Err(failure()),
+                }
+            },
+        );
+        if result.is_ok() {
+            0
+        } else {
+            14
+        }
+    }
+    unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
+        let resource = unsafe { &*context.cast::<Resource>() };
+        if unsafe { &mut *resource.current.get() }.begin().is_ok() {
+            0
+        } else {
+            14
+        }
+    }
+    unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
+        let resource = unsafe { &*context.cast::<Resource>() };
+        if unsafe { &mut *resource.current.get() }
+            .end(commit == 1)
+            .is_ok()
+        {
+            0
+        } else {
+            14
+        }
+    }
+    unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
+        let resource = unsafe { &*context.cast::<Resource>() };
+        if unsafe { &mut *resource.current.get() }.wal().is_ok() {
+            0
+        } else {
+            14
+        }
+    }
+    // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
+    unsafe impl Send for Sqlite {}
+    impl Drop for Sqlite {
+        fn drop(&mut self) {
+            unsafe {
+                sqlite3_close(self.db);
+            }
+        }
+    }
+    unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
+        if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
+    }
+    impl Sqlite {
+        pub fn ignore_wal_result(&mut self,enabled:bool) {
+            assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
+        }
+        fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
+            let sql = CString::new(sql).map_err(|_| failure())?;
+            let mut raw = ptr::null_mut();
+            let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
+            if code != 0 {
+                return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
+            }
+            let stmt = Statement(raw);
+            for (i, value) in values.iter().enumerate() {
+                let i = i as c_int + 1;
+                let code = unsafe {
+                    match value {
+                        Value::Null => sqlite3_bind_null(raw, i),
+                        Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
+                        Value::Text(s) => {
+                            sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
+                        }
+                        Value::Blob(b) => {
+                            sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
+                        }
+                    }
+                };
+                if code != 0 {
+                    return Err(failure());
+                }
+            }
+            Ok(stmt)
+        }
+    }
+    impl Connection for Sqlite {
+        fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
+            let stmt = self.prepare(sql, values)?;
+            loop {
+                match unsafe { sqlite3_step(stmt.0) } {
+                    100 => {}
+                    101 => break,
+                    code => return Err(sql_failure(code, sql)),
+                }
+            }
+            Ok(unsafe { sqlite3_changes64(self.db) } as u64)
+        }
+        fn scan(
+            &mut self,
+            sql: &str,
+            values: &[Value],
+            maximum: usize,
+            budget: usize,
+            visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
+        ) -> ContractResult<()> {
+            let stmt = self.prepare(sql, values)?;
+            let mut rows = 0;
+
+            loop {
+                match unsafe { sqlite3_step(stmt.0) } {
+                    101 => break,
+                    100 => {}
+                    code => return Err(sql_failure(code, sql)),
+                }
+                if rows >= maximum {
+                    return Err(failure());
+                }
+                let mut cells = vec![];
+                let mut size = 0;
+                for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
+                    let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
+                        5 => Value::Null,
+                        1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
+                        kind @ (3 | 4) => {
+                            let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
+                            size += n;
+                            if size > budget {
+                                return Err(failure());
+                            }
+                            let p = unsafe { sqlite3_column_blob(stmt.0, i) };
+                            let bytes = if n == 0 {
+                                vec![]
+                            } else {
+                                unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
+                            };
+                            if kind == 3 {
+                                Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
+                            } else {
+                                Value::Blob(bytes)
+                            }
+                        }
+                        _ => return Err(failure()),
+                    };
+                    cells.push(value);
+                }
+                rows += 1;
+                if visitor(&Row(cells))? {
+                    break;
+                }
+            }
+            Ok(())
+        }
+        fn begin(&mut self) -> ContractResult<()> {
+            self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
+        }
+        fn end(&mut self, commit: bool) -> ContractResult<()> {
+            if commit && self.commit_error {
+                self.commit_error = false;
+                if self.commit_landed {
+                    self.execute("COMMIT", &[])?;
+                }
+                return Err(failure());
+            }
+            self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
+                .map(|_| ())
+        }
+        fn wal(&mut self) -> ContractResult<()> {
+            // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
+            if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
+            let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
+            let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
+            struct Restore { database: *mut c_void, timeout: i32 }
+            impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
+            let _restore = Restore { database: self.db, timeout: budget };
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
+            loop {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
+                if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
+                let mut raw = ptr::null_mut();
+                let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
+                {
+                    let stmt = Statement(raw);
+                    if code == 0 {
+                        code = unsafe { sqlite3_step(stmt.0) };
+                        if code == 101 { return Err(failure()); }
+                        if code == 100 {
+                            let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
+                            let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
+                            if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
+                            code = unsafe { sqlite3_step(stmt.0) };
+                        }
+                    }
+                }
+                if code == 101 { return Ok(()); }
+                if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
+                    return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+    #[derive(Clone)]
+    pub struct Db(pub Arc<Mutex<Sqlite>>);
+    impl Db {
+        pub fn open() -> Self {
+            Self::named(c":memory:")
+        }
+        pub fn named(name: &std::ffi::CStr) -> Self {
+            let mut db = ptr::null_mut();
+            assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
+            Self(Arc::new(Mutex::new(Sqlite {
+                db,
+                persistent: name.to_bytes() != b":memory:",
+                commit_error: false,
+                commit_landed: false,
+            })))
+        }
+    }
+    impl Database for Db {
+        fn run(
+            &self,
+            job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
+        ) -> ContractResult<()> {
+            job(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    pub fn record(
+        id: usize,
+        time: u64,
+        status: super::transaction::HistoryTransactionStatus,
+    ) -> super::transaction::TransactionExecutionRecord {
+        use {super::chain::AccountId32, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
+        let call = vec![4, 0, (id % 256) as u8];
+        let mut hash = [0; 32];
+        hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
+        TransactionExecutionRecord::try_new(
+            TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
+            AccountId32::from_bytes([1; 32]),
+            Hash32::from_bytes(blake2_256(&call).unwrap()),
+            call,
+            Hash32::from_bytes(hash),
+            SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
+            VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
+            RuntimeVersion::new(100, 12),
+            super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
+            3,
+            status,
+            time,
+            time,
+        )
+        .unwrap()
+    }
+}
+
+#[cfg(test)]
 mod test_store_public {
     //! 以真实SQLite验证公开仓储CAS、并发耐久性、历史分页及事务回滚。 / Use actual SQLite to verify public-storage CAS, concurrent durability, history pagination, and transaction rollback.
 
-    use citizensdk::{abi, chain, error, sign, store, transaction};
-    mod db {
-        //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-        #![allow(unsafe_code)]
-        use super::store::error;
-        use super::store::sqlite::Connection;
-        use super::store::sqlite::Database;
-        use super::store::sqlite::Row;
-        use super::store::sqlite::Value;
-        use super::error::ContractErrorCode;
-        use super::error::ContractResult;
-        use std::ffi::c_char;
-        use std::ffi::c_int;
-        use std::ffi::c_void;
-        use std::ffi::CString;
-        use std::ptr;
-        use std::sync::Arc;
-        use std::sync::Mutex;
-
-        #[link(name = "sqlite3")]
-        unsafe extern "C" {
-            fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-            fn sqlite3_close(db: *mut c_void) -> c_int;
-            fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-            fn sqlite3_prepare_v2(
-                db: *mut c_void,
-                sql: *const c_char,
-                len: c_int,
-                out: *mut *mut c_void,
-                tail: *mut *const c_char,
-            ) -> c_int;
-            fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-            fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-            fn sqlite3_bind_text(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_char,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_bind_blob(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_void,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_step(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-            fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-            fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_changes64(db: *mut c_void) -> i64;
-            fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-            fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-        }
-        fn failure() -> super::error::ContractError {
-            error(ContractErrorCode::Storage, "test SQLite failed")
-        }
-        // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-        fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-            let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                else if sql == "BEGIN IMMEDIATE" { "begin" }
-                else { "statement" };
-            super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-        }
-        struct Statement(*mut c_void);
-        impl Drop for Statement {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_finalize(self.0);
-                }
-            }
-        }
-        pub struct Sqlite {
-            db: *mut c_void,
-            persistent: bool,
-            pub commit_error: bool,
-            pub commit_landed: bool,
-        }
-
-        /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-        pub struct Resource {
-            db: Db,
-            current: std::cell::Cell<*mut Sqlite>,
-        }
-        // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-        unsafe impl Send for Resource {}
-        unsafe impl Sync for Resource {}
-        impl Resource {
-            pub fn new() -> Self {
-                Self {
-                    db: Db::open(),
-                    current: std::cell::Cell::new(ptr::null_mut()),
-                }
-            }
-            pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                super::abi::value::CitizenSdkStoreV1 {
-                    struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                    abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                    context: (self as *const Self).cast_mut().cast(),
-                    run: Some(resource_run),
-                    execute: Some(resource_execute),
-                    query: Some(resource_query),
-                    begin: Some(resource_begin),
-                    end: Some(resource_end),
-                    wal: Some(resource_wal),
-                }
-            }
-        }
-        unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-            let values = if count == 0 {
-                &[]
-            } else {
-                unsafe { std::slice::from_raw_parts(raw, count as usize) }
-            };
-            values
-                .iter()
-                .map(|v| {
-                    let bytes = if v.bytes.len == 0 {
-                        &[]
-                    } else {
-                        unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                    };
-                    match v.kind {
-                        0 => Value::Null,
-                        1 => Value::Integer(v.integer),
-                        2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                        3 => Value::Blob(bytes.to_vec()),
-                        _ => panic!("SQL资源参数类型无效"),
-                    }
-                })
-                .collect()
-        }
-        unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-            std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                .unwrap()
-        }
-        unsafe extern "C" fn resource_run(
-            context: *mut c_void,
-            job: unsafe extern "C" fn(*mut c_void) -> i32,
-            argument: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let mut guard = resource.db.0.lock().unwrap();
-            assert!(resource.current.get().is_null());
-            resource.current.set(&mut *guard);
-            let result = unsafe { job(argument) };
-            resource.current.set(ptr::null_mut());
-            result
-        }
-        unsafe extern "C" fn resource_execute(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            changed: *mut u64,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                resource_values(values, count)
-            }) {
-                Ok(value) => {
-                    unsafe { *changed = value };
-                    0
-                }
-                Err(_) => 14,
-            }
-        }
-        unsafe extern "C" fn resource_query(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            rows: u64,
-            bytes: u64,
-            receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-            receiver: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let result = unsafe { &mut *resource.current.get() }.scan(
-                unsafe { resource_sql(sql) },
-                &unsafe { resource_values(values, count) },
-                rows as usize,
-                bytes as usize,
-                &mut |row| {
-                    let values: Vec<_> = row
-                        .0
-                        .iter()
-                        .map(|v| {
-                            let (kind, integer, data, len) = match v {
-                                Value::Null => (0, 0, ptr::null(), 0),
-                                Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                            };
-                            super::abi::value::CitizenSdkSqlValue {
-                                kind,
-                                reserved: 0,
-                                integer,
-                                bytes: super::abi::value::CitizenSdkBytesView {
-                                    data,
-                                    len: len as u64,
-                                },
-                            }
-                        })
-                        .collect();
-                    match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                        0 => Ok(false),
-                        22 => Ok(true),
-                        _ => Err(failure()),
-                    }
-                },
-            );
-            if result.is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }
-                .end(commit == 1)
-                .is_ok()
-            {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-        unsafe impl Send for Sqlite {}
-        impl Drop for Sqlite {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_close(self.db);
-                }
-            }
-        }
-        unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-            if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-        }
-        impl Sqlite {
-            pub fn ignore_wal_result(&mut self,enabled:bool) {
-                assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-            }
-            fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                let sql = CString::new(sql).map_err(|_| failure())?;
-                let mut raw = ptr::null_mut();
-                let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                if code != 0 {
-                    return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                }
-                let stmt = Statement(raw);
-                for (i, value) in values.iter().enumerate() {
-                    let i = i as c_int + 1;
-                    let code = unsafe {
-                        match value {
-                            Value::Null => sqlite3_bind_null(raw, i),
-                            Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                            Value::Text(s) => {
-                                sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                            }
-                            Value::Blob(b) => {
-                                sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                            }
-                        }
-                    };
-                    if code != 0 {
-                        return Err(failure());
-                    }
-                }
-                Ok(stmt)
-            }
-        }
-        impl Connection for Sqlite {
-            fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                let stmt = self.prepare(sql, values)?;
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        100 => {}
-                        101 => break,
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                }
-                Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-            }
-            fn scan(
-                &mut self,
-                sql: &str,
-                values: &[Value],
-                maximum: usize,
-                budget: usize,
-                visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-            ) -> ContractResult<()> {
-                let stmt = self.prepare(sql, values)?;
-                let mut rows = 0;
-
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        101 => break,
-                        100 => {}
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                    if rows >= maximum {
-                        return Err(failure());
-                    }
-                    let mut cells = vec![];
-                    let mut size = 0;
-                    for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                        let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                            5 => Value::Null,
-                            1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                            kind @ (3 | 4) => {
-                                let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                size += n;
-                                if size > budget {
-                                    return Err(failure());
-                                }
-                                let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                let bytes = if n == 0 {
-                                    vec![]
-                                } else {
-                                    unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                };
-                                if kind == 3 {
-                                    Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                } else {
-                                    Value::Blob(bytes)
-                                }
-                            }
-                            _ => return Err(failure()),
-                        };
-                        cells.push(value);
-                    }
-                    rows += 1;
-                    if visitor(&Row(cells))? {
-                        break;
-                    }
-                }
-                Ok(())
-            }
-            fn begin(&mut self) -> ContractResult<()> {
-                self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-            }
-            fn end(&mut self, commit: bool) -> ContractResult<()> {
-                if commit && self.commit_error {
-                    self.commit_error = false;
-                    if self.commit_landed {
-                        self.execute("COMMIT", &[])?;
-                    }
-                    return Err(failure());
-                }
-                self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                    .map(|_| ())
-            }
-            fn wal(&mut self) -> ContractResult<()> {
-                // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                struct Restore { database: *mut c_void, timeout: i32 }
-                impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                let _restore = Restore { database: self.db, timeout: budget };
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                loop {
-                    let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                    if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                    let mut raw = ptr::null_mut();
-                    let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    {
-                        let stmt = Statement(raw);
-                        if code == 0 {
-                            code = unsafe { sqlite3_step(stmt.0) };
-                            if code == 101 { return Err(failure()); }
-                            if code == 100 {
-                                let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                code = unsafe { sqlite3_step(stmt.0) };
-                            }
-                        }
-                    }
-                    if code == 101 { return Ok(()); }
-                    if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                        return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-        }
-        #[derive(Clone)]
-        pub struct Db(pub Arc<Mutex<Sqlite>>);
-        impl Db {
-            pub fn open() -> Self {
-                Self::named(c":memory:")
-            }
-            pub fn named(name: &std::ffi::CStr) -> Self {
-                let mut db = ptr::null_mut();
-                assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                Self(Arc::new(Mutex::new(Sqlite {
-                    db,
-                    persistent: name.to_bytes() != b":memory:",
-                    commit_error: false,
-                    commit_landed: false,
-                })))
-            }
-        }
-        impl Database for Db {
-            fn run(
-                &self,
-                job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-            ) -> ContractResult<()> {
-                job(&mut *self.0.lock().unwrap())
-            }
-        }
-
-        pub fn record(
-            id: usize,
-            time: u64,
-            status: super::transaction::HistoryTransactionStatus,
-        ) -> super::transaction::TransactionExecutionRecord {
-            use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-            let call = vec![4, 0, (id % 256) as u8];
-            let mut hash = [0; 32];
-            hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-            TransactionExecutionRecord::try_new(
-                TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                AccountId32::from_bytes([1; 32]),
-                Hash32::from_bytes(blake2_256(&call).unwrap()),
-                call,
-                Hash32::from_bytes(hash),
-                SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                RuntimeVersion::new(100, 12),
-                super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                3,
-                status,
-                time,
-                time,
-            )
-            .unwrap()
-        }
-    }
+    use crate::test_sqlite as db;
     use citizensdk::store::sqlite::Connection;
     use citizensdk::store::PublicStore;
     use citizensdk::store::sqlite::Value;
@@ -36630,476 +35864,12 @@ mod test_store_public {
 mod test_store_interop {
     //! 验证既有平台数据库布局互通、系统元数据保留及额外结构拒绝。 / Verify the interoperability of the existing platform database layout, system metadata retention and additional structure rejection.
 
-    use citizensdk::{abi, chain, error, sign, store, transaction};
-    mod db {
-        //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-        #![allow(unsafe_code)]
-        use super::store::error;
-        use super::store::sqlite::Connection;
-        use super::store::sqlite::Database;
-        use super::store::sqlite::Row;
-        use super::store::sqlite::Value;
-        use super::error::ContractErrorCode;
-        use super::error::ContractResult;
-        use std::ffi::c_char;
-        use std::ffi::c_int;
-        use std::ffi::c_void;
-        use std::ffi::CString;
-        use std::ptr;
-        use std::sync::Arc;
-        use std::sync::Mutex;
-
-        #[link(name = "sqlite3")]
-        unsafe extern "C" {
-            fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-            fn sqlite3_close(db: *mut c_void) -> c_int;
-            fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-            fn sqlite3_prepare_v2(
-                db: *mut c_void,
-                sql: *const c_char,
-                len: c_int,
-                out: *mut *mut c_void,
-                tail: *mut *const c_char,
-            ) -> c_int;
-            fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-            fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-            fn sqlite3_bind_text(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_char,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_bind_blob(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_void,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_step(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-            fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-            fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_changes64(db: *mut c_void) -> i64;
-            fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-            fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-        }
-        fn failure() -> super::error::ContractError {
-            error(ContractErrorCode::Storage, "test SQLite failed")
-        }
-        // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-        fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-            let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                else if sql == "BEGIN IMMEDIATE" { "begin" }
-                else { "statement" };
-            super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-        }
-        struct Statement(*mut c_void);
-        impl Drop for Statement {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_finalize(self.0);
-                }
-            }
-        }
-        pub struct Sqlite {
-            db: *mut c_void,
-            persistent: bool,
-            pub commit_error: bool,
-            pub commit_landed: bool,
-        }
-
-        /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-        pub struct Resource {
-            db: Db,
-            current: std::cell::Cell<*mut Sqlite>,
-        }
-        // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-        unsafe impl Send for Resource {}
-        unsafe impl Sync for Resource {}
-        impl Resource {
-            pub fn new() -> Self {
-                Self {
-                    db: Db::open(),
-                    current: std::cell::Cell::new(ptr::null_mut()),
-                }
-            }
-            pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                super::abi::value::CitizenSdkStoreV1 {
-                    struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                    abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                    context: (self as *const Self).cast_mut().cast(),
-                    run: Some(resource_run),
-                    execute: Some(resource_execute),
-                    query: Some(resource_query),
-                    begin: Some(resource_begin),
-                    end: Some(resource_end),
-                    wal: Some(resource_wal),
-                }
-            }
-        }
-        unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-            let values = if count == 0 {
-                &[]
-            } else {
-                unsafe { std::slice::from_raw_parts(raw, count as usize) }
-            };
-            values
-                .iter()
-                .map(|v| {
-                    let bytes = if v.bytes.len == 0 {
-                        &[]
-                    } else {
-                        unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                    };
-                    match v.kind {
-                        0 => Value::Null,
-                        1 => Value::Integer(v.integer),
-                        2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                        3 => Value::Blob(bytes.to_vec()),
-                        _ => panic!("SQL资源参数类型无效"),
-                    }
-                })
-                .collect()
-        }
-        unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-            std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                .unwrap()
-        }
-        unsafe extern "C" fn resource_run(
-            context: *mut c_void,
-            job: unsafe extern "C" fn(*mut c_void) -> i32,
-            argument: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let mut guard = resource.db.0.lock().unwrap();
-            assert!(resource.current.get().is_null());
-            resource.current.set(&mut *guard);
-            let result = unsafe { job(argument) };
-            resource.current.set(ptr::null_mut());
-            result
-        }
-        unsafe extern "C" fn resource_execute(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            changed: *mut u64,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                resource_values(values, count)
-            }) {
-                Ok(value) => {
-                    unsafe { *changed = value };
-                    0
-                }
-                Err(_) => 14,
-            }
-        }
-        unsafe extern "C" fn resource_query(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            rows: u64,
-            bytes: u64,
-            receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-            receiver: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let result = unsafe { &mut *resource.current.get() }.scan(
-                unsafe { resource_sql(sql) },
-                &unsafe { resource_values(values, count) },
-                rows as usize,
-                bytes as usize,
-                &mut |row| {
-                    let values: Vec<_> = row
-                        .0
-                        .iter()
-                        .map(|v| {
-                            let (kind, integer, data, len) = match v {
-                                Value::Null => (0, 0, ptr::null(), 0),
-                                Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                            };
-                            super::abi::value::CitizenSdkSqlValue {
-                                kind,
-                                reserved: 0,
-                                integer,
-                                bytes: super::abi::value::CitizenSdkBytesView {
-                                    data,
-                                    len: len as u64,
-                                },
-                            }
-                        })
-                        .collect();
-                    match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                        0 => Ok(false),
-                        22 => Ok(true),
-                        _ => Err(failure()),
-                    }
-                },
-            );
-            if result.is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }
-                .end(commit == 1)
-                .is_ok()
-            {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-        unsafe impl Send for Sqlite {}
-        impl Drop for Sqlite {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_close(self.db);
-                }
-            }
-        }
-        unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-            if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-        }
-        impl Sqlite {
-            pub fn ignore_wal_result(&mut self,enabled:bool) {
-                assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-            }
-            fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                let sql = CString::new(sql).map_err(|_| failure())?;
-                let mut raw = ptr::null_mut();
-                let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                if code != 0 {
-                    return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                }
-                let stmt = Statement(raw);
-                for (i, value) in values.iter().enumerate() {
-                    let i = i as c_int + 1;
-                    let code = unsafe {
-                        match value {
-                            Value::Null => sqlite3_bind_null(raw, i),
-                            Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                            Value::Text(s) => {
-                                sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                            }
-                            Value::Blob(b) => {
-                                sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                            }
-                        }
-                    };
-                    if code != 0 {
-                        return Err(failure());
-                    }
-                }
-                Ok(stmt)
-            }
-        }
-        impl Connection for Sqlite {
-            fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                let stmt = self.prepare(sql, values)?;
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        100 => {}
-                        101 => break,
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                }
-                Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-            }
-            fn scan(
-                &mut self,
-                sql: &str,
-                values: &[Value],
-                maximum: usize,
-                budget: usize,
-                visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-            ) -> ContractResult<()> {
-                let stmt = self.prepare(sql, values)?;
-                let mut rows = 0;
-
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        101 => break,
-                        100 => {}
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                    if rows >= maximum {
-                        return Err(failure());
-                    }
-                    let mut cells = vec![];
-                    let mut size = 0;
-                    for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                        let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                            5 => Value::Null,
-                            1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                            kind @ (3 | 4) => {
-                                let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                size += n;
-                                if size > budget {
-                                    return Err(failure());
-                                }
-                                let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                let bytes = if n == 0 {
-                                    vec![]
-                                } else {
-                                    unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                };
-                                if kind == 3 {
-                                    Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                } else {
-                                    Value::Blob(bytes)
-                                }
-                            }
-                            _ => return Err(failure()),
-                        };
-                        cells.push(value);
-                    }
-                    rows += 1;
-                    if visitor(&Row(cells))? {
-                        break;
-                    }
-                }
-                Ok(())
-            }
-            fn begin(&mut self) -> ContractResult<()> {
-                self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-            }
-            fn end(&mut self, commit: bool) -> ContractResult<()> {
-                if commit && self.commit_error {
-                    self.commit_error = false;
-                    if self.commit_landed {
-                        self.execute("COMMIT", &[])?;
-                    }
-                    return Err(failure());
-                }
-                self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                    .map(|_| ())
-            }
-            fn wal(&mut self) -> ContractResult<()> {
-                // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                struct Restore { database: *mut c_void, timeout: i32 }
-                impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                let _restore = Restore { database: self.db, timeout: budget };
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                loop {
-                    let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                    if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                    let mut raw = ptr::null_mut();
-                    let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    {
-                        let stmt = Statement(raw);
-                        if code == 0 {
-                            code = unsafe { sqlite3_step(stmt.0) };
-                            if code == 101 { return Err(failure()); }
-                            if code == 100 {
-                                let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                code = unsafe { sqlite3_step(stmt.0) };
-                            }
-                        }
-                    }
-                    if code == 101 { return Ok(()); }
-                    if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                        return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-        }
-        #[derive(Clone)]
-        pub struct Db(pub Arc<Mutex<Sqlite>>);
-        impl Db {
-            pub fn open() -> Self {
-                Self::named(c":memory:")
-            }
-            pub fn named(name: &std::ffi::CStr) -> Self {
-                let mut db = ptr::null_mut();
-                assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                Self(Arc::new(Mutex::new(Sqlite {
-                    db,
-                    persistent: name.to_bytes() != b":memory:",
-                    commit_error: false,
-                    commit_landed: false,
-                })))
-            }
-        }
-        impl Database for Db {
-            fn run(
-                &self,
-                job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-            ) -> ContractResult<()> {
-                job(&mut *self.0.lock().unwrap())
-            }
-        }
-
-        pub fn record(
-            id: usize,
-            time: u64,
-            status: super::transaction::HistoryTransactionStatus,
-        ) -> super::transaction::TransactionExecutionRecord {
-            use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-            let call = vec![4, 0, (id % 256) as u8];
-            let mut hash = [0; 32];
-            hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-            TransactionExecutionRecord::try_new(
-                TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                AccountId32::from_bytes([1; 32]),
-                Hash32::from_bytes(blake2_256(&call).unwrap()),
-                call,
-                Hash32::from_bytes(hash),
-                SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                RuntimeVersion::new(100, 12),
-                super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                3,
-                status,
-                time,
-                time,
-            )
-            .unwrap()
-        }
-    }
+    use crate::test_sqlite as db;
     use citizensdk::store::sqlite::Connection;
     use citizensdk::store::PublicStore;
     use citizensdk::store::sqlite::Value;
     use citizensdk::{
-        chain::{ChainIdentity, ExportedChainState, FinalizedBlockRef, Hash32},
+        chain::{ExportedChainState, FinalizedBlockRef, Hash32},
         error::ContractResult,
         transaction::{HistoryTransactionStatus, TransactionHistoryIndex, TransactionHistoryMutation},
         store::contract::{TransactionHistoryStore, ChainDatabaseSnapshot, ChainDatabaseStore, WalletProfileStore},
@@ -37407,471 +36177,7 @@ mod test_store_interop {
 mod test_store_secure {
     //! 验证钱包密文条件更新、永久墓碑及不确定提交的准确回读。 / Verify the update of wallet ciphertext conditions, permanent tombstone and accurate re-reading of uncertain submissions.
 
-    use citizensdk::{abi, chain, error, sign, store, transaction};
-    mod db {
-        //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-        #![allow(unsafe_code)]
-        use super::store::error;
-        use super::store::sqlite::Connection;
-        use super::store::sqlite::Database;
-        use super::store::sqlite::Row;
-        use super::store::sqlite::Value;
-        use super::error::ContractErrorCode;
-        use super::error::ContractResult;
-        use std::ffi::c_char;
-        use std::ffi::c_int;
-        use std::ffi::c_void;
-        use std::ffi::CString;
-        use std::ptr;
-        use std::sync::Arc;
-        use std::sync::Mutex;
-
-        #[link(name = "sqlite3")]
-        unsafe extern "C" {
-            fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-            fn sqlite3_close(db: *mut c_void) -> c_int;
-            fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-            fn sqlite3_prepare_v2(
-                db: *mut c_void,
-                sql: *const c_char,
-                len: c_int,
-                out: *mut *mut c_void,
-                tail: *mut *const c_char,
-            ) -> c_int;
-            fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-            fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-            fn sqlite3_bind_text(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_char,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_bind_blob(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_void,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_step(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-            fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-            fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_changes64(db: *mut c_void) -> i64;
-            fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-            fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-        }
-        fn failure() -> super::error::ContractError {
-            error(ContractErrorCode::Storage, "test SQLite failed")
-        }
-        // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-        fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-            let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                else if sql == "BEGIN IMMEDIATE" { "begin" }
-                else { "statement" };
-            super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-        }
-        struct Statement(*mut c_void);
-        impl Drop for Statement {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_finalize(self.0);
-                }
-            }
-        }
-        pub struct Sqlite {
-            db: *mut c_void,
-            persistent: bool,
-            pub commit_error: bool,
-            pub commit_landed: bool,
-        }
-
-        /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-        pub struct Resource {
-            db: Db,
-            current: std::cell::Cell<*mut Sqlite>,
-        }
-        // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-        unsafe impl Send for Resource {}
-        unsafe impl Sync for Resource {}
-        impl Resource {
-            pub fn new() -> Self {
-                Self {
-                    db: Db::open(),
-                    current: std::cell::Cell::new(ptr::null_mut()),
-                }
-            }
-            pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                super::abi::value::CitizenSdkStoreV1 {
-                    struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                    abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                    context: (self as *const Self).cast_mut().cast(),
-                    run: Some(resource_run),
-                    execute: Some(resource_execute),
-                    query: Some(resource_query),
-                    begin: Some(resource_begin),
-                    end: Some(resource_end),
-                    wal: Some(resource_wal),
-                }
-            }
-        }
-        unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-            let values = if count == 0 {
-                &[]
-            } else {
-                unsafe { std::slice::from_raw_parts(raw, count as usize) }
-            };
-            values
-                .iter()
-                .map(|v| {
-                    let bytes = if v.bytes.len == 0 {
-                        &[]
-                    } else {
-                        unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                    };
-                    match v.kind {
-                        0 => Value::Null,
-                        1 => Value::Integer(v.integer),
-                        2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                        3 => Value::Blob(bytes.to_vec()),
-                        _ => panic!("SQL资源参数类型无效"),
-                    }
-                })
-                .collect()
-        }
-        unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-            std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                .unwrap()
-        }
-        unsafe extern "C" fn resource_run(
-            context: *mut c_void,
-            job: unsafe extern "C" fn(*mut c_void) -> i32,
-            argument: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let mut guard = resource.db.0.lock().unwrap();
-            assert!(resource.current.get().is_null());
-            resource.current.set(&mut *guard);
-            let result = unsafe { job(argument) };
-            resource.current.set(ptr::null_mut());
-            result
-        }
-        unsafe extern "C" fn resource_execute(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            changed: *mut u64,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                resource_values(values, count)
-            }) {
-                Ok(value) => {
-                    unsafe { *changed = value };
-                    0
-                }
-                Err(_) => 14,
-            }
-        }
-        unsafe extern "C" fn resource_query(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            rows: u64,
-            bytes: u64,
-            receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-            receiver: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let result = unsafe { &mut *resource.current.get() }.scan(
-                unsafe { resource_sql(sql) },
-                &unsafe { resource_values(values, count) },
-                rows as usize,
-                bytes as usize,
-                &mut |row| {
-                    let values: Vec<_> = row
-                        .0
-                        .iter()
-                        .map(|v| {
-                            let (kind, integer, data, len) = match v {
-                                Value::Null => (0, 0, ptr::null(), 0),
-                                Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                            };
-                            super::abi::value::CitizenSdkSqlValue {
-                                kind,
-                                reserved: 0,
-                                integer,
-                                bytes: super::abi::value::CitizenSdkBytesView {
-                                    data,
-                                    len: len as u64,
-                                },
-                            }
-                        })
-                        .collect();
-                    match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                        0 => Ok(false),
-                        22 => Ok(true),
-                        _ => Err(failure()),
-                    }
-                },
-            );
-            if result.is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }
-                .end(commit == 1)
-                .is_ok()
-            {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-        unsafe impl Send for Sqlite {}
-        impl Drop for Sqlite {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_close(self.db);
-                }
-            }
-        }
-        unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-            if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-        }
-        impl Sqlite {
-            pub fn ignore_wal_result(&mut self,enabled:bool) {
-                assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-            }
-            fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                let sql = CString::new(sql).map_err(|_| failure())?;
-                let mut raw = ptr::null_mut();
-                let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                if code != 0 {
-                    return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                }
-                let stmt = Statement(raw);
-                for (i, value) in values.iter().enumerate() {
-                    let i = i as c_int + 1;
-                    let code = unsafe {
-                        match value {
-                            Value::Null => sqlite3_bind_null(raw, i),
-                            Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                            Value::Text(s) => {
-                                sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                            }
-                            Value::Blob(b) => {
-                                sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                            }
-                        }
-                    };
-                    if code != 0 {
-                        return Err(failure());
-                    }
-                }
-                Ok(stmt)
-            }
-        }
-        impl Connection for Sqlite {
-            fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                let stmt = self.prepare(sql, values)?;
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        100 => {}
-                        101 => break,
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                }
-                Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-            }
-            fn scan(
-                &mut self,
-                sql: &str,
-                values: &[Value],
-                maximum: usize,
-                budget: usize,
-                visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-            ) -> ContractResult<()> {
-                let stmt = self.prepare(sql, values)?;
-                let mut rows = 0;
-
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        101 => break,
-                        100 => {}
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                    if rows >= maximum {
-                        return Err(failure());
-                    }
-                    let mut cells = vec![];
-                    let mut size = 0;
-                    for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                        let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                            5 => Value::Null,
-                            1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                            kind @ (3 | 4) => {
-                                let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                size += n;
-                                if size > budget {
-                                    return Err(failure());
-                                }
-                                let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                let bytes = if n == 0 {
-                                    vec![]
-                                } else {
-                                    unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                };
-                                if kind == 3 {
-                                    Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                } else {
-                                    Value::Blob(bytes)
-                                }
-                            }
-                            _ => return Err(failure()),
-                        };
-                        cells.push(value);
-                    }
-                    rows += 1;
-                    if visitor(&Row(cells))? {
-                        break;
-                    }
-                }
-                Ok(())
-            }
-            fn begin(&mut self) -> ContractResult<()> {
-                self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-            }
-            fn end(&mut self, commit: bool) -> ContractResult<()> {
-                if commit && self.commit_error {
-                    self.commit_error = false;
-                    if self.commit_landed {
-                        self.execute("COMMIT", &[])?;
-                    }
-                    return Err(failure());
-                }
-                self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                    .map(|_| ())
-            }
-            fn wal(&mut self) -> ContractResult<()> {
-                // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                struct Restore { database: *mut c_void, timeout: i32 }
-                impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                let _restore = Restore { database: self.db, timeout: budget };
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                loop {
-                    let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                    if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                    let mut raw = ptr::null_mut();
-                    let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    {
-                        let stmt = Statement(raw);
-                        if code == 0 {
-                            code = unsafe { sqlite3_step(stmt.0) };
-                            if code == 101 { return Err(failure()); }
-                            if code == 100 {
-                                let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                code = unsafe { sqlite3_step(stmt.0) };
-                            }
-                        }
-                    }
-                    if code == 101 { return Ok(()); }
-                    if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                        return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-        }
-        #[derive(Clone)]
-        pub struct Db(pub Arc<Mutex<Sqlite>>);
-        impl Db {
-            pub fn open() -> Self {
-                Self::named(c":memory:")
-            }
-            pub fn named(name: &std::ffi::CStr) -> Self {
-                let mut db = ptr::null_mut();
-                assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                Self(Arc::new(Mutex::new(Sqlite {
-                    db,
-                    persistent: name.to_bytes() != b":memory:",
-                    commit_error: false,
-                    commit_landed: false,
-                })))
-            }
-        }
-        impl Database for Db {
-            fn run(
-                &self,
-                job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-            ) -> ContractResult<()> {
-                job(&mut *self.0.lock().unwrap())
-            }
-        }
-
-        pub fn record(
-            id: usize,
-            time: u64,
-            status: super::transaction::HistoryTransactionStatus,
-        ) -> super::transaction::TransactionExecutionRecord {
-            use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-            let call = vec![4, 0, (id % 256) as u8];
-            let mut hash = [0; 32];
-            hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-            TransactionExecutionRecord::try_new(
-                TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                AccountId32::from_bytes([1; 32]),
-                Hash32::from_bytes(blake2_256(&call).unwrap()),
-                call,
-                Hash32::from_bytes(hash),
-                SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                RuntimeVersion::new(100, 12),
-                super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                3,
-                status,
-                time,
-                time,
-            )
-            .unwrap()
-        }
-    }
+    use crate::test_sqlite as db;
     use citizensdk::store::sqlite::Connection;
     use citizensdk::store::secure::Format;
     use citizensdk::store::secure::SecureStore;
@@ -38237,471 +36543,7 @@ mod test_store_secure {
 mod test_store_vault {
     //! 验证金库代际属主、硬件对象、永久退役及跨连接并发。 / Verify the intergenerational owner of the vault, hardware object, permanent retirement and cross-connection concurrency.
 
-    use citizensdk::{abi, chain, error, sign, store, transaction};
-    mod db {
-        //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-        #![allow(unsafe_code)]
-        use super::store::error;
-        use super::store::sqlite::Connection;
-        use super::store::sqlite::Database;
-        use super::store::sqlite::Row;
-        use super::store::sqlite::Value;
-        use super::error::ContractErrorCode;
-        use super::error::ContractResult;
-        use std::ffi::c_char;
-        use std::ffi::c_int;
-        use std::ffi::c_void;
-        use std::ffi::CString;
-        use std::ptr;
-        use std::sync::Arc;
-        use std::sync::Mutex;
-
-        #[link(name = "sqlite3")]
-        unsafe extern "C" {
-            fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-            fn sqlite3_close(db: *mut c_void) -> c_int;
-            fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-            fn sqlite3_prepare_v2(
-                db: *mut c_void,
-                sql: *const c_char,
-                len: c_int,
-                out: *mut *mut c_void,
-                tail: *mut *const c_char,
-            ) -> c_int;
-            fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-            fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-            fn sqlite3_bind_text(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_char,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_bind_blob(
-                stmt: *mut c_void,
-                i: c_int,
-                p: *const c_void,
-                n: c_int,
-                d: Option<unsafe extern "C" fn(*mut c_void)>,
-            ) -> c_int;
-            fn sqlite3_step(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-            fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-            fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-            fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-            fn sqlite3_changes64(db: *mut c_void) -> i64;
-            fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-            fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-        }
-        fn failure() -> super::error::ContractError {
-            error(ContractErrorCode::Storage, "test SQLite failed")
-        }
-        // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-        fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-            let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                else if sql == "BEGIN IMMEDIATE" { "begin" }
-                else { "statement" };
-            super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-        }
-        struct Statement(*mut c_void);
-        impl Drop for Statement {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_finalize(self.0);
-                }
-            }
-        }
-        pub struct Sqlite {
-            db: *mut c_void,
-            persistent: bool,
-            pub commit_error: bool,
-            pub commit_landed: bool,
-        }
-
-        /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-        pub struct Resource {
-            db: Db,
-            current: std::cell::Cell<*mut Sqlite>,
-        }
-        // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-        unsafe impl Send for Resource {}
-        unsafe impl Sync for Resource {}
-        impl Resource {
-            pub fn new() -> Self {
-                Self {
-                    db: Db::open(),
-                    current: std::cell::Cell::new(ptr::null_mut()),
-                }
-            }
-            pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                super::abi::value::CitizenSdkStoreV1 {
-                    struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                    abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                    context: (self as *const Self).cast_mut().cast(),
-                    run: Some(resource_run),
-                    execute: Some(resource_execute),
-                    query: Some(resource_query),
-                    begin: Some(resource_begin),
-                    end: Some(resource_end),
-                    wal: Some(resource_wal),
-                }
-            }
-        }
-        unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-            let values = if count == 0 {
-                &[]
-            } else {
-                unsafe { std::slice::from_raw_parts(raw, count as usize) }
-            };
-            values
-                .iter()
-                .map(|v| {
-                    let bytes = if v.bytes.len == 0 {
-                        &[]
-                    } else {
-                        unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                    };
-                    match v.kind {
-                        0 => Value::Null,
-                        1 => Value::Integer(v.integer),
-                        2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                        3 => Value::Blob(bytes.to_vec()),
-                        _ => panic!("SQL资源参数类型无效"),
-                    }
-                })
-                .collect()
-        }
-        unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-            std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                .unwrap()
-        }
-        unsafe extern "C" fn resource_run(
-            context: *mut c_void,
-            job: unsafe extern "C" fn(*mut c_void) -> i32,
-            argument: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let mut guard = resource.db.0.lock().unwrap();
-            assert!(resource.current.get().is_null());
-            resource.current.set(&mut *guard);
-            let result = unsafe { job(argument) };
-            resource.current.set(ptr::null_mut());
-            result
-        }
-        unsafe extern "C" fn resource_execute(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            changed: *mut u64,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                resource_values(values, count)
-            }) {
-                Ok(value) => {
-                    unsafe { *changed = value };
-                    0
-                }
-                Err(_) => 14,
-            }
-        }
-        unsafe extern "C" fn resource_query(
-            context: *mut c_void,
-            sql: super::abi::value::CitizenSdkBytesView,
-            values: *const super::abi::value::CitizenSdkSqlValue,
-            count: u64,
-            rows: u64,
-            bytes: u64,
-            receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-            receiver: *mut c_void,
-        ) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            let result = unsafe { &mut *resource.current.get() }.scan(
-                unsafe { resource_sql(sql) },
-                &unsafe { resource_values(values, count) },
-                rows as usize,
-                bytes as usize,
-                &mut |row| {
-                    let values: Vec<_> = row
-                        .0
-                        .iter()
-                        .map(|v| {
-                            let (kind, integer, data, len) = match v {
-                                Value::Null => (0, 0, ptr::null(), 0),
-                                Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                            };
-                            super::abi::value::CitizenSdkSqlValue {
-                                kind,
-                                reserved: 0,
-                                integer,
-                                bytes: super::abi::value::CitizenSdkBytesView {
-                                    data,
-                                    len: len as u64,
-                                },
-                            }
-                        })
-                        .collect();
-                    match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                        0 => Ok(false),
-                        22 => Ok(true),
-                        _ => Err(failure()),
-                    }
-                },
-            );
-            if result.is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }
-                .end(commit == 1)
-                .is_ok()
-            {
-                0
-            } else {
-                14
-            }
-        }
-        unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-            let resource = unsafe { &*context.cast::<Resource>() };
-            if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                0
-            } else {
-                14
-            }
-        }
-        // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-        unsafe impl Send for Sqlite {}
-        impl Drop for Sqlite {
-            fn drop(&mut self) {
-                unsafe {
-                    sqlite3_close(self.db);
-                }
-            }
-        }
-        unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-            if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-        }
-        impl Sqlite {
-            pub fn ignore_wal_result(&mut self,enabled:bool) {
-                assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-            }
-            fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                let sql = CString::new(sql).map_err(|_| failure())?;
-                let mut raw = ptr::null_mut();
-                let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                if code != 0 {
-                    return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                }
-                let stmt = Statement(raw);
-                for (i, value) in values.iter().enumerate() {
-                    let i = i as c_int + 1;
-                    let code = unsafe {
-                        match value {
-                            Value::Null => sqlite3_bind_null(raw, i),
-                            Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                            Value::Text(s) => {
-                                sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                            }
-                            Value::Blob(b) => {
-                                sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                            }
-                        }
-                    };
-                    if code != 0 {
-                        return Err(failure());
-                    }
-                }
-                Ok(stmt)
-            }
-        }
-        impl Connection for Sqlite {
-            fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                let stmt = self.prepare(sql, values)?;
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        100 => {}
-                        101 => break,
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                }
-                Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-            }
-            fn scan(
-                &mut self,
-                sql: &str,
-                values: &[Value],
-                maximum: usize,
-                budget: usize,
-                visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-            ) -> ContractResult<()> {
-                let stmt = self.prepare(sql, values)?;
-                let mut rows = 0;
-
-                loop {
-                    match unsafe { sqlite3_step(stmt.0) } {
-                        101 => break,
-                        100 => {}
-                        code => return Err(sql_failure(code, sql)),
-                    }
-                    if rows >= maximum {
-                        return Err(failure());
-                    }
-                    let mut cells = vec![];
-                    let mut size = 0;
-                    for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                        let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                            5 => Value::Null,
-                            1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                            kind @ (3 | 4) => {
-                                let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                size += n;
-                                if size > budget {
-                                    return Err(failure());
-                                }
-                                let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                let bytes = if n == 0 {
-                                    vec![]
-                                } else {
-                                    unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                };
-                                if kind == 3 {
-                                    Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                } else {
-                                    Value::Blob(bytes)
-                                }
-                            }
-                            _ => return Err(failure()),
-                        };
-                        cells.push(value);
-                    }
-                    rows += 1;
-                    if visitor(&Row(cells))? {
-                        break;
-                    }
-                }
-                Ok(())
-            }
-            fn begin(&mut self) -> ContractResult<()> {
-                self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-            }
-            fn end(&mut self, commit: bool) -> ContractResult<()> {
-                if commit && self.commit_error {
-                    self.commit_error = false;
-                    if self.commit_landed {
-                        self.execute("COMMIT", &[])?;
-                    }
-                    return Err(failure());
-                }
-                self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                    .map(|_| ())
-            }
-            fn wal(&mut self) -> ContractResult<()> {
-                // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                struct Restore { database: *mut c_void, timeout: i32 }
-                impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                let _restore = Restore { database: self.db, timeout: budget };
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                loop {
-                    let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                    if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                    let mut raw = ptr::null_mut();
-                    let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    {
-                        let stmt = Statement(raw);
-                        if code == 0 {
-                            code = unsafe { sqlite3_step(stmt.0) };
-                            if code == 101 { return Err(failure()); }
-                            if code == 100 {
-                                let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                code = unsafe { sqlite3_step(stmt.0) };
-                            }
-                        }
-                    }
-                    if code == 101 { return Ok(()); }
-                    if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                        return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-            }
-        }
-        #[derive(Clone)]
-        pub struct Db(pub Arc<Mutex<Sqlite>>);
-        impl Db {
-            pub fn open() -> Self {
-                Self::named(c":memory:")
-            }
-            pub fn named(name: &std::ffi::CStr) -> Self {
-                let mut db = ptr::null_mut();
-                assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                Self(Arc::new(Mutex::new(Sqlite {
-                    db,
-                    persistent: name.to_bytes() != b":memory:",
-                    commit_error: false,
-                    commit_landed: false,
-                })))
-            }
-        }
-        impl Database for Db {
-            fn run(
-                &self,
-                job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-            ) -> ContractResult<()> {
-                job(&mut *self.0.lock().unwrap())
-            }
-        }
-
-        pub fn record(
-            id: usize,
-            time: u64,
-            status: super::transaction::HistoryTransactionStatus,
-        ) -> super::transaction::TransactionExecutionRecord {
-            use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-            let call = vec![4, 0, (id % 256) as u8];
-            let mut hash = [0; 32];
-            hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-            TransactionExecutionRecord::try_new(
-                TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                AccountId32::from_bytes([1; 32]),
-                Hash32::from_bytes(blake2_256(&call).unwrap()),
-                call,
-                Hash32::from_bytes(hash),
-                SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                RuntimeVersion::new(100, 12),
-                super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                3,
-                status,
-                time,
-                time,
-            )
-            .unwrap()
-        }
-    }
+    use crate::test_sqlite as db;
     use citizensdk::store::secure::Format;
     use citizensdk::store::object::Key;
     use citizensdk::store::object::Object;
@@ -39164,471 +37006,7 @@ mod test_abi_capability {
 
         #![allow(unsafe_code)]
 
-        use citizensdk::{abi, chain, error, sign, store, transaction};
-        mod db {
-            //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-            #![allow(unsafe_code)]
-            use super::store::error;
-            use super::store::sqlite::Connection;
-            use super::store::sqlite::Database;
-            use super::store::sqlite::Row;
-            use super::store::sqlite::Value;
-            use super::error::ContractErrorCode;
-            use super::error::ContractResult;
-            use std::ffi::c_char;
-            use std::ffi::c_int;
-            use std::ffi::c_void;
-            use std::ffi::CString;
-            use std::ptr;
-            use std::sync::Arc;
-            use std::sync::Mutex;
-
-            #[link(name = "sqlite3")]
-            unsafe extern "C" {
-                fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-                fn sqlite3_close(db: *mut c_void) -> c_int;
-                fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-                fn sqlite3_prepare_v2(
-                    db: *mut c_void,
-                    sql: *const c_char,
-                    len: c_int,
-                    out: *mut *mut c_void,
-                    tail: *mut *const c_char,
-                ) -> c_int;
-                fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-                fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-                fn sqlite3_bind_text(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_char,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_bind_blob(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_void,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_step(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-                fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-                fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_changes64(db: *mut c_void) -> i64;
-                fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-                fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-            }
-            fn failure() -> super::error::ContractError {
-                error(ContractErrorCode::Storage, "test SQLite failed")
-            }
-            // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-            fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-                let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                    else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                    else if sql == "BEGIN IMMEDIATE" { "begin" }
-                    else { "statement" };
-                super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-            }
-            struct Statement(*mut c_void);
-            impl Drop for Statement {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_finalize(self.0);
-                    }
-                }
-            }
-            pub struct Sqlite {
-                db: *mut c_void,
-                persistent: bool,
-                pub commit_error: bool,
-                pub commit_landed: bool,
-            }
-
-            /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-            pub struct Resource {
-                db: Db,
-                current: std::cell::Cell<*mut Sqlite>,
-            }
-            // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-            unsafe impl Send for Resource {}
-            unsafe impl Sync for Resource {}
-            impl Resource {
-                pub fn new() -> Self {
-                    Self {
-                        db: Db::open(),
-                        current: std::cell::Cell::new(ptr::null_mut()),
-                    }
-                }
-                pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                    super::abi::value::CitizenSdkStoreV1 {
-                        struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                        abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                        context: (self as *const Self).cast_mut().cast(),
-                        run: Some(resource_run),
-                        execute: Some(resource_execute),
-                        query: Some(resource_query),
-                        begin: Some(resource_begin),
-                        end: Some(resource_end),
-                        wal: Some(resource_wal),
-                    }
-                }
-            }
-            unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-                let values = if count == 0 {
-                    &[]
-                } else {
-                    unsafe { std::slice::from_raw_parts(raw, count as usize) }
-                };
-                values
-                    .iter()
-                    .map(|v| {
-                        let bytes = if v.bytes.len == 0 {
-                            &[]
-                        } else {
-                            unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                        };
-                        match v.kind {
-                            0 => Value::Null,
-                            1 => Value::Integer(v.integer),
-                            2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                            3 => Value::Blob(bytes.to_vec()),
-                            _ => panic!("SQL资源参数类型无效"),
-                        }
-                    })
-                    .collect()
-            }
-            unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-                std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                    .unwrap()
-            }
-            unsafe extern "C" fn resource_run(
-                context: *mut c_void,
-                job: unsafe extern "C" fn(*mut c_void) -> i32,
-                argument: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let mut guard = resource.db.0.lock().unwrap();
-                assert!(resource.current.get().is_null());
-                resource.current.set(&mut *guard);
-                let result = unsafe { job(argument) };
-                resource.current.set(ptr::null_mut());
-                result
-            }
-            unsafe extern "C" fn resource_execute(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                changed: *mut u64,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                    resource_values(values, count)
-                }) {
-                    Ok(value) => {
-                        unsafe { *changed = value };
-                        0
-                    }
-                    Err(_) => 14,
-                }
-            }
-            unsafe extern "C" fn resource_query(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                rows: u64,
-                bytes: u64,
-                receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-                receiver: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let result = unsafe { &mut *resource.current.get() }.scan(
-                    unsafe { resource_sql(sql) },
-                    &unsafe { resource_values(values, count) },
-                    rows as usize,
-                    bytes as usize,
-                    &mut |row| {
-                        let values: Vec<_> = row
-                            .0
-                            .iter()
-                            .map(|v| {
-                                let (kind, integer, data, len) = match v {
-                                    Value::Null => (0, 0, ptr::null(), 0),
-                                    Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                    Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                    Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                                };
-                                super::abi::value::CitizenSdkSqlValue {
-                                    kind,
-                                    reserved: 0,
-                                    integer,
-                                    bytes: super::abi::value::CitizenSdkBytesView {
-                                        data,
-                                        len: len as u64,
-                                    },
-                                }
-                            })
-                            .collect();
-                        match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                            0 => Ok(false),
-                            22 => Ok(true),
-                            _ => Err(failure()),
-                        }
-                    },
-                );
-                if result.is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }
-                    .end(commit == 1)
-                    .is_ok()
-                {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-            unsafe impl Send for Sqlite {}
-            impl Drop for Sqlite {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_close(self.db);
-                    }
-                }
-            }
-            unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-                if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-            }
-            impl Sqlite {
-                pub fn ignore_wal_result(&mut self,enabled:bool) {
-                    assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-                }
-                fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                    let sql = CString::new(sql).map_err(|_| failure())?;
-                    let mut raw = ptr::null_mut();
-                    let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    if code != 0 {
-                        return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                    }
-                    let stmt = Statement(raw);
-                    for (i, value) in values.iter().enumerate() {
-                        let i = i as c_int + 1;
-                        let code = unsafe {
-                            match value {
-                                Value::Null => sqlite3_bind_null(raw, i),
-                                Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                                Value::Text(s) => {
-                                    sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                                }
-                                Value::Blob(b) => {
-                                    sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                                }
-                            }
-                        };
-                        if code != 0 {
-                            return Err(failure());
-                        }
-                    }
-                    Ok(stmt)
-                }
-            }
-            impl Connection for Sqlite {
-                fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                    let stmt = self.prepare(sql, values)?;
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            100 => {}
-                            101 => break,
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                    }
-                    Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-                }
-                fn scan(
-                    &mut self,
-                    sql: &str,
-                    values: &[Value],
-                    maximum: usize,
-                    budget: usize,
-                    visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-                ) -> ContractResult<()> {
-                    let stmt = self.prepare(sql, values)?;
-                    let mut rows = 0;
-
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            101 => break,
-                            100 => {}
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                        if rows >= maximum {
-                            return Err(failure());
-                        }
-                        let mut cells = vec![];
-                        let mut size = 0;
-                        for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                            let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                                5 => Value::Null,
-                                1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                                kind @ (3 | 4) => {
-                                    let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                    size += n;
-                                    if size > budget {
-                                        return Err(failure());
-                                    }
-                                    let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                    let bytes = if n == 0 {
-                                        vec![]
-                                    } else {
-                                        unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                    };
-                                    if kind == 3 {
-                                        Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                    } else {
-                                        Value::Blob(bytes)
-                                    }
-                                }
-                                _ => return Err(failure()),
-                            };
-                            cells.push(value);
-                        }
-                        rows += 1;
-                        if visitor(&Row(cells))? {
-                            break;
-                        }
-                    }
-                    Ok(())
-                }
-                fn begin(&mut self) -> ContractResult<()> {
-                    self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-                }
-                fn end(&mut self, commit: bool) -> ContractResult<()> {
-                    if commit && self.commit_error {
-                        self.commit_error = false;
-                        if self.commit_landed {
-                            self.execute("COMMIT", &[])?;
-                        }
-                        return Err(failure());
-                    }
-                    self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                        .map(|_| ())
-                }
-                fn wal(&mut self) -> ContractResult<()> {
-                    // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                    if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                    let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                    let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                    struct Restore { database: *mut c_void, timeout: i32 }
-                    impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                    let _restore = Restore { database: self.db, timeout: budget };
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                    loop {
-                        let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                        if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                        let mut raw = ptr::null_mut();
-                        let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                        {
-                            let stmt = Statement(raw);
-                            if code == 0 {
-                                code = unsafe { sqlite3_step(stmt.0) };
-                                if code == 101 { return Err(failure()); }
-                                if code == 100 {
-                                    let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                    let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                    if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                    code = unsafe { sqlite3_step(stmt.0) };
-                                }
-                            }
-                        }
-                        if code == 101 { return Ok(()); }
-                        if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                            return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
-                }
-            }
-            #[derive(Clone)]
-            pub struct Db(pub Arc<Mutex<Sqlite>>);
-            impl Db {
-                pub fn open() -> Self {
-                    Self::named(c":memory:")
-                }
-                pub fn named(name: &std::ffi::CStr) -> Self {
-                    let mut db = ptr::null_mut();
-                    assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                    Self(Arc::new(Mutex::new(Sqlite {
-                        db,
-                        persistent: name.to_bytes() != b":memory:",
-                        commit_error: false,
-                        commit_landed: false,
-                    })))
-                }
-            }
-            impl Database for Db {
-                fn run(
-                    &self,
-                    job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-                ) -> ContractResult<()> {
-                    job(&mut *self.0.lock().unwrap())
-                }
-            }
-
-            pub fn record(
-                id: usize,
-                time: u64,
-                status: super::transaction::HistoryTransactionStatus,
-            ) -> super::transaction::TransactionExecutionRecord {
-                use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-                let call = vec![4, 0, (id % 256) as u8];
-                let mut hash = [0; 32];
-                hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-                TransactionExecutionRecord::try_new(
-                    TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                    AccountId32::from_bytes([1; 32]),
-                    Hash32::from_bytes(blake2_256(&call).unwrap()),
-                    call,
-                    Hash32::from_bytes(hash),
-                    SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                    VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                    RuntimeVersion::new(100, 12),
-                    super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                    3,
-                    status,
-                    time,
-                    time,
-                )
-                .unwrap()
-            }
-        }
+        use crate::test_sqlite as db;
 
         // 黑盒测试只提供真实SQLite机械资源，不注入链、钱包或历史业务实现。 / Black box testing only provides real SQLite mechanical resources, without injecting chains, wallets or historical business implementation.
         pub struct Resources {
@@ -39660,7 +37038,7 @@ mod test_abi_capability {
             }
         }
     }
-    use {citizensdk::abi, citizensdk::store};
+
     use std::ffi::c_void;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::AtomicI32;
@@ -39685,7 +37063,6 @@ mod test_abi_capability {
     use citizensdk::abi::value::CitizenSdkEvent;
     use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-    const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 
     fn view(bytes: &[u8]) -> CitizenSdkBytesView {
         CitizenSdkBytesView {
@@ -39985,471 +37362,7 @@ mod test_abi_trust {
 
         #![allow(unsafe_code)]
 
-        use citizensdk::{abi, chain, error, sign, store, transaction};
-        mod db {
-            //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-            #![allow(unsafe_code)]
-            use super::store::error;
-            use super::store::sqlite::Connection;
-            use super::store::sqlite::Database;
-            use super::store::sqlite::Row;
-            use super::store::sqlite::Value;
-            use super::error::ContractErrorCode;
-            use super::error::ContractResult;
-            use std::ffi::c_char;
-            use std::ffi::c_int;
-            use std::ffi::c_void;
-            use std::ffi::CString;
-            use std::ptr;
-            use std::sync::Arc;
-            use std::sync::Mutex;
-
-            #[link(name = "sqlite3")]
-            unsafe extern "C" {
-                fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-                fn sqlite3_close(db: *mut c_void) -> c_int;
-                fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-                fn sqlite3_prepare_v2(
-                    db: *mut c_void,
-                    sql: *const c_char,
-                    len: c_int,
-                    out: *mut *mut c_void,
-                    tail: *mut *const c_char,
-                ) -> c_int;
-                fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-                fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-                fn sqlite3_bind_text(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_char,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_bind_blob(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_void,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_step(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-                fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-                fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_changes64(db: *mut c_void) -> i64;
-                fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-                fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-            }
-            fn failure() -> super::error::ContractError {
-                error(ContractErrorCode::Storage, "test SQLite failed")
-            }
-            // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-            fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-                let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                    else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                    else if sql == "BEGIN IMMEDIATE" { "begin" }
-                    else { "statement" };
-                super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-            }
-            struct Statement(*mut c_void);
-            impl Drop for Statement {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_finalize(self.0);
-                    }
-                }
-            }
-            pub struct Sqlite {
-                db: *mut c_void,
-                persistent: bool,
-                pub commit_error: bool,
-                pub commit_landed: bool,
-            }
-
-            /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-            pub struct Resource {
-                db: Db,
-                current: std::cell::Cell<*mut Sqlite>,
-            }
-            // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-            unsafe impl Send for Resource {}
-            unsafe impl Sync for Resource {}
-            impl Resource {
-                pub fn new() -> Self {
-                    Self {
-                        db: Db::open(),
-                        current: std::cell::Cell::new(ptr::null_mut()),
-                    }
-                }
-                pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                    super::abi::value::CitizenSdkStoreV1 {
-                        struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                        abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                        context: (self as *const Self).cast_mut().cast(),
-                        run: Some(resource_run),
-                        execute: Some(resource_execute),
-                        query: Some(resource_query),
-                        begin: Some(resource_begin),
-                        end: Some(resource_end),
-                        wal: Some(resource_wal),
-                    }
-                }
-            }
-            unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-                let values = if count == 0 {
-                    &[]
-                } else {
-                    unsafe { std::slice::from_raw_parts(raw, count as usize) }
-                };
-                values
-                    .iter()
-                    .map(|v| {
-                        let bytes = if v.bytes.len == 0 {
-                            &[]
-                        } else {
-                            unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                        };
-                        match v.kind {
-                            0 => Value::Null,
-                            1 => Value::Integer(v.integer),
-                            2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                            3 => Value::Blob(bytes.to_vec()),
-                            _ => panic!("SQL资源参数类型无效"),
-                        }
-                    })
-                    .collect()
-            }
-            unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-                std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                    .unwrap()
-            }
-            unsafe extern "C" fn resource_run(
-                context: *mut c_void,
-                job: unsafe extern "C" fn(*mut c_void) -> i32,
-                argument: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let mut guard = resource.db.0.lock().unwrap();
-                assert!(resource.current.get().is_null());
-                resource.current.set(&mut *guard);
-                let result = unsafe { job(argument) };
-                resource.current.set(ptr::null_mut());
-                result
-            }
-            unsafe extern "C" fn resource_execute(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                changed: *mut u64,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                    resource_values(values, count)
-                }) {
-                    Ok(value) => {
-                        unsafe { *changed = value };
-                        0
-                    }
-                    Err(_) => 14,
-                }
-            }
-            unsafe extern "C" fn resource_query(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                rows: u64,
-                bytes: u64,
-                receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-                receiver: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let result = unsafe { &mut *resource.current.get() }.scan(
-                    unsafe { resource_sql(sql) },
-                    &unsafe { resource_values(values, count) },
-                    rows as usize,
-                    bytes as usize,
-                    &mut |row| {
-                        let values: Vec<_> = row
-                            .0
-                            .iter()
-                            .map(|v| {
-                                let (kind, integer, data, len) = match v {
-                                    Value::Null => (0, 0, ptr::null(), 0),
-                                    Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                    Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                    Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                                };
-                                super::abi::value::CitizenSdkSqlValue {
-                                    kind,
-                                    reserved: 0,
-                                    integer,
-                                    bytes: super::abi::value::CitizenSdkBytesView {
-                                        data,
-                                        len: len as u64,
-                                    },
-                                }
-                            })
-                            .collect();
-                        match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                            0 => Ok(false),
-                            22 => Ok(true),
-                            _ => Err(failure()),
-                        }
-                    },
-                );
-                if result.is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }
-                    .end(commit == 1)
-                    .is_ok()
-                {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-            unsafe impl Send for Sqlite {}
-            impl Drop for Sqlite {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_close(self.db);
-                    }
-                }
-            }
-            unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-                if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-            }
-            impl Sqlite {
-                pub fn ignore_wal_result(&mut self,enabled:bool) {
-                    assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-                }
-                fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                    let sql = CString::new(sql).map_err(|_| failure())?;
-                    let mut raw = ptr::null_mut();
-                    let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    if code != 0 {
-                        return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                    }
-                    let stmt = Statement(raw);
-                    for (i, value) in values.iter().enumerate() {
-                        let i = i as c_int + 1;
-                        let code = unsafe {
-                            match value {
-                                Value::Null => sqlite3_bind_null(raw, i),
-                                Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                                Value::Text(s) => {
-                                    sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                                }
-                                Value::Blob(b) => {
-                                    sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                                }
-                            }
-                        };
-                        if code != 0 {
-                            return Err(failure());
-                        }
-                    }
-                    Ok(stmt)
-                }
-            }
-            impl Connection for Sqlite {
-                fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                    let stmt = self.prepare(sql, values)?;
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            100 => {}
-                            101 => break,
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                    }
-                    Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-                }
-                fn scan(
-                    &mut self,
-                    sql: &str,
-                    values: &[Value],
-                    maximum: usize,
-                    budget: usize,
-                    visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-                ) -> ContractResult<()> {
-                    let stmt = self.prepare(sql, values)?;
-                    let mut rows = 0;
-
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            101 => break,
-                            100 => {}
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                        if rows >= maximum {
-                            return Err(failure());
-                        }
-                        let mut cells = vec![];
-                        let mut size = 0;
-                        for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                            let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                                5 => Value::Null,
-                                1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                                kind @ (3 | 4) => {
-                                    let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                    size += n;
-                                    if size > budget {
-                                        return Err(failure());
-                                    }
-                                    let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                    let bytes = if n == 0 {
-                                        vec![]
-                                    } else {
-                                        unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                    };
-                                    if kind == 3 {
-                                        Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                    } else {
-                                        Value::Blob(bytes)
-                                    }
-                                }
-                                _ => return Err(failure()),
-                            };
-                            cells.push(value);
-                        }
-                        rows += 1;
-                        if visitor(&Row(cells))? {
-                            break;
-                        }
-                    }
-                    Ok(())
-                }
-                fn begin(&mut self) -> ContractResult<()> {
-                    self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-                }
-                fn end(&mut self, commit: bool) -> ContractResult<()> {
-                    if commit && self.commit_error {
-                        self.commit_error = false;
-                        if self.commit_landed {
-                            self.execute("COMMIT", &[])?;
-                        }
-                        return Err(failure());
-                    }
-                    self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                        .map(|_| ())
-                }
-                fn wal(&mut self) -> ContractResult<()> {
-                    // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                    if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                    let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                    let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                    struct Restore { database: *mut c_void, timeout: i32 }
-                    impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                    let _restore = Restore { database: self.db, timeout: budget };
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                    loop {
-                        let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                        if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                        let mut raw = ptr::null_mut();
-                        let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                        {
-                            let stmt = Statement(raw);
-                            if code == 0 {
-                                code = unsafe { sqlite3_step(stmt.0) };
-                                if code == 101 { return Err(failure()); }
-                                if code == 100 {
-                                    let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                    let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                    if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                    code = unsafe { sqlite3_step(stmt.0) };
-                                }
-                            }
-                        }
-                        if code == 101 { return Ok(()); }
-                        if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                            return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
-                }
-            }
-            #[derive(Clone)]
-            pub struct Db(pub Arc<Mutex<Sqlite>>);
-            impl Db {
-                pub fn open() -> Self {
-                    Self::named(c":memory:")
-                }
-                pub fn named(name: &std::ffi::CStr) -> Self {
-                    let mut db = ptr::null_mut();
-                    assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                    Self(Arc::new(Mutex::new(Sqlite {
-                        db,
-                        persistent: name.to_bytes() != b":memory:",
-                        commit_error: false,
-                        commit_landed: false,
-                    })))
-                }
-            }
-            impl Database for Db {
-                fn run(
-                    &self,
-                    job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-                ) -> ContractResult<()> {
-                    job(&mut *self.0.lock().unwrap())
-                }
-            }
-
-            pub fn record(
-                id: usize,
-                time: u64,
-                status: super::transaction::HistoryTransactionStatus,
-            ) -> super::transaction::TransactionExecutionRecord {
-                use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-                let call = vec![4, 0, (id % 256) as u8];
-                let mut hash = [0; 32];
-                hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-                TransactionExecutionRecord::try_new(
-                    TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                    AccountId32::from_bytes([1; 32]),
-                    Hash32::from_bytes(blake2_256(&call).unwrap()),
-                    call,
-                    Hash32::from_bytes(hash),
-                    SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                    VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                    RuntimeVersion::new(100, 12),
-                    super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                    3,
-                    status,
-                    time,
-                    time,
-                )
-                .unwrap()
-            }
-        }
+        use crate::test_sqlite as db;
 
         // 黑盒测试只提供真实SQLite机械资源，不注入链、钱包或历史业务实现。 / Black box testing only provides real SQLite mechanical resources, without injecting chains, wallets or historical business implementation.
         pub struct Resources {
@@ -40488,7 +37401,7 @@ mod test_abi_trust {
     use citizensdk::abi::value::CitizenSdkErrorCode;
     use citizensdk::abi::value::CitizenSdkHandle;
     use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
-    use {citizensdk::abi, citizensdk::store};
+
 
     const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
 
@@ -40552,477 +37465,13 @@ mod test_abi_trust {
 mod test_abi_control {
     //! 归并同功能ABI合同，保留原模块、测试函数及断言资源边界。 / The ABI contract is merged with the same function, and the original module, test function and assertions resource boundaries are retained.
 
-    use {citizensdk::abi, citizensdk::store};
+
     mod resources {
         //! 为ABI黑盒测试提供真实SQLite机械资源表。 / Provide a real SQLite mechanical resource table for ABI black box testing.
 
         #![allow(unsafe_code)]
 
-        use citizensdk::{abi, chain, error, sign, store, transaction};
-        mod db {
-            //! 为仓储测试提供同一真实SQLite连接及同步C资源回调。 / Provide the same real SQLite connection and synchronous C resource callback for warehousing testing.
-
-            #![allow(unsafe_code)]
-            use super::store::error;
-            use super::store::sqlite::Connection;
-            use super::store::sqlite::Database;
-            use super::store::sqlite::Row;
-            use super::store::sqlite::Value;
-            use super::error::ContractErrorCode;
-            use super::error::ContractResult;
-            use std::ffi::c_char;
-            use std::ffi::c_int;
-            use std::ffi::c_void;
-            use std::ffi::CString;
-            use std::ptr;
-            use std::sync::Arc;
-            use std::sync::Mutex;
-
-            #[link(name = "sqlite3")]
-            unsafe extern "C" {
-                fn sqlite3_open(name: *const c_char, out: *mut *mut c_void) -> c_int;
-                fn sqlite3_close(db: *mut c_void) -> c_int;
-                fn sqlite3_set_authorizer(db:*mut c_void,callback:Option<unsafe extern "C" fn(*mut c_void,c_int,*const c_char,*const c_char,*const c_char,*const c_char)->c_int>,context:*mut c_void)->c_int;
-                fn sqlite3_prepare_v2(
-                    db: *mut c_void,
-                    sql: *const c_char,
-                    len: c_int,
-                    out: *mut *mut c_void,
-                    tail: *mut *const c_char,
-                ) -> c_int;
-                fn sqlite3_finalize(stmt: *mut c_void) -> c_int;
-                fn sqlite3_bind_null(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_bind_int64(stmt: *mut c_void, i: c_int, v: i64) -> c_int;
-                fn sqlite3_bind_text(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_char,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_bind_blob(
-                    stmt: *mut c_void,
-                    i: c_int,
-                    p: *const c_void,
-                    n: c_int,
-                    d: Option<unsafe extern "C" fn(*mut c_void)>,
-                ) -> c_int;
-                fn sqlite3_step(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_count(stmt: *mut c_void) -> c_int;
-                fn sqlite3_column_type(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_column_int64(stmt: *mut c_void, i: c_int) -> i64;
-                fn sqlite3_column_blob(stmt: *mut c_void, i: c_int) -> *const u8;
-                fn sqlite3_column_bytes(stmt: *mut c_void, i: c_int) -> c_int;
-                fn sqlite3_changes64(db: *mut c_void) -> i64;
-                fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
-                fn sqlite3_get_autocommit(db: *mut c_void) -> c_int;
-            }
-            fn failure() -> super::error::ContractError {
-                error(ContractErrorCode::Storage, "test SQLite failed")
-            }
-            // 仅记录SQLite状态码和闭集阶段，不输出SQL正文、绑定值或秘密材料。 / Only record the SQLite status code and closed set stage, and do not output SQL body, binding value or secret material.
-            fn sql_failure(code: i32, sql: &str) -> super::error::ContractError {
-                let phase = if sql == "PRAGMA journal_mode=WAL" { "wal" }
-                    else if sql.starts_with("PRAGMA auto_vacuum") { "vacuum" }
-                    else if sql == "BEGIN IMMEDIATE" { "begin" }
-                    else { "statement" };
-                super::error::ContractError::new(ContractErrorCode::Storage, format!("test SQLite {phase} failed: {code}"))
-            }
-            struct Statement(*mut c_void);
-            impl Drop for Statement {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_finalize(self.0);
-                    }
-                }
-            }
-            pub struct Sqlite {
-                db: *mut c_void,
-                persistent: bool,
-                pub commit_error: bool,
-                pub commit_landed: bool,
-            }
-
-            /// 同一真实SQLite夹具直接提供公开C资源表；不复制钱包、历史或链记录实现。 / The same real SQLite fixtures directly provides public C resource tables; does not copy wallets, history or chain records.
-            pub struct Resource {
-                db: Db,
-                current: std::cell::Cell<*mut Sqlite>,
-            }
-            // run持有原连接互斥锁，所有机械回调仅在同一同步job内借用current。 / Run holds the original connection mutual exclusion lock, and all mechanical callbacks only borrow current in the same synchronous job.
-            unsafe impl Send for Resource {}
-            unsafe impl Sync for Resource {}
-            impl Resource {
-                pub fn new() -> Self {
-                    Self {
-                        db: Db::open(),
-                        current: std::cell::Cell::new(ptr::null_mut()),
-                    }
-                }
-                pub fn config(&self) -> super::abi::value::CitizenSdkStoreV1 {
-                    super::abi::value::CitizenSdkStoreV1 {
-                        struct_size: std::mem::size_of::<super::abi::value::CitizenSdkStoreV1>() as u32,
-                        abi_version: super::abi::value::CITIZENSDK_ABI_VERSION,
-                        context: (self as *const Self).cast_mut().cast(),
-                        run: Some(resource_run),
-                        execute: Some(resource_execute),
-                        query: Some(resource_query),
-                        begin: Some(resource_begin),
-                        end: Some(resource_end),
-                        wal: Some(resource_wal),
-                    }
-                }
-            }
-            unsafe fn resource_values(raw: *const super::abi::value::CitizenSdkSqlValue, count: u64) -> Vec<Value> {
-                let values = if count == 0 {
-                    &[]
-                } else {
-                    unsafe { std::slice::from_raw_parts(raw, count as usize) }
-                };
-                values
-                    .iter()
-                    .map(|v| {
-                        let bytes = if v.bytes.len == 0 {
-                            &[]
-                        } else {
-                            unsafe { std::slice::from_raw_parts(v.bytes.data, v.bytes.len as usize) }
-                        };
-                        match v.kind {
-                            0 => Value::Null,
-                            1 => Value::Integer(v.integer),
-                            2 => Value::Text(std::str::from_utf8(bytes).unwrap().to_owned()),
-                            3 => Value::Blob(bytes.to_vec()),
-                            _ => panic!("SQL资源参数类型无效"),
-                        }
-                    })
-                    .collect()
-            }
-            unsafe fn resource_sql<'a>(view: super::abi::value::CitizenSdkBytesView) -> &'a str {
-                std::str::from_utf8(unsafe { std::slice::from_raw_parts(view.data, view.len as usize) })
-                    .unwrap()
-            }
-            unsafe extern "C" fn resource_run(
-                context: *mut c_void,
-                job: unsafe extern "C" fn(*mut c_void) -> i32,
-                argument: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let mut guard = resource.db.0.lock().unwrap();
-                assert!(resource.current.get().is_null());
-                resource.current.set(&mut *guard);
-                let result = unsafe { job(argument) };
-                resource.current.set(ptr::null_mut());
-                result
-            }
-            unsafe extern "C" fn resource_execute(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                changed: *mut u64,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                match unsafe { &mut *resource.current.get() }.execute(unsafe { resource_sql(sql) }, &unsafe {
-                    resource_values(values, count)
-                }) {
-                    Ok(value) => {
-                        unsafe { *changed = value };
-                        0
-                    }
-                    Err(_) => 14,
-                }
-            }
-            unsafe extern "C" fn resource_query(
-                context: *mut c_void,
-                sql: super::abi::value::CitizenSdkBytesView,
-                values: *const super::abi::value::CitizenSdkSqlValue,
-                count: u64,
-                rows: u64,
-                bytes: u64,
-                receive: unsafe extern "C" fn(*mut c_void, *const super::abi::value::CitizenSdkSqlValue, u64) -> i32,
-                receiver: *mut c_void,
-            ) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                let result = unsafe { &mut *resource.current.get() }.scan(
-                    unsafe { resource_sql(sql) },
-                    &unsafe { resource_values(values, count) },
-                    rows as usize,
-                    bytes as usize,
-                    &mut |row| {
-                        let values: Vec<_> = row
-                            .0
-                            .iter()
-                            .map(|v| {
-                                let (kind, integer, data, len) = match v {
-                                    Value::Null => (0, 0, ptr::null(), 0),
-                                    Value::Integer(n) => (1, *n, ptr::null(), 0),
-                                    Value::Text(s) => (2, 0, s.as_ptr(), s.len()),
-                                    Value::Blob(b) => (3, 0, b.as_ptr(), b.len()),
-                                };
-                                super::abi::value::CitizenSdkSqlValue {
-                                    kind,
-                                    reserved: 0,
-                                    integer,
-                                    bytes: super::abi::value::CitizenSdkBytesView {
-                                        data,
-                                        len: len as u64,
-                                    },
-                                }
-                            })
-                            .collect();
-                        match unsafe { receive(receiver, values.as_ptr(), values.len() as u64) } {
-                            0 => Ok(false),
-                            22 => Ok(true),
-                            _ => Err(failure()),
-                        }
-                    },
-                );
-                if result.is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_begin(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.begin().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_end(context: *mut c_void, commit: u8) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }
-                    .end(commit == 1)
-                    .is_ok()
-                {
-                    0
-                } else {
-                    14
-                }
-            }
-            unsafe extern "C" fn resource_wal(context: *mut c_void) -> i32 {
-                let resource = unsafe { &*context.cast::<Resource>() };
-                if unsafe { &mut *resource.current.get() }.wal().is_ok() {
-                    0
-                } else {
-                    14
-                }
-            }
-            // 每个连接只在Database的互斥锁内借用，SQLite不会跨线程并发调用。 / Each connection is only borrowed within the mutual exclusion lock of Database, and SQLite will not call simultaneously across threads.
-            unsafe impl Send for Sqlite {}
-            impl Drop for Sqlite {
-                fn drop(&mut self) {
-                    unsafe {
-                        sqlite3_close(self.db);
-                    }
-                }
-            }
-            unsafe extern "C" fn ignore_wal_pragma(_: *mut c_void,action:c_int,name:*const c_char,_:*const c_char,_:*const c_char,_:*const c_char)->c_int {
-                if action==19 && !name.is_null() && unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes()==b"journal_mode" {2} else {0}
-            }
-            impl Sqlite {
-                pub fn ignore_wal_result(&mut self,enabled:bool) {
-                    assert_eq!(unsafe { sqlite3_set_authorizer(self.db,if enabled {Some(ignore_wal_pragma)} else {None},ptr::null_mut()) },0);
-                }
-                fn prepare(&self, sql: &str, values: &[Value]) -> ContractResult<Statement> {
-                    let sql = CString::new(sql).map_err(|_| failure())?;
-                    let mut raw = ptr::null_mut();
-                    let code = unsafe { sqlite3_prepare_v2(self.db, sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                    if code != 0 {
-                        return Err(sql_failure(code, sql.to_str().unwrap_or_default()));
-                    }
-                    let stmt = Statement(raw);
-                    for (i, value) in values.iter().enumerate() {
-                        let i = i as c_int + 1;
-                        let code = unsafe {
-                            match value {
-                                Value::Null => sqlite3_bind_null(raw, i),
-                                Value::Integer(n) => sqlite3_bind_int64(raw, i, *n),
-                                Value::Text(s) => {
-                                    sqlite3_bind_text(raw, i, s.as_ptr().cast(), s.len() as c_int, None)
-                                }
-                                Value::Blob(b) => {
-                                    sqlite3_bind_blob(raw, i, b.as_ptr().cast(), b.len() as c_int, None)
-                                }
-                            }
-                        };
-                        if code != 0 {
-                            return Err(failure());
-                        }
-                    }
-                    Ok(stmt)
-                }
-            }
-            impl Connection for Sqlite {
-                fn execute(&mut self, sql: &str, values: &[Value]) -> ContractResult<u64> {
-                    let stmt = self.prepare(sql, values)?;
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            100 => {}
-                            101 => break,
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                    }
-                    Ok(unsafe { sqlite3_changes64(self.db) } as u64)
-                }
-                fn scan(
-                    &mut self,
-                    sql: &str,
-                    values: &[Value],
-                    maximum: usize,
-                    budget: usize,
-                    visitor: &mut dyn FnMut(&Row) -> ContractResult<bool>,
-                ) -> ContractResult<()> {
-                    let stmt = self.prepare(sql, values)?;
-                    let mut rows = 0;
-
-                    loop {
-                        match unsafe { sqlite3_step(stmt.0) } {
-                            101 => break,
-                            100 => {}
-                            code => return Err(sql_failure(code, sql)),
-                        }
-                        if rows >= maximum {
-                            return Err(failure());
-                        }
-                        let mut cells = vec![];
-                        let mut size = 0;
-                        for i in 0..unsafe { sqlite3_column_count(stmt.0) } {
-                            let value = match unsafe { sqlite3_column_type(stmt.0, i) } {
-                                5 => Value::Null,
-                                1 => Value::Integer(unsafe { sqlite3_column_int64(stmt.0, i) }),
-                                kind @ (3 | 4) => {
-                                    let n = unsafe { sqlite3_column_bytes(stmt.0, i) } as usize;
-                                    size += n;
-                                    if size > budget {
-                                        return Err(failure());
-                                    }
-                                    let p = unsafe { sqlite3_column_blob(stmt.0, i) };
-                                    let bytes = if n == 0 {
-                                        vec![]
-                                    } else {
-                                        unsafe { std::slice::from_raw_parts(p, n) }.to_vec()
-                                    };
-                                    if kind == 3 {
-                                        Value::Text(String::from_utf8(bytes).map_err(|_| failure())?)
-                                    } else {
-                                        Value::Blob(bytes)
-                                    }
-                                }
-                                _ => return Err(failure()),
-                            };
-                            cells.push(value);
-                        }
-                        rows += 1;
-                        if visitor(&Row(cells))? {
-                            break;
-                        }
-                    }
-                    Ok(())
-                }
-                fn begin(&mut self) -> ContractResult<()> {
-                    self.execute("BEGIN IMMEDIATE", &[]).map(|_| ())
-                }
-                fn end(&mut self, commit: bool) -> ContractResult<()> {
-                    if commit && self.commit_error {
-                        self.commit_error = false;
-                        if self.commit_landed {
-                            self.execute("COMMIT", &[])?;
-                        }
-                        return Err(failure());
-                    }
-                    self.execute(if commit { "COMMIT" } else { "ROLLBACK" }, &[])
-                        .map(|_| ())
-                }
-                fn wal(&mut self) -> ContractResult<()> {
-                    // 内存连接只用于机械SQL用例；WAL持久性和并发断言全部使用真实文件库。 / Memory connections are only used in mechanical SQL use cases; WAL persistence and concurrent assertions all use real file libraries.
-                    if !self.persistent { return self.execute("PRAGMA journal_mode=WAL", &[]).map(|_| ()); }
-                    let rows = self.query("PRAGMA busy_timeout", &[], 1, 64)?;
-                    let budget = rows.first().ok_or_else(failure)?.integer(0, 0, i32::MAX as i64)? as i32;
-                    struct Restore { database: *mut c_void, timeout: i32 }
-                    impl Drop for Restore { fn drop(&mut self) { unsafe { sqlite3_busy_timeout(self.database, self.timeout); } } }
-                    let _restore = Restore { database: self.db, timeout: budget };
-                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget as u64);
-                    loop {
-                        let remaining = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
-                        if unsafe { sqlite3_busy_timeout(self.db, remaining) } != 0 { return Err(failure()); }
-                        let mut raw = ptr::null_mut();
-                        let mut code = unsafe { sqlite3_prepare_v2(self.db, c"PRAGMA journal_mode=WAL".as_ptr(), -1, &mut raw, ptr::null_mut()) };
-                        {
-                            let stmt = Statement(raw);
-                            if code == 0 {
-                                code = unsafe { sqlite3_step(stmt.0) };
-                                if code == 101 { return Err(failure()); }
-                                if code == 100 {
-                                    let length = unsafe { sqlite3_column_bytes(stmt.0, 0) };
-                                    let bytes = unsafe { sqlite3_column_blob(stmt.0, 0) };
-                                    if length != 3 || bytes.is_null() || unsafe { std::slice::from_raw_parts(bytes, 3) } != b"wal" { return Err(failure()); }
-                                    code = unsafe { sqlite3_step(stmt.0) };
-                                }
-                            }
-                        }
-                        if code == 101 { return Ok(()); }
-                        if code & 0xff != 5 || unsafe { sqlite3_get_autocommit(self.db) } == 0 || std::time::Instant::now() >= deadline {
-                            return Err(sql_failure(code, "PRAGMA journal_mode=WAL"));
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
-                }
-            }
-            #[derive(Clone)]
-            pub struct Db(pub Arc<Mutex<Sqlite>>);
-            impl Db {
-                pub fn open() -> Self {
-                    Self::named(c":memory:")
-                }
-                pub fn named(name: &std::ffi::CStr) -> Self {
-                    let mut db = ptr::null_mut();
-                    assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut db) }, 0);
-                    Self(Arc::new(Mutex::new(Sqlite {
-                        db,
-                        persistent: name.to_bytes() != b":memory:",
-                        commit_error: false,
-                        commit_landed: false,
-                    })))
-                }
-            }
-            impl Database for Db {
-                fn run(
-                    &self,
-                    job: &mut dyn FnMut(&mut dyn Connection) -> ContractResult<()>,
-                ) -> ContractResult<()> {
-                    job(&mut *self.0.lock().unwrap())
-                }
-            }
-
-            pub fn record(
-                id: usize,
-                time: u64,
-                status: super::transaction::HistoryTransactionStatus,
-            ) -> super::transaction::TransactionExecutionRecord {
-                use {super::chain::AccountId32, super::chain::ChainIdentity, super::chain::Hash32, super::chain::RuntimeVersion, super::chain::VerifiedBlockRef, super::sign::blake2_256, super::transaction::SignedExtrinsic, super::transaction::TransactionExecutionId, super::transaction::TransactionExecutionRecord};
-                let call = vec![4, 0, (id % 256) as u8];
-                let mut hash = [0; 32];
-                hash[..16].copy_from_slice(&(id as u128).to_le_bytes());
-                TransactionExecutionRecord::try_new(
-                    TransactionExecutionId::try_new((id as u128).to_le_bytes()).unwrap(),
-                    AccountId32::from_bytes([1; 32]),
-                    Hash32::from_bytes(blake2_256(&call).unwrap()),
-                    call,
-                    Hash32::from_bytes(hash),
-                    SignedExtrinsic::try_new(vec![4, 0x84]).unwrap(),
-                    VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 8),
-                    RuntimeVersion::new(100, 12),
-                    super::chain::assets::network("CN").unwrap().config.identity().clone().genesis_hash(),
-                    3,
-                    status,
-                    time,
-                    time,
-                )
-                .unwrap()
-            }
-        }
+        use crate::test_sqlite as db;
 
         // 黑盒测试只提供真实SQLite机械资源，不注入链、钱包或历史业务实现。 / Black box testing only provides real SQLite mechanical resources, without injecting chains, wallets or historical business implementation.
         pub struct Resources {
@@ -41098,7 +37547,7 @@ mod test_abi_control {
     #![cfg(feature = "chain")]
 
     use super::resources;
-    use {citizensdk::abi, citizensdk::store};
+
     use std::ffi::c_void;
     use std::sync::Mutex;
     use std::sync::OnceLock;
@@ -41119,7 +37568,6 @@ mod test_abi_control {
     use citizensdk::abi::value::CitizenSdkResultInfo;
     use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-    const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
     static EVENTS: OnceLock<Mutex<Vec<CitizenSdkEvent>>> = OnceLock::new();
 
     unsafe extern "C" fn record_event(_context: *mut c_void, event: *const CitizenSdkEvent) {
@@ -41250,9 +37698,8 @@ mod test_abi_control {
     use citizensdk::abi::value::CitizenSdkCreateOptions;
     use citizensdk::abi::value::CitizenSdkErrorCode;
     use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
-    use {citizensdk::abi, citizensdk::store};
 
-    const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
+
 
     fn view(bytes: &[u8]) -> CitizenSdkBytesView {
         CitizenSdkBytesView {
@@ -41325,7 +37772,7 @@ mod test_abi_control {
     #![cfg(feature = "chain")]
 
     use super::resources;
-    use {citizensdk::abi, citizensdk::store};
+
     use std::ffi::c_void;
     use std::sync::Mutex;
     use std::sync::OnceLock;
@@ -41344,7 +37791,6 @@ mod test_abi_control {
     use citizensdk::abi::value::CitizenSdkEventType;
     use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-    const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
     static RESULT: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
 
     unsafe extern "C" fn capture_result(_context: *mut c_void, event: *const CitizenSdkEvent) {
@@ -41448,7 +37894,7 @@ mod test_abi_control {
     #![cfg(feature = "chain")]
 
     use super::resources;
-    use {citizensdk::abi, citizensdk::store};
+
     use std::ffi::c_void;
     use std::sync::atomic::AtomicI32;
     use std::sync::atomic::AtomicU64;
@@ -41467,7 +37913,6 @@ mod test_abi_control {
     use citizensdk::abi::value::CitizenSdkLifecycle;
     use citizensdk::abi::value::CITIZENSDK_ABI_VERSION;
 
-    const CHAIN_SPEC: &[u8] = chains::CN.as_bytes();
     static HANDLE: AtomicU64 = AtomicU64::new(0);
     static DESTROY_CODE: AtomicI32 = AtomicI32::new(-1);
 
@@ -42823,7 +39268,7 @@ mod fixtures {
   "schema": "citizensdk.account-balance-fee-vector.v1",
   "source": {
     "behavior": "CitizenApp finalized System.Account and metadata-driven fee implementation",
-    "runtime_metadata": "runtime.hex",
+    "runtime_metadata": "FIXTURE_RUNTIME_HEX",
     "network": "test-chain",
     "genesis_hash": "5555555555555555555555555555555555555555555555555555555555555555"
   },
@@ -43004,8 +39449,8 @@ mod fixtures {
         r####"{
   "schema": "citizensdk.transfer-build-vector.v1",
   "source": {
-    "behavior": "CitizenApp transfer_with_remark and immortal V5 General transaction",
-    "runtime_metadata": "mldsa.json#metadata",
+    "behavior": "Shared CitizenSDK transfer review and account-bound immortal V5 General transaction",
+    "runtime_metadata": "FIXTURE_MLDSA_JSON.metadata",
     "network": "test-chain",
     "genesis_hash": "5555555555555555555555555555555555555555555555555555555555555555"
   },
@@ -43950,7 +40395,7 @@ mod test_wallet_abi {
         assert_eq!(CitizenSdkResultKind::QrSigned as u32, 20);
         assert_eq!(CitizenSdkResultKind::WalletState as u32, 21);
         // 复合准备仅追加31，既有结果编号保持不变。 / Only 31 will be added to the compound preparation, and the existing result number will remain unchanged.
-        assert!(super::test_public_exports::native_api_source().contains("#define CITIZENSDK_RESULT_ACCOUNT_BALANCES 18U"));
+        assert!(super::test_public_exports::CORE_HEADER.contains("#define CITIZENSDK_RESULT_ACCOUNT_BALANCES 18U"));
 
         assert_eq!(size_of::<CitizenSdkU128>(), 16);
         assert_eq!(align_of::<CitizenSdkU128>(), 8);
@@ -44044,7 +40489,7 @@ mod test_wallet_abi {
 
     #[test]
     fn header_exposes_mutable_dek_output_but_no_plaintext_completion_kind() {
-        let types = super::test_public_exports::native_api_source();
+        let types = super::test_public_exports::CORE_HEADER;
         assert!(types.contains("citizensdk_mutable_bytes_view_t plaintext_dek_out"));
         assert!(types.contains("CITIZENSDK_HOST_BYTES_WRAPPED_DEK"));
         assert!(!types.contains("HOST_BYTES_PLAINTEXT_DEK"));
@@ -44579,6 +41024,7 @@ mod test_public_exports {
             "citizensdk_delete_wallet_account",
             "citizensdk_destroy",
             "citizensdk_encode_signing_payload",
+            "citizensdk_onchain_transfer",
             "citizensdk_execute_prepared_transaction",
             "citizensdk_export_state",
             "citizensdk_get_account_nonce",
@@ -44743,33 +41189,31 @@ mod test_public_exports {
         "citizensdk_host_vault_availability",
     ];
 
-    // Read the header from the package under test, even in a cross-build's host tests.
-    pub(super) fn native_api_source() -> String {
-        let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let name = if package.join("Sdk.kt").is_file() { "sdk.cc" } else { "sdk.h" };
-        std::fs::read_to_string(package.join(name)).expect("native ABI declarations")
-    }
+    pub(super) const CORE_HEADER: &str = include_str!("abi.h");
 
     #[test]
     fn header_keeps_the_reviewed_public_abi() {
-        let mut declarations = BTreeSet::new();
-        let source = native_api_source();
-        for declaration in source.split(';') {
-            for start in ["\nCITIZENSDK_API ", "\nCITIZENSDK_HOST_API ", "\nCITIZENSDK_QR_API "] {
-                let Some((_, declaration)) = declaration.rsplit_once(start) else { continue };
-                let Some((signature, _)) = declaration.split_once('(') else { continue };
-                if let Some(name) = signature.split_whitespace().last() {
-                    declarations.insert(name.trim_start_matches('*'));
+        for (header, source, symbols) in [
+            ("abi.h", CORE_HEADER, EXPECTED),
+            ("desktop.h", include_str!("../desktop/desktop.h"), DESKTOP),
+        ] {
+            let mut declarations = BTreeSet::new();
+            for declaration in source.split(';') {
+                for start in ["\nCITIZENSDK_API ", "\nCITIZENSDK_HOST_API ", "\nCITIZENSDK_QR_API "] {
+                    let Some((_, declaration)) = declaration.rsplit_once(start) else { continue };
+                    let Some((signature, _)) = declaration.split_once('(') else { continue };
+                    if let Some(name) = signature.split_whitespace().last() {
+                        declarations.insert(name.trim_start_matches('*'));
+                    }
                 }
             }
+            let expected: BTreeSet<_> = symbols.iter().copied().collect();
+            let missing: Vec<_> = expected.difference(&declarations).copied().collect();
+            let added: Vec<_> = declarations.difference(&expected).copied().collect();
+            assert!(
+                missing.is_empty() && added.is_empty(),
+                "{header}: missing={missing:?}, added={added:?}"
+            );
         }
-        let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut expected: BTreeSet<_> = EXPECTED.iter().copied().collect();
-        if package.join("sdk.cc").is_file() && !package.join("Sdk.kt").is_file() {
-            expected.extend(DESKTOP.iter().copied());
-        }
-        let missing: Vec<_> = expected.difference(&declarations).copied().collect();
-        let added: Vec<_> = declarations.difference(&expected).copied().collect();
-        assert!(missing.is_empty() && added.is_empty(), "missing={missing:?}, added={added:?}");
     }
 }

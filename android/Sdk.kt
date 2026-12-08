@@ -216,6 +216,7 @@ internal object Bindings {
     @JvmStatic external fun nativeQrEncodeAccountId(bridge: Long, accountId: ByteArray): ByteArray
     @JvmStatic external fun nativeQrDecodeLuminance(bridge: Long, data: ByteArray, width: Int, height: Int, rowStride: Int, all: Boolean): ByteArray
     @JvmStatic external fun nativeQrEncode(bridge: Long, text: ByteArray, scale: Int): ByteArray
+    @JvmStatic external fun nativeOnchainTransfer(bridge: Long, request: ByteArray): Long
     @JvmStatic external fun nativePrepareTransaction(
         bridge: Long,
         source: ByteArray,
@@ -3171,6 +3172,24 @@ class CitizenSdk private constructor(
             throw error
         }
     }
+
+    private fun <T> onchainTransfer(input: ByteArray, decode: (Any?) -> T): CompletableFuture<T> {
+        require(input.size in 1..4096) { "Invalid transfer request size" }
+        val copy = input.clone()
+        return request({ call { Bindings.nativeOnchainTransfer(it, copy) } }) { decode(it.value) }
+    }
+
+    fun previewOnchainTransfer(input: ByteArray): CompletableFuture<ByteArray> =
+        onchainTransfer(input) { (it as ByteArray).clone() }
+
+    fun confirmOnchainTransfer(input: ByteArray): CompletableFuture<CitizenTransactionExecution> =
+        onchainTransfer(input) { it as CitizenTransactionExecution }
+
+    fun cancelOnchainTransfer(input: ByteArray): CompletableFuture<Unit> =
+        onchainTransfer(input) { Unit }
+
+    fun getOnchainTransferRecord(input: ByteArray): CompletableFuture<CitizenTransactionHistoryPage> =
+        onchainTransfer(input) { it as CitizenTransactionHistoryPage }
 
     fun consumePreparedTransactionQrResponse(
         executionId: String,

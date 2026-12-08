@@ -1,6 +1,6 @@
 # 公民 SDK
 
-公民 SDK 为 Android、iOS、macOS、Windows 和 Linux ARM64 提供五个独立的原生发行版。各平台从自己的目录构建，工作流按平台计算版本、验收和发布。
+公民 SDK 为 Android、iOS、macOS、Windows 和 Linux ARM64 提供五个独立的原生发行版。工作流按平台计算版本、验收和发布。iOS 与 macOS 从同一个 Apple 源码目录构建。
 
 | 平台 | 交付物 | 入口 |
 |---|---|---|
@@ -10,7 +10,7 @@
 | Windows x64 | DLL、导入库和 `sdk.h` | C ABI |
 | Linux ARM64 | SO 和 `sdk.h` | C ABI |
 
-每个平台目录均为平铺源码。各平台的 Cargo 清单直接编译同一份 `core/lib.rs` 和业务源码。Cargo 清单和锁归本平台，链规、CC58、签名库、二维码协议和 ZXing 按各自正式依赖引用。
+五端使用 `core/` 的同一份 Cargo 清单和锁编译 Rust Core。链规、CC58、签名库、二维码协议和 ZXing 按各自正式依赖引用。
 
 | 源码 | 功能 |
 |---|---|
@@ -20,12 +20,16 @@
 | `core/tx.rs` | 交易准备、提交、跟踪和执行结果。 |
 | `core/history.rs` | 本地交易历史、查询与分页。 |
 | `core/qr.rs` | QR_V1、冷签会话及 ZXing 图像接口。 |
+| `core/abi.h` | 五端公共 C ABI 声明。 |
+| `desktop/desktop.h`、`desktop/desktop.cc` | Linux 和 Windows 共用的桌面 ABI、宿主生命周期和请求处理。 |
+| `apple/apple.swift` | iOS 和 macOS 共用的 Swift SDK。 |
+| `apple/ios.swift`、`apple/macos.swift` | UIKit 和 AppKit 的平台接入。 |
 
 系统金库、授权、SQLite 和相机由平台原生入口接入。smoldot 直接使用正式链规中的引导节点。上游源码及原锁保留在 `smoldot/`。
 
 ## 构建与验收
 
-将 `citizenchain` 检出到与本仓同级的目录。使用 Rust 1.97.1 运行目标平台的核心回归，例如 `CARGO_TARGET_DIR="$(mktemp -d)" cargo +1.97.1 test --locked --manifest-path macos/Cargo.toml --lib`。完整原生包由目标平台的工作流构建。各工作流在对应系统或工具链核验交付物，并生成独立的带摘要发布包。
+将 `citizenchain` 检出到与本仓同级的目录。使用 Rust 1.97.1 运行目标平台的核心回归，例如 `CARGO_TARGET_DIR="$(mktemp -d)" cargo +1.97.1 test --locked --manifest-path core/Cargo.toml --lib`。完整原生包由目标平台的工作流构建。各工作流在对应系统或工具链核验交付物，并生成独立的带摘要发布包。
 
 选择目标平台和架构的正式版，并校验发布包摘要。桌面应用把 `chains/` 目录作为原生宿主配置的链规目录。Linux ARM64 使用系统 SQLite、OpenSSL、TPM2、GLib、GTK 和 GStreamer。Android 将发布包的 `maven/` 配为 Gradle 仓库，依赖 `org.citizen.sdk:citizensdk:<版本>`。Apple 应用直接链接对应平台的 XCFramework。
 
