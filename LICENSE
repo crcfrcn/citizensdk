@@ -13,7 +13,8 @@ licenses. No single license replaces the component-specific terms below.
 2. The incorporated smoldot PoW light-client components identified in
    smoldot/UPSTREAM.md are licensed under
    GPL-3.0-or-later WITH Classpath-exception-2.0. The complete terms, including
-   the Classpath exception notice, are in LICENSE-GPL-3.0.
+   the Classpath exception notice, are in smoldot/LICENSE (included in
+   release packages as LICENSE-GPL-3.0).
 
 Third-party dependencies remain subject to their own licenses. Component
 provenance is recorded in smoldot/UPSTREAM.md; upstream copyright

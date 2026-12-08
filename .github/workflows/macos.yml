@@ -199,7 +199,8 @@ jobs:
       - name: 生成平台包和摘要
         run: |
           set -euo pipefail
-          cp LICENSE LICENSE-MIT LICENSE-GPL-3.0 "$SDK_BUILD/out/"
+          cp LICENSE LICENSE-MIT "$SDK_BUILD/out/"
+          cp smoldot/LICENSE "$SDK_BUILD/out/LICENSE-GPL-3.0"
           cp "$SDK_BUILD/zxing-cpp-3.1.1/LICENSE" "$SDK_BUILD/out/LICENSE-ZXing"
           "$PYTHON" - <<'PYTHON'
           from pathlib import Path

@@ -3252,6 +3252,347 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "chain")]
+    #[test]
+    fn hot_and_cold_execution_receive_background_proof_without_resubmission() {
+        use crate::capability::{CapabilityName, CapabilityProbe};
+        use crate::chain::{
+            AccountNonce, AccountNonceSource, ChainIdentity, ExportedChainState, FinalizedBlockRef,
+            Hash32, RuntimeContext, RuntimeVersion, StateImportReceipt, VerifiedBlockRef,
+            VerifiedChainClient,
+        };
+        use crate::engine::{CitizenEngine, TransactionExecutionStart};
+        use crate::transaction::execution::TransactionExecutionCancellation;
+        use crate::transaction::{
+            ExecutionConclusion, ExtrinsicWatchEvent, HistoryTransactionStatus, SignedExtrinsic,
+            SubmittedExtrinsic, TransactionExecutionResolution,
+        };
+        use crate::ContractStream;
+        use std::sync::atomic::AtomicBool;
+        use tokio::sync::Notify;
+
+        #[derive(Default)]
+        struct Chain {
+            published_finalized_head: AtomicBool,
+            metadata_reads: AtomicUsize,
+            watch_calls: AtomicUsize,
+            signed: Mutex<Option<SignedExtrinsic>>,
+            submitted: Notify,
+            emit_finalized: Notify,
+            metadata_failed: Notify,
+        }
+
+        impl Chain {
+            fn finalized() -> FinalizedBlockRef {
+                FinalizedBlockRef::from_parts(Hash32::from_bytes([78; 32]), 78)
+            }
+
+            fn best() -> VerifiedBlockRef {
+                VerifiedBlockRef::best(Self::finalized().hash(), Self::finalized().number())
+            }
+
+            fn identity() -> ChainIdentity {
+                crate::chain::assets::network("CN")
+                    .unwrap()
+                    .config
+                    .identity()
+                    .clone()
+            }
+        }
+
+        impl VerifiedChainClient for Chain {
+            fn identity(&self) -> ContractFuture<'_, ChainIdentity> {
+                Box::pin(async { Ok(Self::identity()) })
+            }
+
+            fn get_best_head(&self) -> ContractFuture<'_, VerifiedBlockRef> {
+                Box::pin(async { Ok(Self::best()) })
+            }
+
+            fn get_finalized_head(&self) -> ContractFuture<'_, FinalizedBlockRef> {
+                Box::pin(async {
+                    Ok(if self.published_finalized_head.load(Ordering::SeqCst) {
+                        Self::finalized()
+                    } else {
+                        FinalizedBlockRef::from_parts(Hash32::from_bytes([77; 32]), 77)
+                    })
+                })
+            }
+
+            fn resolve_finalized_block(
+                &self,
+                hash: Hash32,
+                number: u64,
+            ) -> ContractFuture<'_, FinalizedBlockRef> {
+                Box::pin(async move {
+                    assert_eq!(
+                        (hash, number),
+                        (Self::finalized().hash(), Self::finalized().number())
+                    );
+                    Ok(Self::finalized())
+                })
+            }
+
+            fn get_storage_at(
+                &self,
+                block: VerifiedBlockRef,
+                key: Vec<u8>,
+            ) -> ContractFuture<'_, Option<Vec<u8>>> {
+                Box::pin(async move {
+                    Ok(
+                        (block.is_finalized() && key == crate::chain::codec::SYSTEM_EVENTS_STORAGE_KEY)
+                            .then(|| {
+                                hex::decode(
+                                    crate::fixtures::FIXTURE_EVENTS_HEX
+                                        .trim()
+                                        .trim_start_matches("0x"),
+                                )
+                                .unwrap()
+                            }),
+                    )
+                })
+            }
+
+            fn get_storage_batch_at(
+                &self,
+                _: VerifiedBlockRef,
+                keys: Vec<Vec<u8>>,
+            ) -> ContractFuture<'_, Vec<Option<Vec<u8>>>> {
+                Box::pin(async move { Ok(vec![None; keys.len()]) })
+            }
+
+            fn get_runtime_context_at(
+                &self,
+                block: VerifiedBlockRef,
+            ) -> ContractFuture<'_, RuntimeContext> {
+                Box::pin(async move {
+                    let metadata = if block.is_finalized() {
+                        assert_eq!(block, Self::finalized().verified());
+                        if self.metadata_reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                            self.metadata_failed.notify_one();
+                            return Err(ContractError::new(
+                                ContractErrorCode::Network,
+                                "Metadata proof execution failed",
+                            ));
+                        }
+                        hex::decode(
+                            crate::fixtures::FIXTURE_RUNTIME_HEX
+                                .trim()
+                                .trim_start_matches("0x"),
+                        )
+                        .unwrap()
+                    } else {
+                        let fixture: serde_json::Value =
+                            serde_json::from_str(crate::fixtures::FIXTURE_MLDSA_JSON).unwrap();
+                        hex::decode(fixture["metadata"].as_str().unwrap()).unwrap()
+                    };
+                    RuntimeContext::try_new(block, RuntimeVersion::new(100, 12), metadata)
+                })
+            }
+
+            fn get_block_extrinsics_at(
+                &self,
+                block: VerifiedBlockRef,
+            ) -> ContractFuture<'_, Vec<Vec<u8>>> {
+                Box::pin(async move {
+                    assert_eq!(block, Self::finalized().verified());
+                    let signed = self.signed.lock().unwrap();
+                    Ok(vec![
+                        signed.as_ref().unwrap().as_bytes().to_vec(),
+                        vec![0x08, 0x84, 0x03],
+                    ])
+                })
+            }
+
+            fn submit_extrinsic(&self, _: SignedExtrinsic) -> ContractFuture<'_, SubmittedExtrinsic> {
+                panic!("后台补查禁止重发")
+            }
+
+            fn watch_extrinsic(
+                &self,
+                signed: SignedExtrinsic,
+            ) -> ContractStream<'_, ExtrinsicWatchEvent> {
+                self.watch_calls.fetch_add(1, Ordering::SeqCst);
+                assert!(self.signed.lock().unwrap().replace(signed).is_none());
+                Box::pin(futures::stream::once(async {
+                    self.submitted.notify_one();
+                    self.emit_finalized.notified().await;
+                    // 直接报告最终块，覆盖未收到单独 InBlock 事件的情况。
+                    Ok(ExtrinsicWatchEvent::Finalized {
+                        block: Self::finalized(),
+                    })
+                }))
+            }
+
+            fn export_state(&self) -> ContractFuture<'_, ExportedChainState> {
+                panic!("回归不读持久链快照")
+            }
+
+            fn import_state(&self, _: ExportedChainState) -> ContractFuture<'_, StateImportReceipt> {
+                panic!("回归不写持久链快照")
+            }
+        }
+
+        impl AccountNonceSource for Chain {
+            fn account_next_index(
+                &self,
+                account: AccountId32,
+                block: VerifiedBlockRef,
+            ) -> ContractFuture<'_, AccountNonce> {
+                Box::pin(async move { AccountNonce::try_new(&Self::identity(), block, account, 0) })
+            }
+        }
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for cold in [false, true] {
+                let scope = format!("finalized-recovery-test-{cold}");
+                let mut harness = Harness::new();
+                harness.service = harness.service.with_scope(scope.clone());
+                let cold_secret = SecretBuffer::try_new(vec![0x42; 32]).unwrap();
+                let account = if cold {
+                    let public = crate::sign::pq_public_key(&cold_secret).unwrap();
+                    let account = AccountId32::from_bytes(mldsa::account_id(&public));
+                    harness
+                        .service
+                        .import_cold_account(account, "冷签回归")
+                        .await
+                        .unwrap();
+                    account
+                } else {
+                    harness
+                        .service
+                        .import(&known_mnemonic(), "")
+                        .await
+                        .unwrap()
+                        .master_account_id()
+                };
+                let opens_before = harness.vault.open_calls.load(Ordering::SeqCst);
+                let chain = Arc::new(Chain::default());
+                let engine = CitizenEngine::new(
+                    Some(crate::chain::assets::network("CN").unwrap().config),
+                    Some(chain.clone()),
+                    Some(harness.vault.clone()),
+                    None,
+                    None,
+                    Some(harness.profiles.clone()),
+                    Some(Arc::new(
+                        crate::test_resources::MemoryHistoryStore::default(),
+                    )),
+                    Some(harness.secrets.clone()),
+                )
+                .with_scope(scope)
+                .with_account_nonce_source(chain.clone());
+                let ready = || {
+                    CapabilityName::ALL
+                        .into_iter()
+                        .map(CapabilityProbe::ready)
+                        .collect()
+                };
+                engine.update_capabilities(ready()).unwrap();
+                engine.begin_provider_start().unwrap();
+                engine.complete_provider_start().await.unwrap();
+                engine.update_capabilities(ready()).unwrap();
+                engine.start_chain_monitor().await.unwrap();
+
+                let best = chain.get_runtime_context_at(Chain::best()).await.unwrap();
+                let metadata = crate::chain::codec::decode_metadata_strict(best.metadata()).unwrap();
+                let system = metadata.pallet_by_name("System").unwrap();
+                let remark = system.call_variant_by_name("remark").unwrap();
+                let prepared = engine
+                    .prepare_transaction(account, vec![system.index(), remark.index, 0])
+                    .await
+                    .unwrap();
+
+                let execute = async {
+                    match engine
+                        .execute_prepared_transaction(prepared.preparation_id())
+                        .await
+                        .unwrap()
+                    {
+                        TransactionExecutionStart::Completed(completion) if !cold => completion,
+                        TransactionExecutionStart::ExternalSigning {
+                            execution_id,
+                            intent,
+                            ..
+                        } if cold => {
+                            let signature = crate::sign::sign_account(
+                                &cold_secret,
+                                account,
+                                &intent.signing_message().unwrap(),
+                            )
+                            .unwrap();
+                            engine
+                                .complete_external_transaction_execution(
+                                    execution_id,
+                                    signature,
+                                    TransactionExecutionCancellation::default(),
+                                )
+                                .await
+                                .unwrap()
+                        }
+                        other => panic!("交易签名方式与夹具不一致: {other:?}"),
+                    }
+                };
+                let recover = async {
+                    chain.submitted.notified().await;
+                    // 当前最终头未到交易所在块，后台不得抢先广播已由原执行观察的交易。
+                    engine.poll_chain_monitor().await.unwrap();
+                    chain.emit_finalized.notify_one();
+                    chain.metadata_failed.notified().await;
+                    let history = engine.get_transaction_history(None, 1).await.unwrap();
+                    assert_eq!(
+                        history.records()[0].status(),
+                        &HistoryTransactionStatus::InBlock {
+                            block: Chain::finalized().verified()
+                        }
+                    );
+                    // 原观察流已经结束；最终块锚仍使该记录只能核验。
+                    engine.poll_chain_monitor().await.unwrap();
+                    chain.published_finalized_head.store(true, Ordering::SeqCst);
+                    engine.poll_chain_monitor().await.unwrap();
+                };
+                let (completion, ()) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                    futures::join!(execute, recover)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "原执行未取得后台结果，冷签={cold}，观察次数={}，Metadata读取次数={}，最终头已发布={}",
+                        chain.watch_calls.load(Ordering::SeqCst),
+                        chain.metadata_reads.load(Ordering::SeqCst),
+                        chain.published_finalized_head.load(Ordering::SeqCst),
+                    )
+                });
+                assert_eq!(
+                    completion.execution_id().into_bytes(),
+                    prepared.preparation_id().into_bytes()
+                );
+                let expected = ExecutionConclusion::Success {
+                    block: Chain::finalized().verified(),
+                    extrinsic_index: 0,
+                };
+                assert_eq!(
+                    completion.resolution(),
+                    &TransactionExecutionResolution::Finalized(expected.clone())
+                );
+                let history = engine.get_transaction_history(None, 1).await.unwrap();
+                let record = &history.records()[0];
+                assert_eq!(record.transaction_hash(), completion.transaction_hash());
+                assert_eq!(record.status(), &HistoryTransactionStatus::Execution(expected));
+                assert_eq!(chain.watch_calls.load(Ordering::SeqCst), 1);
+                assert_eq!(chain.metadata_reads.load(Ordering::SeqCst), 2);
+                assert_eq!(
+                    harness.vault.open_calls.load(Ordering::SeqCst),
+                    opens_before + usize::from(!cold),
+                );
+            }
+        });
+    }
+
     #[test]
     fn cold_accounts_share_one_order_and_never_call_the_secret_vault() {
         block_on(async {

@@ -618,6 +618,17 @@ impl HistoryTransactionStatus {
         }
     }
 
+    pub(crate) fn finalized_inclusion(&self) -> Option<VerifiedBlockRef> {
+        match self {
+            Self::InBlock { block }
+            | Self::Execution(ExecutionConclusion::Success { block, .. })
+            | Self::Execution(ExecutionConclusion::Failed { block, .. }) if block.is_finalized() => {
+                Some(*block)
+            }
+            _ => None,
+        }
+    }
+
     pub const fn is_retention_terminal(&self) -> bool {
         self.is_chain_terminal() || matches!(self, Self::PoolRejected { .. })
     }
@@ -645,6 +656,9 @@ impl HistoryTransactionStatus {
             return true;
         }
         match (self, next) {
+            (Self::InBlock { block }, _) if block.is_finalized() => {
+                next.is_chain_terminal() && next.finalized_inclusion() == Some(*block)
+            }
             (
                 Self::Pending,
                 Self::InBlock { .. } | Self::PoolRejected { .. } | Self::Execution(_),
@@ -1413,6 +1427,7 @@ pub mod execution {
         cancellation: Option<&TransactionExecutionCancellation>,
         notify: Option<&(dyn Fn() + Sync)>,
     ) -> Result<TransactionExecutionCompleted, EngineError> {
+        let _watching = history.watch_execution(execution_id)?;
         let execution_span = crate::transaction::diagnostic::Span::start("submit_and_observe");
         let persist_span = crate::transaction::diagnostic::Span::start("persist_before_broadcast");
         ensure_active(cancellation)?;
@@ -1523,46 +1538,78 @@ pub mod execution {
                     if canonical != block {
                         return Err(integrity("provider finalized block 与 canonical 锚不一致"));
                     }
+                    history
+                        .update_execution_status(
+                            execution_id,
+                            HistoryTransactionStatus::InBlock { block: canonical.verified() },
+                        )
+                        .await?;
+                    ensure_active(cancellation)?;
                     let runtime = provider(
                         cancellation,
                         chain.get_finalized_runtime_context_at(canonical),
                     )
-                    .await??;
-                    let body = provider(
-                        cancellation,
-                        chain.get_finalized_block_extrinsics_at(canonical),
-                    )
-                    .await??;
-                    let events = provider(
-                        cancellation,
-                        chain.get_finalized_storage_at(canonical, SYSTEM_EVENTS_STORAGE_KEY.to_vec()),
-                    )
-                    .await??;
-                    let conclusion = verify_transaction_outcome(TransactionEvidence {
-                        block: canonical.verified(),
-                        runtime_context: &runtime,
-                        signed_extrinsic: &signed_extrinsic,
-                        submitted_hash: transaction_hash,
-                        block_extrinsics: &body,
-                        system_events: events.as_deref(),
-                    });
-                    if !matches!(
-                        conclusion,
-                        ExecutionConclusion::Success { .. } | ExecutionConclusion::Failed { .. }
-                    ) {
-                        return Err(EngineError::contract(
-                            ContractErrorCode::Unavailable,
-                            "finalized 块尚未形成同 index Runtime 执行证明；保持 Pending/InBlock",
-                        ));
-                    }
-                    history
-                        .update_execution_status(
-                            execution_id,
-                            HistoryTransactionStatus::Execution(conclusion.clone()),
-                        )
-                        .await?;
+                    .await?;
+                    let conclusion = match runtime {
+                        Ok(runtime) => {
+                            let body = provider(
+                                cancellation,
+                                chain.get_finalized_block_extrinsics_at(canonical),
+                            )
+                            .await??;
+                            let events = provider(
+                                cancellation,
+                                chain.get_finalized_storage_at(
+                                    canonical, SYSTEM_EVENTS_STORAGE_KEY.to_vec(),
+                                ),
+                            )
+                            .await??;
+                            let conclusion = verify_transaction_outcome(TransactionEvidence {
+                                block: canonical.verified(),
+                                runtime_context: &runtime,
+                                signed_extrinsic: &signed_extrinsic,
+                                submitted_hash: transaction_hash,
+                                block_extrinsics: &body,
+                                system_events: events.as_deref(),
+                            });
+                            if !matches!(
+                                conclusion,
+                                ExecutionConclusion::Success { .. } | ExecutionConclusion::Failed { .. }
+                            ) {
+                                return Err(EngineError::contract(
+                                    ContractErrorCode::Unavailable,
+                                    "finalized 块尚未形成同 index Runtime 执行证明；保留待核验",
+                                ));
+                            }
+                            history
+                                .update_execution_status(
+                                    execution_id,
+                                    HistoryTransactionStatus::Execution(conclusion.clone()),
+                                )
+                                .await?;
+                            proof_span.finish();
+                            conclusion
+                        }
+                        Err(error) if error.code() == ContractErrorCode::Network => {
+                            drop(proof_span);
+                            drop(watch);
+                            let recovery_span = crate::transaction::diagnostic::Span::start(
+                                "finalized_proof_recovery",
+                            );
+                            let recovered = provider(
+                                cancellation,
+                                history.wait_for_finalized_execution(
+                                    execution_id, transaction_hash, canonical,
+                                ),
+                            )
+                            .await??
+                            .ok_or(error)?;
+                            recovery_span.finish();
+                            recovered
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
                     ensure_active(cancellation)?;
-                    proof_span.finish();
                     execution_span.finish();
                     return Ok(TransactionExecutionCompleted::new(
                         execution_id,

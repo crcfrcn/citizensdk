@@ -609,6 +609,8 @@ pub mod engine {
                 runtime_cache,
                 wallet_profiles,
                 transaction_history,
+                #[cfg(feature = "chain")]
+                history_coordination: Arc::new(crate::transaction::history::HistoryCoordination::default()),
                 encrypted_secrets,
                 account_nonce_source: None,
 
@@ -778,6 +780,8 @@ pub mod engine {
         runtime_cache: Option<Arc<dyn RuntimeCacheStore>>,
         wallet_profiles: Option<Arc<dyn WalletProfileStore>>,
         transaction_history: Option<Arc<dyn TransactionHistoryStore>>,
+        #[cfg(feature = "chain")]
+        history_coordination: Arc<crate::transaction::history::HistoryCoordination>,
         encrypted_secrets: Option<Arc<dyn EncryptedSecretBlobStore>>,
         account_nonce_source: Option<Arc<dyn AccountNonceSource>>,
         // 本地目录的销毁事实独立于链状态锁，链错误不能污染只读准入。 / The fact of destruction of the local directory is independent of the chain state lock, and chain errors cannot pollute read-only access.
@@ -3506,10 +3510,8 @@ pub mod engine {
                 .transaction_history()
                 .cloned()
                 .ok_or_else(|| component_missing("transaction_history_store"))?;
-            Ok(TransactionHistoryService::new(
-                store,
-                Arc::new(SystemWalletClock),
-            ))
+            Ok(TransactionHistoryService::new(store, Arc::new(SystemWalletClock))
+                .with_coordination(Arc::clone(&self.history_coordination)))
         }
 
         #[cfg(feature = "chain")]
@@ -38505,7 +38507,7 @@ mod test_resources {
     }
 
     #[derive(Default)]
-    struct MemoryHistoryStore {
+    pub(crate) struct MemoryHistoryStore {
         state: Mutex<MemoryHistoryState>,
         index_loads: AtomicUsize,
         record_loads: AtomicUsize,

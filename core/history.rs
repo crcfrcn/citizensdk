@@ -35,15 +35,63 @@ fn history_mutation_gate() -> &'static AsyncMutex<()> {
     HISTORY_MUTATION_GATE.get_or_init(|| AsyncMutex::new(()))
 }
 
+#[cfg(feature = "chain")]
+#[derive(Default)]
+pub(crate) struct HistoryCoordination {
+    terminal_updates: tokio::sync::Notify,
+    watching: parking_lot::Mutex<std::collections::HashSet<TransactionExecutionId>>,
+}
+
+#[cfg(feature = "chain")]
+pub(crate) struct HistoryWatch<'a> {
+    coordination: &'a HistoryCoordination,
+    execution_id: TransactionExecutionId,
+}
+
+#[cfg(feature = "chain")]
+impl Drop for HistoryWatch<'_> {
+    fn drop(&mut self) {
+        self.coordination.watching.lock().remove(&self.execution_id);
+    }
+}
+
 #[derive(Clone)]
 pub struct TransactionHistoryService {
     store: Arc<dyn TransactionHistoryStore>,
     clock: Arc<dyn WalletClock>,
+    #[cfg(feature = "chain")]
+    coordination: Option<Arc<HistoryCoordination>>,
 }
 
 impl TransactionHistoryService {
     pub fn new(store: Arc<dyn TransactionHistoryStore>, clock: Arc<dyn WalletClock>) -> Self {
-        Self { store, clock }
+        Self {
+            store,
+            clock,
+            #[cfg(feature = "chain")]
+            coordination: None,
+        }
+    }
+
+    #[cfg(feature = "chain")]
+    pub(crate) fn with_coordination(mut self, coordination: Arc<HistoryCoordination>) -> Self {
+        self.coordination = Some(coordination);
+        self
+    }
+
+    /// 原执行正在提交或观察时，后台只核验，不重复广播。
+    #[cfg(feature = "chain")]
+    pub(crate) fn watch_execution(
+        &self,
+        execution_id: TransactionExecutionId,
+    ) -> Result<Option<HistoryWatch<'_>>, EngineError> {
+        let Some(coordination) = &self.coordination else {
+            return Ok(None);
+        };
+        if !coordination.watching.lock().insert(execution_id) {
+            return Err(conflict("原交易仍在提交或观察"));
+        }
+        Ok(Some(HistoryWatch { coordination, execution_id }))
     }
 
     /// 热钱包解锁或冷签二维码会话之前执行只读准入检查。提交 pending 记录前，在变更准入门内再次执行相同检查。
@@ -194,6 +242,43 @@ impl TransactionHistoryService {
         Ok((index, record))
     }
 
+    /// 等待后台写入最终结果。先注册通知，再读取同一条持久记录。
+    #[cfg(feature = "chain")]
+    pub(crate) async fn wait_for_finalized_execution(
+        &self,
+        execution_id: TransactionExecutionId,
+        transaction_hash: Hash32,
+        block: crate::chain::FinalizedBlockRef,
+    ) -> Result<Option<ExecutionConclusion>, EngineError> {
+        let Some(coordination) = &self.coordination else {
+            return Ok(None);
+        };
+        // 原生 SDK 由 provider 的 Tokio 运行时驱动，后台线程独立写入结果。
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Ok(None);
+        }
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let changed = coordination.terminal_updates.notified();
+                let (_, record) = {
+                    let _guard = history_mutation_gate().lock().await;
+                    self.require_execution_snapshot(execution_id).await?
+                };
+                if record.transaction_hash() != transaction_hash
+                    || record.status().finalized_inclusion() != Some(block.verified())
+                {
+                    return Err(integrity("后台核验结果与原交易或最终块不一致"));
+                }
+                if let HistoryTransactionStatus::Execution(conclusion) = record.status() {
+                    return Ok(Some(conclusion.clone()));
+                }
+                changed.await;
+            }
+        })
+        .await;
+        result.unwrap_or(Ok(None))
+    }
+
     /// 验证底层提交路径不能绕过已持久化的待处理授权。此少见保护只扫描有界页面，绝不物化或改写完整历史值。
     /// Verifies that the low-level submit path cannot bypass a durable pending
     /// authorization. This uncommon guard scans bounded pages without ever
@@ -261,6 +346,14 @@ impl TransactionHistoryService {
             if record.status() == &status {
                 return Ok(current);
             }
+            // 前台观察落后于后台时，保留已验证的最终块和执行结果。
+            if let (Some(finalized), HistoryTransactionStatus::InBlock { block }) =
+                (record.status().finalized_inclusion(), &status)
+            {
+                if !block.is_finalized() || *block == finalized {
+                    return Ok(current);
+                }
+            }
             let next_record = record.try_with_status(status.clone(), now)?;
             let became_terminal = !record.status().is_retention_terminal()
                 && next_record.status().is_retention_terminal();
@@ -292,7 +385,13 @@ impl TransactionHistoryService {
                 vec![next_record],
             )?;
             match self.commit(mutation).await {
-                Ok(index) => return Ok(index),
+                Ok(index) => {
+                    #[cfg(feature = "chain")]
+                    if let (true, Some(coordination)) = (status.is_chain_terminal(), &self.coordination) {
+                        coordination.terminal_updates.notify_waiters();
+                    }
+                    return Ok(index);
+                }
                 Err(failure) if failure.contract_code() == Some(ContractErrorCode::Conflict) => {
                     continue
                 }
@@ -745,6 +844,10 @@ impl FinalizedHistoryRuntime {
             cancellable_chain(self.chain_client.get_finalized_head(), guard).await??;
         guard.ensure_current()?;
         for record in &candidates {
+            if let Some(block) = record.status().finalized_inclusion() {
+                positions.insert(record.execution_id(), block.number());
+                continue;
+            }
             let floor = match record.status() {
                 HistoryTransactionStatus::InBlock { block } => block.number(),
                 _ => record.block().number(),
@@ -808,7 +911,12 @@ impl FinalizedHistoryRuntime {
             ) {
                 continue;
             }
-            if rebroadcasted.contains(&record.execution_id()) {
+            if record.status().finalized_inclusion().is_some()
+                || rebroadcasted.contains(&record.execution_id())
+                || self.history.coordination.as_ref().is_some_and(|coordination| {
+                    coordination.watching.lock().contains(&record.execution_id())
+                })
+            {
                 continue;
             }
             let best = cancellable_chain(self.chain_client.get_best_head(), guard).await??;
@@ -880,6 +988,14 @@ impl FinalizedHistoryRuntime {
             };
             if record.status().is_chain_terminal() {
                 continue;
+            }
+            if let Some(expected) = record.status().finalized_inclusion() {
+                if expected.number() != block.number() {
+                    continue;
+                }
+                if expected != block.verified() {
+                    return Err(integrity("后台核验区块与已记录的最终块不一致"));
+                }
             }
             let matches = decoded_body
                 .iter()
