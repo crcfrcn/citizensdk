@@ -1244,8 +1244,21 @@ pub(crate) mod diagnostic {
         }
     }
 
+    pub(crate) fn chain_event(stage: &'static str, fields: std::fmt::Arguments<'_>) {
+        emit(format_args!(
+            "CITIZENSDK_CHAIN_DIAG at_us={} stage={stage} {fields}",
+            wall_clock_micros()
+        ));
+    }
+
+    pub(crate) fn wall_clock_micros() -> u128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |value| value.as_micros())
+    }
+
     #[cfg(not(target_os = "android"))]
-    fn enabled() -> bool {
+    pub(crate) fn enabled() -> bool {
         std::env::var_os("CITIZENSDK_TRANSACTION_DIAGNOSTICS").as_deref()
             == Some(std::ffi::OsStr::new("1"))
     }
@@ -1274,7 +1287,7 @@ pub(crate) mod diagnostic {
 
     #[cfg(target_os = "android")]
     #[allow(unsafe_code)]
-    fn enabled() -> bool {
+    pub(crate) fn enabled() -> bool {
         // Android 默认仅记录 INFO 及以上级别，设备可临时打开指定日志标签。
         unsafe { __android_log_is_loggable(ANDROID_DEBUG, ANDROID_TAG.as_ptr(), 4) != 0 }
     }

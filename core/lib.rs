@@ -6729,6 +6729,9 @@ pub mod chain {
                     responses, self.runtime.handle(),
                 ));
 
+                if crate::transaction::diagnostic::enabled() {
+                    self.runtime.spawn(read::observe_initial_readiness(Arc::downgrade(&running)));
+                }
                 if let Err(error) = verify_started_identity(&running).await {
                     Self::remove_running_chain(&running);
                     return Err(error);
@@ -7906,6 +7909,46 @@ pub mod chain {
                     .chain_status_snapshot(running.chain_id)
                     .map_err(provider_error)?;
                 future.await.map_err(provider_error)
+            }
+
+            // 诊断采样只读取原生快照，不更新 provider 或 App 的就绪状态。
+            pub(super) async fn observe_initial_readiness(running: std::sync::Weak<RunningProvider>) {
+                use crate::transaction::diagnostic::{chain_event, wall_clock_micros};
+                use std::time::Duration;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(1_100);
+                let mut last_not_ready = None;
+                chain_event("smoldot_probe_start", format_args!("interval_ms=100"));
+                while tokio::time::Instant::now() < deadline {
+                    let Some(provider) = running.upgrade() else { return };
+                    if provider.is_closed() {
+                        return;
+                    }
+                    let sample_start = wall_clock_micros();
+                    let max_wait = provider.timeout.min(Duration::from_secs(1));
+                    let outcome = tokio::time::timeout(max_wait, status_snapshot(&provider)).await;
+                    let sample_end = wall_clock_micros();
+                    drop(provider);
+                    if let Ok(Ok(snapshot)) = outcome {
+                        if snapshot.is_usable {
+                            if let Some((start, end, previous)) = last_not_ready {
+                                let previous: smoldot_light::ChainStatusSnapshot = previous;
+                                chain_event("smoldot_last_not_ready", format_args!(
+                                    "sample_start_us={start} sample_end_us={end} peers={} syncing={} phase={:?} finalized={}",
+                                    previous.peer_count, previous.is_syncing, previous.sync_phase,
+                                    previous.current_verified_finalized_block_number
+                                ));
+                            }
+                            chain_event("smoldot_first_ready", format_args!(
+                                "sample_start_us={sample_start} sample_end_us={sample_end} peers={} syncing={} phase={:?} finalized={}",
+                                snapshot.peer_count, snapshot.is_syncing, snapshot.sync_phase,
+                                snapshot.current_verified_finalized_block_number
+                            ));
+                            return;
+                        }
+                        last_not_ready = Some((sample_start, sample_end, snapshot));
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
             }
 
             async fn best_head(running: &RunningProvider) -> ContractResult<VerifiedBlockRef> {
@@ -23768,9 +23811,19 @@ pub mod abi {
             let runtime = crate::abi::ownership::get_instance(handle)?;
             runtime.provider()?;
             accept_and_write(runtime, out_request_id, |runtime, _, _| {
-                runtime.refresh_provider_capabilities()?;
-                let status = runtime.drive(runtime.engine().chain_sync_status())??;
-                Ok(ResultPayload::ChainSyncStatus(status))
+                let status = runtime
+                    .drive(runtime.engine().chain_sync_status())
+                    .and_then(|status| status.map_err(FfiError::from));
+                match status {
+                    Ok(status) => {
+                        runtime.apply_provider_readiness(false, status.is_usable())?;
+                        Ok(ResultPayload::ChainSyncStatus(status))
+                    }
+                    Err(error) => {
+                        let _ = runtime.apply_provider_readiness(false, false);
+                        Err(error)
+                    }
+                }
             })
         })
     }
@@ -26682,7 +26735,6 @@ pub(crate) mod runtime {
         }
 
         fn refresh_capability_readiness(&self, chain_only: bool) -> FfiResult<CapabilitySnapshot> {
-            let before = self.capability_snapshot()?.revision();
             #[cfg(feature = "chain")]
             let status_error = if let Some(provider) = self.provider.as_ref() {
                 let lifecycle = provider.lifecycle()?;
@@ -26705,31 +26757,35 @@ pub(crate) mod runtime {
             };
             #[cfg(not(feature = "chain"))]
             let status_error: (bool, Option<FfiError>) = (false, None);
+            let snapshot = self.apply_provider_readiness(chain_only, status_error.0);
+            match status_error.1 {
+                Some(error) => Err(error),
+                None => snapshot,
+            }
+        }
+
+        pub(crate) fn apply_provider_readiness(
+            &self,
+            chain_only: bool,
+            usable: bool,
+        ) -> FfiResult<CapabilitySnapshot> {
+            let before = self.capability_snapshot()?.revision();
             let snapshot = if chain_only {
-                self.engine().update_chain_readiness(status_error.0)?
+                self.engine().update_chain_readiness(usable)?
             } else {
                 self.engine()
-                    .update_capabilities(self.capability_probes(status_error.0))?
+                    .update_capabilities(self.capability_probes(usable))?
             };
-            let publish_error = if snapshot.revision() != before {
+            if snapshot.revision() != before {
                 self.dispatcher
                     .send(
                         CitizenSdkEventType::CapabilitiesChanged,
                         0,
                         0,
                         snapshot.revision(),
-                    )
-                    .err()
-            } else {
-                None
-            };
-            if let Some(error) = status_error.1 {
-                Err(error)
-            } else if let Some(error) = publish_error {
-                Err(error)
-            } else {
-                Ok(snapshot)
+                    )?;
             }
+            Ok(snapshot)
         }
 
         pub fn subscribe_capability_changes(self: &Arc<Self>) -> FfiResult<()> {
