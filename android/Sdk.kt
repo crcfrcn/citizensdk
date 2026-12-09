@@ -12,6 +12,7 @@ import android.database.sqlite.SQLiteCursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseLockedException
 import android.os.SystemClock
+import android.util.Log
 import android.database.sqlite.SQLiteProgram
 import java.io.File
 import java.io.RandomAccessFile
@@ -71,6 +72,30 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
+
+private const val TX_LOG_TAG = "CitizenSdkTx"
+private val transferTraceId = Regex("0x[0-9a-f]{32}")
+
+private inline fun txTrace(stage: String, fields: () -> String) {
+    if (Log.isLoggable(TX_LOG_TAG, Log.DEBUG)) {
+        Log.d(TX_LOG_TAG, "CITIZENSDK_ANDROID_TX_DIAG stage=$stage mono_ns=${SystemClock.elapsedRealtimeNanos()} ${fields()}")
+    }
+}
+
+private inline fun <T> txMeasure(stage: String, fields: () -> String, block: () -> T): T {
+    if (!Log.isLoggable(TX_LOG_TAG, Log.DEBUG)) return block()
+    val correlation = fields()
+    val start = SystemClock.elapsedRealtimeNanos()
+    txTrace(stage) { "phase=start $correlation" }
+    var success = false
+    try {
+        return block().also { success = true }
+    } finally {
+        txTrace(stage) {
+            "phase=end elapsed_us=${(SystemClock.elapsedRealtimeNanos() - start) / 1_000} success=$success $correlation"
+        }
+    }
+}
 
 // 归并同功能Android SDK声明与实现，保持原包、JVM接口和资源生命周期。 / Merge the declaration and implementation of Android SDK with the same function, and maintain the original package, JVM interface and resource lifecycle.
 
@@ -270,6 +295,20 @@ internal class Calls {
         }
         try { return body() }
         finally { synchronized(gate) { active -= 1 } }
+    }
+
+    // 回调持有准入直到其结果释放完成。关闭期间由 JNI 归还未接收的结果。
+    fun callback(body: () -> Unit): Boolean {
+        synchronized(gate) {
+            if (closing || closed) return false
+            active += 1
+        }
+        try {
+            body()
+            return true
+        } finally {
+            synchronized(gate) { active -= 1 }
+        }
     }
 
     fun close(destroy: () -> Unit) {
@@ -704,7 +743,9 @@ internal object Assets {
 
 /** JNI 私有宿主：按模块延迟创建类型化存储和 KEK/DEK 金库，关闭只释放已创建资源。 / Private JNI host: lazily create typed storage and the KEK/DEK vault by module; closure releases only resources that were created. */
 internal class Host(context: Context, private val modules: Int = CitizenSdkModules.FULL, private val storageRoot: File? = null, network: org.citizen.sdk.CitizenNetwork? = null) : AutoCloseable {
-    private val closed = AtomicBoolean(false)
+    private var publicStoreClosed = false
+    private var secureStoreClosed = false
+    private var storageReleased = false
     // 回调首次使用时才创建资源，核心拒绝非法组合前不得产生数据库或金库副作用。 / Create resources only when a callback first uses them; rejecting an invalid combination in Core must not first cause database or vault side effects.
     private val usesSecrets = modules and (CitizenSdkModules.WALLET or CitizenSdkModules.SIGNING) != 0
     private val needsNetwork = modules and (CitizenSdkModules.CHAIN or CitizenSdkModules.WALLET or CitizenSdkModules.SIGNING) != 0
@@ -864,19 +905,19 @@ internal class Host(context: Context, private val modules: Int = CitizenSdkModul
         cleanupOperationId: ByteArray,
     ): Int = status { vault.retireWalletKek(walletIndex, generation, cleanupOperationId) }
 
-    override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+    @Synchronized override fun close() {
+        if (storageReleased) return
         if (vaultDelegate.isInitialized()) vault.setReadinessListener(null)
-        val publicFailure = runCatching { if (databaseDelegate.isInitialized()) database.close() }.exceptionOrNull()
-        val secureFailure = runCatching { if (secureDatabaseDelegate.isInitialized()) secureDatabase.close() }.exceptionOrNull()
-        if (publicFailure == null && secureFailure == null && storageLease != 0L) Bindings.nativeStorageClose(storageLease)
-        when {
-            publicFailure != null -> {
-                if (secureFailure != null) publicFailure.addSuppressed(secureFailure)
-                throw publicFailure
-            }
-            secureFailure != null -> throw secureFailure
+        if (!publicStoreClosed) {
+            if (databaseDelegate.isInitialized()) database.close()
+            publicStoreClosed = true
         }
+        if (!secureStoreClosed) {
+            if (secureDatabaseDelegate.isInitialized()) secureDatabase.close()
+            secureStoreClosed = true
+        }
+        if (storageLease != 0L) Bindings.nativeStorageClose(storageLease)
+        storageReleased = true
     }
 
     private inline fun status(block: () -> Unit): Int = try {
@@ -3182,8 +3223,36 @@ class CitizenSdk private constructor(
     fun previewOnchainTransfer(input: ByteArray): CompletableFuture<ByteArray> =
         onchainTransfer(input) { (it as ByteArray).clone() }
 
-    fun confirmOnchainTransfer(input: ByteArray): CompletableFuture<CitizenTransactionExecution> =
-        onchainTransfer(input) { it as CitizenTransactionExecution }
+    fun confirmOnchainTransfer(input: ByteArray): CompletableFuture<CitizenTransactionExecution> {
+        if (!Log.isLoggable(TX_LOG_TAG, Log.DEBUG) || input.size !in 1..4096) {
+            return onchainTransfer(input) { it as CitizenTransactionExecution }
+        }
+        val copy = input.clone()
+        val id = runCatching { JSONObject(strictUtf8(copy)).optString("transferId") }.getOrNull()
+        if (id == null || !transferTraceId.matches(id)) {
+            return onchainTransfer(copy) { it as CitizenTransactionExecution }
+        }
+        txTrace("android_sdk_confirm_start") { "transfer_id=$id" }
+        val operation = requestOperation({
+            txMeasure("android_jni_admission", { "transfer_id=$id" }) {
+                call { Bindings.nativeOnchainTransfer(it, copy) }.also { requestId ->
+                    txTrace("android_jni_request_id") {
+                        "transfer_id=$id request_id=${java.lang.Long.toUnsignedString(requestId)}"
+                    }
+                }
+            }
+        }) { result ->
+            txMeasure("android_confirm_projection", { "transfer_id=$id" }) {
+                result.value as CitizenTransactionExecution
+            }
+        }
+        operation.future.whenComplete { _, error ->
+            txTrace("android_sdk_confirm_end") {
+                "transfer_id=$id request_id=${operation.operationId} success=${error == null}"
+            }
+        }
+        return operation.future
+    }
 
     fun cancelOnchainTransfer(input: ByteArray): CompletableFuture<Unit> =
         onchainTransfer(input) { Unit }
@@ -3362,27 +3431,18 @@ class CitizenSdk private constructor(
             closeActive = true
         }
         try {
-            // 回调可以同步重入公开门面。屏障期间只保留 closing 状态，不占 lifecycleGate。 / The callback can be synchronously re-entered to the public facade. During the barrier period, only the closing state is kept, and the lifecycleGate is not occupied.
-            run {
-        calls.close {
-            Bindings.nativeDestroy(bridge)
-
+            // 原生已销毁时继续完成宿主释放。只有存储释放成功才交付关闭终态。
+            calls.close { Bindings.nativeDestroy(bridge) }
             eventSink = null
-        }
-     }
             preparedTransactions.clear()
             preparedWallets.clear()
             qrReviews.clear()
             walletInspections.clear()
             requests.close()
             eventListener = null
-            try {
-                hostServices.close()
-            } finally {
-                // 原生销毁是不可逆提交点。 / Native destruction is the irreversible commit point.
-                lifecycle = CitizenSdkLifecycle.DISPOSED
-                closed.set(true)
-            }
+            hostServices.close()
+            lifecycle = CitizenSdkLifecycle.DISPOSED
+            closed.set(true)
         } finally {
             synchronized(lifecycleGate) { closeActive = false }
         }
@@ -3664,18 +3724,22 @@ class CitizenSdk private constructor(
 
     @JvmSynthetic internal fun copyPreparedMnemonic(token: Long): ByteArray = call { Bindings.nativeCopyPreparedMnemonic(it, token) }
 
-    private fun onNativeRequestCompleted(coreRequestId:Long,result:Long):Boolean {
-        val decoded=runCatching {
-            try {
-                CoreResult(result,call{Bindings.nativeReadResult(it,result)}){keep->call{Bindings.nativeReleaseCompletion(it,result,keep)}}
-            } catch(error:Throwable){call{Bindings.nativeReleaseCompletion(it,result,false)};throw error}
+    private fun onNativeRequestCompleted(coreRequestId:Long,result:Long):Boolean = calls.callback {
+        txTrace("android_core_callback") { "request_id=${java.lang.Long.toUnsignedString(coreRequestId)}" }
+        val decoded = runCatching {
+            txMeasure("android_core_decode", { "request_id=${java.lang.Long.toUnsignedString(coreRequestId)}" }) {
+                try {
+                    CoreResult(result,call{Bindings.nativeReadResult(it,result)}){keep->call{Bindings.nativeReleaseCompletion(it,result,keep)}}
+                } catch(error:Throwable){call{Bindings.nativeReleaseCompletion(it,result,false)};throw error}
+            }
         }
         requests.onCompletion(coreRequestId,decoded)
-        return true
     }
     private fun onNativeCapabilities(sequence:Long) {
-        val value=call{Bindings.nativeCapabilities(it)}
-        eventSink?.invoke(CitizenSdkEvents.Event.CapabilitiesChanged(java.lang.Long.toUnsignedString(sequence),value))
+        calls.callback {
+            val value=call{Bindings.nativeCapabilities(it)}
+            eventSink?.invoke(CitizenSdkEvents.Event.CapabilitiesChanged(java.lang.Long.toUnsignedString(sequence),value))
+        }
     }
 
     private fun onNativeLifecycle(sequence: Long, lifecycle: Int) {
@@ -3699,12 +3763,11 @@ class CitizenSdk private constructor(
         )
     }
 
-    private fun onNativeFinalizedBlockChanged(sequence:Long,result:Long):Boolean {
+    private fun onNativeFinalizedBlockChanged(sequence:Long,result:Long):Boolean = calls.callback {
         try {
             val block=call{Bindings.nativeReadResult(it,result)} as CitizenBlockRef
             if(block.finality==CitizenFinality.FINALIZED&&!calls.isClosed())eventSink?.invoke(CitizenSdkEvents.Event.FinalizedBlockChanged(java.lang.Long.toUnsignedString(sequence),block))
         } finally {call{Bindings.nativeReleaseCompletion(it,result,false)}}
-        return true
     }
 
     private fun <T> call(block: (Long) -> T): T = calls.call { block(bridge) }
@@ -4133,24 +4196,33 @@ internal class Vault(
             "DEK output must be an exact direct 32-byte Rust view"
         }
         try {
-            if (!hasWalletKek(walletIndex, generation)) {
+            txTrace("android_vault_enter") { "host_operation_id=$hostOperationId" }
+            if (!txMeasure("android_vault_kek_check", { "host_operation_id=$hostOperationId" }) {
+                hasWalletKek(walletIndex, generation)
+            }) {
                 throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK is unavailable")
             }
             val host = (if (privateKeyView) boundActivity else activities.currentResumed())
                 ?: throw VaultFailure(CitizenSdkErrorCode.AUTHENTICATION_REQUIRED, "no foreground wallet activity")
             val alias = RecordKey.hardwareAlias(walletIndex, generation, secureStore.keyNamespace)
-            val privateKey = keyStore().getKey(alias, null) as? PrivateKey
-                ?: throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK is unavailable")
+            val privateKey = txMeasure("android_vault_key_lookup", { "host_operation_id=$hostOperationId" }) {
+                keyStore().getKey(alias, null) as? PrivateKey
+                    ?: throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK is unavailable")
+            }
             val cipher = try {
-                Cipher.getInstance(RSA_TRANSFORM).apply {
-                    init(Cipher.DECRYPT_MODE, privateKey, oaepSpec())
+                txMeasure("android_vault_cipher_init", { "host_operation_id=$hostOperationId" }) {
+                    Cipher.getInstance(RSA_TRANSFORM).apply {
+                        init(Cipher.DECRYPT_MODE, privateKey, oaepSpec())
+                    }
                 }
             } catch (error: KeyPermanentlyInvalidatedException) {
                 throw VaultFailure(CitizenSdkErrorCode.KEY_INVALIDATED, "wallet KEK was invalidated", error)
             }
 
             // Rust worker 只准备密码学对象；Fragment、prompt 创建/启动/取消全部回主线程。 / Rust worker only prepares cryptographic objects; Fragment and prompt create/start/cancel all back to the main thread.
+            txTrace("android_biometric_enqueue") { "host_operation_id=$hostOperationId" }
             dispatchAuthentication {
+                txTrace("android_biometric_dequeue") { "host_operation_id=$hostOperationId" }
                 var prompt: BiometricPrompt? = null
                 var observer: DefaultLifecycleObserver? = null
                 var cancel: (() -> Unit)? = null
@@ -4159,6 +4231,7 @@ internal class Vault(
                     cancel?.let { prompts[host]?.remove(it) }
                     if (prompts[host]?.isEmpty() == true) prompts.remove(host)
                     authenticationOperations.remove(hostOperationId)
+                    txTrace("android_vault_complete") { "host_operation_id=$hostOperationId code=$code" }
                     completion(code)
                 }
                 try {
@@ -4177,15 +4250,19 @@ internal class Vault(
                     }
                     val callback = object : BiometricPrompt.AuthenticationCallback() {
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            txTrace("android_biometric_callback") { "host_operation_id=$hostOperationId result=failed code=$errorCode" }
                             accepted.finish { mapAuthenticationError(errorCode) }
                         }
 
                         override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            txTrace("android_biometric_callback") { "host_operation_id=$hostOperationId result=success" }
                             accepted.finish {
                                 try {
                                     val authenticated = result.cryptoObject?.cipher
                                         ?: throw VaultFailure(CitizenSdkErrorCode.INTEGRITY, "biometric cipher is missing")
-                                    val written = authenticated.doFinal(ByteBuffer.wrap(wrappedDek), plaintextDekOut.duplicate())
+                                    val written = txMeasure("android_vault_decrypt", { "host_operation_id=$hostOperationId" }) {
+                                        authenticated.doFinal(ByteBuffer.wrap(wrappedDek), plaintextDekOut.duplicate())
+                                    }
                                     if (written == DEK_BYTES) CitizenSdkErrorCode.OK else CitizenSdkErrorCode.INTEGRITY
                                 } catch (_: KeyPermanentlyInvalidatedException) {
                                     CitizenSdkErrorCode.KEY_INVALIDATED
@@ -4212,7 +4289,9 @@ internal class Vault(
                         .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                         .setNegativeButtonText(text.cancel)
                         .build()
-                    prompt!!.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+                    txMeasure("android_biometric_authenticate", { "host_operation_id=$hostOperationId" }) {
+                        prompt!!.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+                    }
                 } catch (_: Throwable) {
                     accepted.finish { CitizenSdkErrorCode.INTERNAL }
                     prompt?.cancelAuthentication()

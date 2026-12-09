@@ -1007,7 +1007,9 @@ impl SigningService {
         intent: &crate::sign::SigningIntent,
         ensure_current: &(dyn Fn() -> Result<(), EngineError> + Send + Sync),
     ) -> Result<AccountSignature, EngineError> {
+        let wait = crate::transaction::diagnostic::Span::start("sign_operation_gate_wait");
         let _guard = self.operation_gate.lock().await;
+        wait.finish();
         self.sign_locked_transformed(
             intent.account_id(),
             intent.payload().to_vec(),
@@ -1035,10 +1037,15 @@ impl SigningService {
         ensure_current: &(dyn Fn() -> Result<(), EngineError> + Send + Sync),
         transform: Option<&crate::sign::SigningTransform>,
     ) -> Result<AccountSignature, EngineError> {
+        use crate::transaction::diagnostic;
         ensure_current()?;
-        require_secure_device(self.vault.as_ref()).await?;
-        let (profile, account) = current_account(self.network.cc58_prefix,self.profiles.as_ref(), account_id, None).await?;
-        let snapshot = self.encrypted_secrets.load(account.secret_ref()).await?;
+        diagnostic::measure("sign_secure_device", require_secure_device(self.vault.as_ref())).await?;
+        let (profile, account) = diagnostic::measure("sign_account_profile",
+            current_account(self.network.cc58_prefix, self.profiles.as_ref(), account_id, None),
+        ).await?;
+        let snapshot = diagnostic::measure("sign_encrypted_secret",
+            self.encrypted_secrets.load(account.secret_ref()),
+        ).await?;
         let envelope = snapshot.envelope().cloned().ok_or_else(|| {
             EngineError::contract(
                 ContractErrorCode::AuthenticationRequired,

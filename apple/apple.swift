@@ -7,6 +7,40 @@ internal import CitizenSDKInternal
 import SQLite3
 import Darwin
 
+private enum TransferDiagnostics {
+    static let enabled = ProcessInfo.processInfo.environment["CITIZENSDK_TRANSACTION_DIAGNOSTICS"] == "1"
+
+    static func transferID(in request: Data) -> String? {
+        guard enabled, let json = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
+              let id = json["transferId"] as? String,
+              id.range(of: "^0x[0-9a-f]{32}$", options: .regularExpression) != nil else { return nil }
+        return id
+    }
+
+    static func event(_ stage: String, _ fields: @autoclosure () -> String) {
+        guard enabled else { return }
+        let now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+        try? FileHandle.standardError.write(contentsOf: Data(
+            "CITIZENSDK_APPLE_TX_DIAG at_us=\(now) stage=\(stage) \(fields())\n".utf8
+        ))
+    }
+
+    static func measure<T>(_ stage: String, _ fields: @autoclosure () -> String, _ run: () throws -> T) rethrows -> T {
+        guard enabled else { return try run() }
+        let fields = fields()
+        let start = DispatchTime.now().uptimeNanoseconds
+        event(stage, "phase=start \(fields)")
+        var succeeded = false
+        defer {
+            let elapsed = (DispatchTime.now().uptimeNanoseconds - start) / 1_000
+            event(stage, "phase=end elapsed_us=\(elapsed) success=\(succeeded) \(fields)")
+        }
+        let value = try run()
+        succeeded = true
+        return value
+    }
+}
+
 private final class VaultLockRegistry: @unchecked Sendable {
     private let guardLock = NSLock()
     private var locks: [String: NSLock] = [:]
@@ -655,7 +689,10 @@ private func vaultUnwrap(_ context: UnsafeMutableRawPointer?, _ operationID: UIn
             key: getWalletKey(wallet),
             wrapped: getData(wrapped),
             output: UnsafeMutableRawBufferPointer(start: outputPointer, count: 32)
-        ) { code in completeStatus(operationID, sdkContext, completion, code) }
+        ) { code in
+            TransferDiagnostics.event("apple_vault_complete", "host_operation_id=\(operationID) code=\(code.rawValue)")
+            completeStatus(operationID, sdkContext, completion, code)
+        }
         return 0
     } catch { return errorCode(error) }
 }
@@ -4592,8 +4629,11 @@ internal final class Core: @unchecked Sendable {
 
     fileprivate func begin<T: Sendable>(accept: (UnsafeMutablePointer<UInt64>) -> Int32,
                                     decode: @escaping (UInt64) throws -> T,
-                                    retainsResult: Bool = false) throws -> CitizenSDKOperation<T> {
-        try callLock.withLock {
+                                    retainsResult: Bool = false,
+                                    transferID: String? = nil) throws -> CitizenSDKOperation<T> {
+        if let transferID { TransferDiagnostics.event("apple_core_begin", "transfer_id=\(transferID)") }
+        return try callLock.withLock {
+            if let transferID { TransferDiagnostics.event("apple_core_lock_acquired", "transfer_id=\(transferID)") }
             try requireOpen()
             let cancellation = Cancellation()
             let operationID = try OperationIdentifiers.shared.allocate()
@@ -4610,9 +4650,22 @@ internal final class Core: @unchecked Sendable {
             routerLock.unlock()
 
             var requestID: UInt64 = 0
+            if let transferID {
+                TransferDiagnostics.event("apple_abi_start", "transfer_id=\(transferID) swift_operation_id=\(operationID)")
+            }
             let code = accept(&requestID)
+            let acceptedRequestID = requestID
+            if let transferID {
+                TransferDiagnostics.event("apple_abi_end",
+                    "transfer_id=\(transferID) swift_operation_id=\(operationID) request_id=\(requestID) code=\(code)")
+            }
             let pending = Pending(
-                decode: { try decode($0) },
+                decode: { raw in
+                    guard let transferID else { return try decode(raw) }
+                    return try TransferDiagnostics.measure("apple_completion_decode",
+                        "transfer_id=\(transferID) swift_operation_id=\(operationID) request_id=\(acceptedRequestID)"
+                    ) { try decode(raw) }
+                },
                 complete: { result in
                     operation.complete(result.flatMap { value in
                         guard let typed = value as? T else {
@@ -4662,6 +4715,7 @@ internal final class Core: @unchecked Sendable {
     fileprivate func receive(_ event: citizensdk_event_t) {
         switch event.event_type {
         case 1:
+            TransferDiagnostics.event("apple_core_callback", "request_id=\(event.request_id)")
             var release: UInt64?
             routerLock.lock()
             if let pending = pending.removeValue(forKey: event.request_id) {
@@ -5797,13 +5851,14 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
     }
 
     private func onchainTransfer<T: Sendable>(
-        _ request: Data, decode: @escaping (UInt64) throws -> T
+        _ request: Data, decode: @escaping (UInt64) throws -> T, transferID: String? = nil
     ) throws -> CitizenSDKOperation<T> {
         guard (1...4096).contains(request.count) else {
             throw CitizenSDKError(.invalidArgument, "Invalid transfer request size")
         }
         return try core.withView(request) { view in
-            try core.begin(accept: { citizensdk_onchain_transfer(core.handle, view, $0) }, decode: decode)
+            try core.begin(accept: { citizensdk_onchain_transfer(core.handle, view, $0) }, decode: decode,
+                           transferID: transferID)
         }
     }
 
@@ -5815,7 +5870,8 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
     }
 
     public func confirmOnchainTransfer(_ request: Data) async throws -> CitizenTransactionExecution {
-        try await onchainTransfer(request, decode: Read.transactionExecution).value()
+        let id = TransferDiagnostics.transferID(in: request)
+        return try await onchainTransfer(request, decode: Read.transactionExecution, transferID: id).value()
     }
 
     public func cancelOnchainTransfer(_ request: Data) async throws {
@@ -6653,33 +6709,45 @@ internal final class Vault: @unchecked Sendable {
             completion: completion
         )
 
+        TransferDiagnostics.event("apple_vault_enqueued", "host_operation_id=\(operationID)")
         queue.async { [self, accepted] in
+            TransferDiagnostics.event("apple_vault_dequeued", "host_operation_id=\(operationID)")
             autoreleasepool {
                 do {
-                    guard try self.hasWalletKEK(walletIndex: walletIndex, generation: generation) else {
+                    guard try TransferDiagnostics.measure("apple_vault_kek_check", "host_operation_id=\(operationID)", {
+                        try self.hasWalletKEK(walletIndex: walletIndex, generation: generation)
+                    }) else {
                         throw CitizenSDKError(.keyInvalidated, "wallet KEK is unavailable")
                     }
-                    let context = LAContext()
-                    let copy = promptSnapshot()
-                    context.localizedReason = copy.authorize
-                    context.localizedCancelTitle = copy.cancel
-                    context.touchIDAuthenticationAllowableReuseDuration = 0
+                    let context = TransferDiagnostics.measure("apple_la_context", "host_operation_id=\(operationID)") {
+                        let context = LAContext()
+                        let copy = promptSnapshot()
+                        context.localizedReason = copy.authorize
+                        context.localizedCancelTitle = copy.cancel
+                        context.touchIDAuthenticationAllowableReuseDuration = 0
+                        return context
+                    }
                     self.operationLock.lock()
                     let cancelled = self.cancelledAuthentications.contains(operationID)
                     if !cancelled { self.authenticationContexts[operationID] = context }
                     self.operationLock.unlock()
                     guard !cancelled else { throw CitizenSDKError(.authenticationCancelled, "private key authentication was cancelled") }
-                    guard let key = try self.copyPrivateKey(walletIndex: walletIndex, generation: generation,
-                                                            context: context, allowInteraction: true) else {
+                    guard let key = try TransferDiagnostics.measure("apple_vault_key_lookup", "host_operation_id=\(operationID)", {
+                        try self.copyPrivateKey(walletIndex: walletIndex, generation: generation,
+                                                context: context, allowInteraction: true)
+                    }) else {
                         throw CitizenSDKError(.keyInvalidated, "wallet KEK is unavailable")
                     }
                     let algorithm = SecKeyAlgorithm.eciesEncryptionCofactorX963SHA256AESGCM
                     guard SecKeyIsAlgorithmSupported(key, .decrypt, algorithm) else {
                         throw CitizenSDKError(.unsupported, "Secure Enclave ECIES unwrapping is unavailable")
                     }
-                    var failure: Unmanaged<CFError>?
-                    guard let decrypted = SecKeyCreateDecryptedData(key, algorithm, wrapped as CFData, &failure) else {
-                        throw self.mapSecurityError(failure?.takeRetainedValue(), fallback: "wallet DEK unwrapping failed")
+                    let decrypted = try TransferDiagnostics.measure("apple_vault_decrypt", "host_operation_id=\(operationID)") {
+                        var failure: Unmanaged<CFError>?
+                        guard let value = SecKeyCreateDecryptedData(key, algorithm, wrapped as CFData, &failure) else {
+                            throw self.mapSecurityError(failure?.takeRetainedValue(), fallback: "wallet DEK unwrapping failed")
+                        }
+                        return value
                     }
                     // 此不可变 CFData 由 Security.framework 持有，直到外层 autoreleasepool 排空，无法可靠地原地清零。避免桥接成 Swift Data 或触发 COW 副本，并立即将其 32 字节移入 Rust 输出。
                     // Security.framework owns this immutable CFData until the

@@ -1230,18 +1230,70 @@ impl TransactionHistoryMutation {
 /// 定向真机交易诊断只输出编译期阶段名与耗时，不接收账户、签名或错误描述。 / The directional real machine transaction diagnosis only outputs the stage name and time consumption of the compilation period, and does not receive accounts, signatures or error descriptions.
 /// 默认关闭；诊断进程显式启用后，失败和取消也由作用域析构记录，避免漏掉慢阶段。 / Closed by default; after the diagnostic process is explicitly enabled, failure and cancellation are also deconstructed and recorded by the scope to avoid missing the slow stage.
 pub(crate) mod diagnostic {
+    use std::cell::Cell;
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    #[derive(Clone, Copy)]
+    struct RequestTrace {
+        request_id: u64,
+        transfer_id: [u8; 16],
+    }
+
+    thread_local! {
+        static REQUEST: Cell<Option<RequestTrace>> = const { Cell::new(None) };
+    }
+
+    // The ABI worker drives both confirmation and execution on the calling thread.
+    #[cfg(feature = "transactions")]
+    pub(crate) fn with_request<T>(request_id: u64, transfer_id: [u8; 16], run: impl FnOnce() -> T) -> T {
+        struct Restore(Option<RequestTrace>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                REQUEST.set(self.0);
+            }
+        }
+        let _restore = Restore(REQUEST.replace(Some(RequestTrace { request_id, transfer_id })));
+        run()
+    }
 
     pub(crate) struct Span {
         stage: &'static str,
         started: Option<Instant>,
         completed: bool,
+        trace: Option<RequestTrace>,
+        subject: String,
+    }
+
+    fn record(stage: &'static str, trace: Option<RequestTrace>, fields: std::fmt::Arguments<'_>) {
+        let now = wall_clock_micros();
+        if let Some(trace) = trace {
+            emit(format_args!(
+                "CITIZENSDK_TX_DIAG at_ms={} at_us={now} stage={stage} request_id={} transfer_id=0x{} {fields}",
+                now / 1_000, trace.request_id, hex::encode(trace.transfer_id),
+            ));
+        } else {
+            emit(format_args!("CITIZENSDK_TX_DIAG at_ms={} at_us={now} stage={stage} {fields}", now / 1_000));
+        }
+    }
+
+    pub(crate) fn point(stage: &'static str, fields: std::fmt::Arguments<'_>) {
+        if enabled() {
+            record(stage, REQUEST.get(), fields);
+        }
+    }
+
+    pub(crate) fn in_request() -> bool {
+        REQUEST.get().is_some()
     }
 
     pub(crate) fn event(stage: &'static str) {
-        if enabled() {
-            emit(format_args!("CITIZENSDK_TX_DIAG at_ms={} stage={stage}", timestamp()));
-        }
+        point(stage, format_args!(""));
+    }
+
+    pub(crate) async fn measure<T, E>(
+        stage: &'static str, call: impl std::future::Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        Span::start(stage).observe(call).await
     }
 
     pub(crate) fn chain_event(stage: &'static str, fields: std::fmt::Arguments<'_>) {
@@ -1325,15 +1377,25 @@ pub(crate) mod diagnostic {
 
     impl Span {
         pub(crate) fn start(stage: &'static str) -> Self {
+            Self::subject(stage, String::new)
+        }
+
+        pub(crate) fn subject(stage: &'static str, subject: impl FnOnce() -> String) -> Self {
             let started = enabled().then(Instant::now);
+            let trace = REQUEST.get();
+            let subject = started.map_or_else(String::new, |_| subject());
             if started.is_some() {
-                event(stage);
+                record(stage, trace, format_args!("phase=start {subject}"));
             }
-            Self {
-                stage,
-                started,
-                completed: false,
+            Self { stage, started, completed: false, trace, subject }
+        }
+
+        pub(crate) async fn observe<T, E>(self, call: impl std::future::Future<Output = Result<T, E>>) -> Result<T, E> {
+            let result = call.await;
+            if result.is_ok() {
+                self.finish();
             }
+            result
         }
 
         pub(crate) fn finish(mut self) {
@@ -1344,12 +1406,9 @@ pub(crate) mod diagnostic {
     impl Drop for Span {
         fn drop(&mut self) {
             if let Some(started) = self.started {
-                emit(format_args!(
-                    "CITIZENSDK_TX_DIAG at_ms={} stage={} elapsed_us={} completed={}",
-                    timestamp(),
-                    self.stage,
-                    started.elapsed().as_micros(),
-                    self.completed
+                record(self.stage, self.trace, format_args!(
+                    "phase=end elapsed_us={} completed={} {}",
+                    started.elapsed().as_micros(), self.completed, self.subject,
                 ));
             }
         }
@@ -1446,6 +1505,11 @@ pub mod execution {
         ensure_active(cancellation)?;
         let transaction_hash =
             crate::transaction::outcome::signed_extrinsic_hash(&runtime_context, &signed_extrinsic)?;
+        if crate::transaction::diagnostic::enabled() {
+            crate::transaction::diagnostic::point("signed_transaction", format_args!(
+                "execution_id=0x{} tx_hash=0x{}", hex::encode(execution_id.as_bytes()), hex::encode(transaction_hash.as_bytes()),
+            ));
+        }
         history
             .record_execution_before_broadcast(
                 execution_id,
@@ -1551,6 +1615,13 @@ pub mod execution {
                     if canonical != block {
                         return Err(integrity("provider finalized block 与 canonical 锚不一致"));
                     }
+                    if crate::transaction::diagnostic::enabled() {
+                        crate::transaction::diagnostic::point("finalized_anchor", format_args!(
+                            "execution_id=0x{} tx_hash=0x{} block_height={} block_hash=0x{}",
+                            hex::encode(execution_id.as_bytes()), hex::encode(transaction_hash.as_bytes()),
+                            canonical.number(), hex::encode(canonical.hash().as_bytes()),
+                        ));
+                    }
                     history
                         .update_execution_status(
                             execution_id,
@@ -1558,25 +1629,24 @@ pub mod execution {
                         )
                         .await?;
                     ensure_active(cancellation)?;
-                    let runtime = provider(
-                        cancellation,
-                        chain.get_finalized_runtime_context_at(canonical),
-                    )
-                    .await?;
+                    let runtime_span = crate::transaction::diagnostic::Span::start("foreground_finalized_runtime");
+                    let runtime = provider(cancellation, chain.get_finalized_runtime_context_at(canonical)).await?;
+                    if runtime.is_ok() {
+                        runtime_span.finish();
+                    } else {
+                        drop(runtime_span);
+                    }
                     let conclusion = match runtime {
                         Ok(runtime) => {
-                            let body = provider(
-                                cancellation,
-                                chain.get_finalized_block_extrinsics_at(canonical),
-                            )
-                            .await??;
-                            let events = provider(
-                                cancellation,
-                                chain.get_finalized_storage_at(
+                            use crate::transaction::diagnostic;
+                            let body = diagnostic::measure("foreground_finalized_body", async {
+                                Ok::<_, EngineError>(provider(cancellation, chain.get_finalized_block_extrinsics_at(canonical)).await??)
+                            }).await?;
+                            let events = diagnostic::measure("foreground_system_events", async {
+                                Ok::<_, EngineError>(provider(cancellation, chain.get_finalized_storage_at(
                                     canonical, SYSTEM_EVENTS_STORAGE_KEY.to_vec(),
-                                ),
-                            )
-                            .await??;
+                                )).await??)
+                            }).await?;
                             let conclusion = verify_transaction_outcome(TransactionEvidence {
                                 block: canonical.verified(),
                                 runtime_context: &runtime,
@@ -1604,6 +1674,9 @@ pub mod execution {
                             conclusion
                         }
                         Err(error) if error.code() == ContractErrorCode::Network => {
+                            crate::transaction::diagnostic::point("foreground_proof_error",
+                                format_args!("code=15 stage=Provider"),
+                            );
                             drop(proof_span);
                             drop(watch);
                             let recovery_span = crate::transaction::diagnostic::Span::start(
@@ -2118,6 +2191,7 @@ pub(crate) mod prepare {
                 "AccountNonceSource 返回了不同账户或不同 best 块的 nonce",
             ));
         }
+        let payload_span = crate::transaction::diagnostic::Span::start("prepare_signing_payload");
         crate::chain::codec::native_extensions(&metadata)?;
         let pq_registered = match registered {
             Some(value) => value,
@@ -2164,6 +2238,7 @@ pub(crate) mod prepare {
             generation,
             rebind_wallet: None,
         };
+        payload_span.finish();
         Ok(prepared)
     }
 
@@ -3504,7 +3579,9 @@ pub(crate) mod transfer {
         source: AccountId32,
     ) -> Result<Recipient, EngineError> {
         let payer = if let Some(value) = &draft.payer_cid {
-            let value = binding(chain, at, runtime, value).await?;
+            let value = super::diagnostic::measure(
+                "transfer_payer_cid", binding(chain, at, runtime, value),
+            ).await?;
             if value.account != source || draft.recipient_cid.is_none() {
                 return Err(needs_review());
             }
@@ -3513,7 +3590,9 @@ pub(crate) mod transfer {
             None
         };
         let recipient = if let Some(number) = &draft.recipient_cid {
-            Some(binding(chain, at, runtime, number).await?)
+            Some(super::diagnostic::measure(
+                "transfer_recipient_cid", binding(chain, at, runtime, number),
+            ).await?)
         } else {
             None
         };
@@ -3573,7 +3652,9 @@ pub(crate) mod transfer {
         let runtime = if at.hash() == best.block().hash() && at.number() == best.block().number() {
             best
         } else {
-            exact = verified_runtime_context(chain, at.into()).await?;
+            exact = super::diagnostic::measure(
+                "transfer_finalized_runtime", verified_runtime_context(chain, at.into()),
+            ).await?;
             &exact
         };
         let metadata = decode_metadata_strict(runtime.metadata())?;
@@ -3587,13 +3668,13 @@ pub(crate) mod transfer {
         )?;
         let (rows, recipient) = futures_util::try_join!(
             async {
-                Ok::<_, EngineError>(
-                    chain
-                        .get_finalized_storage_batch_at(at, vec![balance, pq])
-                        .await?,
-                )
+                Ok::<_, EngineError>(super::diagnostic::measure(
+                    "transfer_balance_pq_proof", chain.get_finalized_storage_batch_at(at, vec![balance, pq]),
+                ).await?)
             },
-            recipient(chain, at, runtime, prefix, draft, source),
+            super::diagnostic::measure(
+                "transfer_recipient_resolution", recipient(chain, at, runtime, prefix, draft, source),
+            ),
         )?;
         let [balance, pq] = rows.as_slice() else {
             return Err(invalid("Invalid finalized transfer proof"));
@@ -3726,7 +3807,15 @@ pub(crate) mod transfer {
             self,
             chain: &dyn VerifiedChainClient,
         ) -> Result<(ChainIdentity, RuntimeContext, Vec<u8>, bool), EngineError> {
-            let status = chain.get_sync_status().await?;
+            let status = super::diagnostic::measure("confirm_chain_snapshot", chain.get_sync_status()).await?;
+            if super::diagnostic::in_request() {
+                super::diagnostic::point("confirm_chain_heads", format_args!(
+                    "best_height={} best_hash=0x{} finalized_height={} finalized_hash=0x{} runtime_reused={} finalized_facts_reused={}",
+                    status.best().number(), hex::encode(status.best().hash().as_bytes()),
+                    status.finalized().number(), hex::encode(status.finalized().hash().as_bytes()),
+                    status.best() == self.runtime.block(), status.finalized() == self.finalized.block,
+                ));
+            }
             if !status.is_usable() {
                 return Err(EngineError::contract(
                     ContractErrorCode::NotReady,
@@ -3736,7 +3825,9 @@ pub(crate) mod transfer {
             let runtime = if status.best() == self.runtime.block() {
                 self.runtime.clone()
             } else {
-                let current = verified_runtime_context(chain, status.best()).await?;
+                let current = super::diagnostic::measure(
+                    "confirm_best_runtime", verified_runtime_context(chain, status.best()),
+                ).await?;
                 if current.version() != self.runtime.version()
                     || current.metadata() != self.runtime.metadata()
                 {
@@ -3747,7 +3838,7 @@ pub(crate) mod transfer {
             let finalized = if status.finalized() == self.finalized.block {
                 self.finalized
             } else {
-                let current = finalized_facts(
+                let current = super::diagnostic::measure("confirm_finalized_facts", finalized_facts(
                     chain,
                     &self.identity,
                     status.finalized(),
@@ -3755,8 +3846,7 @@ pub(crate) mod transfer {
                     self.prefix,
                     &self.draft,
                     self.source,
-                )
-                .await?;
+                )).await?;
                 if current.recipient != self.finalized.recipient {
                     return Err(needs_review());
                 }
@@ -4516,7 +4606,7 @@ pub mod abi {
                 } else {
                     accept_and_write
                 };
-                accept(runtime, out_request_id, move |runtime: &std::sync::Arc<crate::runtime::Runtime>, _, cancellation| {
+                accept(runtime, out_request_id, move |runtime: &std::sync::Arc<crate::runtime::Runtime>, request_id, cancellation| {
                     match request {
                         TransferRequest::Preview { draft } => {
                             let preview = runtime.drive(runtime.engine().preview_onchain_transfer(draft))??;
@@ -4526,8 +4616,20 @@ pub mod abi {
                         }
                         TransferRequest::Confirm { transfer_id: value } => {
                             let id = transfer_id(&value)?;
-                            runtime.drive(runtime.engine().confirm_onchain_transfer(id))??;
-                            execute_transaction(runtime, id, cancellation)
+                            let run = || {
+                                let request = super::diagnostic::Span::start("confirm_request");
+                                runtime.drive(runtime.engine().confirm_onchain_transfer(id))??;
+                                let result = execute_transaction(runtime, id, cancellation);
+                                if result.is_ok() {
+                                    request.finish();
+                                }
+                                result
+                            };
+                            if super::diagnostic::enabled() {
+                                super::diagnostic::with_request(request_id, id.into_bytes(), run)
+                            } else {
+                                run()
+                            }
                         }
                         TransferRequest::Cancel { transfer_id: value } => {
                             runtime.engine().cancel_onchain_transfer(transfer_id(&value)?)?;

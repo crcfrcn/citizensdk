@@ -1331,7 +1331,7 @@ pub mod engine {
 
         #[cfg(feature = "chain")]
         async fn check_transfer_payer(&self, source: AccountId32, requires_default: bool) -> Result<(), EngineError> {
-            let wallet = self.wallet_state().await?;
+            let wallet = crate::transaction::diagnostic::measure("transfer_payer_wallet", self.wallet_state()).await?;
             if wallet.cleanup_pending()
                 || !wallet.ordered_account_ids().contains(&source)
                 || (requires_default && wallet.default_account_id() != Some(source))
@@ -1345,8 +1345,10 @@ pub mod engine {
         pub(crate) async fn confirm_onchain_transfer(
             &self, id: TransactionPreparationId,
         ) -> Result<PreparedTransactionSummary, EngineError> {
+            let claim = crate::transaction::diagnostic::Span::start("confirm_claim_review");
             let review = self.transfer_reviews.lock().map_err(|_| EngineError::StatePoisoned)?
                 .remove(&id).ok_or_else(crate::transaction::transfer::needs_review)?;
+            claim.finish();
             let (source, generation) = (review.source, review.generation);
             let result = async {
                 let requires_default = review.requires_default();
@@ -1362,12 +1364,13 @@ pub mod engine {
                 if requires_default {
                     self.check_transfer_payer(source, true).await?;
                 }
+                let commit = crate::transaction::diagnostic::Span::start("confirm_commit_prepared");
                 let state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
                 if state.lifecycle != EngineLifecycle::Running || state.generation != generation {
                     return Err(crate::transaction::transfer::needs_review());
                 }
                 self.prepared_transactions.lock().map_err(|_| EngineError::StatePoisoned)?
-                    .commit(source, id, prepared)
+                    .commit(source, id, prepared).inspect(|_| commit.finish())
             }.await;
             if result.is_err() {
                 self.prepared_transactions.lock().map_err(|_| EngineError::StatePoisoned)?
@@ -1577,6 +1580,7 @@ pub mod engine {
                 }
                 let generation = state.generation;
                 drop(state);
+                let claim = crate::transaction::diagnostic::Span::start("execute_claim_prepared");
                 let prepared = self
                     .prepared_transactions
                     .lock()
@@ -1588,6 +1592,7 @@ pub mod engine {
                             "transaction preparation 不存在或已经消费",
                         )
                     })?;
+                claim.finish();
                 Ok((generation, prepared))
             })();
             Box::pin(async move {
@@ -1612,17 +1617,19 @@ pub mod engine {
                     if let Some(cancellation) = cancellation {
                         cancellation.ensure_active()?;
                     }
-                    let sign_mode = self.wallet_account_sign_mode(source).await?;
-                    self.history_service()?
+                    use crate::transaction::diagnostic;
+                    let sign_mode = diagnostic::measure(
+                        "execute_wallet_sign_mode", self.wallet_account_sign_mode(source),
+                    ).await?;
+                    diagnostic::measure("sign_history_preflight", self.history_service()?
                         .preflight_execution_before_signing(
-                            source,
-                            prepared.call_data().len(),
-                            prepared.signed_extrinsic_len(),
-                        )
-                        .await?;
+                            source, prepared.call_data().len(), prepared.signed_extrinsic_len(),
+                        )).await?;
                     // 同一随机标识贯穿准备、执行与历史，观察者可精确关联本次签名。 / The same random identification runs through preparation, execution and history, and the observer can accurately associate this signature.
                     let execution_id = TransactionExecutionId::try_new(preparation_id.into_bytes())?;
+                    let create_intent = diagnostic::Span::start("execute_signing_intent");
                     let intent = prepared.signing_intent()?;
+                    create_intent.finish();
                     if let Some(cancellation) = cancellation {
                         cancellation.ensure_active()?;
                     }
@@ -2448,11 +2455,10 @@ pub mod engine {
         /// crosses the Engine boundary.
         pub fn sign_wallet_intent(&self, intent: SigningIntent) -> EngineFuture<'_, SigningCompletion> {
             Box::pin(async move {
-                match self
-                    .wallet_service()?
-                    .account_sign_mode(intent.account_id())
-                    .await?
-                {
+                use crate::transaction::diagnostic;
+                match diagnostic::measure("hot_wallet_sign_mode",
+                    self.wallet_service()?.account_sign_mode(intent.account_id()),
+                ).await? {
                     Some(WalletSignMode::Hot) => {}
                     Some(WalletSignMode::Cold) => {
                         return Err(EngineError::contract(
@@ -2485,7 +2491,10 @@ pub mod engine {
                         .cloned()
                         .ok_or_else(|| component_missing("encrypted_secret_blob_store"))?,
                 );
-                let signature = service.sign_intent_guarded(&intent, &|| Ok(())).await?;
+                let signature = diagnostic::measure("hot_sign",
+                    service.sign_intent_guarded(&intent, &|| Ok(())),
+                ).await?;
+                let verify = diagnostic::Span::start("hot_verify_signature");
                 let message = crate::sign::signing_message_for_account(
                     intent.account_id(),
                     intent.payload(),
@@ -2499,11 +2508,9 @@ pub mod engine {
                         "热钱包签名未通过原账户和冻结 transform 复核",
                     ));
                 }
-                Ok(SigningCompletion::new(
-                    intent.account_id(),
-                    intent.payload_hash()?,
-                    signature,
-                ))
+                let completed = SigningCompletion::new(intent.account_id(), intent.payload_hash()?, signature);
+                verify.finish();
+                Ok(completed)
             })
         }
 
@@ -22528,6 +22535,7 @@ pub mod abi {
                 cancellation,
                 operation: Box::new(operation),
             });
+            crate::transaction::diagnostic::point("abi_enqueue", format_args!("request_id={request_id}"));
             if let Err(error) = executor.sender.try_send(job) {
                 runtime.reject_request(request_id);
                 let (code, message) = match error {
@@ -22604,6 +22612,7 @@ pub mod abi {
                         continue;
                     }
                 };
+                crate::transaction::diagnostic::point("abi_dequeue", format_args!("request_id={}", job.request_id));
                 mark_request_point(RequestPoint::Admission);
                 let outcome = crate::abi::error::catch_native_panic(|| {
                     (job.operation)(&job.runtime, job.request_id, job.cancellation)
@@ -22616,6 +22625,11 @@ pub mod abi {
                         }),
                     ))
                 });
+                if crate::transaction::diagnostic::enabled() {
+                    crate::transaction::diagnostic::point("abi_operation_return", format_args!(
+                        "request_id={} success={}", job.request_id, outcome.is_ok(),
+                    ));
+                }
                 job.runtime.complete_request(job.request_id, outcome);
             }
         }

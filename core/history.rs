@@ -104,10 +104,14 @@ impl TransactionHistoryService {
         call_data_bytes: usize,
         signed_extrinsic_bytes: usize,
     ) -> Result<(), EngineError> {
+        use crate::transaction::diagnostic;
+        let wait = diagnostic::Span::start("sign_history_gate_wait");
         let _guard = history_mutation_gate().lock().await;
-        let index = self.index().await?;
-        self.require_no_open_account_or_duplicate_hash(index, account_id, None)
-            .await?;
+        wait.finish();
+        let index = diagnostic::measure("sign_history_index", self.index()).await?;
+        diagnostic::measure("sign_history_open_check",
+            self.require_no_open_account_or_duplicate_hash(index, account_id, None),
+        ).await?;
         let candidate_weight = TransactionExecutionRecord::try_durable_weight_for_lengths(
             call_data_bytes,
             signed_extrinsic_bytes,
@@ -954,23 +958,18 @@ impl FinalizedHistoryRuntime {
         candidates: &BTreeSet<TransactionExecutionId>,
         guard: &dyn FinalizedHistoryRunGuard,
     ) -> Result<(), EngineError> {
+        use crate::transaction::diagnostic::Span;
         guard.ensure_current()?;
-        let runtime = cancellable_chain(
-            self.chain_client.get_finalized_runtime_context_at(block),
-            guard,
-        )
-        .await??;
-        let body = cancellable_chain(
-            self.chain_client.get_finalized_block_extrinsics_at(block),
-            guard,
-        )
-        .await??;
-        let events = cancellable_chain(
-            self.chain_client
-                .get_finalized_storage_at(block, SYSTEM_EVENTS_STORAGE_KEY.to_vec()),
-            guard,
-        )
-        .await??;
+        let subject = || format!("block_height={} block_hash=0x{}", block.number(), hex::encode(block.hash().as_bytes()));
+        let runtime = Span::subject("background_finalized_runtime", subject).observe(async {
+            Ok::<_, EngineError>(cancellable_chain(self.chain_client.get_finalized_runtime_context_at(block), guard).await??)
+        }).await?;
+        let body = Span::subject("background_finalized_body", subject).observe(async {
+            Ok::<_, EngineError>(cancellable_chain(self.chain_client.get_finalized_block_extrinsics_at(block), guard).await??)
+        }).await?;
+        let events = Span::subject("background_system_events", subject).observe(async {
+            Ok::<_, EngineError>(cancellable_chain(self.chain_client.get_finalized_storage_at(block, SYSTEM_EVENTS_STORAGE_KEY.to_vec()), guard).await??)
+        }).await?;
         guard.ensure_current()?;
 
         let mut decoded_body = Vec::with_capacity(body.len());
@@ -1007,7 +1006,10 @@ impl FinalizedHistoryRuntime {
             match matches.as_slice() {
                 [] => {}
                 [(index, extrinsic)] => {
-                    crate::transaction::diagnostic::event("history_exact_inclusion");
+                    let inclusion = Span::subject("history_exact_inclusion", || format!(
+                        "{} execution_id=0x{} tx_hash=0x{} index={index}", subject(),
+                        hex::encode(record.execution_id().as_bytes()), hex::encode(record.transaction_hash().as_bytes()),
+                    ));
                     let conclusion = verify_transaction_outcome(TransactionEvidence {
                         block: block.verified(),
                         runtime_context: &runtime,
@@ -1030,6 +1032,7 @@ impl FinalizedHistoryRuntime {
                             HistoryTransactionStatus::Execution(conclusion),
                         )
                         .await?;
+                    inclusion.finish();
                 }
                 _ => {
                     return Err(integrity(

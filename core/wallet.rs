@@ -10996,6 +10996,9 @@ pub(crate) mod host {
                 let host_context = vault.0.context as usize;
                 let (code, dek) = bridge
                     .call_unwrap_dek(|operation_id, output, sdk_context, complete| {
+                        crate::transaction::diagnostic::point("vault_host_dispatch",
+                            format_args!("host_operation_id={operation_id}"),
+                        );
                         // 操作号已保留但尚未派发；拒绝会走原 settle_production_dispatch 回收 pending/DEK。 / The operation number has been kept but not yet distributed; if you refuse, you will go to the original settle_production_dispatch to recover pending/DEK.
                         if let Some(authorizing) = authorizing.as_ref() {
                             let status = authorizing(operation_id);
