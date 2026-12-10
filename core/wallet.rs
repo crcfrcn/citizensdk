@@ -5938,6 +5938,9 @@ mod tests {
                 .unwrap();
             view.release_work().unwrap();
             assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), before_auth);
+            assert_eq!(view.take_notification().unwrap(), Some(Ok(())));
+            assert!(view.take_completion().unwrap().is_none());
+            view.finish_notification().unwrap();
             assert!(view.take_notification().unwrap().is_none());
             assert!(view.take_completion().unwrap().is_none());
             assert!(engine.dispose().is_err());
@@ -12716,8 +12719,8 @@ pub mod abi {
 
     /// 所有回调都在注册表和 Core 通知锁之外执行；通知本身算在生命周期排空中。 / Execute every callback outside registry and Core notification locks; notification itself counts toward lifecycle draining.
     fn pump_private_key_view(slot: &Arc<PrivateKeyViewSlot>) -> FfiResult<()> {
-        if let Some(outcome) = slot.core.take_notification()? {
-            let code = outcome.map_or_else(
+        while let Some(notification) = slot.core.take_notification()? {
+            let code = notification.map_or_else(
                 |error| FfiError::from(error).code,
                 |_| CitizenSdkErrorCode::Ok,
             );

@@ -6,13 +6,24 @@ import UIKit
 internal enum ApplePlatform {
     @MainActor
     static var allowsScreenDelivery: Bool {
-        UIApplication.shared.applicationState == .active && !UIScreen.main.isCaptured
+        UIApplication.shared.applicationState == .active && screenAvailable
+    }
+
+    @MainActor
+    static var canWaitForScreenDelivery: Bool {
+        UIApplication.shared.applicationState == .inactive && screenAvailable
+    }
+
+    @MainActor
+    private static var screenAvailable: Bool {
+        UIApplication.shared.isProtectedDataAvailable && !UIScreen.main.isCaptured
     }
 
     @MainActor
     static var screenChanges: [(Notification.Name, ScreenSecurity.Change)] {
         [
             (UIApplication.willResignActiveNotification, .inactive),
+            (UIApplication.didBecomeActiveNotification, .active),
             (UIApplication.didEnterBackgroundNotification, .background),
             (UIApplication.protectedDataWillBecomeUnavailableNotification, .background),
             (UIScreen.capturedDidChangeNotification, .capture),

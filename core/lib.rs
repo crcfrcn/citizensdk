@@ -3707,7 +3707,8 @@ pub mod engine {
         ui_finished: bool,
         working: bool,
         displayed: bool,
-        notified: bool,
+        ready_notified: bool,
+        outcome_notified: bool,
         notifying: bool,
         completed: bool,
         outcome: Option<Result<(), EngineError>>,
@@ -3788,7 +3789,7 @@ pub mod engine {
             Ok(())
         }
 
-        /// prepare 成功保持静默；确认到达后才进入认证，认证 future 不参与 drop 式取消。 / Prepare successfully remains silent; only enter the authentication after confirming the arrival, and the authentication future does not participate in the drop cancellation.
+        /// 准备只绑定账户；确认后才进入认证，认证 future 不参与 drop 式取消。 / Preparation only binds the account. Authentication starts after confirmation and drains even on cancellation.
         pub async fn run_work(
             &self,
             display: impl FnOnce(&[u8]) -> Result<(), EngineError>,
@@ -3873,18 +3874,23 @@ pub mod engine {
             Ok(())
         }
 
-        /// 唯一无秘密阶段通知；回调自身也计入排空，允许 settled 内安全调用 finish。 / The sole secret-free phase notification; the callback itself counts toward draining so finish can safely be called within settled.
+        /// 就绪和查看结果分别通知一次。回调在途时，后续通知和终态均须等待。 / Readiness and the reveal outcome each notify once. Pending callbacks serialize later notifications and completion.
         pub fn take_notification(&self) -> Result<Option<Result<(), EngineError>>, EngineError> {
             let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
-            if state.notified {
+            if state.notifying || state.outcome_notified {
                 return Ok(None);
             }
-            let Some(outcome) = state.outcome.clone() else {
+            let notification = if let Some(outcome) = state.outcome.clone() {
+                state.outcome_notified = true;
+                outcome
+            } else if state.bound.is_some() && !state.ready_notified && !state.revoked {
+                state.ready_notified = true;
+                Ok(())
+            } else {
                 return Ok(None);
             };
-            state.notified = true;
             state.notifying = true;
-            Ok(Some(outcome))
+            Ok(Some(notification))
         }
 
         pub fn finish_notification(&self) -> Result<(), EngineError> {
@@ -3901,7 +3907,7 @@ pub mod engine {
                 || !state.ui_finished
                 || state.working
                 || state.notifying
-                || !state.notified
+                || !state.outcome_notified
             {
                 return Ok(None);
             }

@@ -643,7 +643,8 @@ typedef struct citizensdk_wallet_input_validation_v1 {
 } citizensdk_wallet_input_validation_v1_t;
 
 /* 显式私钥查看的无UI接收者；receive仅同步借用32字节，context存续到request真实终态。 / The explicit private key view of the no-UI receiver; receive only borrows 32 bytes synchronously, and the context survives to the real end state of the request.
- * settled是阶段通知而非生命周期结束；回调不能等待UI线程或反调Core。 / Settled is a stage notification, not the end of lifecycle; the callback cannot wait for the UI thread or reverse Core.
+ * settled先报告账户准备结果，reveal后再报告查看结果；两者都不是request终态。 / Settled reports preparation first and then the reveal outcome; neither completes the request.
+ * 回调不得等待UI线程；settled可以请求finish，回调返回后才计入排空。 / Callbacks must not wait for the UI thread. Settled can request finish and counts as in flight until it returns.
  * authorizing只关联真实设备操作，不代替设备授权或直接交付私钥。 / Authorizing is only associated with real device operation, and does not replace device authorization or directly deliver private key. */
 typedef struct citizensdk_private_key_receiver_v1 {
   uint32_t struct_size;

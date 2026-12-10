@@ -746,15 +746,27 @@ private final class BundleMarker: NSObject {}
 /// 将系统屏幕状态通知转给宿主，统一管理观察者的生命周期。
 @MainActor
 internal final class ScreenSecurity {
-    enum Change: Sendable { case inactive, background, capture }
+    enum Change: Sendable { case inactive, active, background, capture }
     private var tokens: [NSObjectProtocol] = []
 
     var allowsDelivery: Bool { ApplePlatform.allowsScreenDelivery }
+    var canWaitForDelivery: Bool {
+        #if os(iOS)
+        ApplePlatform.canWaitForScreenDelivery
+        #else
+        false
+        #endif
+    }
 
     init(changed: @escaping @MainActor @Sendable (Change) -> Void) {
         for (name, value) in ApplePlatform.screenChanges {
             tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                #if os(iOS)
+                // 通知已在主队列。立即核对本次认证，避免异步等待时认证上下文已释放。
+                MainActor.assumeIsolated { changed(value) }
+                #else
                 Task { @MainActor in changed(value) }
+                #endif
             })
         }
     }
@@ -3230,6 +3242,8 @@ public final class CitizenSDKPrivateKey {
     private var ending = false
     private var completed = false
     private var security: ScreenSecurity?
+    private var authenticationInactive = false
+    private var foregroundWait: Task<Void, Never>?
     private let ended: @Sendable (CitizenSDKPrivateKey) -> Void
 
     internal init(owner: Core, accountID: Data,
@@ -3247,10 +3261,7 @@ public final class CitizenSDKPrivateKey {
             Task { @MainActor [self] in self.finalize(result) }
         }
         security = ScreenSecurity { [weak self] change in
-            guard let self else { return }
-            if change == .inactive, let id = self.receiver.authenticationID,
-               self.owner.isPrivateKeyAuthenticationActive(id) { return }
-            self.requestClose()
+            self?.screenChanged(change)
         }
     }
 
@@ -3263,12 +3274,11 @@ public final class CitizenSDKPrivateKey {
             try owner.revealPrivateKeyView(secretID)
             try await revealed.value()
             guard !ending, security?.allowsDelivery == true else {
-                requestClose()
                 throw CitizenSDKError(.cancelled, "private key delivery was revoked")
             }
             return try receiver.copyBytes()
         } catch {
-            requestClose()
+            revokeDelivery()
             throw error
         }
     }
@@ -3284,8 +3294,7 @@ public final class CitizenSDKPrivateKey {
     }
 
     public func close() async throws {
-        ending = true
-        receiver.clear()
+        stopDelivery()
         if let operationID = receiver.authenticationID { owner.cancelPrivateKeyAuthentication(operationID) }
         while !completed {
             do {
@@ -3305,25 +3314,79 @@ public final class CitizenSDKPrivateKey {
         Task { @MainActor [self] in try? await self.close() }
     }
 
+    private func stopDelivery() {
+        ending = true
+        foregroundWait?.cancel()
+        foregroundWait = nil
+        receiver.clear()
+    }
+
+    private func revokeDelivery() {
+        guard !ending else { return }
+        // 先同步撤销交付，随后等待实际授权和 Core 回调排空。
+        stopDelivery()
+        requestClose()
+    }
+
+    private func screenChanged(_ change: ScreenSecurity.Change) {
+        guard !ending else { return }
+        switch change {
+        case .inactive:
+            if stage == 2, let id = receiver.authenticationID,
+               owner.isPrivateKeyAuthenticationActive(id) {
+                authenticationInactive = true
+            } else {
+                revokeDelivery()
+            }
+        case .active:
+            authenticationInactive = false
+            guard foregroundWait != nil else { return }
+            if security?.allowsDelivery == true { deliver() }
+            else { revokeDelivery() }
+        case .background, .capture:
+            revokeDelivery()
+        }
+    }
+
+    private func deliver() {
+        if foregroundWait != nil { TransferDiagnostics.event("apple_private_key_foreground_ready", "") }
+        foregroundWait?.cancel()
+        foregroundWait = nil
+        stage = 3
+        revealed.complete(.success(()))
+    }
+
     private func settled(_ code: Int32) {
         guard !ending else { return }
         guard code == 0 else {
             let error = CitizenSDKError(.checked(code), "private key authorization failed")
             ready.complete(.failure(error)); revealed.complete(.failure(error))
-            requestClose()
+            revokeDelivery()
             return
         }
         if stage == 0 { stage = 1; ready.complete(.success(())) }
         else if stage == 2 {
-            guard security?.allowsDelivery == true else { requestClose(); return }
-            stage = 3
-            revealed.complete(.success(()))
+            if security?.allowsDelivery == true {
+                deliver()
+            } else if authenticationInactive, security?.canWaitForDelivery == true {
+                // 同一次 Face ID 已成功。iOS 恢复前台前，秘密仍由 SDK 持有。
+                guard foregroundWait == nil else { return }
+                TransferDiagnostics.event("apple_private_key_foreground_wait", "")
+                foregroundWait = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+                    catch { return }
+                    TransferDiagnostics.event("apple_private_key_foreground_timeout", "")
+                    self?.revokeDelivery()
+                }
+            } else {
+                revokeDelivery()
+            }
         }
     }
 
     private func finalize(_ result: Result<Void, Error>) {
         guard !completed else { return }
-        completed = true; ending = true; receiver.clear()
+        completed = true; stopDelivery()
         security?.finish(); security = nil
         let error: Error
         switch result {
