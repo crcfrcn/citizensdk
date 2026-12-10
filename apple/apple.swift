@@ -6,6 +6,7 @@ import Foundation
 internal import CitizenSDKInternal
 import SQLite3
 import Darwin
+import OSLog
 
 private enum TransferDiagnostics {
     static let enabled = ProcessInfo.processInfo.environment["CITIZENSDK_TRANSACTION_DIAGNOSTICS"] == "1"
@@ -3232,6 +3233,7 @@ internal final class PrivateKeyReceiver: @unchecked Sendable {
 /// 无窗口私钥资源。阶段通知不结束请求；close必须等待实际认证及Core回调排空。 / Windowless private-key resource. Phase notifications do not finish the request; close must await actual authentication and Core callback draining.
 @MainActor
 public final class CitizenSDKPrivateKey {
+    private static let foregroundLog = Logger(subsystem: "org.citizen.sdk", category: "private-key-view")
     private let owner: Core
     private let receiver = PrivateKeyReceiver()
     private let secretID: UInt64
@@ -3339,17 +3341,19 @@ public final class CitizenSDKPrivateKey {
                 revokeDelivery()
             }
         case .active:
-            authenticationInactive = false
-            guard foregroundWait != nil else { return }
-            if security?.allowsDelivery == true { deliver() }
-            else { revokeDelivery() }
+            if security?.allowsDelivery == true {
+                authenticationInactive = false
+                if foregroundWait != nil { deliver() }
+            } else if foregroundWait != nil, security?.canWaitForDelivery != true {
+                revokeDelivery()
+            }
         case .background, .capture:
             revokeDelivery()
         }
     }
 
     private func deliver() {
-        if foregroundWait != nil { TransferDiagnostics.event("apple_private_key_foreground_ready", "") }
+        if foregroundWait != nil { Self.foregroundLog.notice("private_key_foreground_ready") }
         foregroundWait?.cancel()
         foregroundWait = nil
         stage = 3
@@ -3371,12 +3375,17 @@ public final class CitizenSDKPrivateKey {
             } else if authenticationInactive, security?.canWaitForDelivery == true {
                 // 同一次 Face ID 已成功。iOS 恢复前台前，秘密仍由 SDK 持有。
                 guard foregroundWait == nil else { return }
-                TransferDiagnostics.event("apple_private_key_foreground_wait", "")
+                Self.foregroundLog.notice("private_key_foreground_wait")
                 foregroundWait = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+                    do { try await Task.sleep(nanoseconds: 5_000_000_000) }
                     catch { return }
-                    TransferDiagnostics.event("apple_private_key_foreground_timeout", "")
-                    self?.revokeDelivery()
+                    guard let self, !self.ending, self.foregroundWait != nil else { return }
+                    Self.foregroundLog.notice("private_key_foreground_timeout")
+                    self.revealed.complete(.failure(CitizenSDKError(
+                        .timeout, "Private key view timed out waiting for the app to become active",
+                        stage: .authentication
+                    )))
+                    self.revokeDelivery()
                 }
             } else {
                 revokeDelivery()

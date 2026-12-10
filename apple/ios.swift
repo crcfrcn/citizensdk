@@ -24,6 +24,7 @@ internal enum ApplePlatform {
         [
             (UIApplication.willResignActiveNotification, .inactive),
             (UIApplication.didBecomeActiveNotification, .active),
+            (UIScene.didActivateNotification, .active),
             (UIApplication.didEnterBackgroundNotification, .background),
             (UIApplication.protectedDataWillBecomeUnavailableNotification, .background),
             (UIScreen.capturedDidChangeNotification, .capture),
