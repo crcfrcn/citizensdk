@@ -625,11 +625,12 @@ pub struct AccountIdCode {
     pub account_id: AccountId32,
 }
 
-/// 原用户码仅声明CID与账户；真实链上绑定由对应能力核验，解析不把声明当作认证。 / The original user code only declares CID and account; the real chain binding is verified by the corresponding ability, and the resolution does not regard the declaration as authentication.
+/// 用户码记录公民 App 用户的 CID 及其身份登记链。
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UserContactCode {
     pub cid_number: String,
-    pub account_id: AccountId32,
+    pub chain_id: String,
+    pub genesis_hash: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -717,7 +718,7 @@ pub(crate) fn parse_at(raw: &str, now_epoch_seconds: u64) -> QrResult<QrCode> {
         ));
     }
     let kind = unsigned(envelope, "k")?;
-    // 承接原App现有k3/k4/k6，不重新定义wire；冷导入通过独立用途只接k5。 / Retain the original App k3/k4/k6 behavior without redefining the wire format; cold import accepts only k5 through a separate purpose.
+    // 固定码型由 QR_V1 注册表定义；端侧用途由 scan_purpose_mask 校验。
     match kind {
         1 => parse_sign_request(envelope, now_epoch_seconds),
         2 => parse_sign_response(envelope, now_epoch_seconds),
@@ -830,10 +831,11 @@ pub fn encode_document(input_json: &str) -> QrResult<Value> {
             })
         }
         3 => {
-            exact_keys(fields, &["kind", "cid_number", "account_id"])?;
+            exact_keys(fields, &["kind", "cid_number", "chain_id", "genesis_hash"])?;
             QrCode::UserContact(UserContactCode {
                 cid_number: string(fields, "cid_number")?.to_owned(),
-                account_id: account("account_id")?,
+                chain_id: string(fields, "chain_id")?.to_owned(),
+                genesis_hash: string(fields, "genesis_hash")?.to_owned(),
             })
         }
         4 => {
@@ -988,9 +990,7 @@ impl QrCode {
         match self {
             Self::SignRequest(_) => SigningRequest.bit() | GeneralScan.bit(),
             Self::SignResponse(_) => ExternalSignature.bit(),
-            Self::UserContact(_) => {
-                TransferRecipient.bit() | Contact.bit() | GeneralScan.bit() | AccountTarget.bit()
-            }
+            Self::UserContact(_) => Contact.bit() | GeneralScan.bit(),
             Self::UserTransfer(_) => TransferRecipient.bit() | GeneralScan.bit(),
             Self::AccountId(_) => {
                 ColdAccountImport.bit()
@@ -1027,7 +1027,7 @@ impl QrCode {
             }),
             Self::UserContact(v) => serde_json::json!({
                 "kind": 3, "canonical_text": v.encode()?, "cid_number": v.cid_number,
-                "account_id": v.account_id.to_string(),
+                "chain_id": v.chain_id, "genesis_hash": v.genesis_hash,
             }),
             Self::UserTransfer(v) => serde_json::json!({
                 "kind": 4, "canonical_text": v.encode()?, "request_id": v.request_id,
@@ -1135,9 +1135,25 @@ impl AccountIdCode {
 
 impl UserContactCode {
     pub fn encode(&self) -> QrResult<String> {
-        validate_cid(&self.cid_number)?;
+        self.validate()?;
         checked_json(serde_json::json!({"p": QR_V1, "k": 3,
-            "b": {"c": self.cid_number, "n": self.account_id.to_string()}}))
+            "b": {"c": self.cid_number, "chain_id": self.chain_id, "genesis_hash": self.genesis_hash}}))
+    }
+
+    fn validate(&self) -> QrResult<()> {
+        validate_cid(&self.cid_number)?;
+        if self.chain_id.is_empty() || self.chain_id.len() > 128
+            || !self.chain_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        {
+            return Err(invalid_field("链 ID 格式无效"));
+        }
+        if self.genesis_hash.len() != 66
+            || !self.genesis_hash.starts_with("0x")
+            || !self.genesis_hash.as_bytes()[2..].iter().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+        {
+            return Err(invalid_field("创世哈希格式无效"));
+        }
+        Ok(())
     }
 }
 
@@ -1254,13 +1270,14 @@ fn parse_sign_response(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCo
 fn parse_user_contact(envelope: &Map<String, Value>) -> QrResult<QrCode> {
     exact_keys(envelope, &["p", "k", "b"])?;
     let body = object(field(envelope, "b")?, "用户码body必须是对象")?;
-    exact_keys(body, &["c", "n"])?;
-    let cid_number = string(body, "c")?.to_owned();
-    validate_cid(&cid_number)?;
-    Ok(QrCode::UserContact(UserContactCode {
-        cid_number,
-        account_id: parse_account_text(string(body, "n")?)?,
-    }))
+    exact_keys(body, &["c", "chain_id", "genesis_hash"])?;
+    let code = UserContactCode {
+        cid_number: string(body, "c")?.to_owned(),
+        chain_id: string(body, "chain_id")?.to_owned(),
+        genesis_hash: string(body, "genesis_hash")?.to_owned(),
+    };
+    code.validate()?;
+    Ok(QrCode::UserContact(code))
 }
 
 fn parse_business_expiry(envelope: &Map<String, Value>, now: u64) -> QrResult<(String, u64)> {
@@ -1518,7 +1535,7 @@ mod tests {
     #[test]
     fn original_app_router_rejection_vectors_remain_closed_in_core() {
         let account = hex(&[7; 32]);
-        let contact = serde_json::json!({"p":"QR_V1","k":3,"b":{"c":"CID-7","n":account}});
+        let contact = serde_json::json!({"p":"QR_V1","k":3,"b":{"c":"CID-7","chain_id":"citizenchain-cn","genesis_hash":hex(&[7; 32])}});
         assert!(parse_at(&contact.to_string(), 99).is_ok());
         for bad in [
             serde_json::json!("5"),
@@ -1537,9 +1554,13 @@ mod tests {
             value["b"][extra] = "not-authoritative".into();
             assert!(parse_at(&value.to_string(), 99).is_err());
         }
-        let legacy = serde_json::json!({"p":"QR_V1","k":3,"b":{
-                "cid_number":"CID-7","cc58_address":"old-format","display_name":"name"}});
-        assert!(parse_at(&legacy.to_string(), 99).is_err());
+        for field in ["chain_id", "genesis_hash"] {
+            let mut value = contact.clone();
+            value["b"].as_object_mut().unwrap().remove(field);
+            assert!(parse_at(&value.to_string(), 99).is_err());
+            value["b"][field] = " ".into();
+            assert!(parse_at(&value.to_string(), 99).is_err());
+        }
         for cid in ["\u{200b}CID-7", "\u{200b}\u{200b}"] {
             let mut value = contact.clone();
             value["b"]["c"] = cid.into();
@@ -1581,12 +1602,12 @@ mod tests {
     #[test]
     fn document_encoding_preserves_original_fields_and_explicit_deadline() {
         let contact =
-            serde_json::json!({"kind": 3, "cid_number": "CID-7", "account_id": hex(&[7; 32])});
+            serde_json::json!({"kind": 3, "cid_number": "CID-7", "chain_id": "citizenchain-cn", "genesis_hash": hex(&[7; 32])});
         let document = encode_document(&contact.to_string()).unwrap();
         let raw: Value = serde_json::from_str(document["canonical_text"].as_str().unwrap()).unwrap();
         assert_eq!(
             raw,
-            serde_json::json!({"p":"QR_V1","k":3,"b":{"c":"CID-7","n":hex(&[7;32])}})
+            serde_json::json!({"p":"QR_V1","k":3,"b":{"c":"CID-7","chain_id":"citizenchain-cn","genesis_hash":hex(&[7;32])}})
         );
         let request = serde_json::json!({"kind":1,"request_id":null,"request_id_prefix":"data-key-",
                 "expires_at":"100","action":10,"signer_account_id":null,"review_payload":"0x0102"});
@@ -1612,7 +1633,7 @@ mod tests {
         invalid = request;
         invalid["request_id"] = "0123456789abcdef".into();
         assert!(encode_document(&invalid.to_string()).is_err());
-        assert!(encode_document(r#"{"kind":3,"kind":3,"cid_number":"C","account_id":"bad"}"#).is_err());
+        assert!(encode_document(r#"{"kind":3,"kind":3,"cid_number":"C","chain_id":"citizenchain-cn","genesis_hash":"bad"}"#).is_err());
         assert!(
             encode_document(&serde_json::json!({"kind":5,"account_id":hex(&[7;32])}).to_string())
                 .is_err()
@@ -1746,9 +1767,9 @@ mod tests {
     }
 
     #[test]
-    fn original_business_codes_round_trip_without_changing_wire_fields() {
+    fn contact_and_transfer_codes_round_trip_with_separate_purposes() {
         let account = format!("0x{}", "07".repeat(32));
-        let contact = format!(r#"{{"p":"QR_V1","k":3,"b":{{"c":"CID-7","n":"{account}"}}}}"#);
+        let contact = serde_json::json!({"p":"QR_V1","k":3,"b":{"c":"CID-7","chain_id":"citizenchain-cn","genesis_hash":hex(&[7;32])}}).to_string();
         let transfer = format!(
             r#"{{"p":"QR_V1","k":4,"i":"original-id","e":100,"b":{{"n":"{account}","v":"1.25","t":"TEST","m":"原备注","l":"BANK-7"}}}}"#
         );
@@ -1761,16 +1782,17 @@ mod tests {
                 serde_json::from_str::<Value>(encoded).unwrap()
             );
             assert!(!parsed.permits(QrScanPurpose::ColdAccountImport));
-            assert!(parsed.permits(QrScanPurpose::TransferRecipient));
             assert!(parsed.permits(QrScanPurpose::GeneralScan));
             assert_eq!(
                 normalized["scan_purpose_mask"],
                 Value::from(parsed.scan_purpose_mask())
             );
         }
-        assert!(parse_at(&contact, 99)
-            .unwrap()
-            .permits(QrScanPurpose::AccountTarget));
+        let scanned = parse_at(&contact, 99).unwrap();
+        assert!(scanned.permits(QrScanPurpose::Contact));
+        assert!(!scanned.permits(QrScanPurpose::TransferRecipient));
+        assert!(!scanned.permits(QrScanPurpose::AccountTarget));
+        assert!(parse_at(&transfer, 99).unwrap().permits(QrScanPurpose::TransferRecipient));
         assert!(!parse_at(&transfer, 99)
             .unwrap()
             .permits(QrScanPurpose::AccountTarget));
@@ -1805,7 +1827,8 @@ mod tests {
             }),
             QrCode::UserContact(UserContactCode {
                 cid_number: "CID-7".into(),
-                account_id: AccountId32::from_bytes([7; 32]),
+                chain_id: "citizenchain-cn".into(),
+                genesis_hash: hex(&[7; 32]),
             }),
             QrCode::UserTransfer(UserTransferCode {
                 request_id: "original-id".into(),
@@ -1822,7 +1845,7 @@ mod tests {
         ];
         assert_eq!(
             codes.map(|code| code.scan_purpose_mask()),
-            [80, 8, 198, 66, 195]
+            [80, 8, 68, 66, 195]
         );
     }
 

@@ -1469,8 +1469,8 @@ public struct CitizenQRContent: Sendable, CustomStringConvertible {
             "current_account_id": currentAccountID as Any? ?? NSNull(),
             "current_account_signature": currentAccountSignature.map(codecHex) as Any? ?? NSNull()])
     }
-    public static func userContact(cidNumber: String, accountID: String) throws -> Self {
-        try Self(fields: ["kind": 3, "cid_number": cidNumber, "account_id": accountID])
+    public static func userContact(cidNumber: String, chainID: String, genesisHash: String) throws -> Self {
+        try Self(fields: ["kind": 3, "cid_number": cidNumber, "chain_id": chainID, "genesis_hash": genesisHash])
     }
     public static func userTransfer(requestID: String, expiresAt: UInt64, accountID: String,
                                     amount: String, symbol: String, memo: String, bankCIDNumber: String) throws -> Self {
@@ -1636,7 +1636,7 @@ public struct CitizenQRDocument: Sendable, Equatable {
                          signerAccountID: String?, reviewPayload: String)
         case signResponse(requestID: String, expiresAt: UInt64, signerAccountID: String, signature: String)
         case accountID(String)
-        case userContact(cidNumber: String, accountID: String)
+        case userContact(cidNumber: String, chainID: String, genesisHash: String)
         case userTransfer(requestID: String, expiresAt: UInt64, accountID: String,
                           amount: String, symbol: String, memo: String, bankCIDNumber: String)
     }
@@ -1682,7 +1682,7 @@ public struct CitizenQRDocument: Sendable, Equatable {
                 signerAccountID: try value.hex(value.signer_account_id, count: 32),
                 signature: try value.signatureHex(value.signature))
         case 5: content = .accountID(try value.hex(value.account_id, count: 32))
-        case 3: content = .userContact(cidNumber: try value.required(value.cid_number), accountID: try value.hex(value.account_id, count: 32))
+        case 3: content = .userContact(cidNumber: try value.required(value.cid_number), chainID: try value.required(value.chain_id), genesisHash: try value.hex(value.genesis_hash, count: 32))
         case 4: content = .userTransfer(requestID: try value.required(value.request_id), expiresAt: try value.required(value.expires_at),
             accountID: try value.hex(value.account_id, count: 32), amount: try value.required(value.amount),
             symbol: try value.required(value.symbol), memo: try value.required(value.memo), bankCIDNumber: try value.required(value.bank_cid_number))
@@ -1697,6 +1697,8 @@ internal struct QrProjection: Decodable {
     let canonical_text: String
     let scan_purpose_mask: UInt8
     let cid_number: String?
+    let chain_id: String?
+    let genesis_hash: String?
     let amount: String?
     let symbol: String?
     let memo: String?

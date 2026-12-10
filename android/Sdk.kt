@@ -1588,8 +1588,8 @@ class CitizenQrContent internal constructor(internal val inputJson: String) {
             content("kind" to 2, "request_id" to requestId, "expires_at" to expiresAt.toString(),
                 "signer_account_id" to signerAccountId, "signature" to hex(signature),
                 "current_account_id" to currentAccountId, "current_account_signature" to currentAccountSignature?.let(::hex))
-        fun userContact(cidNumber: String, accountId: String) =
-            content("kind" to 3, "cid_number" to cidNumber, "account_id" to accountId)
+        fun userContact(cidNumber: String, chainId: String, genesisHash: String) =
+            content("kind" to 3, "cid_number" to cidNumber, "chain_id" to chainId, "genesis_hash" to genesisHash)
         fun userTransfer(requestId: String, expiresAt: ULong, accountId: String, amount: String,
                          symbol: String, memo: String, bankCidNumber: String) =
             content("kind" to 4, "request_id" to requestId, "expires_at" to expiresAt.toString(),
@@ -1682,7 +1682,7 @@ class CitizenQrDocument internal constructor(
             val signerAccountId: String, val signature: String,
             val currentAccountId: String? = null, val currentAccountSignature: String? = null) : Content()
         data class AccountId(val accountId: String) : Content()
-        data class UserContact(val cidNumber: String, val accountId: String) : Content()
+        data class UserContact(val cidNumber: String, val chainId: String, val genesisHash: String) : Content()
         data class UserTransfer(val requestId: String, val expiresAt: Long, val accountId: String,
             val amount: String, val symbol: String, val memo: String, val bankCidNumber: String) : Content()
     }
@@ -1705,7 +1705,7 @@ class CitizenQrDocument internal constructor(
                         check(value.has("current_account_id") && value.has("current_account_signature"))
                         check((it.currentAccountId == null) == (it.currentAccountSignature == null))
                     }
-                3 -> Content.UserContact(value.text("cid_number"), value.hex("account_id", 32))
+                3 -> Content.UserContact(value.text("cid_number"), value.text("chain_id"), value.hex("genesis_hash", 32))
                 4 -> Content.UserTransfer(value.text("request_id"), value.expiration(), value.hex("account_id", 32),
                     value.text("amount"), value.text("symbol"), value.text("memo"), value.text("bank_cid_number"))
                 5 -> Content.AccountId(value.hex("account_id", 32))
