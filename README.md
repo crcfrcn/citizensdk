@@ -41,4 +41,4 @@ Windows 工作流默认只构建和验收。指定 `publish: true` 可在验收�
 
 Android 和 Apple SDK 提供按次、续费签约和终止的类型化准备接口，通过既有交易执行和冷热签完成提交。C ABI 的 `citizensdk_citizenpay` 使用 `{"genesisHash":"0x…","action":{…}}`，三种交易分别使用 `payOnce`、`startRecurring`、`terminate`。金额为本链最小单位的十进制字符串，签约期次 0 为首付款。
 
-使用 `agreement`、`payment`、`recipient` 或 `agreements` 查询已验证最终块状态；`agreements` 续页携带上页返回的最终块锚点和游标。查询返回实际到账结果，签约交易的最终确认另由交易执行接口报告。第三方宿主接入示例位于 `core/examples/citizenpay_third_party.rs`。
+使用 `agreement`、`payment`、`recipient` 或 `agreements` 查询已验证最终块状态；`agreements` 续页携带上页返回的最终块锚点和游标。查询返回实际到账结果，签约交易的最终确认另由交易执行接口报告。

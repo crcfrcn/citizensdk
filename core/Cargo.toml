@@ -82,8 +82,3 @@ todo = "warn"
 [patch.crates-io]
 # CC58 地址注册表：固定依赖版本保证编码协议一致，发行链前缀由所选国家单文件确定。 / CC58 Address Registry: Fixed dependency version ensures that the coding protocol is consistent, and the prefix comes from the selected national file.
 cc58 = { git = "https://github.com/crcfrcn/cc58.git", rev = "56d8a30c86dc18b2ec3237307b2018531abaa54f" }
-
-[[example]]
-name = "citizenpay_third_party"
-path = "examples/citizenpay_third_party.rs"
-required-features = ["transactions"]
