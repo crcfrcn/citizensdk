@@ -4647,6 +4647,48 @@ pub mod abi {
     }
 
     #[no_mangle]
+    /// 复用已冻结交易句柄和最终块查询输出的公民付 ABI。
+    pub unsafe extern "C" fn citizensdk_citizenpay(
+        handle: CitizenSdkHandle,
+        request: CitizenSdkBytesView,
+        out_request_id: *mut CitizenSdkRequestId,
+    ) -> i32 {
+        #[cfg(not(feature = "transactions"))]
+        {
+            let _ = (handle, request, out_request_id);
+            ffi_status(|| Err(FfiError::new(CitizenSdkErrorCode::Unsupported, "CitizenPay unavailable")))
+        }
+        #[cfg(feature = "transactions")]
+        {
+            use crate::citizenpay::{Request, Response};
+            ffi_status(|| {
+                let runtime = ownership::get_instance(handle)?;
+                let request: Request = serde_json::from_slice(&copy_view(request, "CitizenPay request", 4096)?)
+                    .map_err(|_| FfiError::invalid("Invalid CitizenPay request"))?;
+                accept_and_write(runtime, out_request_id, move |runtime, _, _| {
+                    runtime.refresh_provider_capabilities()?;
+                    match runtime.drive(runtime.engine().citizenpay(request))?? {
+                        Response::Prepared(summary) => {
+                            let handle = match insert_prepared_transaction(runtime.handle(), summary) {
+                                Ok(handle) => handle,
+                                Err(error) => {
+                                    let _ = runtime.engine().cancel_prepared_transaction(summary.preparation_id());
+                                    return Err(error);
+                                }
+                            };
+                            Ok(ResultPayload::PreparedTransaction(PreparedTransactionPayload { handle, summary }))
+                        }
+                        Response::Finalized(value) => {
+                            let bytes = serde_json::to_vec(&value).map_err(|_| FfiError::internal("Cannot encode CitizenPay result"))?;
+                            Ok(ResultPayload::Storage(Some(bytes)))
+                        }
+                    }
+                })
+            })
+        }
+    }
+
+    #[no_mangle]
     /// 消耗绑定到一个冷交易执行的确切QR_V1响应。 / Consumes the exact QR_V1 response bound to one cold transaction execution.
     pub unsafe extern "C" fn citizensdk_transaction_execution_consume_qr_response(
         handle: CitizenSdkHandle,

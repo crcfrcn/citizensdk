@@ -3452,6 +3452,21 @@ jlong native_onchain_transfer(JNIEnv *env, jobject, jlong raw,
   });
 }
 
+jlong native_citizenpay(JNIEnv *env, jobject, jlong raw, jbyteArray input) {
+  auto bridge = bridge_from(env, raw);
+  std::vector<uint8_t> request;
+  if (input == nullptr || env->GetArrayLength(input) <= 0 ||
+      env->GetArrayLength(input) > 4096) {
+    throw_sdk(env, CITIZENSDK_ERROR_INVALID_ARGUMENT, "Invalid CitizenPay request size");
+    return 0;
+  }
+  if (bridge == nullptr || !take_bytes(env, input, &request))
+    return 0;
+  return begin_request(env, bridge, [&request](auto handle, auto *out) {
+    return citizensdk_citizenpay(handle, view(request), out);
+  });
+}
+
 jlong native_prepare_transaction(JNIEnv *env, jobject, jlong raw,
                                  jbyteArray source_bytes,
                                  jbyteArray call_data_bytes) {
@@ -4392,6 +4407,8 @@ const JNINativeMethod kMethods[] = {
     {const_cast<char *>("nativeOnchainTransfer"),
      const_cast<char *>("(J[B)J"),
      reinterpret_cast<void *>(native_onchain_transfer)},
+    {const_cast<char *>("nativeCitizenPay"), const_cast<char *>("(J[B)J"),
+     reinterpret_cast<void *>(native_citizenpay)},
     {const_cast<char *>("nativePrepareTransaction"),
      const_cast<char *>("(J[B[B)J"),
      reinterpret_cast<void *>(native_prepare_transaction)},

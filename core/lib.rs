@@ -1045,6 +1045,14 @@ pub mod engine {
             Ok(self.network()?.identity.genesis_hash())
         }
 
+        /// 准备公民付交易或返回同一最终块的付款事实。
+        #[cfg(feature = "chain")]
+        pub fn citizenpay(
+            &self, request: crate::citizenpay::Request,
+        ) -> EngineFuture<'_, crate::citizenpay::Response> {
+            Box::pin(async move { request.execute(self, self.network()?.cc58_prefix).await })
+        }
+
         /// 通过引擎功能读取提供商经过验证的最佳头 和生命周期门。 装订必须使用这种方法，而不是保留 或者暴露提供者本身。
         /// Read the provider's verified best head through the Engine capability
         /// and lifecycle gate. Bindings must use this method instead of retaining
@@ -13336,6 +13344,8 @@ pub mod chain {
 }
 #[path = "tx.rs"]
 pub mod transaction;
+#[cfg(feature = "chain")]
+pub mod citizenpay;
 pub mod wallet;
 pub mod store {
     //! 实现公开持久化、数据库键和错误转换，统一公开存储接口。 / Realize public persistence, database key and error conversion, and unify the public storage interface.
@@ -41133,6 +41143,7 @@ mod test_public_exports {
             "citizensdk_destroy",
             "citizensdk_encode_signing_payload",
             "citizensdk_onchain_transfer",
+            "citizensdk_citizenpay",
             "citizensdk_execute_prepared_transaction",
             "citizensdk_export_state",
             "citizensdk_get_account_nonce",

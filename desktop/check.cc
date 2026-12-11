@@ -1897,6 +1897,10 @@ citizensdk_wallet_input_validation_v1_t validation(uint32_t kind, const std::str
 }
 
 int main() {
+  citizensdk_request_id_t citizenpay_request = 0;
+  assert(citizensdk_citizenpay(0, view("{}"), &citizenpay_request) != CITIZENSDK_OK);
+  assert(citizenpay_request == 0);
+
   const auto empty = validation(1, "");
   assert(empty.reason == 0 && empty.position == UINT32_MAX);
   assert(validation(1, "public-test").reason == 0);

@@ -1329,6 +1329,13 @@ CITIZENSDK_API citizensdk_error_code_t
 citizensdk_prepared_transaction_release(
     citizensdk_handle_t handle,
     citizensdk_prepared_transaction_handle_t prepared_transaction);
+/* 公民付请求绑定 genesisHash。付款/签约/终止返回 PREPARED_TRANSACTION；
+ * 协议、期次、账户资格及分页查询返回带最终块锚点的 JSON STORAGE。
+ * Requests pin genesisHash. Writes return PREPARED_TRANSACTION; reads return
+ * JSON STORAGE with a verified finalized block anchor. */
+CITIZENSDK_API citizensdk_error_code_t citizensdk_citizenpay(
+    citizensdk_handle_t handle, citizensdk_bytes_view_t request,
+    citizensdk_request_id_t *out_request_id);
 /* Native on-chain transfer review, confirmation, cancellation and exact history lookup. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_onchain_transfer(
     citizensdk_handle_t handle, citizensdk_bytes_view_t request,

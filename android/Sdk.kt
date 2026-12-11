@@ -242,6 +242,7 @@ internal object Bindings {
     @JvmStatic external fun nativeQrDecodeLuminance(bridge: Long, data: ByteArray, width: Int, height: Int, rowStride: Int, all: Boolean): ByteArray
     @JvmStatic external fun nativeQrEncode(bridge: Long, text: ByteArray, scale: Int): ByteArray
     @JvmStatic external fun nativeOnchainTransfer(bridge: Long, request: ByteArray): Long
+    @JvmStatic external fun nativeCitizenPay(bridge: Long, request: ByteArray): Long
     @JvmStatic external fun nativePrepareTransaction(
         bridge: Long,
         source: ByteArray,
@@ -3211,6 +3212,60 @@ class CitizenSdk private constructor(
             // 同步入场失败不会消耗核心句柄。 / A synchronous admission failure does not consume the Core handle.
             preparedTransactions.putIfAbsent(preparationId, token)
             throw error
+        }
+    }
+
+    enum class CitizenPayInterval(val wire: String) { MONTHLY("monthly"), YEARLY("yearly") }
+    enum class CitizenPayParty(val wire: String) { PAYER("payer"), RECIPIENT("recipient") }
+    data class CitizenPayActor(val cid: String, val role: String) {
+        internal fun wire() = JSONObject().put("cid", cid).put("role", role)
+    }
+    data class CitizenPayTerms(
+        val payer: String, val recipient: String, val amount: java.math.BigInteger,
+        val authorizationId: String, val validUntilMs: Long, val actor: CitizenPayActor? = null,
+    ) {
+        internal fun wire() = JSONObject().put("payer", payer).put("recipient", recipient)
+            .put("amount", amount.toString()).put("authorizationId", authorizationId)
+            .put("validUntilMs", validUntilMs).put("actor", actor?.wire())
+    }
+
+    fun prepareCitizenPayOnce(genesisHash: String, signer: String, terms: CitizenPayTerms) =
+        prepareCitizenPay(genesisHash, JSONObject().put("op", "payOnce").put("signer", signer).put("terms", terms.wire()))
+
+    fun prepareCitizenPayRecurring(genesisHash: String, signer: String, terms: CitizenPayTerms, interval: CitizenPayInterval) =
+        prepareCitizenPay(genesisHash, JSONObject().put("op", "startRecurring").put("signer", signer)
+            .put("terms", terms.wire()).put("interval", interval.wire))
+
+    fun prepareCitizenPayTermination(genesisHash: String, signer: String, agreementId: String,
+        payer: String, recipient: String, party: CitizenPayParty, actor: CitizenPayActor? = null) =
+        prepareCitizenPay(genesisHash, JSONObject().put("op", "terminate").put("signer", signer)
+            .put("agreementId", agreementId).put("payer", payer).put("recipient", recipient)
+            .put("party", party.wire).put("actor", actor?.wire()))
+
+    fun getCitizenPayPayment(genesisHash: String, agreementId: String, period: Long) =
+        queryCitizenPay(genesisHash, JSONObject().put("op", "payment").put("agreementId", agreementId).put("period", period))
+
+    /** Prepare a CitizenPay payment, agreement, or termination for the existing signing flow. */
+    fun prepareCitizenPay(genesisHash: String, action: JSONObject): CompletableFuture<CitizenPreparedTransaction> {
+        val input = JSONObject().put("genesisHash", genesisHash).put("action", action)
+            .toString().toByteArray(Charsets.UTF_8)
+        return request({ call { Bindings.nativeCitizenPay(it, input) } }) { result ->
+            val prepared = result.value as CitizenPreparedTransaction
+            if (preparedTransactions.putIfAbsent(prepared.preparationId, prepared.nativeHandle) != null)
+                throw CitizenSdkException(CitizenSdkErrorCode.INTEGRITY, "Duplicate CitizenPay preparation")
+            prepared.release = { if (preparedTransactions.remove(prepared.preparationId, prepared.nativeHandle))
+                call { Bindings.nativeReleasePreparedTransaction(it, prepared.nativeHandle) } }
+            result.keep()
+            prepared
+        }
+    }
+
+    /** Read a CitizenPay result together with its verified finalized block. */
+    fun queryCitizenPay(genesisHash: String, action: JSONObject): CompletableFuture<JSONObject> {
+        val input = JSONObject().put("genesisHash", genesisHash).put("action", action)
+            .toString().toByteArray(Charsets.UTF_8)
+        return request({ call { Bindings.nativeCitizenPay(it, input) } }) {
+            JSONObject(strictUtf8(it.value as ByteArray))
         }
     }
 

@@ -5924,6 +5924,114 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         return try await core.executePreparedTransaction(preparationID).value()
     }
 
+    public enum CitizenPayInterval: String, Codable, Sendable { case monthly, yearly }
+    public enum CitizenPayParty: String, Codable, Sendable { case payer, recipient }
+
+    public struct CitizenPayActor: Codable, Sendable {
+        public let cid: String
+        public let role: String
+        public init(cid: String, role: String) { self.cid = cid; self.role = role }
+    }
+
+    public struct CitizenPayTerms: Codable, Sendable {
+        public let payer: String
+        public let recipient: String
+        public let amount: String
+        public let authorizationId: String
+        public let validUntilMs: UInt64
+        public let actor: CitizenPayActor?
+        public init(payer: String, recipient: String, amount: String,
+                    authorizationId: String, validUntilMs: UInt64, actor: CitizenPayActor? = nil) {
+            self.payer = payer
+            self.recipient = recipient
+            self.amount = amount
+            self.authorizationId = authorizationId
+            self.validUntilMs = validUntilMs
+            self.actor = actor
+        }
+    }
+
+    private struct CitizenPayEnvelope<Action: Encodable>: Encodable {
+        let genesisHash: String
+        let action: Action
+    }
+    private struct CitizenPayCharge: Encodable {
+        let op: String
+        let signer: String
+        let terms: CitizenPayTerms
+        let interval: CitizenPayInterval?
+    }
+    private struct CitizenPayTermination: Encodable {
+        let op = "terminate"
+        let signer: String
+        let agreementId: String
+        let payer: String
+        let recipient: String
+        let party: CitizenPayParty
+        let actor: CitizenPayActor?
+    }
+    private struct CitizenPayPaymentQuery: Encodable {
+        let op = "payment"
+        let agreementId: String
+        let period: UInt64
+    }
+
+    public func prepareCitizenPayOnce(genesisHash: String, signer: String, terms: CitizenPayTerms)
+        async throws -> CitizenPreparedTransaction {
+        let action = CitizenPayCharge(op: "payOnce", signer: signer, terms: terms, interval: nil)
+        return try await prepareCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
+    }
+
+    public func prepareCitizenPayRecurring(genesisHash: String, signer: String, terms: CitizenPayTerms, interval: CitizenPayInterval)
+        async throws -> CitizenPreparedTransaction {
+        let action = CitizenPayCharge(op: "startRecurring", signer: signer, terms: terms, interval: interval)
+        return try await prepareCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
+    }
+
+    public func prepareCitizenPayTermination(genesisHash: String, signer: String, agreementId: String,
+        payer: String, recipient: String, party: CitizenPayParty, actor: CitizenPayActor? = nil)
+        async throws -> CitizenPreparedTransaction {
+        let action = CitizenPayTermination(signer: signer, agreementId: agreementId, payer: payer,
+                                   recipient: recipient, party: party, actor: actor)
+        return try await prepareCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
+    }
+
+    public func getCitizenPayPayment(genesisHash: String, agreementId: String, period: UInt64) async throws -> Data {
+        let action = CitizenPayPaymentQuery(agreementId: agreementId, period: period)
+        return try await queryCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
+    }
+
+    /// Prepare a CitizenPay request for the existing hot or external signing flow.
+    public func prepareCitizenPay(_ request: Data) async throws -> CitizenPreparedTransaction {
+        let core = self.core
+        return try await core.withView(request) { view in
+            try core.begin(accept: { citizensdk_citizenpay(core.handle, view, $0) }, decode: { result in
+                let (nativeHandle, value) = try Read.preparedTransaction(result)
+                let inserted = core.routerLock.withLock {
+                    guard core.preparedTransactionHandles[value.preparationID] == nil else { return false }
+                    core.preparedTransactionHandles[value.preparationID] = nativeHandle
+                    return true
+                }
+                guard inserted else {
+                    _ = citizensdk_prepared_transaction_release(core.handle, nativeHandle)
+                    throw CitizenSDKError(.integrity, "Duplicate CitizenPay preparation")
+                }
+                return value
+            })
+        }.value()
+    }
+
+    /// Query CitizenPay at a verified finalized block. The JSON result includes its anchor.
+    public func queryCitizenPay(_ request: Data) async throws -> Data {
+        let core = self.core
+        guard let data = try await core.withView(request, body: { view in
+            try core.begin(accept: { citizensdk_citizenpay(core.handle, view, $0) }, decode: Read.storage)
+        }).value() else {
+            throw CitizenSDKError(.integrity, "Missing CitizenPay result")
+        }
+        return data
+    }
+
     private func onchainTransfer<T: Sendable>(
         _ request: Data, decode: @escaping (UInt64) throws -> T, transferID: String? = nil
     ) throws -> CitizenSDKOperation<T> {

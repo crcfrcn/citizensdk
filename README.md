@@ -36,3 +36,9 @@
 Windows 工作流默认只构建和验收。指定 `publish: true` 可在验收通过后创建 Windows 正式版。验收检查 x64 DLL、导入库和公开导出，并直接加载 DLL 核对 ABI 版本。离线链生命周期由 Rust 测试覆盖，文件权限、SQLite、金库、凭据和二维码由现有原生合同测试覆盖。真实 TPM 测试保留隔离执行入口，普通验收将该项记为跳过。
 
 [单平台正式发布](https://github.com/crcfrcn/citizensdk/releases) · [许可证](LICENSE)
+
+### 公民付
+
+Android 和 Apple SDK 提供按次、续费签约和终止的类型化准备接口，通过既有交易执行和冷热签完成提交。C ABI 的 `citizensdk_citizenpay` 使用 `{"genesisHash":"0x…","action":{…}}`，三种交易分别使用 `payOnce`、`startRecurring`、`terminate`。金额为本链最小单位的十进制字符串，签约期次 0 为首付款。
+
+使用 `agreement`、`payment`、`recipient` 或 `agreements` 查询已验证最终块状态；`agreements` 续页携带上页返回的最终块锚点和游标。查询返回实际到账结果，签约交易的最终确认另由交易执行接口报告。第三方宿主接入示例位于 `core/examples/citizenpay_third_party.rs`。
