@@ -55,6 +55,21 @@ pub enum Action {
         account: String,
         subject: Option<RecipientSubject>,
     },
+    PrepareCitizenAppSubscription {
+        signer: String,
+        quote: MembershipQuote,
+    },
+    CitizenAppAgreement {
+        agreement_id: String,
+    },
+    CitizenAppAuthorization {
+        payer_cid: String,
+        authorization_id: String,
+    },
+    CitizenAppPayment {
+        agreement_id: String,
+        period: u64,
+    },
     ResolveRecipient {
         subject: RecipientSubject,
     },
@@ -85,6 +100,102 @@ pub struct Terms {
     pub authorization_id: String,
     pub valid_until_ms: u64,
     pub actor: Option<Actor>,
+}
+
+/// The App forwards its frozen server quote. Only payment facts enter the Runtime call.
+#[derive(Debug, Deserialize)]
+pub struct MembershipQuote {
+    user: MembershipUser,
+    action: MembershipAction,
+    merchant: MembershipMerchant,
+    authorization_id: String,
+    quote_digest: String,
+    amount_fen: u64,
+    renewal_fen: u64,
+    quoted_at: u64,
+    expires_at: u64,
+    quoted_paid_until: u64,
+    previous_terms: Option<MembershipPrevious>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MembershipUser {
+    cid_number: String,
+    chain_id: String,
+    genesis_hash: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MembershipMerchant {
+    recipient_cid: String,
+    recipient_account: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MembershipPrevious {
+    agreement_id: String,
+    terms_revision: u64,
+    next_period: u64,
+    next_due: u64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MembershipAction {
+    Start,
+    Change,
+    Cancel,
+}
+
+impl MembershipAction {
+    fn runtime_call(self) -> (&'static str, u8) {
+        match self {
+            Self::Start => ("citizen_app_subscribe", 3),
+            Self::Change => ("citizen_app_change_subscription", 4),
+            Self::Cancel => ("citizen_app_cancel_subscription", 5),
+        }
+    }
+}
+
+impl MembershipQuote {
+    fn encode_call(&self, coordinates: [u8; 2]) -> Result<Vec<u8>, EngineError> {
+        let person = RecipientSubject::Person(self.user.cid_number.clone());
+        let institution = RecipientSubject::Institution(self.merchant.recipient_cid.clone());
+        let (_, payer_cid) = person.parts()?;
+        let (_, recipient_cid) = institution.parts()?;
+        if self.renewal_fen == 0 || self.quoted_at >= self.expires_at {
+            return Err(invalid("Invalid Citizen App membership quote terms"));
+        }
+        let mut bytes = coordinates.to_vec();
+        (
+            payer_cid,
+            recipient_cid,
+            hex32(&self.merchant.recipient_account)?,
+            u128::from(self.amount_fen),
+            u128::from(self.renewal_fen),
+            hex32(&self.authorization_id)?,
+            hex32(&self.quote_digest)?,
+            self.quoted_at,
+            self.expires_at,
+        ).encode_to(&mut bytes);
+        match (self.action, &self.previous_terms) {
+            (MembershipAction::Start, None) if self.amount_fen > 0 => {}
+            (MembershipAction::Change | MembershipAction::Cancel, Some(previous)) => {
+                (hex32(&previous.agreement_id)?, previous.terms_revision, previous.next_period, previous.next_due)
+                    .encode_to(&mut bytes);
+                if matches!(self.action, MembershipAction::Change) {
+                    if self.quoted_paid_until <= self.quoted_at {
+                        return Err(invalid("Invalid Citizen App membership renewal boundary"));
+                    }
+                    self.quoted_paid_until.encode_to(&mut bytes);
+                } else if self.amount_fen != 0 {
+                    return Err(invalid("A Citizen App membership cancellation has no principal"));
+                }
+            }
+            _ => return Err(invalid("Invalid Citizen App membership quote action")),
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -307,12 +418,12 @@ fn coordinates(context: &RuntimeContext, name: &str, index: u8) -> Result<[u8; 2
     if pallet.index() != 23 || call.index != index {
         return Err(unavailable());
     }
-    if name != "terminate"
-        && !call
-            .fields
-            .iter()
-            .any(|field| field.name.as_deref() == Some("recipient_subject"))
-    {
+    let required_field = match index {
+        0 | 1 => Some("recipient_subject"),
+        3..=5 => Some("order"),
+        _ => None,
+    };
+    if required_field.is_some_and(|required| !call.fields.iter().any(|field| field.name.as_deref() == Some(required))) {
         return Err(unavailable());
     }
     Ok([23, index])
@@ -650,6 +761,23 @@ impl Request {
             }))
         };
         match self.action {
+            Action::PrepareCitizenAppSubscription { signer, quote } => {
+                prepare_membership(engine, &context, block, prefix, &chain_id, &self.genesis_hash, signer, quote).await
+            }
+            Action::CitizenAppAgreement { agreement_id } => {
+                let key = encoded(&hex32(&agreement_id)?);
+                Ok(payload(membership_record(engine, &context, block, "CidAgreements", vec![key]).await?))
+            }
+            Action::CitizenAppAuthorization { payer_cid, authorization_id } => {
+                let subject = RecipientSubject::Person(payer_cid);
+                let (_, cid) = subject.parts()?;
+                let arguments = vec![encoded(&cid.encode()), encoded(&hex32(&authorization_id)?)];
+                Ok(payload(membership_record(engine, &context, block, "CidAuthorizationResults", arguments).await?))
+            }
+            Action::CitizenAppPayment { agreement_id, period } => {
+                let arguments = vec![encoded(&hex32(&agreement_id)?), encoded(&period.encode())];
+                Ok(payload(membership_record(engine, &context, block, "CidPayments", arguments).await?))
+            }
             Action::PayOnce { signer, terms } => {
                 Self::prepare(engine, &context, block, signer, terms, None, prefix).await
             }
@@ -919,6 +1047,118 @@ impl Request {
     }
 }
 
+async fn membership_record(
+    engine: &CitizenEngine,
+    context: &RuntimeContext,
+    block: FinalizedBlockRef,
+    entry: &str,
+    arguments: Vec<Value>,
+) -> Result<Value, EngineError> {
+    coordinates(context, "citizen_app_subscribe", 3)?;
+    let key = key(context, PALLET, entry, arguments)?;
+    match engine.storage_at(block.into(), key).await? {
+        Some(raw) => membership_value(context, entry, raw),
+        None => Ok(Value::Null),
+    }
+}
+
+fn membership_value(context: &RuntimeContext, entry: &str, raw: Vec<u8>) -> Result<Value, EngineError> {
+    let malformed = || EngineError::contract(ContractErrorCode::Integrity, "Malformed Citizen App membership state");
+    let account = |value: &Value| {
+        let bytes = projected_bytes(value).filter(|bytes| bytes.len() == 32).ok_or_else(malformed)?;
+        Ok::<_, EngineError>(Value::String(format!("0x{}", hex::encode(bytes))))
+    };
+    let mut value = storage_value_raw(context, PALLET, entry, raw)?;
+    for field in ["payer_cid", "recipient_cid"] {
+        let cid = projected_bytes(&value[field]).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or_else(malformed)?;
+        value[field] = Value::String(cid);
+    }
+    value["recipient_account_id"] = account(&value["recipient_account_id"])?;
+    if entry == "CidAgreements" {
+        value.as_object_mut().ok_or_else(malformed)?.remove("active_key");
+        return Ok(value);
+    }
+    value["agreement_id"] = account(&value["agreement_id"])?;
+    for field in ["authorization_id", "quote_digest", "charged_account_id", "credited_account_id"] {
+        value[field] = match value[field]["variant"].as_str() {
+            Some("None") => Value::Null,
+            Some("Some") => account(&value[field]["fields"])?,
+            _ => return Err(malformed()),
+        };
+    }
+    value["period"] = match value["period"]["variant"].as_str() {
+        Some("None") => Value::Null,
+        Some("Some") => value["period"]["fields"].as_array()
+            .and_then(|fields| fields.first()).filter(|period| period.as_str().is_some())
+            .cloned().ok_or_else(malformed)?,
+        _ => return Err(malformed()),
+    };
+    Ok(value)
+}
+
+async fn prepare_membership(
+    engine: &CitizenEngine,
+    context: &RuntimeContext,
+    block: FinalizedBlockRef,
+    prefix: u16,
+    chain_id: &str,
+    genesis_hash: &str,
+    signer: String,
+    quote: MembershipQuote,
+) -> Result<Response, EngineError> {
+    if quote.user.chain_id != chain_id || hex32(&quote.user.genesis_hash)? != hex32(genesis_hash)? {
+        return Err(invalid("Citizen App membership quote targets a different chain"));
+    }
+    let (name, index) = quote.action.runtime_call();
+    let call = quote.encode_call(coordinates(context, name, index)?)?;
+    let signer = hex32(&signer)?;
+    let account = AccountId32::from_bytes(signer);
+    let payer = RecipientSubject::Person(quote.user.cid_number.clone());
+    let (_, cid) = payer.parts()?;
+    let cid_key = encoded(&cid.encode());
+    let account_key = encoded(&signer);
+    let keys = vec![
+        key(context, "System", "Account", vec![account_key.clone()])?,
+        key(context, "Identity", "CidByAccountId", vec![account_key])?,
+        key(context, "Identity", "AccountIdByCid", vec![cid_key.clone()])?,
+        key(context, "Identity", "BackupAccountsByCid", vec![cid_key.clone()])?,
+        key(context, "Identity", "CidRegistry", vec![cid_key])?,
+    ];
+    let rows = engine.storage_batch_at(block.into(), keys).await?;
+    let [balance, Some(reverse), Some(main), backups, Some(record)] = rows.as_slice() else {
+        return Err(invalid("Citizen App membership signer is not bound to the payer CID"));
+    };
+    let balance = crate::chain::account::decode_finalized_account_balance(
+        &engine.network_identity()?, block, account, balance.as_deref(),
+    )?;
+    if balance.free_fen() == 0 {
+        return Err(invalid("Top up the selected wallet before signing Citizen App membership"));
+    }
+    let main = <[u8; 32]>::decode_all(&mut main.as_slice()).map_err(|_| invalid("Invalid payer main wallet"))?;
+    let bound = main == signer || backups.as_ref().is_some_and(|raw| {
+        <[[u8; 32]; 2]>::decode_all(&mut raw.as_slice()).is_ok_and(|wallets|
+            wallets[0] != wallets[1] && !wallets.contains(&main) && wallets.contains(&signer))
+    });
+    let record = storage_value_raw(context, "Identity", "CidRegistry", record.clone())?;
+    if !bound || Vec::<u8>::decode_all(&mut reverse.as_slice()).ok().as_deref() != Some(cid)
+        || record["status"]["variant"] != "Active" || record["revoked_at"]["variant"] != "None"
+    {
+        return Err(invalid("Citizen App membership signer is not bound to the payer CID"));
+    }
+    let main_reverse = key(context, "Identity", "CidByAccountId", vec![encoded(&main)])?;
+    if engine.storage_at(block.into(), main_reverse).await?
+        .and_then(|raw| Vec::<u8>::decode_all(&mut raw.as_slice()).ok()).as_deref() != Some(cid)
+    {
+        return Err(invalid("Citizen App membership payer main wallet is not registered"));
+    }
+    let recipient = hex32(&quote.merchant.recipient_account)?;
+    let subject = RecipientSubject::Institution(quote.merchant.recipient_cid);
+    if main == recipient || !recipient_registered(engine, context, block, recipient, prefix, Some(&subject)).await? {
+        return Err(invalid("Citizen App membership recipient is not a registered institution payment account"));
+    }
+    Ok(Response::Prepared(engine.prepare_transaction(account, call).await?))
+}
+
 fn termination_call(
     coordinates: [u8; 2],
     id: [u8; 32],
@@ -1108,6 +1348,76 @@ mod tests {
                 format!("0x{}", hex::encode(encoded)),
                 row["expected_call_data_hex"]
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod membership_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires candidate Runtime metadata and isolated membership receipts"]
+    fn citizenpay_app_candidate_wasm_receipts_decode_at_their_keys() {
+        let dir = std::path::PathBuf::from(std::env::var_os("CITIZENPAY_MEMBERSHIP_PROOF_DIR").unwrap());
+        let metadata = std::fs::read_to_string(dir.join("metadata.hex")).unwrap();
+        let meta = hex::decode(metadata.trim().strip_prefix("0x").unwrap()).unwrap();
+        use crate::chain::{RuntimeVersion, VerifiedBlockRef};
+        let context = RuntimeContext::try_new(
+            VerifiedBlockRef::finalized(Hash32::from_bytes([5; 32]), 2),
+            RuntimeVersion::new(13, 12),
+            meta,
+        ).unwrap();
+        assert_eq!(coordinates(&context, "citizen_app_subscribe", 3).unwrap(), [23, 3]);
+        let first = membership_value(&context, "CidAuthorizationResults", std::fs::read(dir.join("authorization.scale")).unwrap()).unwrap();
+        let renewed = membership_value(&context, "CidPayments", std::fs::read(dir.join("renewal.scale")).unwrap()).unwrap();
+        assert_eq!(first["agreement_id"], renewed["agreement_id"]);
+        assert_eq!(first["payer_cid"], "CN220-CTZN2-198805200-2026");
+        assert_eq!(first["quote_digest"], format!("0x{}", "68".repeat(32)));
+        assert_eq!(first["period"], "0");
+        assert_eq!(first["charged_account_id"], format!("0x{}", "71".repeat(32)));
+        assert_eq!(renewed["period"], "1");
+        assert_eq!(renewed["charged_account_id"], format!("0x{}", "72".repeat(32)));
+        assert_eq!(renewed["credited_account_id"], first["credited_account_id"]);
+        assert_eq!(renewed["status"]["variant"], "Paid");
+        assert_eq!(renewed["amount"], "110000");
+        assert_eq!(renewed["fee"], "110");
+        assert_eq!(renewed["next_period"], "2");
+        let cid = first["payer_cid"].as_str().unwrap().as_bytes().encode();
+        let authorization = vec![encoded(&cid), encoded(&[0x67; 32])];
+        assert!(!key(&context, PALLET, "CidAuthorizationResults", authorization).unwrap().is_empty());
+        let period = vec![encoded(&hex32(first["agreement_id"].as_str().unwrap()).unwrap()), encoded(&1u64.encode())];
+        assert!(!key(&context, PALLET, "CidPayments", period).unwrap().is_empty());
+    }
+
+    #[test]
+    fn citizenpay_app_quotes_encode_the_runtime_and_wallet_vectors() {
+        let source = include_str!("../../citizenchain/runtime/primitives/tests/fixtures/call.json");
+        let fixture: Value = serde_json::from_str(source).unwrap();
+        let rows = fixture["citizen_app_membership"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            let index = row["call_index"].as_u64().unwrap() as u8;
+            let (action, previous) = match index {
+                3 => ("start", Value::Null),
+                4 | 5 => (if index == 4 { "change" } else { "cancel" }, json!({
+                    "agreement_id": format!("0x{}", "55".repeat(32)),
+                    "terms_revision": 2, "next_period": 3, "next_due": 1_709_247_600_000u64,
+                })),
+                _ => panic!("Unexpected membership fixture"),
+            };
+            let quote: MembershipQuote = serde_json::from_value(json!({
+                "user": {"cid_number":row["payer_cid"],"chain_id":"fixture","genesis_hash":"fixture"},
+                "action": action,
+                "merchant": {"recipient_cid":row["recipient_cid"],"recipient_account":row["recipient_account_id"]},
+                "authorization_id": format!("0x{}", hex::encode([0x33 + index; 32])),
+                "quote_digest": format!("0x{}", "44".repeat(32)),
+                "amount_fen": row["amount_fen"], "renewal_fen": row["renewal_fen"],
+                "quoted_at": 1_706_659_200_000u64, "expires_at": 1_706_659_500_000u64,
+                "quoted_paid_until": 1_711_926_000_000u64, "previous_terms": previous,
+            })).unwrap();
+            let call = quote.encode_call([23, index]).unwrap();
+            assert_eq!(format!("0x{}", hex::encode(call)), row["expected_call_data_hex"]);
         }
     }
 }

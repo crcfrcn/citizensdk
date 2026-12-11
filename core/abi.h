@@ -1335,7 +1335,11 @@ citizensdk_prepared_transaction_release(
  * JSON STORAGE with a verified finalized block anchor.
  * payOnce/startRecurring bind terms.recipientSubject {kind,cid} and terms.recipient.
  * resolveRecipient checks a CID and returns its registered/derived address.
- * recipientHistory pages an immutable subject or indexed personal address at one anchor. */
+ * recipientHistory pages an immutable subject or indexed personal address at one anchor.
+ * prepareCitizenAppSubscription takes a server quote and a funded signer and
+ * returns the ordinary transaction preparation for membership calls.
+ * citizenAppAgreement reads by agreementId, citizenAppAuthorization by payerCid
+ * and authorizationId, and citizenAppPayment by agreementId and period. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_citizenpay(
     citizensdk_handle_t handle, citizensdk_bytes_view_t request,
     citizensdk_request_id_t *out_request_id);
