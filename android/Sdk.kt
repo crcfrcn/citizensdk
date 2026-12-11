@@ -3220,12 +3220,17 @@ class CitizenSdk private constructor(
     data class CitizenPayActor(val cid: String, val role: String) {
         internal fun wire() = JSONObject().put("cid", cid).put("role", role)
     }
+    enum class CitizenPayRecipientKind(val wire: String) { INSTITUTION("institution"), PERSON("person") }
+    data class CitizenPayRecipientSubject(val kind: CitizenPayRecipientKind, val cid: String) {
+        internal fun wire() = JSONObject().put("kind", kind.wire).put("cid", cid)
+    }
     data class CitizenPayTerms(
-        val payer: String, val recipient: String, val amount: java.math.BigInteger,
+        val payer: String, val recipient: String, val recipientSubject: CitizenPayRecipientSubject,
+        val amount: java.math.BigInteger,
         val authorizationId: String, val validUntilMs: Long, val actor: CitizenPayActor? = null,
     ) {
         internal fun wire() = JSONObject().put("payer", payer).put("recipient", recipient)
-            .put("amount", amount.toString()).put("authorizationId", authorizationId)
+            .put("recipientSubject", recipientSubject.wire()).put("amount", amount.toString()).put("authorizationId", authorizationId)
             .put("validUntilMs", validUntilMs).put("actor", actor?.wire())
     }
 
@@ -3244,6 +3249,9 @@ class CitizenSdk private constructor(
 
     fun getCitizenPayPayment(genesisHash: String, agreementId: String, period: Long) =
         queryCitizenPay(genesisHash, JSONObject().put("op", "payment").put("agreementId", agreementId).put("period", period))
+
+    fun resolveCitizenPayRecipient(genesisHash: String, subject: CitizenPayRecipientSubject) =
+        queryCitizenPay(genesisHash, JSONObject().put("op", "resolveRecipient").put("subject", subject.wire()))
 
     /** Prepare a CitizenPay payment, agreement, or termination for the existing signing flow. */
     fun prepareCitizenPay(genesisHash: String, action: JSONObject): CompletableFuture<CitizenPreparedTransaction> {

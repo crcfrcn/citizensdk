@@ -5933,17 +5933,27 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         public init(cid: String, role: String) { self.cid = cid; self.role = role }
     }
 
+    public enum CitizenPayRecipientKind: String, Codable, Sendable { case institution, person }
+
+    public struct CitizenPayRecipientSubject: Codable, Sendable {
+        public let kind: CitizenPayRecipientKind
+        public let cid: String
+        public init(kind: CitizenPayRecipientKind, cid: String) { self.kind = kind; self.cid = cid }
+    }
+
     public struct CitizenPayTerms: Codable, Sendable {
         public let payer: String
         public let recipient: String
+        public let recipientSubject: CitizenPayRecipientSubject
         public let amount: String
         public let authorizationId: String
         public let validUntilMs: UInt64
         public let actor: CitizenPayActor?
-        public init(payer: String, recipient: String, amount: String,
+        public init(payer: String, recipient: String, recipientSubject: CitizenPayRecipientSubject, amount: String,
                     authorizationId: String, validUntilMs: UInt64, actor: CitizenPayActor? = nil) {
             self.payer = payer
             self.recipient = recipient
+            self.recipientSubject = recipientSubject
             self.amount = amount
             self.authorizationId = authorizationId
             self.validUntilMs = validUntilMs
@@ -5998,6 +6008,16 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
 
     public func getCitizenPayPayment(genesisHash: String, agreementId: String, period: UInt64) async throws -> Data {
         let action = CitizenPayPaymentQuery(agreementId: agreementId, period: period)
+        return try await queryCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
+    }
+
+    private struct CitizenPayRecipientQuery: Encodable {
+        let op = "resolveRecipient"
+        let subject: CitizenPayRecipientSubject
+    }
+
+    public func resolveCitizenPayRecipient(genesisHash: String, subject: CitizenPayRecipientSubject) async throws -> Data {
+        let action = CitizenPayRecipientQuery(subject: subject)
         return try await queryCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
     }
 
