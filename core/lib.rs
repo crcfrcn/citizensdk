@@ -1816,13 +1816,13 @@ pub mod engine {
             .await;
             let outcome = async {
                 let completed = result?;
-                if let (Some((cid, revision, target)), Some(wallet)) = (rebind, wallet.as_ref()) {
+                if let (Some((cid, _, target)), Some(wallet)) = (rebind, wallet.as_ref()) {
                     // 冷热共用此收尾；链上成功事实先持久保存，目录失败不能重写为交易失败。 / Hot and cold share this closing; the success fact on the chain is saved permanently first, and the failure of the directory cannot be rewritten as a transaction failure.
                     if let crate::transaction::TransactionExecutionResolution::Finalized(
                         ExecutionConclusion::Success { .. },
                     ) = completed.resolution()
                     {
-                        self.finish_identity_rebind(wallet, &cid, revision, target, &completed, || {
+                        self.finish_identity_rebind(wallet, &cid, target, &completed, || {
                             if cancellation.is_some_and(TransactionExecutionCancellation::is_cancelled)
                             {
                                 return Err(EngineError::Cancelled);
@@ -1899,7 +1899,6 @@ pub mod engine {
             &self,
             before: &WalletStateSnapshot,
             cid: &[u8],
-            revision: u64,
             target: Option<AccountId32>,
             completed: &TransactionExecutionCompleted,
             ensure_current: impl Fn() -> Result<(), EngineError>,
@@ -1977,15 +1976,19 @@ pub mod engine {
             if bytes(&fields["cid_number"])? != cid
                 || (!recovering && before.default_account_id() != Some(previous))
                 || bytes(&fields["new_account_id"])? != target.as_bytes()
-                || fields["binding_revision"]
-                    .as_str()
-                    .and_then(|s| s.parse::<u64>().ok())
-                    != revision.checked_add(1)
             {
                 return Err(invalid());
             }
-            // 同一精确块末态再核对双向绑定，避免块内后续交易已将该CID再次换走。 / Check the two-way binding at the end of the same precise block to avoid that the subsequent transaction in the block has changed the CID again.
-            let metadata = crate::chain::codec::decode_metadata_strict(runtime.metadata())?;
+            // 成功事件在原交易区块核验，当前钱包归属始终以最新最终区块为准。
+            let current = client.get_finalized_head().await?;
+            if current.verified().number() < block.number() {
+                return Err(invalid());
+            }
+            let current_runtime = client.get_finalized_runtime_context_at(current).await?;
+            if current_runtime.block() != current.verified() {
+                return Err(invalid());
+            }
+            let metadata = crate::chain::codec::decode_metadata_strict(current_runtime.metadata())?;
             let key = |entry: &str, value: &[u8]| {
                 let address = subxt_core::dynamic::storage(
                     "Identity",
@@ -1997,40 +2000,34 @@ pub mod engine {
             };
             let rows = client
                 .get_finalized_storage_batch_at(
-                    finalized,
+                    current,
                     vec![
                         key("AccountIdByCid", cid)?,
-                        key("BindingRevisionByCid", cid)?,
                         key("CidRegistry", cid)?,
                         key("CidByAccountId", target.as_bytes())?,
                         key("CidByAccountId", previous.as_bytes())?,
                     ],
                 )
                 .await?;
-            if rows.len() != 5 {
+            if rows.len() != 4 {
                 return Err(invalid());
             }
-            let registry = rows[2].as_ref().ok_or_else(invalid)?;
+            let registry = rows[1].as_ref().ok_or_else(invalid)?;
             let request = serde_json::json!({"op":"decode_storage", "pallet":"Identity",
                 "entry":"CidRegistry", "value":registry});
             let registry: serde_json::Value = serde_json::from_slice(&crate::chain::codec::chain_codec(
-                runtime.metadata(),
+                current_runtime.metadata(),
                 &serde_json::to_vec(&request).map_err(|_| invalid())?,
             )?)
             .map_err(|_| invalid())?;
-            let rev = rows[1]
-                .as_ref()
-                .filter(|v| v.len() == 8)
-                .ok_or_else(invalid)?;
-            let reverse = rows[3].as_ref().ok_or_else(invalid)?;
+            let reverse = rows[2].as_ref().ok_or_else(invalid)?;
             let mut reverse = reverse.as_slice();
             let reversed = Vec::<u8>::decode(&mut reverse).map_err(|_| invalid())?;
             if rows[0].as_deref() != Some(target.as_bytes().as_slice())
-                || u64::decode(&mut rev.as_slice()).map_err(|_| invalid())? != revision + 1
                 || registry["status"]["variant"] != "Active"
                 || reversed != cid
                 || !reverse.is_empty()
-                || rows[4].is_some()
+                || rows[3].is_some()
             {
                 return Err(invalid());
             }

@@ -6698,6 +6698,7 @@ mod tests {
         use subxt_core::Metadata;
         struct Chain {
             block: FinalizedBlockRef,
+            head: FinalizedBlockRef,
             metadata: Vec<u8>,
             values: HashMap<Vec<u8>, Vec<u8>>,
             wrong_runtime: bool,
@@ -6713,13 +6714,19 @@ mod tests {
                 unused()
             }
             fn get_finalized_head(&self) -> ContractFuture<'_, FinalizedBlockRef> {
-                Box::pin(async { Ok(self.block) })
+                Box::pin(async { Ok(self.head) })
+            }
+            fn get_finalized_block_at(&self, number: u64) -> ContractFuture<'_, FinalizedBlockRef> {
+                Box::pin(async move {
+                    assert_eq!(number, self.block.number());
+                    Ok(self.block)
+                })
             }
             fn get_runtime_context_at(
                 &self,
                 block: VerifiedBlockRef,
             ) -> ContractFuture<'_, RuntimeContext> {
-                assert_eq!(block, self.block.verified());
+                assert!(block == self.block.verified() || block == self.head.verified());
                 Box::pin(async move {
                     RuntimeContext::try_new(
                         if self.wrong_runtime {
@@ -6745,7 +6752,7 @@ mod tests {
                 block: VerifiedBlockRef,
                 keys: Vec<Vec<u8>>,
             ) -> ContractFuture<'_, Vec<Option<Vec<u8>>>> {
-                assert_eq!(block, self.block.verified());
+                assert_eq!(block, self.head.verified());
                 Box::pin(async move {
                     Ok(keys
                         .iter()
@@ -6807,10 +6814,11 @@ mod tests {
             (true, true, "wrong_cid"),
             (true, true, "wrong_previous"),
             (true, true, "wrong_target"),
-            (true, true, "wrong_revision"),
+            (true, true, "historical_binding_revision"),
             (true, true, "missing_event"),
             (true, true, "bad_reverse"),
             (true, true, "bad_owner"),
+            (true, true, "changed_at_newer_finalized_head"),
             (true, true, "inactive"),
             (true, true, "cancelled"),
             (true, true, "catalog_race"),
@@ -6923,7 +6931,7 @@ mod tests {
                                     ),
                                     (
                                         "binding_revision",
-                                        Value::u128(if case == "wrong_revision" { 3 } else { 2 }),
+                                        Value::u128(if case == "historical_binding_revision" { 3 } else { 2 }),
                                     ),
                                 ],
                             )],
@@ -6949,16 +6957,12 @@ mod tests {
                     encoded(
                         &metadata,
                         "AccountIdByCid",
-                        Value::from_bytes(if case == "bad_owner" {
+                        Value::from_bytes(if matches!(case, "bad_owner" | "changed_at_newer_finalized_head") {
                             old.as_bytes()
                         } else {
                             target.as_bytes()
                         }),
                     ),
-                );
-                values.insert(
-                    key(&metadata, "BindingRevisionByCid", cid),
-                    encoded(&metadata, "BindingRevisionByCid", Value::u128(2)),
                 );
                 values.insert(
                     key(&metadata, "CidByAccountId", target.as_bytes()),
@@ -7017,6 +7021,9 @@ mod tests {
                 let block = FinalizedBlockRef::from_parts(Hash32::from_bytes([9; 32]), 42);
                 let chain = Arc::new(Chain {
                     block,
+                    head: if case == "changed_at_newer_finalized_head" {
+                        FinalizedBlockRef::from_parts(Hash32::from_bytes([10; 32]), 43)
+                    } else { block },
                     metadata: metadata_bytes,
                     values,
                     wrong_runtime: case == "wrong_runtime",
@@ -7041,7 +7048,7 @@ mod tests {
                     }),
                 );
                 let result = engine
-                    .finish_identity_rebind(&before, cid, 1, None, &completed, || {
+                    .finish_identity_rebind(&before, cid, None, &completed, || {
                         if case == "cancelled" {
                             Err(EngineError::Cancelled)
                         } else {
@@ -7049,7 +7056,7 @@ mod tests {
                         }
                     })
                     .await;
-                if case == "ok" || case == "write_after_fail" {
+                if matches!(case, "ok" | "historical_binding_revision" | "write_after_fail") {
                     result.unwrap();
                     let committed = h.profiles.snapshot();
                     assert_eq!(committed.default_account_id(), Some(target));
@@ -7065,7 +7072,7 @@ mod tests {
                     assert_eq!(committed.ordered_account_ids(), expected);
                     assert_eq!(committed.revision(), before.revision() + 1);
                     assert!(engine
-                        .finish_identity_rebind(&before, cid, 1, None, &completed, || Ok(()))
+                        .finish_identity_rebind(&before, cid, None, &completed, || Ok(()))
                         .await
                         .is_err());
                     assert_eq!(h.profiles.snapshot(), committed, "重复完成不能再次改目录");
