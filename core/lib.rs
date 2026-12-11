@@ -11826,6 +11826,31 @@ pub mod chain {
             }
 
             #[test]
+            #[ignore = "requires metadata exported from the candidate Runtime"]
+            fn candidate_metadata_rejects_retired_square_calls() {
+                let path = std::env::var_os("CITIZENSDK_METADATA_OUTPUT")
+                    .expect("candidate Runtime metadata path");
+                let fixture = std::fs::read_to_string(path).expect("read candidate metadata");
+                let bytes = hex::decode(fixture.trim().trim_start_matches("0x")).unwrap();
+                let current = decode_metadata_strict(&bytes).expect("candidate metadata");
+                assert!(current.pallet_by_index(34).is_none());
+                assert!(current.pallet_by_name("Square").is_none());
+                for call in 0..=6 {
+                    let legacy = OpaqueTransactionCall::try_new(vec![34, call]).unwrap();
+                    assert!(validate_opaque_runtime_call(&current, &legacy).is_err());
+                }
+
+                let transfer = vec![4, 0]
+                    .into_iter()
+                    .chain([0x51; 32])
+                    .chain(100_u128.to_le_bytes())
+                    .chain([0])
+                    .collect::<Vec<_>>();
+                let transfer = OpaqueTransactionCall::try_new(transfer).unwrap();
+                validate_opaque_runtime_call(&current, &transfer).expect("native transfer");
+            }
+
+            #[test]
             fn chain_codec_preserves_runtime_keys_and_u128_clearing_calls() {
                 use serde_json::json;
                 use subxt_core::ext::codec::Encode;
