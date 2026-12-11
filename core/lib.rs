@@ -1850,9 +1850,16 @@ pub mod engine {
                         if finalized.verified() != *block {
                             return Err(EngineError::contract(ContractErrorCode::Integrity, "注册最终区块不一致"));
                         }
-                        let runtime = client.get_finalized_runtime_context_at(finalized).await?;
+                        let current = client.get_finalized_head().await?;
+                        if current.verified().number() < block.number() {
+                            return Err(EngineError::contract(ContractErrorCode::Integrity, "最新最终区块早于注册交易"));
+                        }
+                        let runtime = client.get_finalized_runtime_context_at(current).await?;
+                        if runtime.block() != current.verified() {
+                            return Err(EngineError::contract(ContractErrorCode::Integrity, "注册绑定查询区块不一致"));
+                        }
                         let metadata = crate::chain::codec::decode_metadata_strict(runtime.metadata())?;
-                        let keys = ["AccountIdByCid", "BackupAccountsByCid", "BindingRevisionByCid"]
+                        let keys = ["AccountIdByCid", "BackupAccountsByCid"]
                             .into_iter()
                             .map(|entry| {
                                 let address = subxt_core::dynamic::storage(
@@ -1861,11 +1868,10 @@ pub mod engine {
                                 subxt_core::storage::get_address_bytes(&address, &metadata)
                                     .map_err(|error| EngineError::InvalidMetadata(error.to_string()))
                             }).collect::<Result<Vec<_>, _>>()?;
-                        let rows = client.get_finalized_storage_batch_at(finalized, keys).await?;
+                        let rows = client.get_finalized_storage_batch_at(current, keys).await?;
                         if rows.as_slice() != [
                             Some(source.as_bytes().to_vec()),
                             Some(backups.concat()),
-                            Some(1u64.to_le_bytes().to_vec()),
                         ] {
                             return Err(EngineError::contract(ContractErrorCode::Integrity,
                                 "注册已上链，三账户结果不一致，禁止重发交易"));
