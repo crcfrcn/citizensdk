@@ -571,6 +571,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn citizenpay_rejects_historical_runtime_without_the_pallet() {
+        use crate::chain::{RuntimeVersion, VerifiedBlockRef};
+        let metadata = hex::decode(
+            crate::fixtures::FIXTURE_PERSONAL_HEX
+                .trim()
+                .trim_start_matches("0x"),
+        )
+        .unwrap();
+        let context = RuntimeContext::try_new(
+            VerifiedBlockRef::finalized(Hash32::from_bytes([9; 32]), 1668),
+            RuntimeVersion::new(12, 11),
+            metadata,
+        )
+        .unwrap();
+        assert!(coordinates(&context, "pay_once", 0).is_err());
+    }
+
+    #[test]
     #[ignore = "requires CitizenPay candidate Runtime metadata"]
     fn citizenpay_candidate_metadata_proves_hook_receipt() {
         use crate::chain::{RuntimeVersion, VerifiedBlockRef};
