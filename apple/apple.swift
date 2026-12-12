@@ -1747,7 +1747,6 @@ internal struct QrProjection: Decodable {
     let pallet_name: String?
     let call_name: String?
     let call_arguments: String?
-    let genesis_hash: String?
     let spec_version: UInt32?
     let transaction_version: UInt32?
     let era: String?

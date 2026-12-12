@@ -1129,7 +1129,10 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_result_get_block_range(
     citizensdk_result_handle_t result, uint32_t index, uint32_t *out_count,
     citizensdk_block_ref_t *out_block);
 
-/* 公开协议编码，不读链、不签名。 / Public protocol coding, no reading chain, no signature. */
+/* 公开协议编码，不查链也不访问钱包秘密。citizen_pay_v5 校验已冻结的付款条款和 metadata，
+ * 返回完整审阅载荷。有 signature 时核对该签名并返回完整 V5 交易。 / Public protocol
+ * encoding without chain reads or wallet secrets. citizen_pay_v5 validates frozen payment terms
+ * and metadata to return the review bytes, or verifies a supplied signature and returns a V5 extrinsic. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_chain_codec(
     citizensdk_bytes_view_t metadata, citizensdk_bytes_view_t request,
     uint8_t *output, uint64_t capacity, uint64_t *out_required);
@@ -1336,11 +1339,7 @@ citizensdk_prepared_transaction_release(
  * JSON STORAGE with a verified finalized block anchor.
  * payOnce/startRecurring bind terms.recipientSubject {kind,cid} and terms.recipient.
  * resolveRecipient checks a CID and returns its registered/derived address.
- * recipientHistory pages an immutable subject or indexed personal address at one anchor.
- * prepareCitizenAppSubscription takes a server quote and a funded signer and
- * returns the ordinary transaction preparation for membership calls.
- * citizenAppAgreement reads by agreementId, citizenAppAuthorization by payerCid
- * and authorizationId, and citizenAppPayment by agreementId and period. */
+ * recipientHistory pages an immutable subject or indexed personal address at one anchor. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_citizenpay(
     citizensdk_handle_t handle, citizensdk_bytes_view_t request,
     citizensdk_request_id_t *out_request_id);
