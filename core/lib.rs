@@ -1448,7 +1448,7 @@ pub mod engine {
                         call,
                     )
                     .await?;
-                    if let Some((_, _, target)) = prepared.rebind_parameters()? {
+                    if let Some((_, target)) = prepared.rebind_parameters()? {
                         let wallet = self.wallet_state().await?;
                         if wallet.cleanup_pending()
                             || wallet.default_account_id().is_none()
@@ -1824,7 +1824,7 @@ pub mod engine {
             .await;
             let outcome = async {
                 let completed = result?;
-                if let (Some((cid, _, target)), Some(wallet)) = (rebind, wallet.as_ref()) {
+                if let (Some((cid, target)), Some(wallet)) = (rebind, wallet.as_ref()) {
                     // 冷热共用此收尾；链上成功事实先持久保存，目录失败不能重写为交易失败。 / Hot and cold share this closing; the success fact on the chain is saved permanently first, and the failure of the directory cannot be rewritten as a transaction failure.
                     if let crate::transaction::TransactionExecutionResolution::Finalized(
                         ExecutionConclusion::Success { .. },
@@ -1987,7 +1987,12 @@ pub mod engine {
             let previous = AccountId32::from_bytes(
                 bytes(&fields["previous_account_id"])?.try_into().map_err(|_| invalid())?,
             );
-            if bytes(&fields["cid_number"])? != cid
+            let slot = &fields["slot"];
+            let main_slot = slot.is_null()
+                || slot["variant"] == "Main"
+                || slot.as_str() == Some("0")
+                || slot.as_u64() == Some(0);
+            if !main_slot || bytes(&fields["cid_number"])? != cid
                 || (!recovering && before.default_account_id() != Some(previous))
                 || bytes(&fields["new_account_id"])? != target.as_bytes()
             {
@@ -11447,6 +11452,58 @@ pub mod chain {
             }
 
             #[test]
+            #[ignore = "由控制台提供候选 Wasm 执行得到的真实元数据"]
+            fn candidate_metadata_supports_versionless_identity_codec() {
+                let bytes = crate::fixtures::candidate_identity_metadata().expect("candidate metadata");
+                let metadata = decode_metadata_strict(&bytes).unwrap();
+                let identity = metadata.pallet_by_index(10).unwrap();
+                for (name, index, fields) in [
+                    ("occupy_cid", 6, &["actor_cid_number", "actor_role_code", "cid_number", "accounts", "expires_at", "signatures"][..]),
+                    ("registrar_rebind_cid", 7, &["actor_cid_number", "actor_role_code", "cid_number", "slot", "new_account_id", "expires_at", "new_account_signature"][..]),
+                    ("self_rebind_cid_account_id", 9, &["cid_number", "slot", "expires_at", "current_account_signature"][..]),
+                    ("dual_rebind_cid_account_id", 10, &["cid_number", "slot", "new_account_id", "expires_at", "other_signature"][..]),
+                    ("bind_backups", 11, &["cid_number", "backups", "expires_at", "signatures"][..]),
+                ] {
+                    let call = identity.call_variant_by_name(name).unwrap();
+                    assert_eq!(call.index, index);
+                    let names = call.fields.iter().map(|field| field.name.as_deref().unwrap()).collect::<Vec<_>>();
+                    assert_eq!(names, fields);
+                }
+                let cid = "CN220-CTZN2-198805200-2026";
+                let keys = crate::transaction::transfer::cid_binding_keys(&bytes, cid).unwrap();
+                assert_eq!(keys.len(), 3);
+                let request = serde_json::json!({"op":"cid_binding_keys","cid":cid}).to_string();
+                let public: Vec<Vec<u8>> = serde_json::from_slice(&chain_codec(&bytes, request.as_bytes()).unwrap()).unwrap();
+                assert_eq!(public, keys);
+                let proof = std::path::PathBuf::from(std::env::var_os("CITIZENSDK_CANDIDATE_METADATA").unwrap())
+                    .with_file_name("chain.json");
+                let chain: serde_json::Value = serde_json::from_slice(&std::fs::read(proof).unwrap()).unwrap();
+                assert_eq!(chain["cid"], cid);
+                let read = |snapshot: usize, key: &[u8]| chain["blocks"][snapshot]["storage"]
+                    [format!("0x{}", hex::encode(key))]
+                    .as_str()
+                    .map(|hex_value| hex::decode(hex_value.trim_start_matches("0x")).unwrap());
+                let first = keys.iter().map(|key| read(0, key)).collect::<Vec<_>>();
+                let removed = keys.iter().map(|key| read(1, key)).collect::<Vec<_>>();
+                let restored = keys.iter().map(|key| read(2, key)).collect::<Vec<_>>();
+                let decode = |rows: &[Option<Vec<u8>>]| {
+                    let request = serde_json::json!({"op":"decode_cid_binding","rows":rows}).to_string();
+                    serde_json::from_slice::<serde_json::Value>(&chain_codec(&bytes, request.as_bytes()).unwrap()).unwrap()
+                };
+                let first = decode(&first);
+                let removed = decode(&removed);
+                let restored = decode(&restored);
+                assert_eq!(first, restored);
+                assert_eq!(first["account"], removed["account"]);
+                assert_ne!(first["backups"][0], removed["backups"][0]);
+                assert_eq!(first["backups"][1], removed["backups"][1]);
+                assert_eq!(first.as_object().unwrap().len(), 2);
+                let mut invalid = keys.iter().map(|key| read(0, key)).collect::<Vec<_>>();
+                invalid[1] = None;
+                assert!(decode(&invalid).is_null());
+            }
+
+            #[test]
             fn revive_metadata_preserves_native_calls_and_zero_byte_set_origin() {
                 // 固定历史Wasm的V15金标；源码测试版本为0/0，不代表现行链上版本。 / V15 golden fixtures of fixed history Wasm; the source code test version is 0/0, which does not represent the current on-chain version.
                 let text = crate::fixtures::FIXTURE_REVIVE_HEX.trim();
@@ -11486,18 +11543,9 @@ pub mod chain {
                     .call_variant_by_name("self_rebind_cid_account_id")
                     .expect("call9");
                 assert_eq!(self_rebind.index, 9);
-                assert_eq!(
-                    self_rebind
-                        .fields
-                        .iter()
-                        .map(|field| field.name.as_deref())
-                        .collect::<Vec<_>>(),
-                    vec![
-                        Some("cid_number"),
-                        Some("expected_binding_revision"),
-                        Some("current_account_signature")
-                    ]
-                );
+                assert_eq!(self_rebind.fields.len(), 3);
+                assert_eq!(self_rebind.fields[0].name.as_deref(), Some("cid_number"));
+                assert_eq!(self_rebind.fields[2].name.as_deref(), Some("current_account_signature"));
                 let admin_rebind = identity
                     .call_variant_by_name("admin_rebind_cid_account_id")
                     .expect("registrar call7");
@@ -39474,6 +39522,12 @@ mod fixtures {
   ]
 }
 "####;
+    /// 由隔离候选 Wasm 导出的真实 metadata，用于新版身份合同联调。
+    pub(crate) fn candidate_identity_metadata() -> Option<Vec<u8>> {
+        std::env::var_os("CITIZENSDK_CANDIDATE_METADATA")
+            .map(|path| std::fs::read(path).expect("candidate identity metadata"))
+    }
+
     pub const FIXTURE_EVENTS_HEX: &str =
         r####"0x10000000000002021111111111111111111111111111111111111111111111111111111111111111222222222222222222222222222222222222222222222222222222222222222240e2010000000000000000000000000000000000000004021111111111111111111111111111111111111111111111111111111111111111222222222222222222222222222222222222222222222222222222222222222240e2010000000000000000000000000094436974697a656e53444b2070726f64756374696f6e2052756e74696d6520666978747572650000000000000000e5c00d010000000001000000000102e5c00d01000000
 "####;

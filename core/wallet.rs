@@ -6814,7 +6814,7 @@ mod tests {
             (true, true, "wrong_cid"),
             (true, true, "wrong_previous"),
             (true, true, "wrong_target"),
-            (true, true, "historical_binding_revision"),
+            (true, true, "wrong_slot"),
             (true, true, "missing_event"),
             (true, true, "bad_reverse"),
             (true, true, "bad_owner"),
@@ -6869,27 +6869,53 @@ mod tests {
                     serde_json::from_str(crate::fixtures::FIXTURE_MLDSA_JSON).unwrap();
                 let metadata_bytes = hex::decode(fixture["metadata"].as_str().unwrap()).unwrap();
                 let historical = crate::chain::codec::decode_metadata_strict(&metadata_bytes).unwrap();
-                let historical_identity = historical.pallet_by_index(10).unwrap().name().to_owned();
-                // 历史V16原件只在内存映射现行模块名称，保留事件类型、字段和索引。 / The original of historical V16 only maps the current module name in memory, and retains the event type, field and index.
+                let mut event_pallet = historical.pallet_by_index(10).unwrap().name().to_owned();
                 use subxt_core::ext::codec::{Decode, Encode};
-                let mut current =
-                    frame_metadata::RuntimeMetadataPrefixed::decode(&mut metadata_bytes.as_slice())
-                        .unwrap();
-                let frame_metadata::RuntimeMetadata::V16(meta) = &mut current.1 else {
-                    panic!("V16 fixture")
-                };
-                let pallet = meta
-                    .pallets
-                    .iter_mut()
-                    .find(|p| p.index == 10)
-                    .unwrap();
-                pallet.name = "Identity".into();
-                if let Some(storage) = &mut pallet.storage {
-                    storage.prefix = "Identity".into();
+                let candidate = crate::fixtures::candidate_identity_metadata();
+                let using_candidate = candidate.is_some();
+                if !using_candidate && case == "wrong_slot" {
+                    return;
                 }
-                let metadata_bytes = current.encode();
+                let metadata_bytes = candidate.unwrap_or_else(|| {
+                    let mut current = frame_metadata::RuntimeMetadataPrefixed::decode(&mut metadata_bytes.as_slice()).unwrap();
+                    let frame_metadata::RuntimeMetadata::V16(meta) = &mut current.1 else {
+                        panic!("V16 fixture")
+                    };
+                    let pallet = meta.pallets.iter_mut().find(|pallet| pallet.index == 10).unwrap();
+                    pallet.name = "Identity".into();
+                    if let Some(storage) = &mut pallet.storage {
+                        storage.prefix = "Identity".into();
+                    }
+                    current.encode()
+                });
                 let metadata = crate::chain::codec::decode_metadata_strict(&metadata_bytes).unwrap();
+                if using_candidate {
+                    event_pallet = metadata.pallet_by_index(10).unwrap().name().to_owned();
+                }
                 let cid = b"CN583-CTZN2-763721825-2026";
+                let mut fields = vec![Value::from_bytes(if case == "wrong_cid" {
+                    b"other".as_slice()
+                } else {
+                    cid.as_slice()
+                })];
+                if using_candidate {
+                    fields.push(Value::unnamed_variant(
+                        if case == "wrong_slot" { "First" } else { "Main" }, Vec::<Value>::new(),
+                    ));
+                }
+                fields.push(Value::from_bytes(if case == "wrong_previous" {
+                    target.as_bytes()
+                } else {
+                    old.as_bytes()
+                }));
+                fields.push(Value::from_bytes(if case == "wrong_target" {
+                    old.as_bytes()
+                } else {
+                    target.as_bytes()
+                }));
+                if !using_candidate {
+                    fields.push(Value::u128(2));
+                }
                 let event = Value::named_composite([
                     (
                         "phase",
@@ -6901,40 +6927,8 @@ mod tests {
                     (
                         "event",
                         Value::unnamed_variant(
-                            historical_identity.clone(),
-                            [Value::named_variant(
-                                "CidAccountIdRebound",
-                                [
-                                    (
-                                        "cid_number",
-                                        Value::from_bytes(if case == "wrong_cid" {
-                                            b"other".as_slice()
-                                        } else {
-                                            cid.as_slice()
-                                        }),
-                                    ),
-                                    (
-                                        "previous_account_id",
-                                        Value::from_bytes(if case == "wrong_previous" {
-                                            target.as_bytes()
-                                        } else {
-                                            old.as_bytes()
-                                        }),
-                                    ),
-                                    (
-                                        "new_account_id",
-                                        Value::from_bytes(if case == "wrong_target" {
-                                            old.as_bytes()
-                                        } else {
-                                            target.as_bytes()
-                                        }),
-                                    ),
-                                    (
-                                        "binding_revision",
-                                        Value::u128(if case == "historical_binding_revision" { 3 } else { 2 }),
-                                    ),
-                                ],
-                            )],
+                            event_pallet,
+                            [Value::unnamed_variant("CidAccountIdRebound", fields)],
                         ),
                     ),
                     ("topics", Value::unnamed_composite(Vec::<Value>::new())),
@@ -7056,7 +7050,7 @@ mod tests {
                         }
                     })
                     .await;
-                if matches!(case, "ok" | "historical_binding_revision" | "write_after_fail") {
+                if matches!(case, "ok" | "write_after_fail") {
                     result.unwrap();
                     let committed = h.profiles.snapshot();
                     assert_eq!(committed.default_account_id(), Some(target));

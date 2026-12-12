@@ -1486,17 +1486,26 @@ public struct CitizenQRAuthorization: Sendable {
     public let reason: CitizenQRAuthorizationReason
     public let genesisHash: String?
     public let cidNumber: String?
-    public let currentAccountID: String?
-    public let expectedBindingRevision: UInt64?
+    public let slot: UInt8?
+    public let walletAccounts: [String?]?
+    public let newAccountID: String?
+    public var currentAccountID: String? {
+        guard let slot, let walletAccounts else { return nil }
+        return walletAccounts[Int(slot)]
+    }
     public let expiresAt: UInt64?
     public let materializedPayload: Data?
     internal init(coreJSON: String) throws {
         struct Fields: Decodable {
             let reason: UInt8
-            let genesis_hash: String?, cid_number: String?, current_account_id: String?
-            let expected_binding_revision: String?, expires_at: String?, materialized_payload: String?
+            let genesis_hash: String?, cid_number: String?, new_account_id: String?
+            let slot: UInt8?, wallet_accounts: [String?]?
+            let expires_at: String?, materialized_payload: String?
         }
         guard coreJSON.utf8.count <= 6 * 1024 * 1024,
+              let object = try? JSONSerialization.jsonObject(with: Data(coreJSON.utf8)) as? [String: Any],
+              Set(object.keys) == Set(["reason", "genesis_hash", "cid_number", "slot", "wallet_accounts",
+                                      "new_account_id", "expires_at", "materialized_payload"]),
               let reasonValue = try? JSONDecoder().decode(Fields.self, from: Data(coreJSON.utf8)),
               let reason = CitizenQRAuthorizationReason(rawValue: reasonValue.reason) else {
             throw CitizenSDKError(.integrity, "Authorization projection is invalid")
@@ -1513,13 +1522,33 @@ public struct CitizenQRAuthorization: Sendable {
         if reason == .valid {
             genesisHash = try hex(reasonValue.genesis_hash, count: 32)
             guard let cid = reasonValue.cid_number, !cid.isEmpty,
-                  let revisionText = reasonValue.expected_binding_revision,
-                  let revision = UInt64(revisionText), String(revision) == revisionText,
-                  let expiryText = reasonValue.expires_at, let expiry = UInt64(expiryText), String(expiry) == expiryText else {
+                  let accounts = reasonValue.wallet_accounts, accounts.count == 3, accounts[0] != nil,
+                  (accounts[1] == nil) == (accounts[2] == nil),
+                  let expiryText = reasonValue.expires_at, let expiry = UInt64(expiryText),
+                  expiry > 0, String(expiry) == expiryText else {
                 throw CitizenSDKError(.integrity, "Authorization facts are missing")
             }
-            cidNumber = cid; expectedBindingRevision = revision; expiresAt = expiry
-            currentAccountID = try reasonValue.current_account_id.map { try hex($0, count: 32) }
+            let checkedAccounts = try accounts.map { account in try account.map { try hex($0, count: 32) } }
+            let bound = checkedAccounts.compactMap { $0 }
+            guard Set(bound).count == bound.count else {
+                throw CitizenSDKError(.integrity, "Authorization wallet accounts must be distinct")
+            }
+            if let slot = reasonValue.slot {
+                guard slot <= 2, checkedAccounts[Int(slot)] != nil else {
+                    throw CitizenSDKError(.integrity, "Authorization wallet slot is invalid")
+                }
+                let target = try hex(reasonValue.new_account_id, count: 32)
+                guard !bound.contains(target) else {
+                    throw CitizenSDKError(.integrity, "Authorization target is already bound")
+                }
+                newAccountID = target
+            } else {
+                guard bound.count == 3, reasonValue.new_account_id == nil else {
+                    throw CitizenSDKError(.integrity, "Authorization wallet accounts are incomplete")
+                }
+                newAccountID = nil
+            }
+            cidNumber = cid; slot = reasonValue.slot; walletAccounts = checkedAccounts; expiresAt = expiry
             let text = try hex(reasonValue.materialized_payload)
             guard text.count > 2, text.count <= 3842 else { throw CitizenSDKError(.integrity, "Authorization payload length is invalid") }
             let digits = Array(text.dropFirst(2)); var bytes = Data()
@@ -1529,12 +1558,13 @@ public struct CitizenQRAuthorization: Sendable {
             }
             materializedPayload = bytes
         } else {
-            guard reasonValue.genesis_hash == nil, reasonValue.cid_number == nil, reasonValue.current_account_id == nil,
-                  reasonValue.expected_binding_revision == nil, reasonValue.expires_at == nil, reasonValue.materialized_payload == nil else {
+            guard reasonValue.genesis_hash == nil, reasonValue.cid_number == nil, reasonValue.slot == nil,
+                  reasonValue.wallet_accounts == nil, reasonValue.new_account_id == nil,
+                  reasonValue.expires_at == nil, reasonValue.materialized_payload == nil else {
                 throw CitizenSDKError(.integrity, "Rejected authorization contains success facts")
             }
-            genesisHash = nil; cidNumber = nil; currentAccountID = nil
-            expectedBindingRevision = nil; expiresAt = nil; materializedPayload = nil
+            genesisHash = nil; cidNumber = nil; slot = nil; walletAccounts = nil
+            newAccountID = nil; expiresAt = nil; materializedPayload = nil
         }
     }
 }

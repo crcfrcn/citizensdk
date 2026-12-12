@@ -1603,28 +1603,48 @@ enum class CitizenQrAuthorizationReason { VALID, INVALID_TEMPLATE, INVALID_ACCOU
 /** Core返回的纯准备事实；不是设备授权或链上资格证明。 / The pure preparation fact returned by Core; not the device authorization or on-chain qualification certificate. */
 class CitizenQrAuthorization private constructor(
     val reason: CitizenQrAuthorizationReason, val genesisHash: String?, val cidNumber: String?,
-    val currentAccountId: String?, val expectedBindingRevision: ULong?, val expiresAt: ULong?,
+    val slot: Int?, val walletAccounts: List<String?>?, val newAccountId: String?, val expiresAt: ULong?,
     private val materialized: ByteArray?,
 ) {
+    val currentAccountId: String? get() = slot?.let { walletAccounts?.get(it) }
     val materializedPayload: ByteArray? get() = materialized?.clone()
+
     internal companion object {
+        private val accountId = Regex("^0x[0-9a-f]{64}$")
+
         fun parse(json: String): CitizenQrAuthorization = CitizenQrDocument.projection {
             with(CitizenQrDocument) {
-                val v = objectValue(json)
-                val keys = setOf("reason", "genesis_hash", "cid_number", "current_account_id",
-                    "expected_binding_revision", "expires_at", "materialized_payload")
-                check(v.keys().asSequence().toSet() == keys)
-                val reason = CitizenQrAuthorizationReason.entries[v.getInt("reason")]
+                val value = objectValue(json)
+                val keys = setOf("reason", "genesis_hash", "cid_number", "slot", "wallet_accounts",
+                    "new_account_id", "expires_at", "materialized_payload")
+                check(value.keys().asSequence().toSet() == keys)
+                val reason = CitizenQrAuthorizationReason.entries[value.getInt("reason")]
                 if (reason != CitizenQrAuthorizationReason.VALID) {
-                    check(keys.filter { it != "reason" }.all { v.isNull(it) })
-                    CitizenQrAuthorization(reason, null, null, null, null, null, null)
+                    check(keys.filter { it != "reason" }.all { value.isNull(it) })
+                    CitizenQrAuthorization(reason, null, null, null, null, null, null, null)
                 } else {
-                    val hex = v.hex("materialized_payload").drop(2)
+                    val rows = value.getJSONArray("wallet_accounts")
+                    check(rows.length() == 3)
+                    val accounts = List(3) { index ->
+                        if (rows.isNull(index)) null else (rows.get(index) as String).also { check(accountId.matches(it)) }
+                    }
+                    val bound = accounts.filterNotNull()
+                    check(accounts[0] != null && (accounts[1] == null) == (accounts[2] == null) && bound.distinct() == bound)
+                    val slot = if (value.isNull("slot")) null else value.get("slot") as Int
+                    val target = if (value.isNull("new_account_id")) null else value.hex("new_account_id", 32)
+                    if (slot == null) {
+                        check(bound.size == 3 && target == null)
+                    } else {
+                        check(slot in accounts.indices && accounts[slot] != null && target != null && target !in bound)
+                    }
+                    val expiryText = value.text("expires_at")
+                    val expiry = expiryText.toULong()
+                    check(expiry > 0u && expiry.toString() == expiryText)
+                    val hex = value.hex("materialized_payload").drop(2)
                     check(hex.isNotEmpty() && hex.length <= 3840)
                     val bytes = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-                    CitizenQrAuthorization(reason, v.hex("genesis_hash", 32), v.text("cid_number"),
-                        if (v.isNull("current_account_id")) null else v.hex("current_account_id", 32),
-                        v.text("expected_binding_revision").toULong(), v.text("expires_at").toULong(), bytes)
+                    val cid = value.text("cid_number").also { check(it.isNotEmpty()) }
+                    CitizenQrAuthorization(reason, value.hex("genesis_hash", 32), cid, slot, accounts, target, expiry, bytes)
                 }
             }
         }

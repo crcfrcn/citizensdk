@@ -919,70 +919,104 @@ pub(crate) fn new_request_id(prefix: &str) -> QrResult<String> {
     Ok(format!("{prefix}{}", URL_SAFE_NO_PAD.encode(entropy)))
 }
 
-/// 原a10/a11模板的纯数据准备；不读取链、不改账户、不签名，也不替代服务资格校验。 / Pure data preparation of the original a10/a11 template; do not read the chain, do not change the account, do not sign, and do not replace the service qualification verification.
+/// 严格核对登记局占号和换绑授权，签名载荷沿用二维码原始字节。
 pub fn prepare_account_authorization(action: u32, payload: &[u8], account_id: &str) -> Value {
     fn rejected(reason: u8) -> Value {
         serde_json::json!({"reason": reason, "genesis_hash": null, "cid_number": null,
-            "current_account_id": null, "expected_binding_revision": null,
+            "slot": null, "wallet_accounts": null, "new_account_id": null,
             "expires_at": null, "materialized_payload": null})
     }
-    type Template = ([u8; 32], String, Option<[u8; 32]>, u64, u64, usize);
-    fn template(action: u32, payload: &[u8]) -> Option<Template> {
-        if !matches!(action, 10 | 11) || payload.len() > MAX_REVIEW_PAYLOAD_BYTES {
-            return None;
-        }
-        let genesis = payload.get(..32)?.try_into().ok()?;
-        let compact = *payload.get(32)?;
-        // CID至多32字节，只允许最短SCALE compact mode0，不接收等价长编码。 / CID is up to 32 bytes, only the shortest SCALE compact mode 0 is allowed, and the equivalent long coding is not received.
-        if compact & 3 != 0 {
-            return None;
-        }
-        let length = usize::from(compact >> 2);
-        if length == 0 || length > 32 {
-            return None;
-        }
-        let cid = payload.get(33..33 + length)?;
-        if !cid.iter().all(|b| (0x21..=0x7e).contains(b)) {
-            return None;
-        }
-        let cid = String::from_utf8(cid.to_vec()).ok()?;
-        let mut at = 33 + length;
-        let current = if action == 11 {
-            let current = payload.get(at..at + 32)?.try_into().ok()?;
-            at += 32;
-            Some(current)
-        } else {
-            None
-        };
-        let slot = at;
-        if payload.get(at..at + 32)?.iter().any(|b| *b != 0) {
-            return None;
-        }
-        at += 32;
-        if payload.len() != at + 16 {
-            return None;
-        }
-        let revision = u64::from_le_bytes(payload.get(at..at + 8)?.try_into().ok()?);
-        let expiry = u64::from_le_bytes(payload.get(at + 8..at + 16)?.try_into().ok()?);
-        if expiry == 0 || (action == 10 && revision != 0) || (action == 11 && revision == 0) {
-            return None;
-        }
-        Some((genesis, cid, current, revision, expiry, slot))
+
+    type Account = [u8; 32];
+    struct Authorization {
+        genesis: Account,
+        cid: String,
+        slot: Option<u8>,
+        accounts: [Option<Account>; 3],
+        target: Option<Account>,
+        expiry: u64,
     }
-    let Some((genesis, cid, current, revision, expiry, slot)) = template(action, payload) else {
+
+    fn take<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
+        let (value, remaining) = input.split_at_checked(N)?;
+        *input = remaining;
+        value.try_into().ok()
+    }
+
+    fn parse(action: u32, mut input: &[u8]) -> Option<Authorization> {
+        if input.len() > MAX_REVIEW_PAYLOAD_BYTES {
+            return None;
+        }
+        let genesis = take::<32>(&mut input)?;
+        let [length] = take(&mut input)?;
+        if length == 0 || length & 3 != 0 || length >> 2 > 32 {
+            return None;
+        }
+        let (cid, remaining) = input.split_at_checked(usize::from(length >> 2))?;
+        if !cid.iter().all(|byte| (0x21..=0x7e).contains(byte)) {
+            return None;
+        }
+        input = remaining;
+        let cid = std::str::from_utf8(cid).ok()?.to_owned();
+        let mut accounts = [None; 3];
+        let (slot, target) = match action {
+            10 => {
+                for account in &mut accounts {
+                    *account = Some(take(&mut input)?);
+                }
+                if take::<1>(&mut input)? != [0] {
+                    return None; // 登记局占号的 add_backups 必须为 false。
+                }
+                (None, None)
+            }
+            11 => {
+                let [slot] = take(&mut input)?;
+                let previous = take::<32>(&mut input)?;
+                let target = take::<32>(&mut input)?;
+                for account in &mut accounts {
+                    *account = match take::<1>(&mut input)? {
+                        [0] => None,
+                        [1] => Some(take(&mut input)?),
+                        _ => return None,
+                    };
+                }
+                if accounts.get(usize::from(slot))? != &Some(previous) {
+                    return None;
+                }
+                (Some(slot), Some(target))
+            }
+            _ => return None,
+        };
+        let expiry = u64::from_le_bytes(take(&mut input)?);
+        if !input.is_empty() || expiry == 0 || accounts[0].is_none()
+            || accounts[1].is_some() != accounts[2].is_some()
+            || accounts.iter().enumerate().any(|(index, value)| {
+                value.is_some_and(|account| account == [0; 32] || accounts[..index].contains(value))
+            })
+            || target.is_some_and(|account| account == [0; 32])
+        {
+            return None;
+        }
+        Some(Authorization { genesis, cid, slot, accounts, target, expiry })
+    }
+
+    let Some(auth) = parse(action, payload) else {
         return rejected(1);
     };
     let Ok(account) = account_id.parse::<AccountId32>() else {
         return rejected(2);
     };
-    if current == Some(account.into_bytes()) {
+    if auth.target.is_some_and(|target| auth.accounts.contains(&Some(target))) {
         return rejected(3);
     }
-    let mut materialized = payload.to_vec();
-    materialized[slot..slot + 32].copy_from_slice(account.as_bytes());
-    serde_json::json!({"reason": 0, "genesis_hash": hex(&genesis), "cid_number": cid,
-        "current_account_id": current.map(|id| AccountId32::from_bytes(id).to_string()), "expected_binding_revision": revision.to_string(),
-        "expires_at": expiry.to_string(), "materialized_payload": hex(&materialized)})
+    let account = account.into_bytes();
+    if !auth.target.map_or_else(|| auth.accounts.contains(&Some(account)), |target| target == account) {
+        return rejected(2);
+    }
+    serde_json::json!({"reason": 0, "genesis_hash": hex(&auth.genesis), "cid_number": auth.cid,
+        "slot": auth.slot, "wallet_accounts": auth.accounts.map(|value| value.map(|account| hex(&account))),
+        "new_account_id": auth.target.map(|account| hex(&account)), "expires_at": auth.expiry.to_string(),
+        "materialized_payload": hex(payload)})
 }
 impl QrCode {
     pub const fn scan_purpose_mask(&self) -> u8 {
@@ -1669,60 +1703,44 @@ mod tests {
     }
 
     #[test]
-    fn authorization_preparation_preserves_template_slots_and_rejects_malformed_inputs() {
-        fn payload(action: u32) -> Vec<u8> {
-            let mut p = vec![1; 32];
-            p.extend_from_slice(&[12, b'C', b'I', b'D']);
-            if action == 11 {
-                p.extend_from_slice(&[7; 32]);
-            }
-            p.extend_from_slice(&[0; 32]);
-            p.extend_from_slice(&(if action == 11 { 9_u64 } else { 0_u64 }).to_le_bytes());
-            p.extend_from_slice(&100_u64.to_le_bytes());
-            p
-        }
-        for action in [10, 11] {
-            let raw = payload(action);
-            let result = prepare_account_authorization(action, &raw, &hex(&[8; 32]));
+    fn authorization_preparation_verifies_accounts_without_rewriting_signed_bytes() {
+        let prefix = [vec![1; 32], vec![12, b'C', b'I', b'D']].concat();
+        let expiry = 100_u64.to_le_bytes();
+        let accounts = [[7; 32], [8; 32], [9; 32]];
+        let occupy = [prefix.as_slice(), &accounts.concat(), &[0], &expiry].concat();
+        for account in accounts {
+            let result = prepare_account_authorization(10, &occupy, &hex(&account));
             assert_eq!(result["reason"], 0);
             assert_eq!(result["cid_number"], "CID");
             assert_eq!(result["expires_at"], "100");
-            let slot = if action == 11 { 68 } else { 36 };
-            let mut expected = raw.clone();
-            expected[slot..slot + 32].copy_from_slice(&[8; 32]);
-            assert_eq!(result["materialized_payload"], hex(&expected));
-            assert_eq!(&raw[slot..slot + 32], &[0; 32]);
-            assert_eq!(
-                prepare_account_authorization(action, &raw, "bad")["reason"],
-                2
-            );
-            let mut extra = raw.clone();
-            extra.push(0);
-            assert_eq!(
-                prepare_account_authorization(action, &extra, &hex(&[8; 32]))["reason"],
-                1
-            );
-            let mut polluted = raw.clone();
-            polluted[slot] = 1;
-            assert_eq!(
-                prepare_account_authorization(action, &polluted, &hex(&[8; 32]))["reason"],
-                1
-            );
+            assert_eq!(result["wallet_accounts"][1], hex(&[8; 32]));
+            assert_eq!(result["materialized_payload"], hex(&occupy));
         }
-        assert_eq!(
-            prepare_account_authorization(11, &payload(11), &hex(&[7; 32]))["reason"],
-            3
-        );
-        assert_eq!(
-            prepare_account_authorization(12, &payload(10), &hex(&[8; 32]))["reason"],
-            1
-        );
-        for length in 0..payload(10).len() {
-            assert_eq!(
-                prepare_account_authorization(10, &payload(10)[..length], &hex(&[8; 32]))["reason"],
-                1
-            );
+        assert_eq!(prepare_account_authorization(10, &occupy, &hex(&[11; 32]))["reason"], 2);
+        let backup_flag = [prefix.as_slice(), &accounts.concat(), &[1], &expiry].concat();
+        assert_eq!(prepare_account_authorization(10, &backup_flag, &hex(&[7; 32]))["reason"], 1);
+        let duplicate = [prefix.as_slice(), &[[7;32], [7;32], [9;32]].concat(), &[0], &expiry].concat();
+        assert_eq!(prepare_account_authorization(10, &duplicate, &hex(&[7; 32]))["reason"], 1);
+        for length in 0..occupy.len() {
+            assert_eq!(prepare_account_authorization(10, &occupy[..length], &hex(&[7; 32]))["reason"], 1);
         }
+
+        let binding = accounts.map(|account| [vec![1], account.to_vec()].concat()).concat();
+        let rebind = |slot: u8, previous: [u8; 32], target: [u8; 32]| {
+            [prefix.as_slice(), &[slot], &previous, &target, &binding, &expiry].concat()
+        };
+        let raw = rebind(1, [8; 32], [10; 32]);
+        let result = prepare_account_authorization(11, &raw, &hex(&[10; 32]));
+        assert_eq!(result["slot"], 1);
+        assert_eq!(result["new_account_id"], hex(&[10; 32]));
+        assert_eq!(result["materialized_payload"], hex(&raw));
+        assert_eq!(prepare_account_authorization(11, &raw, "bad")["reason"], 2);
+        assert_eq!(prepare_account_authorization(11, &raw, &hex(&[7; 32]))["reason"], 2);
+        assert_eq!(prepare_account_authorization(11, &rebind(1, [8; 32], [7; 32]), &hex(&[7; 32]))["reason"], 3);
+        assert_eq!(prepare_account_authorization(11, &rebind(3, [8; 32], [10; 32]), &hex(&[10; 32]))["reason"], 1);
+        assert_eq!(prepare_account_authorization(11, &rebind(1, [7; 32], [10; 32]), &hex(&[10; 32]))["reason"], 1);
+        assert_eq!(prepare_account_authorization(11, &[raw, vec![0]].concat(), &hex(&[10; 32]))["reason"], 1);
+        assert_eq!(prepare_account_authorization(12, &occupy, &hex(&[7; 32]))["reason"], 1);
     }
 
     fn request() -> SignRequest {

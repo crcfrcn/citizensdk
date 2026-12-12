@@ -1845,7 +1845,7 @@ pub(crate) mod prepare {
         /// 用真实 metadata 识别自助换绑；SCALE 仍由官方 Decode 完整消费。 / Use real metadata to identify self-service binding; SCALE is still completely consumed by the official Decode.
         pub(crate) fn rebind_parameters(
             &self,
-        ) -> Result<Option<(Vec<u8>, u64, Option<AccountId32>)>, EngineError> {
+        ) -> Result<Option<(Vec<u8>, Option<AccountId32>)>, EngineError> {
             let metadata = decode_metadata_strict(self.runtime_context.metadata())?;
             let bytes = self.call_data();
             let Some(pallet) = metadata.pallet_by_index(bytes[0]) else {
@@ -1859,26 +1859,29 @@ pub(crate) mod prepare {
             }
             let mut remaining = &bytes[2..];
             let invalid = |error: subxt_core::ext::codec::Error| EngineError::InvalidMetadata(error.to_string());
-            let (cid, slot, revision, target) = match call.name.as_str() {
+            let (cid, slot, expires_at, target) = match call.name.as_str() {
                 "self_rebind_cid_account_id" => {
-                    let (cid, slot, revision, _) =
+                    let (cid, slot, expires_at, _) =
                         <(Vec<u8>, u8, u64, Vec<u8>)>::decode(&mut remaining).map_err(invalid)?;
-                    (cid, slot, revision, None)
+                    (cid, slot, expires_at, None)
                 }
                 "dual_rebind_cid_account_id" => {
-                    let (cid, slot, target, revision, _) =
+                    let (cid, slot, target, expires_at, _) =
                         <(Vec<u8>, u8, [u8; 32], u64, Vec<u8>)>::decode(&mut remaining).map_err(invalid)?;
-                    (cid, slot, revision, Some(AccountId32::from_bytes(target)))
+                    (cid, slot, expires_at, Some(AccountId32::from_bytes(target)))
                 }
                 _ => return Ok(None),
             };
-            if !remaining.is_empty() || cid.is_empty() || slot > 2 || revision == 0 || revision == u64::MAX {
+            if !remaining.is_empty() || cid.is_empty() || cid.len() > 32 || slot > 2
+                || expires_at == 0
+                || !call.fields.iter().any(|field| field.name.as_deref() == Some("expires_at"))
+            {
                 return Err(EngineError::contract(
                     ContractErrorCode::Integrity,
                     "自助换绑参数不完整",
                 ));
             }
-            Ok((slot == 0).then_some((cid, revision, target)))
+            Ok((slot == 0).then_some((cid, target)))
         }
 
         pub(crate) fn register_parameters(&self) -> Result<Option<(Vec<u8>, [[u8; 32]; 2])>, EngineError> {
@@ -2596,28 +2599,21 @@ pub(crate) mod prepare {
         fn self_rebind_parameters_and_catalog_remain_instance_owned_and_single_use() {
             use crate::wallet::model::{citizen_cc58_address, ColdWalletAccount, WalletState};
             use crate::wallet::WalletStateSnapshot;
-            // 沿用call9金标的结构；仅在内存同步现行Identity名称，不改历史原件或版本。 / Follow the structure of call9 golden fixtures; only synchronize the current Identity name in memory, and do not change the historical original or version.
-            let metadata = hex::decode(
-                crate::fixtures::FIXTURE_REVIVE_HEX
-                    .trim()
-                    .trim_start_matches("0x"),
-            )
-            .unwrap();
-            let mut current =
-                frame_metadata::RuntimeMetadataPrefixed::decode(&mut metadata.as_slice()).unwrap();
-            let frame_metadata::RuntimeMetadata::V15(meta) = &mut current.1 else {
-                panic!("V15 fixture")
-            };
-            let pallet = meta
-                .pallets
-                .iter_mut()
-                .find(|p| p.index == 10)
-                .unwrap();
-            pallet.name = "Identity".into();
-            if let Some(storage) = &mut pallet.storage {
-                storage.prefix = "Identity".into();
-            }
-            let metadata = current.encode();
+            let candidate = crate::fixtures::candidate_identity_metadata();
+            let using_candidate = candidate.is_some();
+            let metadata = candidate.unwrap_or_else(|| {
+                let bytes = hex::decode(crate::fixtures::FIXTURE_REVIVE_HEX.trim().trim_start_matches("0x")).unwrap();
+                let mut historical = frame_metadata::RuntimeMetadataPrefixed::decode(&mut bytes.as_slice()).unwrap();
+                let frame_metadata::RuntimeMetadata::V15(metadata) = &mut historical.1 else {
+                    panic!("V15 fixture")
+                };
+                let identity = metadata.pallets.iter_mut().find(|pallet| pallet.index == 10).unwrap();
+                identity.name = "Identity".into();
+                if let Some(storage) = &mut identity.storage {
+                    storage.prefix = "Identity".into();
+                }
+                historical.encode()
+            });
             let old = AccountId32::from_bytes([0xa1; 32]);
             let target = AccountId32::from_bytes([0xb2; 32]);
             let wallet = WalletState::try_from_catalog_parts(
@@ -2636,10 +2632,10 @@ pub(crate) mod prepare {
             )
             .unwrap();
             let snapshot = WalletStateSnapshot::from_state(&wallet).unwrap();
-            for revision in [0u64, 1, u64::MAX] {
+            for expires_at in [0u64, 100] {
                 let call = [
                     vec![10, 9],
-                    (b"CN583-CTZN2-763721825-2026".to_vec(), 0u8, revision, vec![1u8; 64]).encode(),
+                    (b"CN583-CTZN2-763721825-2026".to_vec(), 0u8, expires_at, vec![1u8; 64]).encode(),
                 ].concat();
                 let mut registry = PreparedTransactionRegistry::default();
                 let id = registry.reserve(target).unwrap();
@@ -2674,14 +2670,17 @@ pub(crate) mod prepare {
                     generation: 1,
                     rebind_wallet: None,
                 };
-                if revision != 1 {
+                if !using_candidate || expires_at == 0 {
                     assert!(prepared.rebind_parameters().is_err());
+                } else {
+                    assert_eq!(
+                        prepared.rebind_parameters().unwrap(),
+                        Some((b"CN583-CTZN2-763721825-2026".to_vec(), None))
+                    );
+                }
+                if expires_at == 0 {
                     continue;
                 }
-                assert_eq!(
-                    prepared.rebind_parameters().unwrap(),
-                    Some((b"CN583-CTZN2-763721825-2026".to_vec(), 1, None))
-                );
                 prepared.freeze_rebind_wallet(snapshot.clone());
                 registry.commit(target, id, prepared).unwrap();
                 let claimed = registry.claim(id).unwrap();
@@ -3432,7 +3431,6 @@ pub(crate) mod transfer {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub(crate) struct Binding {
         account: AccountId32,
-        revision: u64,
         backups: Vec<AccountId32>,
     }
 
@@ -3440,7 +3438,6 @@ pub(crate) mod transfer {
         pub(crate) fn wire(&self) -> Value {
             json!({
                 "account": self.account.as_bytes(),
-                "revision": self.revision.to_string(),
                 "backups": self.backups.iter().map(|account| account.as_bytes()).collect::<Vec<_>>(),
             })
         }
@@ -3466,7 +3463,6 @@ pub(crate) mod transfer {
         Ok(vec![
             key("AccountIdByCid")?,
             key("CidRegistry")?,
-            key("BindingRevisionByCid")?,
             backups,
         ])
     }
@@ -3475,23 +3471,18 @@ pub(crate) mod transfer {
         metadata: &[u8],
         rows: &[Option<Vec<u8>>],
     ) -> Result<Option<Binding>, EngineError> {
-        let [Some(primary), Some(record), Some(rev), backups] = rows else {
+        let [Some(primary), Some(record), backups] = rows else {
             return Ok(None);
         };
         let Ok(primary) = account(primary) else {
             return Ok(None);
         };
-        let Ok(rev) = <[u8; 8]>::try_from(rev.as_slice()) else {
-            return Ok(None);
-        };
-        let revision = i64::from_le_bytes(rev);
         let request =
             json!({"op":"decode_storage","pallet":"Identity","entry":"CidRegistry","value":record});
         let decoded: Value =
             serde_json::from_slice(&chain_codec(metadata, request.to_string().as_bytes())?)
                 .map_err(|_| invalid("Invalid CID registry value"))?;
-        if revision <= 0
-            || decoded["status"]["variant"] != "Active"
+        if decoded["status"]["variant"] != "Active"
             || decoded["revoked_at"]["variant"] != "None"
         {
             return Ok(None);
@@ -3511,7 +3502,6 @@ pub(crate) mod transfer {
         }
         Ok(Some(Binding {
             account: primary,
-            revision: revision as u64,
             backups: members,
         }))
     }
@@ -3530,7 +3520,7 @@ pub(crate) mod transfer {
                 };
                 Vec::<u8>::decode(&mut input).is_ok_and(|value| {
                     input.is_empty()
-                        && std::str::from_utf8(&value).is_ok_and(|value| value.trim() == id)
+                        && value == id.as_bytes()
                 })
             }))
     }

@@ -940,7 +940,8 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_cancel_sign_request(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_encode_document(
     citizensdk_handle_t handle, citizensdk_bytes_view_t input_json,
     uint8_t *buffer, uint64_t capacity, uint64_t *out_required);
-/* 原授权模板准备结果含reason及公开事实；不代表链上资格或签名授权成功。 / The preparation result of the original authorization template contains reason and public facts; it does not represent the success of on-chain qualification or signature authorization. */
+/* 核对占号及换绑的原始授权，输出 reason、genesis_hash、cid_number、slot、wallet_accounts、new_account_id、
+ * expires_at 和 materialized_payload。失败时除 reason 外均为空。成功载荷保持扫码原字节。 */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_qr_prepare_account_authorization(
     citizensdk_handle_t handle, uint32_t action, citizensdk_bytes_view_t payload,
     citizensdk_bytes_view_t account_id_utf8, uint8_t *buffer, uint64_t capacity,
