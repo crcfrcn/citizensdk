@@ -6178,7 +6178,18 @@ pub mod chain {
         /// 中间 u128 运算使用饱和语义，余量加半个 Perbill 分母后执行 half-up 整数舍入； / The middle u128 operation uses saturation semantics, and the half-up integer rounding is performed after adding half of the Perbill denominator to the remainder;
         /// 最终结果不得低于链上最小费用。 / The final result shall not be lower than the minimum cost on the chain.
         pub fn estimate(&self, amount_fen: u128) -> ContractResult<u128> {
-            let parts = u128::from(self.fee_rate_parts);
+            Self::estimate_with_rate(self.fee_rate_parts, self.minimum_fee_fen, amount_fen)
+        }
+
+        pub(crate) fn estimate_with_rate(
+            fee_rate_parts: u32,
+            minimum_fee_fen: u128,
+            amount_fen: u128,
+        ) -> ContractResult<u128> {
+            let parts = u128::from(fee_rate_parts);
+            if parts == 0 || parts > PERBILL_DENOMINATOR || minimum_fee_fen == 0 {
+                return Err(ContractError::new(ContractErrorCode::Decode, "链上费率或最低费用无效"));
+            }
             let whole = amount_fen / PERBILL_DENOMINATOR;
             let remainder = amount_fen % PERBILL_DENOMINATOR;
             let whole_component = whole.saturating_mul(parts);
@@ -6187,7 +6198,7 @@ pub mod chain {
                 .saturating_add(PERBILL_DENOMINATOR / 2)
                 / PERBILL_DENOMINATOR;
             let by_rate = whole_component.saturating_add(rounded_remainder);
-            Ok(by_rate.max(self.minimum_fee_fen))
+            Ok(by_rate.max(minimum_fee_fen))
         }
 
         /// 计算现有钱包“最低链上费用 + 存在性存款”的最低自付余额。 / Calculate the minimum depoid balance of the existing wallet "minimum on-chain fee + existential deposit".
@@ -12179,32 +12190,6 @@ pub mod chain {
             extension_bytes(metadata, native_extensions(metadata)?, genesis, spec, transaction, nonce)
         }
 
-        /// V15 元数据列出业务扩展；V5 外层单独编码 AccountAuth 证明。
-        pub(crate) fn payment_extension_bytes(
-            metadata: &Metadata,
-            genesis: [u8; 32],
-            spec: u32,
-            transaction: u32,
-            nonce: u64,
-        ) -> Result<(Vec<u8>, Vec<u8>), EngineError> {
-            let extrinsic = metadata.extrinsic();
-            let extensions: Vec<_> = extrinsic
-                .transaction_extensions_by_version(0)
-                .ok_or_else(|| invalid_call("V15 未声明付款交易扩展"))?
-                .map(|item| NativeExtension {
-                    identifier: item.identifier(),
-                    extra: item.extra_ty(),
-                    implicit: item.additional_ty(),
-                })
-                .collect();
-            if !extrinsic.supported_versions().contains(&5)
-                || extensions.first().map(NativeExtension::identifier) != Some("AuthorizeCall")
-            {
-                return Err(invalid_call("V15 付款交易扩展不符合 V5"));
-            }
-            extension_bytes(metadata, extensions, genesis, spec, transaction, nonce)
-        }
-
         fn extension_bytes(
             metadata: &Metadata,
             extensions: Vec<NativeExtension<'_>>,
@@ -13470,6 +13455,10 @@ pub mod citizenpay {
         deny_unknown_fields
     )]
     pub enum Action {
+        PayoutApprovalReview { wallet: String, scale: String },
+        PayoutQuote { wallet: String, recipient: String, amount: String },
+        Payout { signer: String, payout: PersonalPayout, approvals: Vec<PayoutApproval> },
+        PayoutReceipt { source: String, payout_id: String },
         PayOnce {
             signer: String,
             terms: Terms,
@@ -13516,6 +13505,25 @@ pub mod citizenpay {
             cursor: Option<String>,
             anchor: Option<Anchor>,
         },
+    }
+
+    #[derive(Clone, Debug, Deserialize, Serialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct PersonalPayout {
+        cid: String,
+        source: String,
+        recipient: String,
+        amount: String,
+        max_fee: String,
+        valid_until_ms: u64,
+        payout_id: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct PayoutApproval {
+        account: String,
+        signature: String,
     }
 
     #[derive(Debug, Deserialize)]
@@ -13642,14 +13650,14 @@ pub mod citizenpay {
         implicit: String,
     }
 
-    /// 从收单服务冻结的公开输入重建审阅字节，可验签并组装完整 V5。
+    /// 用收单服务冻结的 V16 元数据和认证管线 1 重建审阅字节，验签后组装完整 V5。
     pub(crate) fn offline_v5(
         metadata_bytes: &[u8],
         quote: OfflineQuote,
         signing: OfflineSigning,
         signature: Option<String>,
     ) -> Result<Vec<u8>, EngineError> {
-        use crate::chain::codec::{payment_extension_bytes, validate_opaque_runtime_call};
+        use crate::chain::codec::{native_extension_bytes, validate_opaque_runtime_call};
         use crate::sign::{signing_message_for_account, verify, AccountSignature, SigningTransform};
         use crate::transaction::OpaqueTransactionCall;
 
@@ -13659,7 +13667,7 @@ pub mod citizenpay {
         hex32(&signing.block_hash)?;
         if hex32(&signing.genesis_hash)? != genesis
             || hex32(&signing.metadata_hash)? != blake2b::<32>(metadata_bytes)
-            || metadata_bytes.get(4) != Some(&15)
+            || metadata_bytes.get(4) != Some(&16)
             || payer == recipient
             || quote.amount_fen == 0
             || quote.expires_at == 0
@@ -13698,7 +13706,7 @@ pub mod citizenpay {
             Some(cid),
         )?;
         validate_opaque_runtime_call(&metadata, &OpaqueTransactionCall::try_new(call.clone())?)?;
-        let (explicit, implicit) = payment_extension_bytes(
+        let (explicit, implicit) = native_extension_bytes(
             &metadata,
             genesis,
             signing.spec_version,
@@ -13881,7 +13889,11 @@ pub mod citizenpay {
         if pallet.index() != 23 || call.index != index {
             return Err(unavailable());
         }
-        if name != "terminate"
+        if name == "payout" {
+            if !call.fields.iter().map(|field| field.name.as_deref()).eq([Some("payout"), Some("approvals")]) {
+                return Err(unavailable());
+            }
+        } else if name != "terminate"
             && !call
                 .fields
                 .iter()
@@ -14182,6 +14194,121 @@ pub mod citizenpay {
         Ok(json!({"items":items,"cursor":next}))
     }
 
+    fn payout_now_ms() -> Result<u64, EngineError> {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .ok().and_then(|duration| duration.as_millis().try_into().ok())
+            .ok_or_else(|| invalid("Invalid local time"))
+    }
+
+    async fn payout_wallets(
+        engine: &CitizenEngine,
+        context: &RuntimeContext,
+        block: FinalizedBlockRef,
+        cid: &str,
+    ) -> Result<Vec<[u8; 32]>, EngineError> {
+        use crate::transaction::transfer::{cid_binding_keys, decode_cid_binding, verify_cid_reverse};
+        let metadata = context.metadata();
+        let rows = engine.storage_batch_at(block.into(), cid_binding_keys(metadata, cid)?).await?;
+        let binding = decode_cid_binding(metadata, &rows)?
+            .ok_or_else(|| invalid("No active payout identity"))?;
+        let wire = binding.wire();
+        let backups = wire["backups"].as_array().filter(|rows| rows.len() == 2)
+            .ok_or_else(|| invalid("Payout requires three current bound wallets"))?;
+        let wallets = std::iter::once(&wire["account"]).chain(backups)
+            .map(|value| serde_json::from_value::<[u8; 32]>(value.clone())
+                .map_err(|_| invalid("Invalid payout wallet")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let keys = wallets.iter().map(|wallet| {
+            key(context, "Identity", "CidByAccountId", vec![encoded(wallet)])
+        }).collect::<Result<Vec<_>, _>>()?;
+        let reverse = engine.storage_batch_at(block.into(), keys).await?;
+        if !verify_cid_reverse(cid, wallets.len(), &reverse)? {
+            return Err(invalid("Payout wallet binding changed"));
+        }
+        Ok(wallets)
+    }
+
+    fn payout_terms(genesis: [u8; 32], payout: &PersonalPayout) -> Result<Vec<u8>, EngineError> {
+        let subject = RecipientSubject::Person(payout.cid.clone()).encode_scale()?;
+        let fields = (
+            hex32(&payout.source)?,
+            hex32(&payout.recipient)?,
+            amount(&payout.amount)?,
+            payout.max_fee.parse::<u128>().map_err(|_| invalid("Invalid payout fee limit"))?,
+            payout.valid_until_ms,
+            hex32(&payout.payout_id)?,
+        );
+        let mut encoded = genesis.encode();
+        encoded.extend(subject);
+        encoded.extend(fields.encode());
+        Ok(encoded)
+    }
+
+    fn decode_personal_payout(
+        genesis: [u8; 32], bytes: &[u8],
+    ) -> Result<PersonalPayout, EngineError> {
+        type Terms = ([u8; 32], u8, String, [u8; 32], [u8; 32], u128, u128, u64, [u8; 32]);
+        if bytes.len() > 202 {
+            return Err(invalid("Invalid payout approval payload"));
+        }
+        let (chain, kind, cid, source, recipient, amount, fee, expiry, id) =
+            Terms::decode_all(&mut &bytes[..]).map_err(|_| invalid("Invalid payout SCALE payload"))?;
+        let payout = PersonalPayout {
+            cid, source: format!("0x{}", hex::encode(source)),
+            recipient: format!("0x{}", hex::encode(recipient)), amount: amount.to_string(),
+            max_fee: fee.to_string(), valid_until_ms: expiry, payout_id: format!("0x{}", hex::encode(id)),
+        };
+        if chain != genesis || kind != 1 || payout_terms(genesis, &payout)? != bytes {
+            return Err(invalid("Payout approval does not match the network or canonical payload"));
+        }
+        Ok(payout)
+    }
+
+    fn payout_call(
+        context: &RuntimeContext,
+        genesis: [u8; 32],
+        payout: &PersonalPayout,
+        approvals: &[([u8; 32], Vec<u8>)],
+    ) -> Result<Vec<u8>, EngineError> {
+        let coordinates = coordinates(context, "payout", 3)?;
+        let terms = payout_terms(genesis, payout)?;
+        let call = codec(context, json!({
+            "op":"call", "pallet":PALLET, "method":"payout",
+            "args":{"kind":"sequence","value":[encoded(&terms), encoded(&approvals.encode())]}
+        }))?;
+        if !call.starts_with(&coordinates) || !call[2..].starts_with(&terms) {
+            return Err(unavailable());
+        }
+        Ok(call)
+    }
+
+    fn payout_fee(context: &RuntimeContext, amount: u128) -> Result<(u128, u128), EngineError> {
+        use crate::chain::account::decode_integer_constant;
+        let meta = decode_metadata_strict(context.metadata())?;
+        let rate = decode_integer_constant(&meta, "Onchain", "OnchainFeeRate")?
+            .try_into().map_err(|_| invalid("Invalid payout fee rate"))?;
+        let min = decode_integer_constant(&meta, "Onchain", "OnchainMinFee")?;
+        let ed = decode_integer_constant(&meta, "Balances", "ExistentialDeposit")?;
+        Ok((crate::chain::OnchainFeePolicy::estimate_with_rate(rate, min, amount)?, ed))
+    }
+
+    async fn payout_balance(
+        engine: &CitizenEngine, context: &RuntimeContext, block: FinalizedBlockRef,
+        source: [u8; 32], amount: u128, fee: u128, minimum: u128,
+    ) -> Result<(), EngineError> {
+        let key = key(context, "System", "Account", vec![encoded(&source)])?;
+        let row = engine.storage_at(block.into(), key).await?;
+        let balance = crate::chain::account::decode_finalized_account_balance(
+            &engine.network_identity()?, block, AccountId32::from_bytes(source), row.as_deref(),
+        )?;
+        if amount.checked_add(fee).and_then(|debit| debit.checked_add(minimum))
+            .is_none_or(|required| balance.free_fen() < required)
+        {
+            return Err(invalid("CitizenPay balance cannot cover principal, fee and minimum balance"));
+        }
+        Ok(())
+    }
+
     impl Request {
         pub(crate) async fn execute(
             self,
@@ -14224,6 +14351,104 @@ pub mod citizenpay {
                 }))
             };
             match self.action {
+                Action::PayoutApprovalReview { wallet, scale } => {
+                    coordinates(&context, "payout", 3)?;
+                    let bytes = hex::decode(scale.strip_prefix("0x").ok_or_else(|| invalid("Invalid payout approval"))?)
+                        .map_err(|_| invalid("Invalid payout approval"))?;
+                    let payout = decode_personal_payout(*genesis.as_bytes(), &bytes)?;
+                    let subject = RecipientSubject::Person(payout.cid.clone());
+                    let source = hex32(&payout.source)?;
+                    if subject.address(prefix)? != source || hex32(&payout.recipient)? == source ||
+                        payout.valid_until_ms <= payout_now_ms()? ||
+                        !payout_wallets(engine, &context, block, &payout.cid).await?.contains(&hex32(&wallet)?)
+                    {
+                        return Err(invalid("Payout approval wallet or terms are no longer eligible"));
+                    }
+                    Ok(payload(json!({ "validUntilMs": payout.valid_until_ms })))
+                }
+                Action::PayoutQuote { wallet, recipient, amount: principal } => {
+                    let wallet = hex32(&wallet)?;
+                    let reverse = key(&context, "Identity", "CidByAccountId", vec![encoded(&wallet)])?;
+                    let raw = engine.storage_at(block.into(), reverse).await?
+                        .ok_or_else(|| invalid("The wallet is not bound to a payout identity"))?;
+                    let cid = String::decode_all(&mut raw.as_slice())
+                        .map_err(|_| invalid("Invalid payout identity"))?;
+                    let subject = RecipientSubject::Person(cid.clone());
+                    let wallets = payout_wallets(engine, &context, block, &cid).await?;
+                    if !wallets.contains(&wallet) {
+                        return Err(invalid("Payout wallet binding changed"));
+                    }
+                    let source = subject.address(prefix)?;
+                    if hex32(&recipient)? == source {
+                        return Err(invalid("Payout recipient equals funding account"));
+                    }
+                    let amount = amount(&principal)?;
+                    let (fee, minimum) = payout_fee(&context, amount)?;
+                    payout_balance(engine, &context, block, source, amount, fee, minimum).await?;
+                    let mut id = [0u8; 32];
+                    getrandom::fill(&mut id).map_err(|_| invalid("Cannot create payout identifier"))?;
+                    let payout = PersonalPayout {
+                        cid, source: format!("0x{}",hex::encode(source)), recipient,
+                        amount: amount.to_string(), max_fee: fee.to_string(),
+                        valid_until_ms: payout_now_ms()?.saturating_add(300_000),
+                        payout_id: format!("0x{}",hex::encode(id)),
+                    };
+                    let call = payout_call(&context, *genesis.as_bytes(), &payout, &[])?;
+                    let review = &call[2..call.len() - 1];
+                    Ok(payload(json!({
+                        "payout": payout,
+                        "review": format!("0x{}", hex::encode(review)),
+                        "wallets": wallets.iter().map(|wallet| format!("0x{}",hex::encode(wallet))).collect::<Vec<_>>(),
+                        "approvalAction": qr_protocol::sign::QR_ACTION_CITIZENPAY_PAYOUT_APPROVAL,
+                        "domain": qr_protocol::sign::binary_domain_prefix(qr_protocol::sign::OP_SIGN_CITIZENPAY_PAYOUT),
+                    })))
+                }
+                Action::Payout { signer, payout, approvals } => {
+                    let source = hex32(&payout.source)?;
+                    let signer = hex32(&signer)?;
+                    let subject = RecipientSubject::Person(payout.cid.clone());
+                    if subject.address(prefix)? != source || hex32(&payout.recipient)? == source ||
+                        payout.valid_until_ms <= payout_now_ms()? || approvals.len() != 2
+                    {
+                        return Err(invalid("Invalid personal CitizenPay payout"));
+                    }
+                    let wallets = payout_wallets(engine, &context, block, &payout.cid).await?;
+                    let bare = payout_call(&context, *genesis.as_bytes(), &payout, &[])?;
+                    let review = &bare[2..bare.len() - 1];
+                    let domain = qr_protocol::sign::binary_domain_prefix(qr_protocol::sign::OP_SIGN_CITIZENPAY_PAYOUT);
+                    let digest = blake2b::<32>(&[domain.as_slice(), review].concat());
+                    let mut checked = Vec::with_capacity(2);
+                    for approval in approvals {
+                        let account = hex32(&approval.account)?;
+                        if !wallets.contains(&account) || checked.iter().any(|(previous, _)| previous == &account) {
+                            return Err(invalid("Payout approvals require two distinct current wallets"));
+                        }
+                        let signature = hex::decode(approval.signature.strip_prefix("0x").ok_or_else(|| invalid("Invalid payout signature"))?)
+                            .map_err(|_| invalid("Invalid payout signature"))?;
+                        let proof = crate::sign::AccountSignature::from_wire(&signature)?;
+                        if !crate::sign::verify(AccountId32::from_bytes(account), digest, proof)? {
+                            return Err(invalid("Payout approval does not match the signed payout"));
+                        }
+                        checked.push((account, signature));
+                    }
+                    let amount = amount(&payout.amount)?;
+                    let (fee, minimum) = payout_fee(&context, amount)?;
+                    if fee > payout.max_fee.parse().map_err(|_| invalid("Invalid payout fee limit"))? {
+                        return Err(invalid("Payout execution fee exceeds the approved limit"));
+                    }
+                    payout_balance(engine, &context, block, source, amount, fee, minimum).await?;
+                    let call = payout_call(&context, *genesis.as_bytes(), &payout, &checked)?;
+                    Ok(Response::Prepared(engine.prepare_transaction(AccountId32::from_bytes(signer), call).await?))
+                }
+                Action::PayoutReceipt { source, payout_id } => {
+                    let receipt = key(&context, PALLET, "Payouts", vec![encoded(&hex32(&source)?), encoded(&hex32(&payout_id)?)])?;
+                    let row = engine.storage_at(block.into(), receipt).await?;
+                    Ok(payload(if let Some(row) = row {
+                        storage_value(&context, PALLET, "Payouts", row)?
+                    } else {
+                        Value::Null
+                    }))
+                }
                 Action::PayOnce { signer, terms } => {
                     Self::prepare(engine, &context, block, signer, terms, None, prefix).await
                 }
@@ -14542,13 +14767,42 @@ pub mod citizenpay {
         use super::*;
 
         #[test]
-        #[ignore = "requires institution and personal candidate Wasm proof"]
+        fn citizenpay_payout_approval_matches_runtime_domain_golden() {
+            let payout = PersonalPayout {
+                cid: "CN220-CTZN2-198805200-2026".into(),
+                source: format!("0x{}", "22".repeat(32)),
+                recipient: format!("0x{}", "33".repeat(32)),
+                amount: "1000".into(),
+                max_fee: "10".into(),
+                valid_until_ms: 1_706_659_200_000,
+                payout_id: format!("0x{}", "44".repeat(32)),
+            };
+            let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+            let fixture: Value = serde_json::from_slice(&std::fs::read(
+                manifest.join("../../citizenchain/runtime/primitives/tests/fixtures/domain.json"),
+            ).unwrap()).unwrap();
+            let row = fixture["vectors"].as_array().unwrap().iter()
+                .find(|vector| vector["op_tag"] == "0x26").unwrap();
+            let terms = payout_terms([0x11; 32], &payout).unwrap();
+            assert_eq!(hex::encode(&terms), row["scale_payload_hex"].as_str().unwrap());
+            let decoded = decode_personal_payout([0x11; 32], &terms).unwrap();
+            assert_eq!(decoded.payout_id, payout.payout_id);
+            assert!(decode_personal_payout([0x33; 32], &terms).is_err());
+            assert!(decode_personal_payout([0x11; 32], &[terms.as_slice(), &[0]].concat()).is_err());
+            let prefix = qr_protocol::sign::binary_domain_prefix(qr_protocol::sign::OP_SIGN_CITIZENPAY_PAYOUT);
+            assert_eq!(hex::encode(blake2b::<32>(&[prefix.as_slice(), &terms].concat())),
+                row["message_hex"].as_str().unwrap());
+        }
+
+        #[test]
+        #[ignore = "requires institution and personal candidate Wasm V16 proof"]
         fn citizenpay_offline_v5_matches_both_candidate_extrinsics() {
             let root = std::path::PathBuf::from(
                 std::env::var_os("CITIZENPAY_BLOCK_PROOF_DIR").unwrap(),
             );
-            let metadata = std::fs::read_to_string(root.join("metadata.v15.hex")).unwrap();
+            let metadata = std::fs::read_to_string(root.join("metadata.v16.hex")).unwrap();
             let metadata = wire_bytes(metadata.trim()).unwrap();
+            assert_eq!(metadata.get(4), Some(&16));
             for kind in ["institution", "personal"] {
                 let json_file = |name| -> Value {
                     serde_json::from_slice(
@@ -14585,7 +14839,7 @@ pub mod citizenpay {
                     "explicit": vector["explicit_hex"],
                     "implicit": vector["implicit_hex"],
                 });
-                let check = |quote: Value, signature: Option<String>| {
+                let check = |quote: Value, signing: &Value, signature: Option<String>| {
                     chain_codec(
                         &metadata,
                         &serde_json::to_vec(&json!({
@@ -14597,19 +14851,35 @@ pub mod citizenpay {
                         .unwrap(),
                     )
                 };
-                assert_eq!(check(quote.clone(), None).unwrap(), hex("review_hex"));
-                let mut wrong_amount = quote.clone();
-                wrong_amount["amount_fen"] = json!(1);
-                assert!(check(wrong_amount, None).is_err());
+                assert_eq!(check(quote.clone(), &signing, None).unwrap(), hex("review_hex"));
+                for (field, value) in [
+                    ("amount_fen", json!(1)),
+                    ("recipient_account", json!(format!("0x{}", "ab".repeat(32)))),
+                ] {
+                    let mut tampered = quote.clone();
+                    tampered[field] = value;
+                    assert!(check(tampered, &signing, None).is_err(), "{field}");
+                }
+                for (field, value) in [
+                    ("nonce", json!(signing["nonce"].as_u64().unwrap() + 1)),
+                    ("explicit", json!("0xff")),
+                    ("implicit", json!("0xff")),
+                ] {
+                    let mut tampered = signing.clone();
+                    tampered[field] = value;
+                    assert!(check(quote.clone(), &tampered, None).is_err(), "{field}");
+                }
 
                 let proof_bytes = hex("proof_hex");
-                let mldsa::Proof::First { public, signature, .. } =
-                    mldsa::Proof::decode_all(&mut proof_bytes.as_slice()).unwrap()
-                else {
-                    panic!("expected first ML-DSA proof");
+                let signature = match mldsa::Proof::decode_all(&mut proof_bytes.as_slice()).unwrap() {
+                    mldsa::Proof::Sr25519 { signature, .. } => signature.to_vec(),
+                    mldsa::Proof::First { public, signature, .. } => {
+                        mldsa::encode_pq_signature(&public, &signature)
+                    }
+                    _ => panic!("expected a signature that can be checked offline"),
                 };
-                let wire = format!("0x{}", hex::encode(mldsa::encode_pq_signature(&public, &signature)));
-                assert_eq!(check(quote, Some(wire)).unwrap(), hex("extrinsic_hex"));
+                let wire = format!("0x{}", hex::encode(signature));
+                assert_eq!(check(quote, &signing, Some(wire)).unwrap(), hex("extrinsic_hex"));
             }
         }
 

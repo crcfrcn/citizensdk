@@ -1118,11 +1118,11 @@ public struct CitizenSigningIntent: Equatable, Sendable {
     public init(accountID: Data, payload: Data, transform: CitizenSigningTransform,
                 domain: Data = Data(),
                 externalSignerTransport: CitizenExternalSignerTransport? = nil,
-                opaqueAction: UInt16 = 0, ttlSeconds: UInt64 = 120) throws {
+                opaqueAction: UInt16 = 0, ttlSeconds: UInt64 = 600) throws {
         try Checks.require(accountID.count == 32, "accountID must contain 32 bytes")
         try Checks.require((1...16 * 1_024 * 1_024).contains(payload.count),
                                      "payload must contain 1...16 MiB bytes")
-        try Checks.require((1...300).contains(ttlSeconds), "ttlSeconds must be 1...300")
+        try Checks.require(ttlSeconds > 0, "ttlSeconds must be positive")
         try Checks.require(
             (transform == .blake2Domain && (1...32).contains(domain.count)) ||
             (transform != .blake2Domain && domain.isEmpty),
@@ -5514,10 +5514,10 @@ let address = Data((cc58Address).utf8), nameBytes = Data((checkedName).utf8)
     }
 
     /// 默认顺序只经原默认账户授权的同一Core CAS提交，不在绑定层另建变更门。 / The default order is only submitted through the same Core CAS authorized by the original default account, and no change door is built at the binding layer.
-    public func beginDefaultAccountChange(expectedRevision: UInt64, accountIDs: [Data], ttlSeconds: UInt64 = 90) throws -> CitizenSDKOperation<CitizenDefaultAccountChangeOutcome> {
+    public func beginDefaultAccountChange(expectedRevision: UInt64, accountIDs: [Data], ttlSeconds: UInt64 = 600) throws -> CitizenSDKOperation<CitizenDefaultAccountChangeOutcome> {
         let core=self.core
 
-        guard (1...256).contains(accountIDs.count), (1...300).contains(ttlSeconds) else {
+        guard (1...256).contains(accountIDs.count), ttlSeconds > 0 else {
             throw CitizenSDKError(.invalidArgument, "default-account change input is invalid")
         }
         return try (core.withAccounts((accountIDs.map { try InputLimits.accountID($0) })) { accounts, count in
@@ -5655,7 +5655,7 @@ let account = Data((accountID).utf8)
     }
 
     public func qrCreateSignRequest(action: UInt16, signerAccountID: Data,
-                                    reviewPayload: Data, ttlSeconds: UInt64 = 120) throws -> String {
+                                    reviewPayload: Data, ttlSeconds: UInt64 = 600) throws -> String {
         let core=self.core
 
 var account = try core.cAccount((signerAccountID))

@@ -950,7 +950,7 @@ impl WalletService {
         if ttl_seconds == 0 || ttl_seconds > MAX_EXTERNAL_SIGNING_TTL_SECONDS {
             return Err(error(
                 ContractErrorCode::InvalidArgument,
-                "默认账户授权期限必须位于 1..300 秒",
+                "默认账户授权期限超出协议允许范围",
             ));
         }
         let _guard = self.operation_gate.lock().await;

@@ -161,7 +161,8 @@ pub const MAX_SIGNING_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
 /// 域是协议判别器，而不是无限的应用程序消息。 / A domain is a protocol discriminator, not an unbounded application message.
 pub const MAX_SIGNING_DOMAIN_BYTES: usize = 32;
 /// 所有外部签署会议共享相同的有限终身合同。 / All external signing sessions share the same bounded lifetime contract.
-pub const MAX_EXTERNAL_SIGNING_TTL_SECONDS: u64 = 300;
+pub const MAX_EXTERNAL_SIGNING_TTL_SECONDS: u64 =
+    qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS;
 /// 现有的独立CitizenWallet使用QR_V1动作12进行此SDK钱包突变。 / The existing independent CitizenWallet uses QR_V1 action 12 for this SDK wallet mutation.
 pub const DEFAULT_ACCOUNT_CHANGE_QR_ACTION: u16 = 12;
 /// CitizenChain 本地默认账户变更使用的稳定域：`GMB || 0x21`。 / CitizenChain's stable domain for the local default-account mutation: `GMB || 0x21`.
@@ -1409,7 +1410,7 @@ pub(crate) mod abi {
                 let transform = signing_transform(transform, domain)?;
                 let transport = external_transport(external_signer_transport)?;
                 if ttl_seconds == 0 || ttl_seconds > crate::sign::MAX_EXTERNAL_SIGNING_TTL_SECONDS {
-                    return Err(FfiError::invalid("signing ttl 必须位于 1..300 秒"));
+                    return Err(FfiError::invalid("签名期限超出协议允许范围"));
                 }
                 let intent = SigningIntent::try_new(account_id, payload, transform)?;
                 accept_and_write(runtime, out_request_id, move |runtime, _, _| {

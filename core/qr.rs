@@ -96,10 +96,10 @@ pub mod session {
             transform: SigningTransform,
             ttl_seconds: u64,
         ) -> Result<SignRequest, QrError> {
-            if ttl_seconds == 0 || ttl_seconds > 300 {
+            if ttl_seconds == 0 || ttl_seconds > qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS {
                 return Err(QrError::new(
                     QrErrorCode::InvalidField,
-                    "二维码签名期限必须位于 1 到 300 秒",
+                    "二维码签名期限超出协议允许范围",
                 ));
             }
             let now = self.clock.now_epoch_seconds();
@@ -139,10 +139,12 @@ pub mod session {
                     "系统时钟不可用",
                 ));
             }
-            if expires_at <= now || expires_at.saturating_sub(now) > 300 {
+            if expires_at <= now
+                || expires_at.saturating_sub(now) > qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS
+            {
                 return Err(QrError::new(
                     QrErrorCode::InvalidField,
-                    "二维码签名期限必须位于当前时间之后 1 到 300 秒",
+                    "二维码签名期限超出协议允许范围",
                 ));
             }
             self.sessions
@@ -331,6 +333,29 @@ pub mod session {
             signature[0] ^= 1;
             value.signature = AccountSignature::from_bytes(signature);
             value
+        }
+
+        #[test]
+        fn payout_approval_pins_the_external_wallet_and_domain_once() {
+            let mut store = QrSessionStore::new(FixedClock(10));
+            let prefix = qr_protocol::sign::binary_domain_prefix(qr_protocol::sign::OP_SIGN_CITIZENPAY_PAYOUT);
+            let transform = SigningTransform::Blake2Domain(prefix.to_vec());
+            let payload = vec![0x11; 180];
+            let request = store.create_with_transform(
+                qr_protocol::sign::QR_ACTION_CITIZENPAY_PAYOUT_APPROVAL,
+                account(), payload.clone(), transform.clone(), 30,
+            ).unwrap();
+            assert_eq!(store.verify_response(&response(&request)).unwrap_err().code(), QrErrorCode::InvalidSignature);
+            let mut answer = response(&request);
+            let digest = crate::sign::apply_signing_transform(&payload, &transform).unwrap();
+            answer.signature = crate::sign::sign(
+                &SecretBuffer::try_new(vec![7; 32]).unwrap(), &digest,
+            ).unwrap().into();
+            let mut other = answer.clone();
+            other.signer_account_id = AccountId32::from_bytes([8; 32]);
+            assert_eq!(store.verify_response(&other).unwrap_err().code(), QrErrorCode::MismatchedAccount);
+            assert!(store.verify_and_consume_response(&answer).is_ok());
+            assert!(store.verify_and_consume_response(&answer).is_err());
         }
 
         #[test]
@@ -1098,6 +1123,14 @@ impl SignRequest {
     /// 仅供 SDK Rust 审阅/验签管线使用，不是公开语言绑定的拆分签名入口。 / It is only for SDK Rust review/signature verification pipeline, and it is not a split signature entrance for open language binding.
     #[doc(hidden)]
     pub fn signing_message(&self) -> QrResult<Vec<u8>> {
+        if self.action == qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL {
+            self.require_signer()?;
+            let transform = crate::sign::SigningTransform::Blake2Domain(
+                qr_protocol::sign::INSTITUTION_CONFIGURATION_DOMAIN.to_vec(),
+            );
+            return crate::sign::apply_signing_transform(&self.review_payload, &transform)
+                .map_err(|_| invalid_field("机构配置签署载荷无效"));
+        }
         signing_bytes(self.require_signer()?.as_bytes(), &self.review_payload)
     }
 
@@ -1223,7 +1256,7 @@ fn parse_sign_request(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCod
     let request_id = string(envelope, "i")?.to_owned();
     validate_request_id(&request_id)?;
     let expires_at = unsigned(envelope, "e")?;
-    validate_expiry(expires_at, now)?;
+    validate_signing_expiry(expires_at, now)?;
     let body = object(field(envelope, "b")?, "签名请求 body 必须是对象")?;
     exact_keys(body, &["a", "g", "u", "d"])?;
     let action =
@@ -1259,7 +1292,7 @@ fn parse_sign_response(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCo
     let request_id = string(envelope, "i")?.to_owned();
     validate_request_id(&request_id)?;
     let expires_at = unsigned(envelope, "e")?;
-    validate_expiry(expires_at, now)?;
+    validate_signing_expiry(expires_at, now)?;
     let body = object(field(envelope, "b")?, "签名响应 body 必须是对象")?;
     let has_pq = body.contains_key("q");
     let mut keys = vec!["u", "s"];
@@ -1471,6 +1504,14 @@ fn validate_expiry(expires_at: u64, now: u64) -> QrResult<()> {
     validate_expiry_value(expires_at)?;
     if expires_at <= now {
         return Err(QrError::new(QrErrorCode::Expired, "二维码已经过期"));
+    }
+    Ok(())
+}
+
+fn validate_signing_expiry(expires_at: u64, now: u64) -> QrResult<()> {
+    validate_expiry(expires_at, now)?;
+    if expires_at - now > qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS {
+        return Err(invalid_field("二维码签名期限超出协议允许范围"));
     }
     Ok(())
 }
@@ -1792,7 +1833,9 @@ mod tests {
             r#"{{"p":"QR_V1","k":4,"i":"original-id","e":100,"b":{{"n":"{account}","v":"1.25","t":"TEST","m":"原备注","l":"BANK-7"}}}}"#
         );
         for raw in [&contact, &transfer] {
-            let parsed = parse_at(raw, 99).unwrap();
+            let wire: Value = serde_json::from_str(raw).unwrap();
+            let now = wire["e"].as_u64().map_or(99, |deadline| deadline - 1);
+            let parsed = parse_at(raw, now).unwrap();
             let normalized = parsed.normalized().unwrap();
             let encoded = normalized["canonical_text"].as_str().unwrap();
             assert_eq!(
@@ -1922,7 +1965,12 @@ mod tests {
             signature: AccountSignature::from_bytes([0; 64]),
         };
         for text in [request.encode().unwrap(), response.encode().unwrap()] {
-            assert!(parse_at(&text, 99).is_ok());
+            let deadline = i64::MAX as u64;
+            let window = qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS;
+            assert!(parse_at(&text, deadline - window).is_ok());
+            assert_eq!(parse_at(&text, deadline - window - 1).unwrap_err().code(),
+                QrErrorCode::InvalidField);
+            assert_eq!(parse_at(&text, deadline).unwrap_err().code(), QrErrorCode::Expired);
             let invalid = text.replace(&i64::MAX.to_string(), &(i64::MAX as u64 + 1).to_string());
             assert_eq!(
                 parse_at(&invalid, 99).unwrap_err().code(),
@@ -1940,6 +1988,29 @@ mod tests {
             response.encode().unwrap_err().code(),
             QrErrorCode::InvalidField
         );
+    }
+
+    #[test]
+    fn configuration_approval_matches_runtime_digest_and_round_trips_qr() {
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../citizenchain/runtime/primitives/tests/fixtures/call.json"
+        )).unwrap();
+        let vector = &fixtures["institution_configuration_approval"];
+        let bytes = |key: &str| ::hex::decode(vector[key].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let request = SignRequest {
+            request_id: "institution-approval-fixture".into(),
+            action: qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL,
+            signer_account_id: Some(AccountId32::from_bytes([4; 32])),
+            algorithm_hint: 0,
+            review_payload: bytes("expected_payload_hex"),
+            expires_at: 2_000_000_000,
+        };
+        let parsed = parse_at(&request.encode().unwrap(), request.expires_at - 1).unwrap();
+        let QrCode::SignRequest(parsed) = parsed else { panic!("configuration signature request") };
+        assert_eq!(parsed.signing_message().unwrap(), bytes("expected_digest_hex"));
+        let mut changed = parsed;
+        changed.review_payload[35] ^= 1;
+        assert_ne!(changed.signing_message().unwrap(), bytes("expected_digest_hex"));
     }
 
     #[test]
@@ -2108,6 +2179,9 @@ pub mod review {
         request
             .encode()
             .map_err(|_| decode("二维码请求不符合固定协议"))?;
+        if request.action == qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL {
+            return decode_configuration_approval(identity, context, request);
+        }
         // 通用QR运输将动作视为不透明。 仅此可选的链式审查工具绑定 在显示托盘/呼叫元数据之前，将其到实际的SCALE运行时呼叫索引。
         // Generic QR transport treats action as opaque. This optional chain-review tool alone binds
         // it to the actual SCALE Runtime call index before presenting pallet/call metadata.
@@ -2245,6 +2319,68 @@ pub mod review {
             tip: tip.ok_or_else(|| decode("签名载荷缺少手续费小费"))?,
             block_hash: Hash32::from_bytes(checkpoint),
             mortal_birth,
+        })
+    }
+
+    fn decode_configuration_approval(
+        identity: &ChainIdentity,
+        context: &RuntimeContext,
+        request: SignRequest,
+    ) -> Result<QrReview, EngineError> {
+        use super::QrClock;
+        let mut rest = request.review_payload.as_slice();
+        let genesis = <[u8; 32]>::decode(&mut rest).map_err(|_| decode("配置创世哈希缺失"))?;
+        if &genesis != identity.genesis_hash().as_bytes() {
+            return Err(integrity("配置创世哈希与已验证链不一致"));
+        }
+        fn identifier(input: &mut &[u8]) -> Result<String, EngineError> {
+            let before = *input;
+            let bytes = Vec::<u8>::decode(input).map_err(|_| decode("配置 CID 或岗位码无效"))?;
+            let used = before.len() - input.len();
+            if !(1..=32).contains(&bytes.len()) || bytes.encode() != before[..used] ||
+                !bytes.iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_')) {
+                return Err(decode("配置 CID 或岗位码无效"));
+            }
+            String::from_utf8(bytes).map_err(|_| decode("配置 CID 或岗位码无效"))
+        }
+        let cid = identifier(&mut rest)?;
+        let metadata = decode_metadata_strict(context.metadata())?;
+        let pallet = metadata.pallet_by_index(30).ok_or_else(|| decode("缺少机构实体模块"))?;
+        let call = pallet.call_variant_by_index(14)
+            .filter(|call| call.name == "configure_institution")
+            .ok_or_else(|| decode("当前 Runtime 缺少机构配置调用"))?;
+        let field = call.fields.get(2)
+            .filter(|field| field.name.as_deref() == Some("request"))
+            .ok_or_else(|| decode("当前 Runtime 的配置 ABI 不匹配"))?;
+        let input = rest;
+        let configuration = decode_value(&mut rest, field.ty.id, &metadata, &Cell::new(4096))?;
+        let parsed = &input[..input.len() - rest.len()];
+        let deadline = u64::from_le_bytes(parsed.get(parsed.len().saturating_sub(8)..)
+            .and_then(|bytes| bytes.try_into().ok()).ok_or_else(|| decode("配置截止时间缺失"))?);
+        let role = identifier(&mut rest)?;
+        let person = identifier(&mut rest)?;
+        if !rest.is_empty() || !matches!(role.as_str(), "LR" | "SYSTEM_ADINISTRATOR") ||
+            deadline < request.expires_at || deadline <= super::SystemQrClock.now_epoch_seconds() {
+            return Err(decode("配置审批岗位、截止时间或载荷无效"));
+        }
+        let call_arguments = visible_review_text(&format!("{cid} {role} {person} {configuration}"));
+        if call_arguments.len() > 48 * 1024 {
+            return Err(decode("配置审阅文本超过安全上限"));
+        }
+        Ok(QrReview {
+            request,
+            metadata_digest: Sha256::digest(context.metadata()).into(),
+            pallet_name: "Institution".to_owned(),
+            call_name: "configuration_approval".to_owned(),
+            call_arguments,
+            genesis_hash: identity.genesis_hash(),
+            spec_version: context.version().spec_version(),
+            transaction_version: context.version().transaction_version(),
+            era: "configuration".to_owned(),
+            nonce: 0,
+            tip: 0,
+            block_hash: identity.genesis_hash(),
+            mortal_birth: None,
         })
     }
 
@@ -2923,25 +3059,64 @@ pub mod abi {
             out_required: *mut u64,
         ) -> i32 {
             ffi_status(|| {
-                runtime_with(handle, Modules::QR)?;
+                let _runtime = runtime_with(handle, Modules::QR)?;
                 if signer_account_id.is_null() {
                     return Err(FfiError::invalid("signer_account_id 不能为空"));
                 }
+                if !(1..=qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS).contains(&ttl_seconds) {
+                    return Err(FfiError::invalid("二维码签名期限超出协议允许范围"));
+                }
                 let account_id = ptr::read(signer_account_id);
                 let payload = copy_view(review_payload, "review_payload", MAX_QR_JSON_BYTES)?;
+                let is_payout = action == qr_protocol::sign::QR_ACTION_CITIZENPAY_PAYOUT_APPROVAL;
+                let is_configuration = action == qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL;
+                let mut signed_deadline = None;
+                if is_payout {
+                    #[cfg(feature = "chain")]
+                    {
+                        use crate::citizenpay::{Action, Request, Response};
+                        let genesis = _runtime.engine().genesis_hash()?;
+                        let request = Request {
+                            genesis_hash: format!("0x{}", hex::encode(genesis.as_bytes())),
+                            action: Action::PayoutApprovalReview {
+                                wallet: format!("0x{}", hex::encode(account_id.bytes)),
+                                scale: format!("0x{}", hex::encode(&payload)),
+                            },
+                        };
+                        let Response::Finalized(value) = _runtime.drive(_runtime.engine().citizenpay(request))?? else {
+                            return Err(FfiError::internal("Invalid payout approval review result"));
+                        };
+                        let expires = value["value"]["validUntilMs"].as_u64()
+                            .ok_or_else(|| FfiError::internal("Missing payout approval expiry"))? / 1000;
+                        signed_deadline = Some(expires);
+                    }
+                    #[cfg(not(feature = "chain"))]
+                    return Err(FfiError::new(CitizenSdkErrorCode::Unsupported, "Payout approval requires verified chain"));
+                }
                 let mut registry = lock_sessions()?;
                 let owner = registry.entry(handle).or_default();
                 let store = owner
                     .outbound
                     .get_or_insert_with(|| QrSessionStore::new(SystemQrClock));
-                let request = store
-                    .create(
-                        action,
-                        AccountId32::from_bytes(account_id.bytes),
-                        payload,
-                        ttl_seconds,
-                    )
-                    .map_err(map_qr_error)?;
+                let account = AccountId32::from_bytes(account_id.bytes);
+                let request = if is_payout || is_configuration {
+                    let prefix = if is_configuration {
+                        qr_protocol::sign::INSTITUTION_CONFIGURATION_DOMAIN.to_vec()
+                    } else {
+                        qr_protocol::sign::binary_domain_prefix(qr_protocol::sign::OP_SIGN_CITIZENPAY_PAYOUT).to_vec()
+                    };
+                    let transform = crate::sign::SigningTransform::Blake2Domain(prefix);
+                    match signed_deadline {
+                        Some(expires_at) => store.create_with_transform_until(
+                            action, account, payload, transform, expires_at,
+                        ),
+                        None => store.create_with_transform(
+                            action, account, payload, transform, ttl_seconds,
+                        ),
+                    }
+                } else {
+                    store.create(action, account, payload, ttl_seconds)
+                }.map_err(map_qr_error)?;
                 let encoded = request.encode().map_err(map_qr_error)?;
                 let query_only = output.is_null() && output_capacity == 0;
                 let copied = copy_to_host(encoded.as_bytes(), output, output_capacity, out_required);
@@ -3398,7 +3573,8 @@ pub mod abi {
         let mut request = SignRequest {
             algorithm_hint: 0,
                 request_id: "0123456789abcdef".into(),
-            expires_at: SystemQrClock.now_epoch_seconds() + 300,
+            expires_at: SystemQrClock.now_epoch_seconds()
+                + qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS,
             action: 0x0400,
             signer_account_id: Some(AccountId32::from_bytes([7; 32])),
             review_payload: vec![4, 0, 3],

@@ -3456,7 +3456,7 @@ jlong native_citizenpay(JNIEnv *env, jobject, jlong raw, jbyteArray input) {
   auto bridge = bridge_from(env, raw);
   std::vector<uint8_t> request;
   if (input == nullptr || env->GetArrayLength(input) <= 0 ||
-      env->GetArrayLength(input) > 4096) {
+      env->GetArrayLength(input) > 2 * 1024 * 1024) {
     throw_sdk(env, CITIZENSDK_ERROR_INVALID_ARGUMENT, "Invalid CitizenPay request size");
     return 0;
   }
@@ -3973,7 +3973,7 @@ jbyteArray native_qr_create_request(JNIEnv *env, jobject, jlong raw,
   auto bridge = bridge_from(env, raw);
   citizensdk_account_id_t signer{};
   std::vector<uint8_t> payload;
-  if (!bridge || action <= 0 || action > 0xffff || ttl <= 0 || ttl > 300 ||
+  if (!bridge || action <= 0 || action > 0xffff || ttl <= 0 ||
       !account(env, account_bytes, &signer) ||
       !qr_input(env, payload_bytes, kMaxQrReviewBytes, &payload,
                 "QR review payload is invalid"))

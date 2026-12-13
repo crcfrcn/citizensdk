@@ -1233,7 +1233,7 @@ class CitizenSigningIntent(
     domain: ByteArray = byteArrayOf(),
     val externalSignerTransport: CitizenExternalSignerTransport? = null,
     val opaqueAction: Int = 0,
-    val ttlSeconds: Long = 120,
+    val ttlSeconds: Long = 600,
 ) {
     private val accountValue = accountId.requireSize(32, "accountId")
     private val payloadValue = payload.clone()
@@ -1241,7 +1241,7 @@ class CitizenSigningIntent(
 
     init {
         require(payloadValue.isNotEmpty() && payloadValue.size <= 16 * 1024 * 1024)
-        require(opaqueAction in 0..0xffff && ttlSeconds in 1..300)
+        require(opaqueAction in 0..0xffff && ttlSeconds > 0)
         require(
             (transform == CitizenSigningTransform.BLAKE2_DOMAIN && domainValue.size in 1..32) ||
                 (transform != CitizenSigningTransform.BLAKE2_DOMAIN && domainValue.isEmpty()),
@@ -2923,12 +2923,12 @@ class CitizenSdk private constructor(
     fun beginDefaultAccountChange(
         expectedRevision: String,
         orderedAccountIds: List<ByteArray>,
-        ttlSeconds: Long = 120,
+        ttlSeconds: Long = 600,
     ): CitizenSdkOperation<CitizenDefaultAccountChangeOutcome> {
         require(orderedAccountIds.size in 1..256) {
             "default-account change must contain 1..256 accounts"
         }
-        require(ttlSeconds in 1..300) { "ttlSeconds must be in 1..300" }
+        require(ttlSeconds > 0) { "ttlSeconds must be positive" }
         val revision = java.lang.Long.parseUnsignedLong(expectedRevision)
         val checked = orderedAccountIds.map {
             it.requireSize(32, "accountId")

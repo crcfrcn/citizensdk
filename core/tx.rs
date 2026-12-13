@@ -4064,7 +4064,7 @@ pub mod abi {
     //! 提供不透明交易准备、冷热签执行、历史读取及绑定实例的安全结果复制接口。 / Provide a secure result replication interface for non-transparent transaction preparation, hot and cold signature execution, historical reading and binding instances.
 
     #[cfg(all(feature = "transactions", feature = "qr"))]
-    const TRANSACTION_QR_TTL_SECONDS: u64 = 300;
+    const TRANSACTION_QR_TTL_SECONDS: u64 = qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS;
 
     use std::collections::HashMap;
     #[cfg(feature = "transactions")]
@@ -4653,7 +4653,7 @@ pub mod abi {
             use crate::citizenpay::{Request, Response};
             ffi_status(|| {
                 let runtime = ownership::get_instance(handle)?;
-                let request: Request = serde_json::from_slice(&copy_view(request, "CitizenPay request", 4096)?)
+                let request: Request = serde_json::from_slice(&copy_view(request, "CitizenPay request", crate::qr::MAX_QR_JSON_BYTES)?)
                     .map_err(|_| FfiError::invalid("Invalid CitizenPay request"))?;
                 accept_and_write(runtime, out_request_id, move |runtime, _, _| {
                     runtime.refresh_provider_capabilities()?;
@@ -5369,10 +5369,10 @@ pub mod abi {
         assert!(session.is_empty() && request.is_empty());
     }
 
-    /// 真实QR会话采用300秒设备时钟期限，且取消后不保留可消费会话。 / The real QR session adopts a 300-second device clock period, and the consumable session is not retained after cancellation.
+    /// 交易二维码使用协议的签名期限，取消后不保留可消费会话。 / Transaction QR uses the protocol signing window and is no longer consumable after cancellation.
     #[cfg(all(feature = "transactions", feature = "qr"))]
     #[test]
-    fn native_transaction_qr_session_uses_300_device_seconds() {
+    fn native_transaction_qr_session_uses_protocol_deadline() {
         let owner = u64::MAX - 300;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -5395,7 +5395,8 @@ pub mod abi {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        assert!(request.expires_at >= now + 300 && request.expires_at <= after + 300);
+        assert!(request.expires_at >= now + TRANSACTION_QR_TTL_SECONDS
+            && request.expires_at <= after + TRANSACTION_QR_TTL_SECONDS);
         assert!(crate::abi::qr::cancel_unified_signing_session(owner, &request.session_id).is_ok());
     }
 
