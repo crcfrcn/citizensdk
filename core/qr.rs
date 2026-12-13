@@ -1114,6 +1114,15 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
+fn institution_approval_domain(action: u16) -> Option<&'static [u8]> {
+    use qr_protocol::sign::*;
+    match action {
+        QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL => Some(INSTITUTION_CONFIGURATION_DOMAIN),
+        QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL => Some(INSTITUTION_APPOINTMENT_DOMAIN),
+        _ => None,
+    }
+}
+
 impl SignRequest {
     /// 读取明确签名账户；普通链签名不能对匿名模板猜默认账户。 / Read the explicit signature account; the ordinary chain signature cannot guess the default account for the anonymous template.
     pub fn require_signer(&self) -> QrResult<AccountId32> {
@@ -1123,10 +1132,10 @@ impl SignRequest {
     /// 仅供 SDK Rust 审阅/验签管线使用，不是公开语言绑定的拆分签名入口。 / It is only for SDK Rust review/signature verification pipeline, and it is not a split signature entrance for open language binding.
     #[doc(hidden)]
     pub fn signing_message(&self) -> QrResult<Vec<u8>> {
-        if self.action == qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL {
+        if let Some(domain) = institution_approval_domain(self.action) {
             self.require_signer()?;
             let transform = crate::sign::SigningTransform::Blake2Domain(
-                qr_protocol::sign::INSTITUTION_CONFIGURATION_DOMAIN.to_vec(),
+                domain.to_vec(),
             );
             return crate::sign::apply_signing_transform(&self.review_payload, &transform)
                 .map_err(|_| invalid_field("机构配置签署载荷无效"));
@@ -1995,22 +2004,27 @@ mod tests {
         let fixtures: serde_json::Value = serde_json::from_str(include_str!(
             "../../citizenchain/runtime/primitives/tests/fixtures/call.json"
         )).unwrap();
-        let vector = &fixtures["institution_configuration_approval"];
-        let bytes = |key: &str| ::hex::decode(vector[key].as_str().unwrap().trim_start_matches("0x")).unwrap();
-        let request = SignRequest {
-            request_id: "institution-approval-fixture".into(),
-            action: qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL,
-            signer_account_id: Some(AccountId32::from_bytes([4; 32])),
-            algorithm_hint: 0,
-            review_payload: bytes("expected_payload_hex"),
-            expires_at: 2_000_000_000,
-        };
-        let parsed = parse_at(&request.encode().unwrap(), request.expires_at - 1).unwrap();
-        let QrCode::SignRequest(parsed) = parsed else { panic!("configuration signature request") };
-        assert_eq!(parsed.signing_message().unwrap(), bytes("expected_digest_hex"));
-        let mut changed = parsed;
-        changed.review_payload[35] ^= 1;
-        assert_ne!(changed.signing_message().unwrap(), bytes("expected_digest_hex"));
+        for (key, action) in [
+            ("institution_configuration_approval", qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL),
+            ("institution_appointment_approval", qr_protocol::sign::QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL),
+        ] {
+            let vector = &fixtures[key];
+            let bytes = |key: &str| ::hex::decode(vector[key].as_str().unwrap().trim_start_matches("0x")).unwrap();
+            let request = SignRequest {
+                request_id: "institution-approval-fixture".into(),
+                action,
+                signer_account_id: Some(AccountId32::from_bytes([4; 32])),
+                algorithm_hint: 0,
+                review_payload: bytes("expected_payload_hex"),
+                expires_at: 2_000_000_000,
+            };
+            let parsed = parse_at(&request.encode().unwrap(), request.expires_at - 1).unwrap();
+            let QrCode::SignRequest(parsed) = parsed else { panic!("institution signature request") };
+            assert_eq!(parsed.signing_message().unwrap(), bytes("expected_digest_hex"));
+            let mut changed = parsed;
+            changed.review_payload[35] ^= 1;
+            assert_ne!(changed.signing_message().unwrap(), bytes("expected_digest_hex"));
+        }
     }
 
     #[test]
@@ -2179,8 +2193,8 @@ pub mod review {
         request
             .encode()
             .map_err(|_| decode("二维码请求不符合固定协议"))?;
-        if request.action == qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL {
-            return decode_configuration_approval(identity, context, request);
+        if super::institution_approval_domain(request.action).is_some() {
+            return decode_institution_approval(identity, context, request);
         }
         // 通用QR运输将动作视为不透明。 仅此可选的链式审查工具绑定 在显示托盘/呼叫元数据之前，将其到实际的SCALE运行时呼叫索引。
         // Generic QR transport treats action as opaque. This optional chain-review tool alone binds
@@ -2322,7 +2336,7 @@ pub mod review {
         })
     }
 
-    fn decode_configuration_approval(
+    fn decode_institution_approval(
         identity: &ChainIdentity,
         context: &RuntimeContext,
         request: SignRequest,
@@ -2344,12 +2358,13 @@ pub mod review {
             String::from_utf8(bytes).map_err(|_| decode("配置 CID 或岗位码无效"))
         }
         let cid = identifier(&mut rest)?;
+        let appointment = request.action == qr_protocol::sign::QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL;
         let metadata = decode_metadata_strict(context.metadata())?;
         let pallet = metadata.pallet_by_index(30).ok_or_else(|| decode("缺少机构实体模块"))?;
-        let call = pallet.call_variant_by_index(14)
-            .filter(|call| call.name == "configure_institution")
+        let call = pallet.call_variant_by_index(if appointment { 13 } else { 14 })
+            .filter(|call| call.name == if appointment { "appoint_institution" } else { "configure_institution" })
             .ok_or_else(|| decode("当前 Runtime 缺少机构配置调用"))?;
-        let field = call.fields.get(2)
+        let field = call.fields.get(if appointment { 3 } else { 2 })
             .filter(|field| field.name.as_deref() == Some("request"))
             .ok_or_else(|| decode("当前 Runtime 的配置 ABI 不匹配"))?;
         let input = rest;
@@ -2359,7 +2374,7 @@ pub mod review {
             .and_then(|bytes| bytes.try_into().ok()).ok_or_else(|| decode("配置截止时间缺失"))?);
         let role = identifier(&mut rest)?;
         let person = identifier(&mut rest)?;
-        if !rest.is_empty() || !matches!(role.as_str(), "LR" | "SYSTEM_ADINISTRATOR") ||
+        if !rest.is_empty() || !(if appointment { matches!(role.as_str(), "LR" | "PRESIDENT") } else { matches!(role.as_str(), "LR" | "SYSTEM_ADINISTRATOR") }) ||
             deadline < request.expires_at || deadline <= super::SystemQrClock.now_epoch_seconds() {
             return Err(decode("配置审批岗位、截止时间或载荷无效"));
         }
@@ -2371,12 +2386,12 @@ pub mod review {
             request,
             metadata_digest: Sha256::digest(context.metadata()).into(),
             pallet_name: "Institution".to_owned(),
-            call_name: "configuration_approval".to_owned(),
+            call_name: (if appointment { "appointment_approval" } else { "configuration_approval" }).to_owned(),
             call_arguments,
             genesis_hash: identity.genesis_hash(),
             spec_version: context.version().spec_version(),
             transaction_version: context.version().transaction_version(),
-            era: "configuration".to_owned(),
+            era: (if appointment { "appointment" } else { "configuration" }).to_owned(),
             nonce: 0,
             tip: 0,
             block_hash: identity.genesis_hash(),
@@ -3069,7 +3084,7 @@ pub mod abi {
                 let account_id = ptr::read(signer_account_id);
                 let payload = copy_view(review_payload, "review_payload", MAX_QR_JSON_BYTES)?;
                 let is_payout = action == qr_protocol::sign::QR_ACTION_CITIZENPAY_PAYOUT_APPROVAL;
-                let is_configuration = action == qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL;
+                let institution_domain = crate::qr::institution_approval_domain(action);
                 let mut signed_deadline = None;
                 if is_payout {
                     #[cfg(feature = "chain")]
@@ -3099,9 +3114,9 @@ pub mod abi {
                     .outbound
                     .get_or_insert_with(|| QrSessionStore::new(SystemQrClock));
                 let account = AccountId32::from_bytes(account_id.bytes);
-                let request = if is_payout || is_configuration {
-                    let prefix = if is_configuration {
-                        qr_protocol::sign::INSTITUTION_CONFIGURATION_DOMAIN.to_vec()
+                let request = if is_payout || institution_domain.is_some() {
+                    let prefix = if let Some(domain) = institution_domain {
+                        domain.to_vec()
                     } else {
                         qr_protocol::sign::binary_domain_prefix(qr_protocol::sign::OP_SIGN_CITIZENPAY_PAYOUT).to_vec()
                     };

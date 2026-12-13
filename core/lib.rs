@@ -13889,7 +13889,7 @@ pub mod citizenpay {
         if pallet.index() != 23 || call.index != index {
             return Err(unavailable());
         }
-        if name == "payout" {
+        if name == "citizenpay_perout" {
             if !call.fields.iter().map(|field| field.name.as_deref()).eq([Some("payout"), Some("approvals")]) {
                 return Err(unavailable());
             }
@@ -14270,10 +14270,10 @@ pub mod citizenpay {
         payout: &PersonalPayout,
         approvals: &[([u8; 32], Vec<u8>)],
     ) -> Result<Vec<u8>, EngineError> {
-        let coordinates = coordinates(context, "payout", 3)?;
+        let coordinates = coordinates(context, "citizenpay_perout", 3)?;
         let terms = payout_terms(genesis, payout)?;
         let call = codec(context, json!({
-            "op":"call", "pallet":PALLET, "method":"payout",
+            "op":"call", "pallet":PALLET, "method":"citizenpay_perout",
             "args":{"kind":"sequence","value":[encoded(&terms), encoded(&approvals.encode())]}
         }))?;
         if !call.starts_with(&coordinates) || !call[2..].starts_with(&terms) {
@@ -14352,7 +14352,7 @@ pub mod citizenpay {
             };
             match self.action {
                 Action::PayoutApprovalReview { wallet, scale } => {
-                    coordinates(&context, "payout", 3)?;
+                    coordinates(&context, "citizenpay_perout", 3)?;
                     let bytes = hex::decode(scale.strip_prefix("0x").ok_or_else(|| invalid("Invalid payout approval"))?)
                         .map_err(|_| invalid("Invalid payout approval"))?;
                     let payout = decode_personal_payout(*genesis.as_bytes(), &bytes)?;
@@ -14976,7 +14976,7 @@ pub mod citizenpay {
                 })
             };
             let rows = fixture["citizenpay"].as_array().unwrap();
-            assert_eq!(rows.len(), 5);
+            assert_eq!(rows.len(), 6);
             for row in rows {
                 let cid = row["recipient_cid"].as_str().unwrap().to_owned();
                 let institution = row["recipient_kind"] == "institution";
