@@ -18,11 +18,9 @@ use crate::store::contract::EncryptedSecretBlobState;
 use crate::store::contract::EncryptedSecretBlobStore;
 use crate::store::contract::WalletProfileStore;
 
-use crate::sign::AccountSignature;
 use crate::wallet::model::ColdWalletAccount;
 use crate::error::ContractErrorCode;
 use crate::error::ContractResult;
-use crate::sign::DefaultAccountChangeAuthorization;
 use crate::wallet::vault::SecretBuffer;
 use crate::wallet::vault::SecretOwner;
 use crate::wallet::vault::SecretRef;
@@ -40,9 +38,7 @@ use crate::wallet::model::WalletSignMode;
 use crate::wallet::model::WalletState;
 
 use crate::wallet::model::CITIZEN_WALLET_INDEX;
-use crate::sign::DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES;
 use crate::wallet::model::MAX_COLD_WALLET_ACCOUNTS;
-use crate::sign::MAX_EXTERNAL_SIGNING_TTL_SECONDS;
 use crate::wallet::model::MAX_WALLET_ACCOUNT_INDEX;
 use crate::wallet::model::MAX_WALLET_ACCOUNT_NAME_SCALARS;
 use futures::lock::Mutex as AsyncMutex;
@@ -858,11 +854,8 @@ impl WalletService {
         self.import_cold_account_locked(account_id, name).await
     }
 
-    /// 公开重排入口：调用方必须基于同一 revision，且不得改变首项默认账户。 / Public rearranging entrance: The caller must be based on the same revision and must not change the first default account.
-    ///
-    /// 默认账户变更必须走原默认账户签名授权；这里在同一把钱包操作锁内完成 / The default account change must be authorized by the original default account signature; here it is completed in the same wallet operation lock.
-    /// revision 与首项检查，避免把普通排序伪装成默认账户切换。 / Revision and the first check to avoid disguising the ordinary order as the default account switch.
-    pub async fn reorder_accounts_without_default_change(
+    /// 核对目录修订后原子保存完整顺序，第一项即本机默认账户。
+    pub async fn reorder_accounts(
         &self,
         expected_revision: u64,
         ordered_account_ids: Vec<AccountId32>,
@@ -871,12 +864,6 @@ impl WalletService {
         let state = self.catalog_mutation_state().await?;
         if state.revision() != expected_revision {
             return Err(conflict("钱包目录 revision 已变化，请重新读取后重排"));
-        }
-        if ordered_account_ids.first().copied() != state.default_account_id() {
-            return Err(error(
-                ContractErrorCode::InvalidArgument,
-                "普通重排不得改变第一项默认账户",
-            ));
         }
         self.commit_catalog_state(
             &state,
@@ -934,107 +921,6 @@ impl WalletService {
             state.active_wallet_index(),
         )
         .await
-    }
-
-    /// 在热签或外部签名开始前，冻结 SDK 拥有的默认账户变更。 / Freeze an SDK-owned default-account mutation before either hot or external signing.
-    ///
-    /// 快照绑定了确切的修订版和完整的帐户集。 没有应用程序身份，CID， 业务操作或呼叫者提供的签名消息参与此钱包原语。
-    /// The snapshot binds the exact revision and complete account set. No app identity, CID,
-    /// business action, or caller-provided signing message participates in this wallet primitive.
-    pub async fn prepare_default_account_change(
-        &self,
-        expected_revision: u64,
-        ordered_account_ids: Vec<AccountId32>,
-        ttl_seconds: u64,
-    ) -> Result<DefaultAccountChangeAuthorization, EngineError> {
-        if ttl_seconds == 0 || ttl_seconds > MAX_EXTERNAL_SIGNING_TTL_SECONDS {
-            return Err(error(
-                ContractErrorCode::InvalidArgument,
-                "默认账户授权期限超出协议允许范围",
-            ));
-        }
-        let _guard = self.operation_gate.lock().await;
-        let state = self.catalog_mutation_state().await?;
-        if state.revision() != expected_revision {
-            return Err(conflict("钱包目录 revision 已变化，请重新发起默认账户变更"));
-        }
-        let current_default = state
-            .default_account_id()
-            .ok_or_else(|| error(ContractErrorCode::InvalidState, "空钱包不能变更默认账户"))?;
-        let now = self.clock.now_millis()? / 1_000;
-        if now == 0 {
-            return Err(error(ContractErrorCode::Unavailable, "系统时钟不可用"));
-        }
-        let expires_at = now
-            .checked_add(ttl_seconds)
-            .filter(|value| *value <= i64::MAX as u64)
-            .ok_or_else(|| error(ContractErrorCode::InvalidArgument, "默认账户授权期限溢出"))?;
-        let mut nonce = [0_u8; DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES];
-        self.entropy.fill(&mut nonce)?;
-        Ok(DefaultAccountChangeAuthorization::try_new(
-            self.network.identity.genesis_hash(),
-            expected_revision,
-            current_default,
-            state.ordered_account_ids().to_vec(),
-            ordered_account_ids,
-            expires_at,
-            nonce,
-        )?)
-    }
-
-    /// 验证原默认账户签名并原子提交冻结顺序。无效签名绝不写入；签名有效但授权过期漂移时，准确 CAS 检查仍应失败。
-    /// Verify the original default account's signature and atomically commit the frozen order.
-    /// Invalid signatures never write; a valid but stale authorization fails its exact CAS checks.
-    pub async fn commit_default_account_change(
-        &self,
-        authorization: &DefaultAccountChangeAuthorization,
-        signature: impl Into<AccountSignature>,
-    ) -> Result<WalletState, EngineError> {
-        self.require_default_change_current(authorization)?;
-        let intent = authorization.signing_intent()?;
-        let message = intent.signing_message()?;
-        let verified = crate::sign::verify(
-            authorization.current_default_account_id(),
-            message,
-            signature,
-        )?;
-        if !verified {
-            return Err(error(
-                ContractErrorCode::Integrity,
-                "默认账户变更签名未通过原默认账户复核",
-            ));
-        }
-
-        let _guard = self.operation_gate.lock().await;
-        self.require_default_change_current(authorization)?;
-        let state = self.catalog_mutation_state().await?;
-        if state.revision() != authorization.expected_revision()
-            || state.default_account_id() != Some(authorization.current_default_account_id())
-            || state.ordered_account_ids() != authorization.before_account_ids()
-        {
-            return Err(conflict(
-                "签名期间钱包 revision、原默认账户或账户闭集已经变化",
-            ));
-        }
-        self.commit_catalog_state(
-            &state,
-            state.cold_accounts().to_vec(),
-            authorization.ordered_account_ids().to_vec(),
-            state.next_cold_wallet_index(),
-            state.active_wallet_index(),
-        )
-        .await
-    }
-
-    fn require_default_change_current(
-        &self,
-        authorization: &DefaultAccountChangeAuthorization,
-    ) -> Result<(), EngineError> {
-        let now = self.clock.now_millis()? / 1_000;
-        if now == 0 || now >= authorization.expires_at() {
-            return Err(error(ContractErrorCode::Timeout, "默认账户变更授权已过期"));
-        }
-        Ok(())
     }
 
     /// 冷账户改名只变更公开展示事实，不生成或访问任何秘密。 / The name change of the cold account only changes the facts of public display, and does not generate or access any secrets.
@@ -2689,7 +2575,6 @@ mod tests {
     use crate::sign::SigningIntent;
     use crate::sign::SigningTransform;
     use crate::sign::Sr25519PublicKey;
-    use crate::sign::Sr25519Signature;
     use crate::wallet::vault::VaultAvailability;
     use crate::wallet::vault::VaultGeneration;
     use crate::wallet::model::WalletCleanupPlan;
@@ -3622,7 +3507,7 @@ mod tests {
             let revision = harness.service.state().await.unwrap().revision();
             let state = harness
                 .service
-                .reorder_accounts_without_default_change(revision, vec![first_id, second_id])
+                .reorder_accounts(revision, vec![first_id, second_id])
                 .await
                 .unwrap();
             assert_eq!(state.default_account_id(), Some(first_id));
@@ -3643,7 +3528,7 @@ mod tests {
             );
             assert!(harness
                 .service
-                .reorder_accounts_without_default_change(
+                .reorder_accounts(
                     harness.service.state().await.unwrap().revision(),
                     vec![first_id, first_id],
                 )
@@ -4181,7 +4066,7 @@ mod tests {
     }
 
     #[test]
-    fn public_catalog_reorder_uses_revision_and_cannot_change_the_default_account() {
+    fn public_catalog_reorder_persists_cold_default_and_rejects_stale_revision() {
         use crate::capability::Modules;
 
         block_on(async {
@@ -4199,31 +4084,29 @@ mod tests {
                 .unwrap();
             let state = engine.wallet_state().await.unwrap();
 
-            let changed_default = engine
-                .reorder_wallet_accounts_without_default_change(state.revision(), vec![second, first])
-                .await
-                .expect_err("未授权默认账户变更必须失败");
-            assert_contract_code(changed_default, ContractErrorCode::InvalidArgument);
-            assert_eq!(
-                engine.wallet_state().await.unwrap().default_account_id(),
-                Some(first)
-            );
-
+            let vault_opens = harness.vault.open_calls.load(Ordering::SeqCst);
             let stale = engine
-                .reorder_wallet_accounts_without_default_change(
-                    state.revision().saturating_sub(1),
-                    vec![first, second],
-                )
+                .reorder_wallet_accounts(state.revision().saturating_sub(1), vec![second, first])
                 .await
-                .expect_err("过期 revision 必须失败");
+                .expect_err("过期目录修订必须失败");
             assert_contract_code(stale, ContractErrorCode::Conflict);
 
+            let duplicate = engine
+                .reorder_wallet_accounts(state.revision(), vec![first, first])
+                .await
+                .expect_err("账户重复必须失败");
+            assert_contract_code(duplicate, ContractErrorCode::InvalidArgument);
+            assert_eq!(harness.profiles.snapshot().ordered_account_ids(), &[first, second]);
+
             let reordered = engine
-                .reorder_wallet_accounts_without_default_change(state.revision(), vec![first, second])
+                .reorder_wallet_accounts(state.revision(), vec![second, first])
                 .await
                 .unwrap();
-            assert_eq!(reordered.default_account_id(), Some(first));
+            assert_eq!(reordered.default_account_id(), Some(second));
             assert_eq!(reordered.revision(), state.revision() + 1);
+            assert_eq!(reordered.active_wallet_index(), state.active_wallet_index());
+            assert_eq!(harness.profiles.snapshot().ordered_account_ids(), &[second, first]);
+            assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), vault_opens);
 
             let renamed = engine
                 .rename_wallet_account_any(second, " 离线治理 ".to_owned())
@@ -4295,153 +4178,48 @@ mod tests {
     }
 
     #[test]
-    fn hot_default_account_change_signs_the_frozen_order_and_commits_once() {
+    fn mixed_catalog_can_move_a_cold_account_to_first_without_signing() {
         use crate::capability::Modules;
 
         block_on(async {
             let harness = Harness::new();
             let profile = harness.service.import(&known_mnemonic(), "").await.unwrap();
             let cold = AccountId32::from_bytes([0xb0; 32]);
-            harness
-                .service
-                .import_cold_account(cold, "冷账户")
-                .await
-                .unwrap();
-            let engine = harness.engine(Modules::try_new(Modules::WALLET | Modules::SIGNING).unwrap());
+            harness.service.import_cold_account(cold, "冷账户").await.unwrap();
+            let engine = harness.engine(Modules::try_new(Modules::WALLET).unwrap());
             let before = engine.wallet_state().await.unwrap();
-            let expected_before = profile
-                .accounts()
-                .iter()
-                .map(|account| account.account_id())
-                .chain(std::iter::once(cold))
-                .collect::<Vec<_>>();
-            let mut expected_after = expected_before.clone();
-            expected_after.rotate_right(1);
-            let authorization = engine
-                .prepare_default_wallet_account_change(before.revision(), expected_after.clone(), 120)
-                .await
-                .unwrap();
-
-            assert_eq!(authorization.before_account_ids(), expected_before.as_slice());
-            assert_eq!(authorization.ordered_account_ids(), expected_after.as_slice());
-            let committed = engine
-                .authorize_hot_default_wallet_account_change(authorization)
-                .await
-                .unwrap();
-            assert_eq!(committed.ordered_account_ids(), expected_after.as_slice());
-            assert_eq!(committed.default_account_id(), Some(cold));
-            assert_eq!(committed.revision(), before.revision() + 1);
-            engine.dispose().unwrap();
-        });
-    }
-
-    #[test]
-    fn external_signature_can_authorize_cold_default_change_without_opening_the_sdk_vault() {
-        use crate::capability::Modules;
-
-        block_on(async {
-            let harness = Harness::new();
-            let external_secret = SecretBuffer::try_new(vec![0x41; 32]).unwrap();
-            let external_public = crate::sign::public_key(&external_secret).unwrap();
-            let current = AccountId32::from_bytes(*external_public.as_bytes());
-            let next = AccountId32::from_bytes([0xb1; 32]);
-            harness
-                .service
-                .import_cold_account(current, "当前外部账户")
-                .await
-                .unwrap();
-            harness
-                .service
-                .import_cold_account(next, "下一个外部账户")
-                .await
-                .unwrap();
-            let engine = harness.engine(Modules::try_new(Modules::WALLET | Modules::SIGNING).unwrap());
-            let before = engine.wallet_state().await.unwrap();
-            let authorization = engine
-                .prepare_default_wallet_account_change(before.revision(), vec![next, current], 120)
-                .await
-                .unwrap();
-            let signature = crate::sign::sign(
-                &external_secret,
-                authorization
-                    .signing_intent()
-                    .unwrap()
-                    .signing_message()
-                    .unwrap(),
-            )
-            .unwrap();
-            let committed = engine
-                .commit_default_wallet_account_change(&authorization, signature)
-                .await
-                .unwrap();
-
-            assert_eq!(committed.default_account_id(), Some(next));
-            assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), 0);
-            engine.dispose().unwrap();
-        });
-    }
-
-    #[test]
-    fn default_account_authorization_rejects_stale_or_expired_snapshots() {
-        use crate::capability::Modules;
-
-        block_on(async {
-            let harness = Harness::new();
-            let profile = harness.service.import(&known_mnemonic(), "").await.unwrap();
-            let hot = profile.master_account_id();
-            let cold = AccountId32::from_bytes([0xb2; 32]);
-            harness
-                .service
-                .import_cold_account(cold, "冷账户")
-                .await
-                .unwrap();
-            let engine = harness.engine(Modules::try_new(Modules::WALLET | Modules::SIGNING).unwrap());
-            let before = engine.wallet_state().await.unwrap();
-            let target_order = std::iter::once(cold)
+            let vault_opens = harness.vault.open_calls.load(Ordering::SeqCst);
+            let order = std::iter::once(cold)
                 .chain(profile.accounts().iter().map(|account| account.account_id()))
                 .collect::<Vec<_>>();
-            let stale_authorization = engine
-                .prepare_default_wallet_account_change(before.revision(), target_order.clone(), 120)
-                .await
-                .unwrap();
-            engine
-                .rename_wallet_account_any(cold, "已修改目录".to_owned())
-                .await
-                .unwrap();
-            let stale = engine
-                .authorize_hot_default_wallet_account_change(stale_authorization)
-                .await
-                .expect_err("签名期间目录变化必须使授权失效");
-            assert_contract_code(stale, ContractErrorCode::Conflict);
-            assert_eq!(
-                engine.wallet_state().await.unwrap().default_account_id(),
-                Some(hot)
-            );
+            let saved = engine.reorder_wallet_accounts(before.revision(), order.clone()).await.unwrap();
 
-            let current = engine.wallet_state().await.unwrap();
-            let expired_authorization = harness
-                .service
-                .prepare_default_account_change(current.revision(), target_order, 1)
-                .await
-                .unwrap();
-            harness
-                .clock
-                .0
-                .store(expired_authorization.expires_at() * 1_000, Ordering::SeqCst);
-            let expired = harness
-                .service
-                .commit_default_account_change(
-                    &expired_authorization,
-                    Sr25519Signature::from_bytes([0; 64]),
-                )
-                .await
-                .expect_err("过期授权必须在验签或写入前拒绝");
-            assert_contract_code(expired, ContractErrorCode::Timeout);
-            assert_eq!(
-                engine.wallet_state().await.unwrap().default_account_id(),
-                Some(hot)
-            );
+            assert_eq!(saved.default_account_id(), Some(cold));
+            assert_eq!(saved.profile(), before.profile());
+            assert_eq!(saved.active_wallet_index(), before.active_wallet_index());
+            assert_eq!(harness.profiles.snapshot().ordered_account_ids(), &order);
+            assert_eq!(harness.vault.open_calls.load(Ordering::SeqCst), vault_opens);
             engine.dispose().unwrap();
+        });
+    }
+
+    #[test]
+    fn creating_or_importing_a_hot_wallet_preserves_existing_cold_accounts() {
+        block_on(async {
+            for create in [true, false] {
+                let harness = Harness::new();
+                let cold = AccountId32::from_bytes([0xb3; 32]);
+                harness.service.import_cold_account(cold, "冷账户").await.unwrap();
+                if create {
+                    create_confirmed(&harness.service, WalletWordCount::Words12, "").await;
+                } else {
+                    harness.service.import(&known_mnemonic(), "").await.unwrap();
+                }
+                let saved = harness.profiles.snapshot();
+                assert!(saved.profile().is_some());
+                assert_eq!(saved.cold_accounts()[0].account_id(), cold);
+                assert_eq!(saved.default_account_id(), Some(cold));
+            }
         });
     }
 
@@ -12503,7 +12281,6 @@ pub mod abi {
 
     use crate::chain::AccountId32;
     use crate::chain::FinalizedAccountBalance;
-    use crate::capability::Modules;
     use crate::wallet::vault::SecretBuffer;
     use crate::wallet::model::WalletAccount;
     use crate::wallet::model::WalletOrigin;
@@ -12527,7 +12304,6 @@ pub mod abi {
     use crate::abi::ffi_status;
 
     use crate::abi::ownership;
-    use crate::abi::ownership::DefaultAccountChangePayload;
     use crate::abi::ownership::ResultPayload;
     use crate::abi::read_versioned;
     use crate::abi::require_output;
@@ -13556,12 +13332,12 @@ pub mod abi {
     }
 
     #[no_mangle]
-    /// 重新排序完整的帐户目录，而不更改其第一个/默认项目。 / Reorders the complete account catalog without changing its first/default item.
+    /// 原位保存完整账户目录顺序，第一项即默认账户。
     ///
     /// # 安全 `account_ids`包含`account_count`可读条目，输出是可写的。
     /// # Safety
     /// `account_ids` contains `account_count` readable entries and the output is writable.
-    pub unsafe extern "C" fn citizensdk_reorder_wallet_accounts_without_default_change(
+    pub unsafe extern "C" fn citizensdk_reorder_wallet_accounts(
         handle: CitizenSdkHandle,
         expected_revision: u64,
         account_ids: *const CitizenSdkAccountId,
@@ -13589,7 +13365,7 @@ pub mod abi {
                     let state = runtime.drive_local(
                         runtime
                             .engine()
-                            .reorder_wallet_accounts_without_default_change(
+                            .reorder_wallet_accounts(
                                 expected_revision,
                                 account_ids,
                             ),
@@ -14435,161 +14211,6 @@ pub mod abi {
     }
 
     #[no_mangle]
-    /// 启动 SDK 拥有的默认账户变更。原默认账户通过同一个热签或外部签名核心授权完整顺序；调用方不能选择签名者或动作。
-    /// Starts the SDK-owned default-account mutation. The original default account authorizes the
-    /// full order through the same hot/external signing core; callers cannot choose its signer/action.
-    ///
-    /// # 安全 帐户数组仅用于此调用，请求输出必须是可写的。
-    /// # Safety
-    /// The account array is borrowed only for this call and the request output must be writable.
-    pub unsafe extern "C" fn citizensdk_begin_default_account_change(
-        handle: CitizenSdkHandle,
-        expected_revision: u64,
-        account_ids: *const CitizenSdkAccountId,
-        account_count: u32,
-        ttl_seconds: u64,
-        out_request_id: *mut CitizenSdkRequestId,
-    ) -> i32 {
-        #[cfg(not(all(feature = "wallet", feature = "signing")))]
-        {
-            let _ = (
-                handle,
-                expected_revision,
-                account_ids,
-                account_count,
-                ttl_seconds,
-                out_request_id,
-            );
-            ffi_status(|| Err(module_unsupported("wallet signing")))
-        }
-        #[cfg(all(feature = "wallet", feature = "signing"))]
-        {
-            ffi_status(|| {
-                let runtime = crate::abi::ownership::get_instance(handle)?;
-                let account_ids = copy_wallet_catalog_account_ids(account_ids, account_count)?;
-                accept_wallet_change_and_write(runtime, out_request_id, false, move |runtime, _, _| {
-                    runtime.refresh_local_wallet_capabilities()?;
-                    let authorization = runtime.drive_local(
-                        runtime.engine().prepare_default_wallet_account_change(
-                            expected_revision,
-                            account_ids,
-                            ttl_seconds,
-                        ),
-                    )??;
-                    let current = authorization.current_default_account_id();
-                    let payload_hash = authorization.signing_intent()?.payload_hash()?;
-                    let mode = runtime
-                        .drive_local(runtime.engine().wallet_account_sign_mode(current))??
-                        .ok_or_else(|| {
-                            FfiError::new(
-                                CitizenSdkErrorCode::Conflict,
-                                "原默认账户在授权路由前已经消失",
-                            )
-                        })?;
-                    match mode {
-                        WalletSignMode::Hot => {
-                            let state = runtime.drive_local(
-                                runtime
-                                    .engine()
-                                    .authorize_hot_default_wallet_account_change(authorization),
-                            )??;
-                            Ok(ResultPayload::DefaultAccountChange(
-                                DefaultAccountChangePayload::Completed {
-                                    current_default_account_id: current,
-                                    payload_hash,
-                                    committed_revision: state.revision(),
-                                },
-                            ))
-                        }
-                        WalletSignMode::Cold => {
-                            #[cfg(not(feature = "qr"))]
-                            {
-                                let _ = authorization;
-                                Err(module_unsupported("qr external signer transport"))
-                            }
-                            #[cfg(feature = "qr")]
-                            {
-                                if !runtime.has_modules(Modules::QR) {
-                                    return Err(FfiError::new(
-                                        CitizenSdkErrorCode::Unsupported,
-                                        "冷默认账户需要 QR external signer transport",
-                                    ));
-                                }
-                                let pending = crate::abi::qr::create_default_account_qr_session(
-                                    handle,
-                                    authorization,
-                                )?;
-                                Ok(ResultPayload::DefaultAccountChange(
-                                    DefaultAccountChangePayload::ExternalPending(pending),
-                                ))
-                            }
-                        }
-                    }
-                })
-            })
-        }
-    }
-
-    #[no_mangle]
-    /// 验证冷默认帐户响应，并执行确切的修订/帐户设置 CAS。 / Verifies a cold default-account response and performs the exact revision/account-set CAS.
-    ///
-    /// # 安全 文本视图仅用于此呼叫；`out_request_id`必须是可写的。
-    /// # Safety
-    /// Text views are borrowed only for this call; `out_request_id` must be writable.
-    pub unsafe extern "C" fn citizensdk_consume_default_account_change(
-        handle: CitizenSdkHandle,
-        session_id: CitizenSdkBytesView,
-        response: CitizenSdkBytesView,
-        out_request_id: *mut CitizenSdkRequestId,
-    ) -> i32 {
-        #[cfg(not(all(feature = "wallet", feature = "signing", feature = "qr")))]
-        {
-            let _ = (handle, session_id, response, out_request_id);
-            ffi_status(|| Err(module_unsupported("wallet QR signing")))
-        }
-        #[cfg(all(feature = "wallet", feature = "signing", feature = "qr"))]
-        {
-            ffi_status(|| {
-                let runtime = crate::abi::ownership::get_instance(handle)?;
-                if !runtime.has_modules(Modules::QR) {
-                    return Err(FfiError::new(
-                        CitizenSdkErrorCode::Unsupported,
-                        "实例没有 QR external signer transport",
-                    ));
-                }
-                let session_id = utf8(session_id, "default change session_id", 128)?;
-                let response = utf8(
-                    response,
-                    "default change response",
-                    crate::qr::MAX_QR_JSON_BYTES,
-                )?;
-                accept_wallet_change_and_write(runtime, out_request_id, false, move |runtime, _, _| {
-                    let (authorization, signature) =
-                        crate::abi::qr::consume_default_account_qr_session(
-                            handle,
-                            &session_id,
-                            &response,
-                        )?;
-                    let current = authorization.current_default_account_id();
-                    let payload_hash = authorization.signing_intent()?.payload_hash()?;
-                    let state = runtime.drive_local(
-                        runtime
-                            .engine()
-                            .commit_default_wallet_account_change(&authorization, signature),
-                    )??;
-                    Ok(ResultPayload::DefaultAccountChange(
-                        DefaultAccountChangePayload::Completed {
-                            current_default_account_id: current,
-                            payload_hash,
-                            committed_revision: state.revision(),
-                        },
-                    ))
-                })
-            })
-        }
-    }
-
-    #[no_mangle]
     /// 复制一个键入的最终平衡结果。 / Copies one typed finalized-balance result.
     ///
     /// # 安全 `out_info`必须包含受支持的ABI前缀，并且是可写的。
@@ -15061,78 +14682,6 @@ pub mod abi {
                 state.initialization_state() as u32,
             );
             ptr::write(out_cleanup_pending, u8::from(state.cleanup_pending()));
-            Ok(())
-        })
-    }
-
-    #[no_mangle]
-    /// 复制 SDK 默认账户变更结果。完成结果暴露已提交的 revision；待处理结果只暴露绑定的外部会话与请求。
-    /// Copies an SDK default-account mutation result. Completed results expose the committed revision;
-    /// pending results expose only the bound external session and request.
-    ///
-    /// # 安全 `out_info`是版本化/可写的，两个可变缓冲区对都遵循复制合同。
-    /// # Safety
-    /// `out_info` is versioned/writable and both variable buffer pairs follow the copy contract.
-    #[allow(clippy::too_many_arguments)]
-    pub unsafe extern "C" fn citizensdk_result_get_default_account_change(
-        result: CitizenSdkResultHandle,
-        out_info: *mut CitizenSdkDefaultAccountChangeInfo,
-        session_id_buffer: *mut u8,
-        session_id_capacity: u64,
-        out_session_id_required: *mut u64,
-        transport_request_buffer: *mut u8,
-        transport_request_capacity: u64,
-        out_transport_request_required: *mut u64,
-    ) -> i32 {
-        ffi_status(|| {
-            validate_output_versioned(out_info, "default account change info")?;
-            let owned = ownership::get(result)?;
-            let ResultPayload::DefaultAccountChange(outcome) = &owned.payload else {
-                return Err(wrong_result("default account change"));
-            };
-            let (info, session_id, transport_request) = match outcome {
-                DefaultAccountChangePayload::Completed {
-                    current_default_account_id,
-                    payload_hash,
-                    committed_revision,
-                } => (
-                    CitizenSdkDefaultAccountChangeInfo {
-                        status: CitizenSdkSigningOutcomeStatus::Completed as u32,
-                        transport: CitizenSdkExternalSignerTransport::None as u32,
-                        current_default_account_id: account_id_to_abi(*current_default_account_id),
-                        payload_hash: payload_hash.into_bytes(),
-                        committed_revision: *committed_revision,
-                        ..CitizenSdkDefaultAccountChangeInfo::default()
-                    },
-                    &[][..],
-                    &[][..],
-                ),
-                DefaultAccountChangePayload::ExternalPending(pending) => (
-                    CitizenSdkDefaultAccountChangeInfo {
-                        status: CitizenSdkSigningOutcomeStatus::ExternalPending as u32,
-                        transport: CitizenSdkExternalSignerTransport::QrV1 as u32,
-                        current_default_account_id: account_id_to_abi(pending.account_id),
-                        payload_hash: pending.payload_hash.into_bytes(),
-                        expires_at: pending.expires_at,
-                        session_id_len: pending.session_id.len() as u64,
-                        transport_request_len: pending.transport_request.len() as u64,
-                        ..CitizenSdkDefaultAccountChangeInfo::default()
-                    },
-                    pending.session_id.as_bytes(),
-                    pending.transport_request.as_bytes(),
-                ),
-            };
-            copy_pair(
-                session_id,
-                session_id_buffer,
-                session_id_capacity,
-                out_session_id_required,
-                transport_request,
-                transport_request_buffer,
-                transport_request_capacity,
-                out_transport_request_required,
-            )?;
-            ptr::write(out_info, info);
             Ok(())
         })
     }
@@ -15685,7 +15234,7 @@ pub mod abi {
                 );
                 assert_eq!(output, [0xa5; 3]);
             }
-            use crate::abi::value::{CitizenSdkBytesView, CitizenSdkDefaultAccountChangeInfo, CitizenSdkErrorCode, CitizenSdkExternalSignerTransport, CitizenSdkSigningOutcomeInfo, CitizenSdkSigningOutcomeStatus, CitizenSdkU128, CitizenSdkWalletSignMode, CitizenSdkWalletStateAccountInfo, CitizenSdkWalletStateInfo, CitizenSdkWalletWordCount};
+            use crate::abi::value::{CitizenSdkBytesView, CitizenSdkErrorCode, CitizenSdkExternalSignerTransport, CitizenSdkSigningOutcomeInfo, CitizenSdkSigningOutcomeStatus, CitizenSdkU128, CitizenSdkWalletSignMode, CitizenSdkWalletStateAccountInfo, CitizenSdkWalletStateInfo, CitizenSdkWalletWordCount};
             use crate::{
                 wallet::model::{citizen_cc58_address, ColdWalletAccount, WalletState},
                 chain::{AccountId32, Hash32},
@@ -15749,8 +15298,8 @@ pub mod abi {
             }
 
             #[test]
-            fn signing_and_default_change_results_preflight_and_project_each_variant_exactly() {
-                use crate::abi::ownership::{DefaultAccountChangePayload, ExternalSigningPending, OwnedResult, ResultPayload, SigningOutcomePayload};
+            fn signing_results_preflight_and_project_each_variant_exactly() {
+                use crate::abi::ownership::{ExternalSigningPending, OwnedResult, ResultPayload, SigningOutcomePayload};
 
                 let account = AccountId32::from_bytes([0x31; 32]);
                 let payload_hash = Hash32::from_bytes([0x32; 32]);
@@ -15811,95 +15360,40 @@ pub mod abi {
                 };
                 let pending = crate::abi::ownership::insert(OwnedResult::success(
                     92,
-                    ResultPayload::DefaultAccountChange(DefaultAccountChangePayload::ExternalPending(
+                    ResultPayload::SigningOutcome(SigningOutcomePayload::ExternalPending(
                         pending_payload,
                     )),
                 ))
                 .unwrap();
-                let mut default_info = CitizenSdkDefaultAccountChangeInfo::default();
-                let mut short_session = [0xa5_u8; 2];
-                let mut request = [0xa5_u8; 12];
-                let mut required_session = 0;
-                let mut required_request = 0;
+                let mut pending_info = CitizenSdkSigningOutcomeInfo::default();
+                let mut signature_required = 0;
+                let mut session_required = 0;
+                let mut request_required = 0;
                 unsafe {
                     assert_eq!(
-                        super::citizensdk_result_get_default_account_change(
+                        crate::sign::abi::citizensdk_result_get_signing_outcome(
                             pending,
-                            &mut default_info,
-                            short_session.as_mut_ptr(),
-                            short_session.len() as u64,
-                            &mut required_session,
-                            request.as_mut_ptr(),
-                            request.len() as u64,
-                            &mut required_request,
+                            &mut pending_info,
+                            std::ptr::null_mut(),
+                            0,
+                            &mut signature_required,
+                            std::ptr::null_mut(),
+                            0,
+                            &mut session_required,
+                            std::ptr::null_mut(),
+                            0,
+                            &mut request_required,
                         ),
-                        CitizenSdkErrorCode::InvalidArgument.as_i32()
+                        CitizenSdkErrorCode::Ok.as_i32(),
                     );
                 }
-                assert_eq!(short_session, [0xa5; 2]);
-                assert_eq!(request, [0xa5; 12]);
-                assert_eq!((required_session, required_request), (0, 0));
-
-                let mut session = vec![0_u8; "external-session".len()];
-                let mut request = vec![0_u8; "QR_V1:opaque".len()];
-                unsafe {
-                    assert_eq!(
-                        super::citizensdk_result_get_default_account_change(
-                            pending,
-                            &mut default_info,
-                            session.as_mut_ptr(),
-                            session.len() as u64,
-                            &mut required_session,
-                            request.as_mut_ptr(),
-                            request.len() as u64,
-                            &mut required_request,
-                        ),
-                        CitizenSdkErrorCode::Ok.as_i32()
-                    );
-                }
-                assert_eq!(
-                    default_info.status,
-                    CitizenSdkSigningOutcomeStatus::ExternalPending as u32
-                );
-                assert_eq!(
-                    default_info.transport,
-                    CitizenSdkExternalSignerTransport::QrV1 as u32
-                );
-                assert_eq!(default_info.expires_at, 123);
-                assert_eq!(session, b"external-session");
-                assert_eq!(request, b"QR_V1:opaque");
+                assert_eq!(pending_info.status, CitizenSdkSigningOutcomeStatus::ExternalPending as u32);
+                assert_eq!(pending_info.transport, CitizenSdkExternalSignerTransport::QrV1 as u32);
+                assert_eq!(pending_info.expires_at, 123);
+                assert_eq!(signature_required, 0);
+                assert_eq!(session_required, "external-session".len() as u64);
+                assert_eq!(request_required, "QR_V1:opaque".len() as u64);
                 crate::abi::ownership::release(pending).unwrap();
-
-                let completed_default = crate::abi::ownership::insert(OwnedResult::success(
-                    93,
-                    ResultPayload::DefaultAccountChange(DefaultAccountChangePayload::Completed {
-                        current_default_account_id: account,
-                        payload_hash,
-                        committed_revision: 77,
-                    }),
-                ))
-                .unwrap();
-                unsafe {
-                    assert_eq!(
-                        super::citizensdk_result_get_default_account_change(
-                            completed_default,
-                            &mut default_info,
-                            std::ptr::null_mut(),
-                            0,
-                            &mut required_session,
-                            std::ptr::null_mut(),
-                            0,
-                            &mut required_request,
-                        ),
-                        CitizenSdkErrorCode::Ok.as_i32()
-                    );
-                }
-                assert_eq!(
-                    default_info.status,
-                    CitizenSdkSigningOutcomeStatus::Completed as u32
-                );
-                assert_eq!(default_info.committed_revision, 77);
-                crate::abi::ownership::release(completed_default).unwrap();
             }
 
             fn chain_query_runtime() -> Arc<crate::runtime::Runtime> {

@@ -147,7 +147,6 @@ pub fn sign_account(
 
 // 定义不透明签名意图和账户修改授权，提供共用载荷编码及摘要。 / Define the non-transparent signature intention and account modification authorization, and provide the shared payload code and summary.
 
-use std::collections::BTreeSet;
 
 use blake2::digest::Update;
 use blake2::digest::VariableOutput;
@@ -163,15 +162,6 @@ pub const MAX_SIGNING_DOMAIN_BYTES: usize = 32;
 /// 所有外部签署会议共享相同的有限终身合同。 / All external signing sessions share the same bounded lifetime contract.
 pub const MAX_EXTERNAL_SIGNING_TTL_SECONDS: u64 =
     qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS;
-/// 现有的独立CitizenWallet使用QR_V1动作12进行此SDK钱包突变。 / The existing independent CitizenWallet uses QR_V1 action 12 for this SDK wallet mutation.
-pub const DEFAULT_ACCOUNT_CHANGE_QR_ACTION: u16 = 12;
-/// CitizenChain 本地默认账户变更使用的稳定域：`GMB || 0x21`。 / CitizenChain's stable domain for the local default-account mutation: `GMB || 0x21`.
-pub const DEFAULT_ACCOUNT_CHANGE_DOMAIN: &[u8] = b"GMB\x21";
-/// 钱包变更载荷刻意保持与独立钱包的兼容。 / The wallet mutation payload deliberately remains compatible with the independent wallet.
-pub const DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES: usize = 16;
-/// 有界的全帐户排列可以防止敌对有效负载放大。 / A bounded full account permutation prevents hostile payload amplification.
-pub const MAX_DEFAULT_ACCOUNT_CHANGE_ACCOUNTS: usize = 256;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SigningTransform {
     /// 在不透明的有效负载上按字节签名。 / Sign the opaque payload byte-for-byte.
@@ -399,96 +389,6 @@ pub fn encode_signing_payload(input: SigningPayload<'_>) -> ContractResult<Vec<u
     }
 }
 
-/// SDK 拥有的默认账户列表变更所用的不可变授权快照。 / Immutable authorization snapshot for the SDK-owned default-account list mutation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DefaultAccountChangeAuthorization {
-    expected_revision: u64,
-    current_default_account_id: AccountId32,
-    before_account_ids: Vec<AccountId32>,
-    ordered_account_ids: Vec<AccountId32>,
-    expires_at: u64,
-    nonce: [u8; DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES],
-    payload: Vec<u8>,
-}
-
-impl DefaultAccountChangeAuthorization {
-    #[allow(clippy::too_many_arguments)]
-    pub fn try_new(
-        genesis_hash: Hash32,
-        expected_revision: u64,
-        current_default_account_id: AccountId32,
-        before_account_ids: Vec<AccountId32>,
-        ordered_account_ids: Vec<AccountId32>,
-        expires_at: u64,
-        nonce: [u8; DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES],
-    ) -> ContractResult<Self> {
-        validate_default_account_change(
-            current_default_account_id,
-            &before_account_ids,
-            &ordered_account_ids,
-        )?;
-        if expires_at == 0 || expires_at > i64::MAX as u64 {
-            return Err(invalid("默认账户授权期限超出跨平台整数范围"));
-        }
-        let mut payload = Vec::with_capacity(
-            32 + 32 + 2 + ordered_account_ids.len() * 32 + 8 + DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES,
-        );
-        payload.extend_from_slice(genesis_hash.as_bytes());
-        payload.extend_from_slice(current_default_account_id.as_bytes());
-        encode_scale_compact_len(ordered_account_ids.len(), &mut payload)?;
-        for account_id in &ordered_account_ids {
-            payload.extend_from_slice(account_id.as_bytes());
-        }
-        payload.extend_from_slice(&expires_at.to_le_bytes());
-        payload.extend_from_slice(&nonce);
-        Ok(Self {
-            expected_revision,
-            current_default_account_id,
-            before_account_ids,
-            ordered_account_ids,
-            expires_at,
-            nonce,
-            payload,
-        })
-    }
-
-    pub const fn expected_revision(&self) -> u64 {
-        self.expected_revision
-    }
-
-    pub const fn current_default_account_id(&self) -> AccountId32 {
-        self.current_default_account_id
-    }
-
-    pub fn before_account_ids(&self) -> &[AccountId32] {
-        &self.before_account_ids
-    }
-
-    pub fn ordered_account_ids(&self) -> &[AccountId32] {
-        &self.ordered_account_ids
-    }
-
-    pub const fn expires_at(&self) -> u64 {
-        self.expires_at
-    }
-
-    pub const fn nonce(&self) -> &[u8; DEFAULT_ACCOUNT_CHANGE_NONCE_BYTES] {
-        &self.nonce
-    }
-
-    pub fn payload(&self) -> &[u8] {
-        &self.payload
-    }
-
-    pub fn signing_intent(&self) -> ContractResult<SigningIntent> {
-        SigningIntent::try_new(
-            self.current_default_account_id,
-            self.payload.clone(),
-            SigningTransform::Blake2Domain(DEFAULT_ACCOUNT_CHANGE_DOMAIN.to_vec()),
-        )
-    }
-}
-
 pub fn blake2_256(bytes: &[u8]) -> ContractResult<[u8; 32]> {
     let mut output = [0_u8; 32];
     let mut hasher =
@@ -498,32 +398,6 @@ pub fn blake2_256(bytes: &[u8]) -> ContractResult<[u8; 32]> {
         .finalize_variable(&mut output)
         .map_err(|_| payload_failure("无法生成 blake2_256"))?;
     Ok(output)
-}
-
-fn validate_default_account_change(
-    current_default_account_id: AccountId32,
-    before_account_ids: &[AccountId32],
-    ordered_account_ids: &[AccountId32],
-) -> ContractResult<()> {
-    if before_account_ids.is_empty()
-        || before_account_ids.len() > MAX_DEFAULT_ACCOUNT_CHANGE_ACCOUNTS
-        || before_account_ids.first().copied() != Some(current_default_account_id)
-        || before_account_ids.len() != ordered_account_ids.len()
-        || ordered_account_ids.first().copied() == Some(current_default_account_id)
-    {
-        return Err(invalid(
-            "默认账户变更必须覆盖当前完整账户排列且首项确实改变",
-        ));
-    }
-    let before = before_account_ids.iter().copied().collect::<BTreeSet<_>>();
-    let ordered = ordered_account_ids.iter().copied().collect::<BTreeSet<_>>();
-    if before.len() != before_account_ids.len()
-        || ordered.len() != ordered_account_ids.len()
-        || before != ordered
-    {
-        return Err(invalid("默认账户变更目标必须是当前账户的完整无重复排列"));
-    }
-    Ok(())
 }
 
 fn encode_scale_compact_len(length: usize, output: &mut Vec<u8>) -> ContractResult<()> {
@@ -708,38 +582,6 @@ mod tests {
             SigningTransform::Blake2Domain(vec![0; MAX_SIGNING_DOMAIN_BYTES + 1])
         )
         .is_err());
-    }
-
-    #[test]
-    fn default_account_payload_matches_the_independent_wallet_layout() {
-        let before = vec![account(1), account(2), account(3)];
-        let ordered = vec![account(2), account(1), account(3)];
-        let authorization = DefaultAccountChangeAuthorization::try_new(
-            Hash32::from_bytes([0xaa; 32]),
-            41,
-            account(1),
-            before.clone(),
-            ordered.clone(),
-            99,
-            [0xbb; 16],
-        )
-        .unwrap();
-        let payload = authorization.payload();
-        assert_eq!(&payload[..32], &[0xaa; 32]);
-        assert_eq!(&payload[32..64], account(1).as_bytes());
-        assert_eq!(payload[64], 3 << 2);
-        assert_eq!(&payload[65..97], account(2).as_bytes());
-        assert_eq!(
-            &payload[payload.len() - 24..payload.len() - 16],
-            &99_u64.to_le_bytes()
-        );
-        assert_eq!(&payload[payload.len() - 16..], &[0xbb; 16]);
-        assert_eq!(authorization.before_account_ids(), before);
-        assert_eq!(authorization.ordered_account_ids(), ordered);
-        assert_eq!(
-            authorization.signing_intent().unwrap().transform(),
-            &SigningTransform::Blake2Domain(DEFAULT_ACCOUNT_CHANGE_DOMAIN.to_vec())
-        );
     }
 
     #[test]

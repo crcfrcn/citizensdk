@@ -212,18 +212,6 @@ internal object Bindings {
         response: ByteArray,
     ): Long
     @JvmStatic external fun nativeCancelSigningSession(bridge: Long, sessionId: ByteArray): Boolean
-    @JvmStatic external fun nativeBeginDefaultAccountChange(
-        bridge: Long,
-        expectedRevision: Long,
-        accountIds: ByteArray,
-        count: Int,
-        ttlSeconds: Long,
-    ): Long
-    @JvmStatic external fun nativeConsumeDefaultAccountChange(
-        bridge: Long,
-        sessionId: ByteArray,
-        response: ByteArray,
-    ): Long
     @JvmStatic external fun nativeQrTransportOpen(mode: Int, text: ByteArray): Long
     @JvmStatic external fun nativeQrTransportStep(handle: Long, text: ByteArray): ByteArray
     @JvmStatic external fun nativeQrTransportClose(handle: Long)
@@ -1276,31 +1264,6 @@ sealed class CitizenSigningOutcome(
         val sessionId: String,
         val transportRequest: String,
     ) : CitizenSigningOutcome(accountId, payloadHash)
-}
-
-sealed class CitizenDefaultAccountChangeOutcome(
-    currentDefaultAccountId: ByteArray,
-    payloadHash: ByteArray,
-) {
-    private val currentValue = currentDefaultAccountId.requireSize(32, "currentDefaultAccountId")
-    private val hashValue = payloadHash.requireSize(32, "payloadHash")
-    fun currentDefaultAccountId(): ByteArray = currentValue.clone()
-    fun payloadHash(): ByteArray = hashValue.clone()
-
-    class Completed(
-        currentDefaultAccountId: ByteArray,
-        payloadHash: ByteArray,
-        val committedRevision: String,
-    ) : CitizenDefaultAccountChangeOutcome(currentDefaultAccountId, payloadHash)
-
-    class ExternalPending(
-        currentDefaultAccountId: ByteArray,
-        payloadHash: ByteArray,
-        val transport: CitizenExternalSignerTransport,
-        val expiresAt: String,
-        val sessionId: String,
-        val transportRequest: String,
-    ) : CitizenDefaultAccountChangeOutcome(currentDefaultAccountId, payloadHash)
 }
 
 class CitizenExecution(
@@ -2850,7 +2813,7 @@ class CitizenSdk private constructor(
         }
     }
 
-    fun reorderWalletAccountsWithoutDefaultChange(
+    fun reorderWalletAccounts(
         expectedRevision: String,
         accountIds: List<ByteArray>,
     ): CitizenSdkOperation<CitizenWalletState> {
@@ -2911,59 +2874,6 @@ class CitizenSdk private constructor(
             read.future
         }
         return CitizenSdkOperation(cleanup.operationId, result) { current.get().invoke() }
-    }
-
-    /** 通用签名只接收不透明载荷；应用业务语义不会进入 SDK。 / Universal signatures only receive opaque loads; application business semantics will not enter SDK. */
-
-
-    /**
-     * SDK 钱包的默认账户变更。完整有序账户集由旧默认账户授权；应用不能指定 / The default account change of SDK wallet. The complete and orderly account set is authorized by the old default account; the application cannot specify
-     * 签名者、签名域、QR action 或绕过 CAS 直接设置默认账户。 / Signer, signature domain, QR action or bypass CAS to directly set the default account.
-     */
-    fun beginDefaultAccountChange(
-        expectedRevision: String,
-        orderedAccountIds: List<ByteArray>,
-        ttlSeconds: Long = 600,
-    ): CitizenSdkOperation<CitizenDefaultAccountChangeOutcome> {
-        require(orderedAccountIds.size in 1..256) {
-            "default-account change must contain 1..256 accounts"
-        }
-        require(ttlSeconds > 0) { "ttlSeconds must be positive" }
-        val revision = java.lang.Long.parseUnsignedLong(expectedRevision)
-        val checked = orderedAccountIds.map {
-            it.requireSize(32, "accountId")
-        }.toTypedArray()
-        return requestOperation({ (call {
-        Bindings.nativeBeginDefaultAccountChange(
-            it, revision, flattenAccounts(checked), checked.size, ttlSeconds,
-        )
-    }) }) {
-            (it.value as? CitizenDefaultAccountChangeOutcome)
-                ?: throw CitizenSdkException(
-                    CitizenSdkErrorCode.INTEGRITY,
-                    "Core returned an invalid default-account-change result kind",
-                )
-        }
-    }
-
-    fun consumeDefaultAccountChange(
-        sessionId: String,
-        response: String,
-    ): CitizenSdkOperation<CitizenDefaultAccountChangeOutcome> {
-        requireExternalSigningText(sessionId, response)
-        return requestOperation({ (call {
-        Bindings.nativeConsumeDefaultAccountChange(
-            it,
-            sessionId.toByteArray(Charsets.UTF_8),
-            response.toByteArray(Charsets.UTF_8),
-        )
-    }) }) {
-            (it.value as? CitizenDefaultAccountChangeOutcome)
-                ?: throw CitizenSdkException(
-                    CitizenSdkErrorCode.INTEGRITY,
-                    "Core returned an invalid default-account-change result kind",
-                )
-        }
     }
 
     /** QR 协议与会话都由 Rust 处理；图像编解码在五端共同使用 ZXing-C++。 / The QR protocol and the session are processed by Rust; ZXing-C++ is used for image coding and decoding at five ends. */

@@ -1732,34 +1732,12 @@ jobject wallet(JNIEnv *env, uint64_t result) {
                static_cast<jboolean>(pending),
                present ? number(env, selected) : nullptr, diagnostics.value, removed.value);
 }
-jobject signing(JNIEnv *env, uint64_t result, bool change) {
-  uint32_t status = 0, transport = 0;
-  uint64_t expires = 0, revision = 0;
-  const uint8_t *account = nullptr;
-  const uint8_t *hash = nullptr;
-  auto normal = output<citizensdk_signing_outcome_info_t>();
-  auto next = output<citizensdk_default_account_change_info_t>();
+jobject signing(JNIEnv *env, uint64_t result) {
+  auto value = output<citizensdk_signing_outcome_info_t>();
   uint64_t signatureSize = 0, sessionSize = 0, requestSize = 0;
-  if (change) {
-    require(env, citizensdk_result_get_default_account_change(
-                     result, &next, nullptr, 0, &sessionSize, nullptr, 0,
-                     &requestSize));
-    status = next.status;
-    transport = next.transport;
-    expires = next.expires_at;
-    revision = next.committed_revision;
-    account = next.current_default_account_id.bytes;
-    hash = next.payload_hash;
-  } else {
-    require(env, citizensdk_result_get_signing_outcome(
-                     result, &normal, nullptr, 0, &signatureSize, nullptr, 0,
-                     &sessionSize, nullptr, 0, &requestSize));
-    status = normal.status;
-    transport = normal.transport;
-    expires = normal.expires_at;
-    account = normal.account_id.bytes;
-    hash = normal.payload_hash;
-  }
+  require(env, citizensdk_result_get_signing_outcome(
+                   result, &value, nullptr, 0, &signatureSize, nullptr, 0,
+                   &sessionSize, nullptr, 0, &requestSize));
   if (signatureSize > 5261 || sessionSize > 128 || requestSize > 2331) {
     throw_sdk(env, CITIZENSDK_ERROR_INTEGRITY, "Core签名文本超界");
     throw JavaFailure{};
@@ -1767,34 +1745,24 @@ jobject signing(JNIEnv *env, uint64_t result, bool change) {
   std::vector<uint8_t> signature(static_cast<size_t>(signatureSize)),
       session(static_cast<size_t>(sessionSize)),
       request(static_cast<size_t>(requestSize));
-  if (change)
-    require(env, citizensdk_result_get_default_account_change(
-                     result, &next, session.data(), sessionSize, &sessionSize,
-                     request.data(), requestSize, &requestSize));
-  else
-    require(env, citizensdk_result_get_signing_outcome(
-                     result, &normal, signature.data(), signatureSize,
-                     &signatureSize, session.data(), sessionSize, &sessionSize,
-                     request.data(), requestSize, &requestSize));
-  auto id = bytes(env, account, 32), digest = bytes(env, hash, 32);
-  const char *prefix =
-      change ? "CitizenDefaultAccountChangeOutcome$" : "CitizenSigningOutcome$";
-  if (status == CITIZENSDK_SIGNING_COMPLETED) {
-    if (change)
-      return model(env, (std::string(prefix) + "Completed").c_str(),
-                   "([B[BLjava/lang/String;)V", id, digest,
-                   decimal(env, revision));
-    return model(env, (std::string(prefix) + "Completed").c_str(),
+  require(env, citizensdk_result_get_signing_outcome(
+                   result, &value, signature.data(), signatureSize,
+                   &signatureSize, session.data(), sessionSize, &sessionSize,
+                   request.data(), requestSize, &requestSize));
+  auto id = bytes(env, value.account_id.bytes, 32);
+  auto digest = bytes(env, value.payload_hash, 32);
+  if (value.status == CITIZENSDK_SIGNING_COMPLETED) {
+    return model(env, "CitizenSigningOutcome$Completed",
                  "([B[BLorg/citizen/sdk/CitizenSignature;)V", id, digest,
                  model(env, "CitizenSignature", "([B)V",
                        bytes(env, signature.data(), signature.size())));
   }
-  return model(env, (std::string(prefix) + "ExternalPending").c_str(),
+  return model(env, "CitizenSigningOutcome$ExternalPending",
                "([B[BLorg/citizen/sdk/CitizenExternalSignerTransport;Ljava/"
                "lang/String;Ljava/lang/String;Ljava/lang/String;)V",
                id, digest,
-               enumeration(env, "CitizenExternalSignerTransport", transport),
-               decimal(env, expires), text(env, session), text(env, request));
+               enumeration(env, "CitizenExternalSignerTransport", value.transport),
+               decimal(env, value.expires_at), text(env, session), text(env, request));
 }
 jobject history(JNIEnv *env, uint64_t result) {
   auto page = output<citizensdk_transaction_history_page_info_t>();
@@ -2074,9 +2042,7 @@ jobject result_value(JNIEnv *env, Host *bridge,
   case CITIZENSDK_RESULT_WALLET_STATE:
     return wallet(env, result);
   case CITIZENSDK_RESULT_SIGNING_OUTCOME:
-    return signing(env, result, false);
-  case CITIZENSDK_RESULT_DEFAULT_ACCOUNT_CHANGE:
-    return signing(env, result, true);
+    return signing(env, result);
   case CITIZENSDK_RESULT_CHAIN_SYNC_STATUS: {
     auto value = output<citizensdk_chain_sync_status_info_t>();
     require(env, citizensdk_result_get_sync_status(result, &value));
@@ -3063,7 +3029,7 @@ jlong native_reorder_wallet(JNIEnv *env, jobject, jlong raw, jlong revision,
     return 0;
   return begin_request(
       env, bridge, [&values, revision](auto handle, auto *out) {
-        return citizensdk_reorder_wallet_accounts_without_default_change(
+        return citizensdk_reorder_wallet_accounts(
             handle, static_cast<uint64_t>(revision), values.data(),
             static_cast<uint32_t>(values.size()), out);
       });
@@ -3360,41 +3326,6 @@ jboolean native_cancel_signing_session(JNIEnv *env, jobject, jlong raw,
     return JNI_FALSE;
   }
   return cancelled == 0 ? JNI_FALSE : JNI_TRUE;
-}
-
-jlong native_begin_default_account_change(JNIEnv *env, jobject, jlong raw,
-                                          jlong expected_revision,
-                                          jbyteArray account_bytes, jint count,
-                                          jlong ttl_seconds) {
-  auto bridge = bridge_from(env, raw);
-  std::vector<citizensdk_account_id_t> values;
-  if (ttl_seconds < 0 || bridge == nullptr ||
-      !accounts(env, account_bytes, count, &values, false, 256))
-    return 0;
-  return begin_request(
-      env, bridge,
-      [expected_revision, &values, ttl_seconds](auto handle, auto *out) {
-        return citizensdk_begin_default_account_change(
-            handle, static_cast<uint64_t>(expected_revision), values.data(),
-            static_cast<uint32_t>(values.size()),
-            static_cast<uint64_t>(ttl_seconds), out);
-      });
-}
-
-jlong native_consume_default_account_change(JNIEnv *env, jobject, jlong raw,
-                                            jbyteArray session_bytes,
-                                            jbyteArray response_bytes) {
-  auto bridge = bridge_from(env, raw);
-  std::vector<uint8_t> session;
-  std::vector<uint8_t> response;
-  if (bridge == nullptr || !take_bytes(env, session_bytes, &session) ||
-      !take_bytes(env, response_bytes, &response))
-    return 0;
-  return begin_request(env, bridge,
-                       [&session, &response](auto handle, auto *out) {
-                         return citizensdk_consume_default_account_change(
-                             handle, view(session), view(response), out);
-                       });
 }
 
 void native_validate_modules(JNIEnv *env, jclass, jint modules) {
@@ -4359,12 +4290,6 @@ const JNINativeMethod kMethods[] = {
     {const_cast<char *>("nativeCancelSigningSession"),
      const_cast<char *>("(J[B)Z"),
      reinterpret_cast<void *>(native_cancel_signing_session)},
-    {const_cast<char *>("nativeBeginDefaultAccountChange"),
-     const_cast<char *>("(JJ[BIJ)J"),
-     reinterpret_cast<void *>(native_begin_default_account_change)},
-    {const_cast<char *>("nativeConsumeDefaultAccountChange"),
-     const_cast<char *>("(J[B[B)J"),
-     reinterpret_cast<void *>(native_consume_default_account_change)},
     {const_cast<char *>("nativeQrTransportOpen"), const_cast<char *>("(I[B)J"), reinterpret_cast<void *>(native_qr_transport_open)},
     {const_cast<char *>("nativeQrTransportStep"), const_cast<char *>("(J[B)[B"), reinterpret_cast<void *>(native_qr_transport_step)},
     {const_cast<char *>("nativeQrTransportClose"), const_cast<char *>("(J)V"), reinterpret_cast<void *>(native_qr_transport_close)},

@@ -1145,13 +1145,6 @@ public struct CitizenSigningIntent: Equatable, Sendable {
                          expiresAt: UInt64, sessionID: String, transportRequest: String)
 }
 
-@frozen public enum CitizenDefaultAccountChangeOutcome: Equatable, Sendable {
-    case completed(currentDefaultAccountID: Data, payloadHash: Data, committedRevision: UInt64)
-    case externalPending(currentDefaultAccountID: Data, payloadHash: Data,
-                         transport: CitizenExternalSignerTransport,
-                         expiresAt: UInt64, sessionID: String, transportRequest: String)
-}
-
 public struct CitizenExecution: Equatable, Sendable {
     public let status: CitizenExecutionStatus
     public let reasonOrDispatchVariant: UInt32
@@ -2566,50 +2559,6 @@ internal enum Read {
                     transportRequest: try text(values.2))
             default:
                 throw CitizenSDKError(.integrity, "Core returned an unknown signing outcome")
-            }
-        }
-    }
-
-    static func defaultAccountChange(_ result: UInt64) throws -> CitizenDefaultAccountChangeOutcome {
-        try inspect(result, kind: 23) {
-            var info = citizensdk_default_account_change_info_t()
-            prepare(&info.struct_size, &info.abi_version, citizensdk_default_account_change_info_t.self)
-            var sessionRequired: UInt64 = 0
-            var requestRequired: UInt64 = 0
-            try Checks.requireOK(
-                citizensdk_result_get_default_account_change(
-                    result, &info, nil, 0, &sessionRequired, nil, 0, &requestRequired),
-                "Core default-account change size query failed"
-            )
-            guard sessionRequired <= 128, requestRequired <= 2_331 else {
-                throw CitizenSDKError(.integrity, "Core default-account change exceeds its limits")
-            }
-            let values = try copyPair(sessionRequired, requestRequired) {
-                session, sessionCapacity, sessionOut, request, requestCapacity, requestOut in
-                citizensdk_result_get_default_account_change(
-                    result, &info, session, sessionCapacity, sessionOut,
-                    request, requestCapacity, requestOut)
-            }
-            let current = fixed(info.current_default_account_id.bytes, 32)
-            let payloadHash = fixed(info.payload_hash, 32)
-            switch info.status {
-            case CITIZENSDK_SIGNING_COMPLETED:
-                guard values.0.isEmpty, values.1.isEmpty else {
-                    throw CitizenSDKError(.integrity, "Core completed default-account change is inconsistent")
-                }
-                return .completed(currentDefaultAccountID: current, payloadHash: payloadHash,
-                                  committedRevision: info.committed_revision)
-            case CITIZENSDK_SIGNING_EXTERNAL_PENDING:
-                guard (16...128).contains(values.0.count), !values.1.isEmpty,
-                      info.transport == CITIZENSDK_EXTERNAL_SIGNER_QR_V1 else {
-                    throw CitizenSDKError(.integrity, "Core pending default-account change is inconsistent")
-                }
-                return .externalPending(
-                    currentDefaultAccountID: current, payloadHash: payloadHash, transport: .qrV1,
-                    expiresAt: info.expires_at, sessionID: try text(values.0),
-                    transportRequest: try text(values.1))
-            default:
-                throw CitizenSDKError(.integrity, "Core returned an unknown default-account change outcome")
             }
         }
     }
@@ -5501,41 +5450,15 @@ let address = Data((cc58Address).utf8), nameBytes = Data((checkedName).utf8)
         })
     }
 
-    public func reorderWalletAccountsWithoutDefaultChange(expectedRevision: UInt64, accountIDs: [Data]) throws -> CitizenSDKOperation<CitizenWalletState> {
+    public func reorderWalletAccounts(expectedRevision: UInt64, accountIDs: [Data]) throws -> CitizenSDKOperation<CitizenWalletState> {
         let core=self.core
 
         guard (1...InputLimits.maximumCatalogAccounts).contains(accountIDs.count) else { throw CitizenSDKError(.invalidArgument, "wallet catalog size is invalid") }
         return try (core.withAccounts((accountIDs.map { try InputLimits.accountID($0) })) { pointer, count in
             try core.begin(accept: {
-                citizensdk_reorder_wallet_accounts_without_default_change(
+                citizensdk_reorder_wallet_accounts(
                     core.handle, (expectedRevision), pointer, count, $0)
             }, decode: Read.walletState)
-        })
-    }
-
-    /// 默认顺序只经原默认账户授权的同一Core CAS提交，不在绑定层另建变更门。 / The default order is only submitted through the same Core CAS authorized by the original default account, and no change door is built at the binding layer.
-    public func beginDefaultAccountChange(expectedRevision: UInt64, accountIDs: [Data], ttlSeconds: UInt64 = 600) throws -> CitizenSDKOperation<CitizenDefaultAccountChangeOutcome> {
-        let core=self.core
-
-        guard (1...256).contains(accountIDs.count), ttlSeconds > 0 else {
-            throw CitizenSDKError(.invalidArgument, "default-account change input is invalid")
-        }
-        return try (core.withAccounts((accountIDs.map { try InputLimits.accountID($0) })) { accounts, count in
-            try core.begin(accept: {
-                citizensdk_begin_default_account_change(
-                    core.handle, (expectedRevision), accounts, count, (ttlSeconds), $0)
-            }, decode: Read.defaultAccountChange)
-        })
-    }
-
-    public func consumeDefaultAccountChange(sessionID: String, response: String) throws -> CitizenSDKOperation<CitizenDefaultAccountChangeOutcome> {
-        let core=self.core
-
-        try CitizenSdk.validateExternal(sessionID: sessionID, response: response)
-        return try (Core.withViews([Data((sessionID).utf8), Data((response).utf8)]) { views in
-            try core.begin(accept: {
-                citizensdk_consume_default_account_change(core.handle, views[0], views[1], $0)
-            }, decode: Read.defaultAccountChange)
         })
     }
 

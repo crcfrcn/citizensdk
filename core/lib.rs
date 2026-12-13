@@ -502,7 +502,6 @@ pub mod engine {
     use crate::chain::ChainSyncStatus;
     use crate::error::ContractError;
     use crate::error::ContractErrorCode;
-    use crate::sign::DefaultAccountChangeAuthorization;
     use crate::transaction::ExecutionConclusion;
     use crate::chain::ExportedChainState;
     use crate::transaction::ExtrinsicWatchEvent;
@@ -531,7 +530,6 @@ pub mod engine {
     use crate::wallet::model::WalletProfile;
     use crate::wallet::model::WalletRecord;
     use crate::wallet::model::WalletSignMode;
-    use crate::wallet::model::WalletState;
     use zeroize::Zeroizing;
 
     use crate::capability::CapabilityProbe;
@@ -2193,8 +2191,8 @@ pub mod engine {
             })
         }
 
-        /// 面向公开绑定的唯一普通重排入口：revision 必须匹配，且第一项保持不变。 / The only ordinary re-setching entrance for public binding: the revision must be matched, and the first item remains unchanged.
-        pub fn reorder_wallet_accounts_without_default_change(
+        /// 保存完整钱包目录顺序，首项为本机默认账户。
+        pub fn reorder_wallet_accounts(
             &self,
             expected_revision: u64,
             ordered_account_ids: Vec<AccountId32>,
@@ -2202,7 +2200,7 @@ pub mod engine {
             let service = self.local_wallet_service(&[CapabilityName::WalletProfile]);
             Box::pin(async move {
                 let state = service?
-                    .reorder_accounts_without_default_change(expected_revision, ordered_account_ids)
+                    .reorder_accounts(expected_revision, ordered_account_ids)
                     .await?;
                 WalletStateSnapshot::from_state(&state)
             })
@@ -2527,51 +2525,6 @@ pub mod engine {
                 let completed = SigningCompletion::new(intent.account_id(), intent.payload_hash()?, signature);
                 verify.finish();
                 Ok(completed)
-            })
-        }
-
-        /// 用当前 SDK 钱包 revision 和 CSPRNG nonce 冻结默认账户变更。 / Freeze a default-account mutation using the current SDK wallet revision and CSPRNG nonce.
-        pub fn prepare_default_wallet_account_change(
-            &self,
-            expected_revision: u64,
-            ordered_account_ids: Vec<AccountId32>,
-            ttl_seconds: u64,
-        ) -> EngineFuture<'_, DefaultAccountChangeAuthorization> {
-            let service = self.local_wallet_service(&[CapabilityName::WalletProfile]);
-            Box::pin(async move {
-                service?
-                    .prepare_default_account_change(expected_revision, ordered_account_ids, ttl_seconds)
-                    .await
-            })
-        }
-
-        /// 只提交对上面返回的准确且不可变授权所作的签名。 / Commit only a signature over the exact immutable authorization returned above.
-        pub fn commit_default_wallet_account_change<'a>(
-            &'a self,
-            authorization: &'a DefaultAccountChangeAuthorization,
-            signature: impl Into<AccountSignature> + Send + 'a,
-        ) -> EngineFuture<'a, WalletState> {
-            let service = self.local_wallet_service(&[CapabilityName::WalletProfile]);
-            let signature = signature.into();
-            Box::pin(async move {
-                service?
-                    .commit_default_account_change(authorization, signature)
-                    .await
-            })
-        }
-
-        /// 热钱包默认账户变更使用同一个通用签名意图，再采用与外部签名完全相同的准确 CAS 提交；账户模式绝不由调用方提供。
-        /// Hot default changes use the same generic signing intent, then the same exact CAS commit as
-        /// external signatures. The account mode is never supplied by the caller.
-        pub fn authorize_hot_default_wallet_account_change(
-            &self,
-            authorization: DefaultAccountChangeAuthorization,
-        ) -> EngineFuture<'_, WalletState> {
-            Box::pin(async move {
-                let intent = authorization.signing_intent()?;
-                let completion = self.sign_wallet_intent(intent).await?;
-                self.commit_default_wallet_account_change(&authorization, completion.signature())
-                    .await
             })
         }
 
@@ -19272,7 +19225,6 @@ pub mod abi {
             QrSigned = 20,
             WalletState = 21,
             SigningOutcome = 22,
-            DefaultAccountChange = 23,
             ChainSyncStatus = 24,
             BlockHeader = 25,
             BlockBody = 26,
@@ -19905,42 +19857,6 @@ pub mod abi {
                     payload_hash: [0; 32],
                     expires_at: 0,
                     signature_len: 0,
-                    session_id_len: 0,
-                    transport_request_len: 0,
-                }
-            }
-        }
-
-        /// 默认账户变更结果。完成结果只暴露已提交的 revision，调用方刷新普通 WalletState 投影即可。待处理结果携带一个外部请求，绝不暴露原始 setter 或未经验证的授权令牌。
-        /// Default-account mutation result. A completed result exposes only the committed revision;
-        /// callers refresh the normal WalletState projection. A pending result carries one external
-        /// request and never exposes a raw setter or an unverified authorization token.
-        #[repr(C)]
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct CitizenSdkDefaultAccountChangeInfo {
-            pub struct_size: u32,
-            pub abi_version: u32,
-            pub status: u32,
-            pub transport: u32,
-            pub current_default_account_id: CitizenSdkAccountId,
-            pub payload_hash: [u8; 32],
-            pub expires_at: u64,
-            pub committed_revision: u64,
-            pub session_id_len: u64,
-            pub transport_request_len: u64,
-        }
-
-        impl Default for CitizenSdkDefaultAccountChangeInfo {
-            fn default() -> Self {
-                Self {
-                    struct_size: std::mem::size_of::<Self>() as u32,
-                    abi_version: CITIZENSDK_ABI_VERSION,
-                    status: 0,
-                    transport: 0,
-                    current_default_account_id: CitizenSdkAccountId::default(),
-                    payload_hash: [0; 32],
-                    expires_at: 0,
-                    committed_revision: 0,
                     session_id_len: 0,
                     transport_request_len: 0,
                 }
@@ -23549,16 +23465,6 @@ pub mod abi {
             ExternalPending(ExternalSigningPending),
         }
 
-        #[derive(Clone, Debug)]
-        pub(crate) enum DefaultAccountChangePayload {
-            Completed {
-                current_default_account_id: crate::chain::AccountId32,
-                payload_hash: Hash32,
-                committed_revision: u64,
-            },
-            ExternalPending(ExternalSigningPending),
-        }
-
         #[derive(Clone, Copy, Debug)]
         pub(crate) struct PreparedTransactionPayload {
             pub(crate) handle: crate::abi::value::CitizenSdkPreparedTransactionHandle,
@@ -23615,7 +23521,6 @@ pub mod abi {
             QrSigned(String),
             WalletState(Box<WalletStateSnapshot>),
             SigningOutcome(SigningOutcomePayload),
-            DefaultAccountChange(DefaultAccountChangePayload),
             ChainSyncStatus(ChainSyncStatus),
             BlockHeader(VerifiedBlockHeader),
             BlockBody(VerifiedBlockBody),
@@ -23651,7 +23556,6 @@ pub mod abi {
                     Self::QrSigned(_) => CitizenSdkResultKind::QrSigned,
                     Self::WalletState(_) => CitizenSdkResultKind::WalletState,
                     Self::SigningOutcome(_) => CitizenSdkResultKind::SigningOutcome,
-                    Self::DefaultAccountChange(_) => CitizenSdkResultKind::DefaultAccountChange,
                     Self::ChainSyncStatus(_) => CitizenSdkResultKind::ChainSyncStatus,
                     Self::BlockHeader(_) => CitizenSdkResultKind::BlockHeader,
                     Self::BlockBody(_) => CitizenSdkResultKind::BlockBody,
@@ -23683,10 +23587,8 @@ pub mod abi {
                     }
                     Self::ChainSyncStatus(_) => 0,
                     Self::WalletState(_) => 0,
-                    Self::SigningOutcome(SigningOutcomePayload::Completed(_))
-                    | Self::DefaultAccountChange(DefaultAccountChangePayload::Completed { .. }) => 0,
-                    Self::SigningOutcome(SigningOutcomePayload::ExternalPending(pending))
-                    | Self::DefaultAccountChange(DefaultAccountChangePayload::ExternalPending(pending)) => {
+                    Self::SigningOutcome(SigningOutcomePayload::Completed(_)) => 0,
+                    Self::SigningOutcome(SigningOutcomePayload::ExternalPending(pending)) => {
                         (pending.session_id.len() + pending.transport_request.len()) as u64
                     }
                     #[cfg(feature = "chain")]
@@ -41677,7 +41579,6 @@ mod test_abi_layout {
     use citizensdk::abi::value::CitizenSdkCapabilityStatus;
     use citizensdk::abi::value::CitizenSdkChainSyncStatusInfo;
     use citizensdk::abi::value::CitizenSdkCreateOptions;
-    use citizensdk::abi::value::CitizenSdkDefaultAccountChangeInfo;
     use citizensdk::abi::value::CitizenSdkEvent;
     use citizensdk::abi::value::CitizenSdkEventType;
     use citizensdk::abi::value::CitizenSdkExecutionInfo;
@@ -41810,18 +41711,6 @@ mod test_abi_layout {
             payload_hash: 48,
             expires_at: 80,
             signature_len: 88,
-            session_id_len: 96,
-            transport_request_len: 104,
-        });
-        assert_layout!(CitizenSdkDefaultAccountChangeInfo, 112, 8, {
-            struct_size: 0,
-            abi_version: 4,
-            status: 8,
-            transport: 12,
-            current_default_account_id: 16,
-            payload_hash: 48,
-            expires_at: 80,
-            committed_revision: 88,
             session_id_len: 96,
             transport_request_len: 104,
         });
@@ -42814,7 +42703,6 @@ mod test_public_exports {
             "citizensdk_add_next_wallet_account_with_algorithm",
             "citizensdk_add_wallet_accounts",
             "citizensdk_add_wallet_accounts_with_algorithm",
-            "citizensdk_begin_default_account_change",
             "citizensdk_begin_signing",
             "citizensdk_call_runtime_api",
             "citizensdk_cancel_request",
@@ -42824,7 +42712,6 @@ mod test_public_exports {
             "citizensdk_cc58_prefix",
             "citizensdk_chain_codec",
             "citizensdk_commit_wallet_creation",
-            "citizensdk_consume_default_account_change",
             "citizensdk_consume_external_signature",
             "citizensdk_create",
             "citizensdk_create_options_size",
@@ -42902,7 +42789,7 @@ mod test_public_exports {
             "citizensdk_rename_diagnostic_wallet",
             "citizensdk_rename_wallet",
             "citizensdk_rename_wallet_account",
-            "citizensdk_reorder_wallet_accounts_without_default_change",
+            "citizensdk_reorder_wallet_accounts",
             "citizensdk_repair_hot_wallet",
             "citizensdk_resolve_finalized_block",
             "citizensdk_result_copy_block_body_extrinsic",
@@ -42919,7 +42806,6 @@ mod test_public_exports {
             "citizensdk_result_get_block_header",
             "citizensdk_result_get_block_range",
             "citizensdk_result_get_block_ref",
-            "citizensdk_result_get_default_account_change",
             "citizensdk_result_get_execution",
             "citizensdk_result_get_exported_state",
             "citizensdk_result_get_failure_stage",

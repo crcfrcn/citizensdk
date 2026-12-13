@@ -2606,7 +2606,7 @@ pub mod abi {
         use crate::{
             chain::AccountId32,
             error::ContractErrorCode,
-            sign::{DefaultAccountChangeAuthorization, SigningCompletion, SigningIntent, DEFAULT_ACCOUNT_CHANGE_QR_ACTION},
+            sign::{SigningCompletion, SigningIntent},
             capability::Modules,
         };
         use crate::error::EngineError;
@@ -2628,7 +2628,6 @@ pub mod abi {
             // 通用签名、低层QR会话与钱包修改各自绑定所有权， / General signature, low-level QR session and wallet modify their respective binding ownership,
             // 任何公开consume入口都不能跨流程解释其它会话。 / Any public consumption entrance cannot explain other sessions across processes.
             generic_signing: HashSet<String>,
-            default_changes: HashMap<String, DefaultAccountChangeAuthorization>,
             // 已接纳的签名 request_id 在期限内不再签第二次，即使调用方重新审阅同一个二维码。 / The accepted signature request_id will not be signed twice within the time limit, even if the caller reviews the same QR code again.
             signing: HashMap<String, u64>,
         }
@@ -2893,89 +2892,6 @@ pub mod abi {
             }
         }
 
-        /// 为 SDK 钱包变更创建既有的独立 CitizenWallet 动作 12 适配器。 / Create the existing independent CitizenWallet action-12 adapter for an SDK wallet mutation.
-        pub(crate) fn create_default_account_qr_session(
-            handle: CitizenSdkHandle,
-            authorization: DefaultAccountChangeAuthorization,
-        ) -> FfiResult<ExternalSigningPending> {
-            let intent = authorization.signing_intent().map_err(FfiError::from)?;
-            let mut registry = lock_sessions()?;
-            let owner = registry.entry(handle).or_default();
-            let store = owner
-                .outbound
-                .get_or_insert_with(|| QrSessionStore::new(SystemQrClock));
-            let request = store
-                .create_with_transform_until(
-                    DEFAULT_ACCOUNT_CHANGE_QR_ACTION,
-                    intent.account_id(),
-                    intent.payload().to_vec(),
-                    intent.transform().clone(),
-                    authorization.expires_at(),
-                )
-                .map_err(map_qr_error)?;
-            let encoded = match request.encode().map_err(map_qr_error) {
-                Ok(value) => value,
-                Err(error) => {
-                    store.cancel(&request.request_id);
-                    return Err(error);
-                }
-            };
-            owner
-                .default_changes
-                .insert(request.request_id.clone(), authorization);
-            Ok(ExternalSigningPending {
-                account_id: intent.account_id(),
-                payload_hash: intent.payload_hash().map_err(FfiError::from)?,
-                expires_at: request.expires_at,
-                session_id: request.request_id,
-                transport_request: encoded,
-            })
-        }
-
-        /// 验签一次后释放被冻结的钱包变更，交由 Engine CAS 提交。有效签名会使会话到达终态，即使随后 CAS 发现状态漂移；无效签名仍可重试。
-        /// Verify once, then release the frozen wallet mutation for Engine CAS. A valid signature makes
-        /// the session terminal even if the later CAS observes drift; invalid signatures remain retryable.
-        pub(crate) fn consume_default_account_qr_session(
-            handle: CitizenSdkHandle,
-            session_id: &str,
-            response_text: &str,
-        ) -> FfiResult<(
-            DefaultAccountChangeAuthorization,
-            crate::sign::AccountSignature,
-        )> {
-            let QrCode::SignResponse(response) = parse(response_text).map_err(map_qr_error)? else {
-                return Err(FfiError::invalid("external response 不是 QR_V1 签名响应"));
-            };
-            if response.request_id != session_id {
-                return Err(FfiError::new(
-                    CitizenSdkErrorCode::Conflict,
-                    "默认账户响应与 session_id 不一致",
-                ));
-            }
-            let mut registry = lock_sessions()?;
-            let owner = registry.get_mut(&handle).ok_or_else(|| {
-                FfiError::new(CitizenSdkErrorCode::Conflict, "没有当前实例的钱包会话")
-            })?;
-            let authorization = owner
-                .default_changes
-                .get(session_id)
-                .cloned()
-                .ok_or_else(|| {
-                    FfiError::new(
-                        CitizenSdkErrorCode::Conflict,
-                        "会话不属于默认账户变更流程或已经消费",
-                    )
-                })?;
-            let store = owner.outbound.as_mut().ok_or_else(|| {
-                FfiError::new(CitizenSdkErrorCode::Conflict, "没有对应二维码请求会话")
-            })?;
-            let (_, signature) = store
-                .verify_and_consume_response(&response)
-                .map_err(map_qr_error)?;
-            owner.default_changes.remove(session_id);
-            Ok((authorization, signature))
-        }
-
         pub(crate) fn cancel_unified_signing_session(
             handle: CitizenSdkHandle,
             session_id: &str,
@@ -2984,8 +2900,7 @@ pub mod abi {
             let Some(owner) = registry.get_mut(&handle) else {
                 return Ok(false);
             };
-            let known = owner.generic_signing.remove(session_id)
-                | owner.default_changes.remove(session_id).is_some();
+            let known = owner.generic_signing.remove(session_id);
             if !known {
                 return Ok(false);
             }
@@ -3380,12 +3295,6 @@ pub mod abi {
                 let owner = registry.get_mut(&handle).ok_or_else(|| {
                     FfiError::new(CitizenSdkErrorCode::Conflict, "没有对应二维码请求会话")
                 })?;
-                if owner.default_changes.contains_key(&response.request_id) {
-                    return Err(FfiError::new(
-                        CitizenSdkErrorCode::Conflict,
-                        "默认账户会话只能由专用提交入口消费",
-                    ));
-                }
                 let store = owner.outbound.as_mut().ok_or_else(|| {
                     FfiError::new(CitizenSdkErrorCode::Conflict, "没有对应二维码请求会话")
                 })?;
@@ -3408,7 +3317,7 @@ pub mod abi {
                 let QrCode::SignResponse(response) = parse(&qr_text(text, "sign response")?).map_err(map_qr_error)? else { return Err(FfiError::invalid("not a sign response")) };
                 let mut registry = lock_sessions()?;
                 let owner = registry.get_mut(&handle).ok_or_else(|| FfiError::invalid("missing QR session"))?;
-                if owner.default_changes.contains_key(&response.request_id) || owner.generic_signing.contains(&response.request_id) { return Err(FfiError::invalid("session has a dedicated completion route")) }
+                if owner.generic_signing.contains(&response.request_id) { return Err(FfiError::invalid("session has a dedicated completion route")) }
                 let store = owner.outbound.as_mut().ok_or_else(|| FfiError::invalid("missing QR session"))?;
                 let (_, signature) = store.verify_response(&response).map_err(map_qr_error)?;
                 let bytes = signature.to_wire();
@@ -3671,11 +3580,7 @@ pub mod abi {
     #[cfg(feature = "qr")]
     pub(crate) use enabled::cancel_unified_signing_session;
     #[cfg(feature = "qr")]
-    pub(crate) use enabled::consume_default_account_qr_session;
-    #[cfg(feature = "qr")]
     pub(crate) use enabled::consume_external_qr_session;
-    #[cfg(feature = "qr")]
-    pub(crate) use enabled::create_default_account_qr_session;
     #[cfg(feature = "qr")]
     pub(crate) use enabled::create_external_qr_session;
     #[cfg(feature = "qr")]

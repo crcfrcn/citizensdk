@@ -143,7 +143,6 @@ typedef uint32_t citizensdk_result_kind_t;
 #define CITIZENSDK_RESULT_QR_SIGNED 20U
 #define CITIZENSDK_RESULT_WALLET_STATE 21U
 #define CITIZENSDK_RESULT_SIGNING_OUTCOME 22U
-#define CITIZENSDK_RESULT_DEFAULT_ACCOUNT_CHANGE 23U
 #define CITIZENSDK_RESULT_CHAIN_SYNC_STATUS 24U
 #define CITIZENSDK_RESULT_BLOCK_HEADER 25U
 #define CITIZENSDK_RESULT_BLOCK_BODY 26U
@@ -711,19 +710,6 @@ typedef struct citizensdk_signing_outcome_info {
   uint64_t transport_request_len;
 } citizensdk_signing_outcome_info_t;
 
-typedef struct citizensdk_default_account_change_info {
-  uint32_t struct_size;
-  uint32_t abi_version;
-  citizensdk_signing_outcome_status_t status;
-  citizensdk_external_signer_transport_t transport;
-  citizensdk_account_id_t current_default_account_id;
-  uint8_t payload_hash[32];
-  uint64_t expires_at;
-  uint64_t committed_revision;
-  uint64_t session_id_len;
-  uint64_t transport_request_len;
-} citizensdk_default_account_change_info_t;
-
 typedef struct citizensdk_prepared_wallet_info {
   uint32_t struct_size;
   uint32_t abi_version;
@@ -1216,10 +1202,9 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_import_cold_account_id(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_import_cold_account_cc58(
     citizensdk_handle_t handle, citizensdk_bytes_view_t cc58_address,
     citizensdk_bytes_view_t name, citizensdk_request_id_t *out_request_id);
-/* 乐观并发与首项不变规则，使普通重排路径无法接受过期写入或改变默认账户。 / Optimistic concurrency and the unchanged-first-item rule close the ordinary
- * reorder path against stale writes and default-account changes. */
+/* 按修订校验并保存完整钱包目录顺序，首项为本机默认账户。 */
 CITIZENSDK_API citizensdk_error_code_t
-citizensdk_reorder_wallet_accounts_without_default_change(
+citizensdk_reorder_wallet_accounts(
     citizensdk_handle_t handle, uint64_t expected_revision,
     const citizensdk_account_id_t *account_ids, uint32_t account_count,
     citizensdk_request_id_t *out_request_id);
@@ -1241,20 +1226,6 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_consume_external_signature(
 CITIZENSDK_API citizensdk_error_code_t citizensdk_cancel_signing_session(
     citizensdk_handle_t handle, citizensdk_bytes_view_t session_id,
     uint8_t *out_cancelled);
-/* 默认账户变更属于 SDK 钱包变更，旧默认账户签署完整排列；调用方不能注入签名者、动作、载荷或原始默认账户 setter。冷模式复用既有独立 CitizenWallet 的 QR_V1 动作 12 适配器。 / Default-account changes are SDK wallet mutations. The old default signs the
- * full permutation; callers cannot inject the signer, action, payload or a raw
- * default setter. Cold mode uses the existing independent CitizenWallet's
- * QR_V1 action 12 adapter. */
-CITIZENSDK_API citizensdk_error_code_t
-citizensdk_begin_default_account_change(
-    citizensdk_handle_t handle, uint64_t expected_revision,
-    const citizensdk_account_id_t *account_ids, uint32_t account_count,
-    uint64_t ttl_seconds, citizensdk_request_id_t *out_request_id);
-CITIZENSDK_API citizensdk_error_code_t
-citizensdk_consume_default_account_change(
-    citizensdk_handle_t handle, citizensdk_bytes_view_t session_id,
-    citizensdk_bytes_view_t response,
-    citizensdk_request_id_t *out_request_id);
 CITIZENSDK_API citizensdk_error_code_t citizensdk_rename_account(
     citizensdk_handle_t handle, const citizensdk_account_id_t *account_id,
     citizensdk_bytes_view_t name, citizensdk_request_id_t *out_request_id);
@@ -1483,14 +1454,6 @@ citizensdk_result_get_signing_outcome(
     citizensdk_result_handle_t result,
     citizensdk_signing_outcome_info_t *out_info, uint8_t *signature_buffer,
     uint64_t signature_capacity, uint64_t *out_signature_required,
-    uint8_t *session_id_buffer, uint64_t session_id_capacity,
-    uint64_t *out_session_id_required, uint8_t *transport_request_buffer,
-    uint64_t transport_request_capacity,
-    uint64_t *out_transport_request_required);
-CITIZENSDK_API citizensdk_error_code_t
-citizensdk_result_get_default_account_change(
-    citizensdk_result_handle_t result,
-    citizensdk_default_account_change_info_t *out_info,
     uint8_t *session_id_buffer, uint64_t session_id_capacity,
     uint64_t *out_session_id_required, uint8_t *transport_request_buffer,
     uint64_t transport_request_capacity,
