@@ -5597,6 +5597,8 @@ dependencies = [
  "parity-scale-codec",
  "qr-protocol",
  "scale-info",
+ "serde",
+ "serde_json",
  "sp-api",
  "sp-core",
  "sp-crypto-hashing 0.1.0 (git+https://github.com/crcfrcn/polkadot-sdk.git?rev=f2efd5448683ac0c3ca875f12e1e44417b7d24e6)",
