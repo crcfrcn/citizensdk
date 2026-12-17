@@ -18,7 +18,7 @@ crate-type = ["rlib"]
 
 [features]
 image = ["qr"]
-operation = ["mldsa/pq-only"]
+operation = ["runtime/pq-only"]
 default = ["wallet", "signing", "chain", "transactions", "history", "qr"]
 wallet = ["signing"]
 signing = []
@@ -30,7 +30,7 @@ chain = ["dep:blake2-rfc", "dep:parking_lot", "dep:smoldot-light", "dep:smoldot"
 [dependencies]
 chains = { path = "../../citizenchain/crates/chains" }
 qr-protocol = { path = "../../citizenchain/crates/protocol", default-features = false, features = ["transport"] }
-mldsa = { path = "../../citizenchain/runtime/transaction/mldsa", default-features = false, features = ["signing", "std", "ffi"] }
+runtime = { path = "../../citizenchain/runtime", default-features = false, features = ["ffi"] }
 aes = { version = "=0.8.4", features = ["zeroize"] }
 aes-gcm = { version = "=0.10.3", features = ["zeroize"] }
 base64 = { version = "=0.22.1" }

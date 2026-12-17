@@ -90,7 +90,7 @@ pub fn verify(
             message,
             signature,
         ),
-        crate::sign::AccountSignature::Mldsa65(value) => Ok(mldsa::verify_account_signature(
+        crate::sign::AccountSignature::Mldsa65(value) => Ok(::runtime::mldsa::verify_account_signature(
             account.as_bytes(),
             &value.0,
             message.as_ref(),
@@ -99,12 +99,12 @@ pub fn verify(
     }
 }
 
-pub fn pq_public_key(secret: &SecretBuffer) -> ContractResult<mldsa::PublicKey> {
+pub fn pq_public_key(secret: &SecretBuffer) -> ContractResult<::runtime::mldsa::PublicKey> {
     secret.with_secret(|bytes| {
         let child: &[u8; 32] = bytes
             .try_into()
             .map_err(|_| invalid("account seed must be 32 bytes"))?;
-        Ok(mldsa::public_key(child))
+        Ok(::runtime::mldsa::public_key(child))
     })
 }
 pub fn matches_account(
@@ -114,7 +114,7 @@ pub fn matches_account(
     if public_key(secret)?.as_bytes() == account.as_bytes() {
         return Ok(true);
     }
-    Ok(mldsa::account_id(&pq_public_key(secret)?) == account.into_bytes())
+    Ok(::runtime::mldsa::account_id(&pq_public_key(secret)?) == account.into_bytes())
 }
 pub fn sign_account(
     secret: &SecretBuffer,
@@ -122,7 +122,7 @@ pub fn sign_account(
     message: &[u8],
 ) -> ContractResult<crate::sign::AccountSignature> {
     if public_key(secret)?.as_bytes() == account.as_bytes() {
-        if !mldsa::legacy_derivation_allowed() {
+        if !::runtime::extrinsic::legacy_derivation_allowed() {
             return Err(ContractError::new(
                 ContractErrorCode::Unsupported,
                 "sr25519 accounts are disabled in operation",
@@ -134,8 +134,8 @@ pub fn sign_account(
         let child: &[u8; 32] = bytes
             .try_into()
             .map_err(|_| invalid("account seed must be 32 bytes"))?;
-        let (public, signature) = mldsa::sign_with_public(child, message).map_err(invalid)?;
-        if mldsa::account_id(&public) != account.into_bytes() {
+        let (public, signature) = ::runtime::mldsa::sign_with_public(child, message).map_err(invalid)?;
+        if ::runtime::mldsa::account_id(&public) != account.into_bytes() {
             return Err(ContractError::new(
                 ContractErrorCode::Integrity,
                 "account seed does not match AccountId",
@@ -513,7 +513,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 intent.signing_message().unwrap(),
-                mldsa::review_message(account(1).as_bytes(), &payload)
+                ::runtime::extrinsic::review_message(account(1).as_bytes(), &payload)
             );
         }
         let payload = vec![0x55; 257];
@@ -525,7 +525,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             intent.signing_message().unwrap(),
-            mldsa::review_message(account(1).as_bytes(), &payload)
+            ::runtime::extrinsic::review_message(account(1).as_bytes(), &payload)
         );
 
         let first = SigningIntent::try_new(
@@ -627,7 +627,7 @@ mod tests {
                 signing_message_for_account(account(1), payload, &transform, algorithm).unwrap();
             assert_eq!(
                 message,
-                mldsa::review_message(account(1).as_bytes(), payload)
+                ::runtime::extrinsic::review_message(account(1).as_bytes(), payload)
             );
             assert_ne!(
                 message,
@@ -679,7 +679,7 @@ impl Sr25519PublicKey {
     }
 }
 
-impl From<Sr25519PublicKey> for mldsa::AccountPublicKey {
+impl From<Sr25519PublicKey> for ::runtime::extrinsic::AccountPublicKey {
     fn from(public: Sr25519PublicKey) -> Self {
         Self::Sr25519(*public.as_bytes())
     }
@@ -709,7 +709,7 @@ impl Sr25519Signature {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AccountSignature {
     Sr25519(Sr25519Signature),
-    Mldsa65(std::sync::Arc<(mldsa::PublicKey, mldsa::Signature)>),
+    Mldsa65(std::sync::Arc<(::runtime::mldsa::PublicKey, ::runtime::mldsa::Signature)>),
 }
 impl From<Sr25519Signature> for AccountSignature {
     fn from(value: Sr25519Signature) -> Self {
@@ -720,7 +720,7 @@ impl AccountSignature {
     pub const fn from_bytes(bytes: [u8; 64]) -> Self {
         Self::Sr25519(Sr25519Signature::from_bytes(bytes))
     }
-    pub fn pq(public: mldsa::PublicKey, signature: mldsa::Signature) -> Self {
+    pub fn pq(public: ::runtime::mldsa::PublicKey, signature: ::runtime::mldsa::Signature) -> Self {
         Self::Mldsa65(std::sync::Arc::new((public, signature)))
     }
     pub fn as_bytes(&self) -> &[u8] {
@@ -729,7 +729,7 @@ impl AccountSignature {
             Self::Mldsa65(value) => &value.1 .0,
         }
     }
-    pub fn public_key(&self) -> Option<&mldsa::PublicKey> {
+    pub fn public_key(&self) -> Option<&::runtime::mldsa::PublicKey> {
         match self {
             Self::Mldsa65(value) => Some(&value.0),
             _ => None,
@@ -757,7 +757,7 @@ pub fn signing_message_for_account(
         return Err(invalid("未知账户签名算法"));
     }
     if matches!(transform, SigningTransform::SubstrateSigningPayload) {
-        Ok(mldsa::review_message(account.as_bytes(), payload).to_vec())
+        Ok(::runtime::extrinsic::review_message(account.as_bytes(), payload).to_vec())
     } else {
         apply_signing_transform(payload, transform)
     }
@@ -767,11 +767,11 @@ impl AccountSignature {
     pub fn to_wire(&self) -> Vec<u8> {
         match self {
             Self::Sr25519(value) => value.as_bytes().to_vec(),
-            Self::Mldsa65(value) => mldsa::encode_pq_signature(&value.0, &value.1),
+            Self::Mldsa65(value) => ::runtime::mldsa::encode_pq_signature(&value.0, &value.1),
         }
     }
     pub fn from_wire(bytes: &[u8]) -> ContractResult<Self> {
-        let (public, signature) = mldsa::signature_parts(bytes).map_err(invalid)?;
+        let (public, signature) = ::runtime::extrinsic::signature_parts(bytes).map_err(invalid)?;
         if public.is_none() {
             return Ok(Self::from_bytes(
                 signature
@@ -779,7 +779,7 @@ impl AccountSignature {
                     .map_err(|_| invalid("签名类型转换失败"))?,
             ));
         }
-        let (public, signature) = mldsa::decode_pq_signature(bytes).map_err(invalid)?;
+        let (public, signature) = ::runtime::mldsa::decode_pq_signature(bytes).map_err(invalid)?;
         Ok(Self::pq(public, signature))
     }
 }
@@ -1537,5 +1537,5 @@ pub(crate) mod abi {
     }
 
     #[no_mangle]
-    pub extern "C" fn citizensdk_default_account_algorithm() -> u32 { mldsa::AccountAlgorithm::default() as u32 }
+    pub extern "C" fn citizensdk_default_account_algorithm() -> u32 { ::runtime::extrinsic::AccountAlgorithm::default() as u32 }
 }

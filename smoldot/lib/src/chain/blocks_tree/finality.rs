@@ -18,6 +18,7 @@
 //! Extension module containing the API and implementation of everything related to finality.
 
 use super::*;
+use crate::chain::chain_information::GrandpaFinalityRule;
 use crate::finality::{decode, verify};
 
 use core::cmp;
@@ -89,20 +90,35 @@ impl<T> NonFinalizedTree<T> {
                 let (block_index, authorities_set_id, authorities_list) = self
                     .verify_grandpa_finality_inner(decoded.target_hash, decoded.target_number)
                     .map_err(JustificationVerifyError::FinalityVerify)?;
+                let single_voter = self
+                    .grandpa_rule
+                    .justification_voter(&decoded, authorities_list.clone())
+                    .map_err(|()| {
+                        JustificationVerifyError::FinalityVerify(
+                            FinalityVerifyError::InvalidSingleVote,
+                        )
+                    })?;
 
                 verify::verify_justification(verify::JustificationVerifyConfig {
                     justification: scale_encoded_justification,
                     block_number_bytes: self.block_number_bytes,
                     authorities_set_id,
-                    authorities_list,
+                    authorities_list: authorities_list
+                        .filter(|key| single_voter.is_none_or(|voter| *key == voter)),
                     randomness_seed,
                 })
                 .map_err(JustificationVerifyError::VerificationFailed)?;
 
                 // Justification has been successfully verified!
+                let next_rule = self
+                    .grandpa_rule_after(block_index, self.grandpa_rule)
+                    .ok_or(JustificationVerifyError::FinalityVerify(
+                        FinalityVerifyError::InvalidRuleChange,
+                    ))?;
                 Ok(FinalityApply {
                     chain: self,
                     to_finalize: block_index,
+                    next_rule,
                 })
             }
             _ => Err(JustificationVerifyError::JustificationEngineMismatch),
@@ -138,6 +154,29 @@ impl<T> NonFinalizedTree<T> {
         let (block_index, expected_authorities_set_id, authorities_list) = self
             .verify_grandpa_finality_inner(decoded_commit.target_hash, decoded_commit.target_number)
             .map_err(CommitVerifyError::FinalityVerify)?;
+        let single_voter = if self.grandpa_rule == GrandpaFinalityRule::Single {
+            let ([vote], [(_, signer)]) = (
+                decoded_commit.precommits.as_slice(),
+                decoded_commit.auth_data.as_slice(),
+            ) else {
+                return Err(CommitVerifyError::FinalityVerify(
+                    FinalityVerifyError::InvalidSingleVote,
+                ));
+            };
+            if vote.target_hash != decoded_commit.target_hash
+                || vote.target_number != decoded_commit.target_number
+                || !GrandpaFinalityRule::contains_single_voter(authorities_list.clone(), signer)
+            {
+                return Err(CommitVerifyError::FinalityVerify(
+                    FinalityVerifyError::InvalidSingleVote,
+                ));
+            }
+            Some(&signer[..])
+        } else {
+            None
+        };
+        let authorities_list =
+            authorities_list.filter(|key| single_voter.is_none_or(|voter| *key == voter));
 
         let mut verification = verify::verify_commit(verify::CommitVerifyConfig {
             commit: scale_encoded_commit,
@@ -151,9 +190,15 @@ impl<T> NonFinalizedTree<T> {
             match verification {
                 verify::CommitVerify::Finished(Ok(())) => {
                     drop(authorities_list);
+                    let next_rule = self
+                        .grandpa_rule_after(block_index, self.grandpa_rule)
+                        .ok_or(CommitVerifyError::FinalityVerify(
+                            FinalityVerifyError::InvalidRuleChange,
+                        ))?;
                     return Ok(FinalityApply {
                         chain: self,
                         to_finalize: block_index,
+                        next_rule,
                     });
                 }
                 verify::CommitVerify::FinishedUnknown => {
@@ -210,7 +255,53 @@ impl<T> NonFinalizedTree<T> {
             None => return Err(SetFinalizedError::UnknownBlock),
         };
 
+        if matches!(self.finality, Finality::Grandpa { .. }) {
+            self.grandpa_rule = self
+                .blocks
+                .root_to_node_path(block_index)
+                .try_fold(self.grandpa_rule, |rule, node| {
+                    self.grandpa_rule_after(node, rule)
+                })
+                .ok_or(SetFinalizedError::InvalidRuleChange)?;
+        }
         Ok(self.set_finalized_block_inner(block_index))
+    }
+
+    fn grandpa_rule_after(
+        &self,
+        block_index: fork_tree::NodeIndex,
+        rule: GrandpaFinalityRule,
+    ) -> Option<GrandpaFinalityRule> {
+        let block = self.blocks.get(block_index).unwrap();
+        let header = header::decode(&block.header, self.block_number_bytes).unwrap();
+        rule.after_header(&header.digest, || {
+            if !matches!(
+                block.finality,
+                BlockFinality::Grandpa {
+                    triggers_change: true,
+                    ..
+                }
+            ) {
+                return false;
+            }
+            // 已有延时变更时，区块树会忽略本块的 ScheduledChange。
+            match self.blocks.parent(block_index) {
+                Some(parent) => matches!(
+                    self.blocks.get(parent).unwrap().finality,
+                    BlockFinality::Grandpa {
+                        scheduled_change: None,
+                        ..
+                    }
+                ),
+                None => matches!(
+                    self.finality,
+                    Finality::Grandpa {
+                        finalized_scheduled_change: None,
+                        ..
+                    }
+                ),
+            }
+        })
     }
 
     /// Common function for verifying GrandPa-finality-related messages.
@@ -262,6 +353,9 @@ impl<T> NonFinalizedTree<T> {
                         });
                     }
                 };
+                if self.blocks.get(block_index).unwrap().number != target_number {
+                    return Err(FinalityVerifyError::TargetHeightMismatch);
+                }
 
                 // If any block between the latest finalized one and the target block triggers any
                 // GrandPa authorities change, then we need to finalize that triggering block
@@ -439,6 +533,7 @@ impl<T> NonFinalizedTree<T> {
 pub struct FinalityApply<'c, T> {
     chain: &'c mut NonFinalizedTree<T>,
     to_finalize: fork_tree::NodeIndex,
+    next_rule: GrandpaFinalityRule,
 }
 
 impl<'c, T> FinalityApply<'c, T> {
@@ -447,6 +542,7 @@ impl<'c, T> FinalityApply<'c, T> {
     /// This function, including its return type, behaves in the same way as
     /// [`NonFinalizedTree::set_finalized_block`].
     pub fn apply(self) -> SetFinalizedBlockIter<'c, T> {
+        self.chain.grandpa_rule = self.next_rule;
         self.chain.set_finalized_block_inner(self.to_finalize)
     }
 
@@ -524,6 +620,12 @@ pub enum CommitVerifyError {
 /// Error that can happen when verifying a proof of finality.
 #[derive(Debug, derive_more::Display, derive_more::Error)]
 pub enum FinalityVerifyError {
+    /// 单签证明的任职人、票数或目标无效。
+    InvalidSingleVote,
+    /// 最终性规则标记或与之配对的名册变更无效。
+    InvalidRuleChange,
+    /// 证明中的高度与本地区块头不一致。
+    TargetHeightMismatch,
     /// The target block height and hash are the same as the block that is already finalized.
     /// While the proof couldn't be verified, nothing could be gained from actually verifying it.
     EqualToFinalized,
@@ -626,6 +728,201 @@ impl<'a, T> Drop for SetFinalizedBlockIter<'a, T> {
 pub enum SetFinalizedError {
     /// Block must have been passed to [`NonFinalizedTree::insert_verified_header`] in the past.
     UnknownBlock,
+    /// 最终性规则标记或与之配对的名册变更无效。
+    InvalidRuleChange,
+}
+
+#[cfg(test)]
+mod grandpa_rule_tests {
+    use super::*;
+    use crate::chain::chain_information::grandpa_fixture::{Fixture, LEGACY};
+    use crate::database::finalized_serialize::{decode_chain, encode_chain};
+
+    fn tree(info: chain_information::ValidChainInformation) -> NonFinalizedTree<()> {
+        NonFinalizedTree::new(Config {
+            chain_information: info,
+            blocks_capacity: 4,
+            block_number_bytes: 4,
+            allow_unknown_consensus_engines: true,
+        })
+    }
+
+    fn insert(tree: &mut NonFinalizedTree<()>, block: &header::Header) {
+        let HeaderVerifySuccess::Verified {
+            verified_header, ..
+        } = tree
+            .verify_header(block.scale_encoding_vec(4), core::time::Duration::ZERO)
+            .unwrap()
+        else {
+            panic!("block already in tree");
+        };
+        tree.insert_verified_header(verified_header, ());
+    }
+
+    fn restart(
+        tree_before: NonFinalizedTree<()>,
+        rule: GrandpaFinalityRule,
+        set_id: u64,
+    ) -> NonFinalizedTree<()> {
+        let cache = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            cache.path(),
+            encode_chain(tree_before.as_chain_information(), 4),
+        )
+        .unwrap();
+        drop(tree_before);
+        let snapshot = std::fs::read_to_string(cache.path()).unwrap();
+        let decoded = decode_chain(&snapshot, 4).unwrap().chain_information;
+        assert_eq!(decoded.grandpa_rule(), rule);
+        assert!(
+            matches!(decoded.as_ref().finality, chain_information::ChainInformationFinalityRef::Grandpa {
+            after_finalized_block_authorities_set_id, finalized_triggered_authorities, ..
+        } if after_finalized_block_authorities_set_id == set_id && finalized_triggered_authorities.len() == 44)
+        );
+        tree(decoded)
+    }
+
+    #[test]
+    fn grandpa_thresholds_survive_both_cutovers_and_restart() {
+        let fixture = Fixture::new();
+        let genesis = fixture.genesis.as_ref().finalized_block_header.into();
+        let single_switch = fixture.block(&genesis, &[1], Some(0));
+        let single = fixture.block(&single_switch, &[], None);
+        let operation_switch = fixture.block(&single, &[2], Some(0));
+        let operation = fixture.block(&operation_switch, &[], None);
+        let seed = [42; 32];
+        let mut sync = tree(fixture.genesis.clone());
+
+        insert(&mut sync, &single_switch);
+        insert(&mut sync, &single);
+        assert!(matches!(
+            sync.verify_grandpa_commit_message(&fixture.commit(&single, 1, &[1]), seed),
+            Err(CommitVerifyError::FinalityVerify(
+                FinalityVerifyError::TooFarAhead { .. }
+            ))
+        ));
+        assert!(
+            sync.verify_grandpa_commit_message(&fixture.commit(&single_switch, 1, &[1]), seed)
+                .is_err()
+        );
+        sync.verify_grandpa_commit_message(&fixture.commit(&single_switch, 0, &[LEGACY]), seed)
+            .unwrap()
+            .apply()
+            .count();
+        let mut sync = restart(sync, GrandpaFinalityRule::Single, 1);
+        insert(&mut sync, &single);
+        for signer in 0..44 {
+            assert!(
+                sync.verify_grandpa_commit_message(&fixture.commit(&single, 1, &[signer]), seed)
+                    .is_ok()
+            );
+        }
+        assert!(matches!(
+            sync.verify_grandpa_commit_message(&fixture.commit(&single, 1, &[LEGACY]), seed),
+            Err(CommitVerifyError::FinalityVerify(
+                FinalityVerifyError::InvalidSingleVote
+            ))
+        ));
+        assert!(matches!(
+            sync.verify_justification(
+                *b"FRNK",
+                &fixture.justification(&single, &operation_switch, 1, &[0]),
+                seed
+            ),
+            Err(JustificationVerifyError::FinalityVerify(
+                FinalityVerifyError::InvalidSingleVote
+            ))
+        ));
+        sync.verify_justification(
+            *b"FRNK",
+            &fixture.justification(&single, &single, 1, &[17]),
+            seed,
+        )
+        .unwrap()
+        .apply()
+        .count();
+
+        let mut sync = restart(sync, GrandpaFinalityRule::Single, 1);
+        insert(&mut sync, &operation_switch);
+        assert!(
+            sync.verify_justification(
+                *b"FRNK",
+                &fixture.justification(&operation_switch, &operation_switch, 2, &[17]),
+                seed
+            )
+            .is_err()
+        );
+        sync.verify_justification(
+            *b"FRNK",
+            &fixture.justification(&operation_switch, &operation_switch, 1, &[27]),
+            seed,
+        )
+        .unwrap()
+        .apply()
+        .count();
+        let mut sync = restart(sync, GrandpaFinalityRule::Operation, 2);
+
+        insert(&mut sync, &operation);
+        let voters = (0..30).collect::<Vec<_>>();
+        for count in [1, 29] {
+            assert!(
+                sync.verify_grandpa_commit_message(
+                    &fixture.commit(&operation, 2, &voters[..count]),
+                    seed
+                )
+                .is_err()
+            );
+            assert!(
+                sync.verify_justification(
+                    *b"FRNK",
+                    &fixture.justification(&operation, &operation, 2, &voters[..count]),
+                    seed
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            sync.verify_grandpa_commit_message(&fixture.commit(&operation, 1, &voters), seed)
+                .is_err()
+        );
+        assert!(
+            sync.verify_justification(
+                *b"FRNK",
+                &fixture.justification(&operation, &operation, 2, &voters),
+                seed
+            )
+            .is_ok()
+        );
+        sync.verify_grandpa_commit_message(&fixture.commit(&operation, 2, &voters), seed)
+            .unwrap()
+            .apply()
+            .count();
+        let sync = restart(sync, GrandpaFinalityRule::Operation, 2);
+        assert_eq!(sync.finalized_block_hash(), &operation.hash(4));
+    }
+
+    #[test]
+    fn grandpa_rejects_invalid_cutover_without_advancing_finality() {
+        let fixture = Fixture::new();
+        let genesis = fixture.genesis.as_ref().finalized_block_header.into();
+        let mut sync = tree(fixture.genesis.clone());
+        for (markers, delay) in [
+            (&[1, 1][..], Some(0)),
+            (&[1][..], None),
+            (&[1][..], Some(1)),
+            (&[2][..], Some(0)),
+        ] {
+            let block = fixture.block(&genesis, markers, delay);
+            insert(&mut sync, &block);
+            assert!(matches!(
+                sync.verify_grandpa_commit_message(&fixture.commit(&block, 0, &[LEGACY]), [42; 32]),
+                Err(CommitVerifyError::FinalityVerify(
+                    FinalityVerifyError::InvalidRuleChange
+                ))
+            ));
+            assert_eq!(sync.finalized_block_height(), 0);
+        }
+    }
 }
 
 /// Block removed from the [`NonFinalizedTree`] by a [`SetFinalizedBlockIter`].

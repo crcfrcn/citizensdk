@@ -17,6 +17,7 @@
 
 //! Type definitions to help with serializing/deserializing from/to the local storage.
 
+use crate::chain::chain_information::GrandpaFinalityRule;
 use crate::{chain::chain_information, header};
 
 use alloc::{boxed::Box, vec::Vec};
@@ -31,6 +32,7 @@ pub(super) enum DeserializeError {
     ConsensusAlgorithmsMismatch,
     /// Some Babe-related information is missing.
     MissingBabeInformation,
+    InvalidGrandpaFinalityRule,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -51,6 +53,7 @@ impl SerializedChainInformation {
 pub struct Decoded {
     /// Decoded chain information.
     pub chain_information: chain_information::ChainInformation,
+    pub(super) grandpa_rule: GrandpaFinalityRule,
     /// All the keys and values found in the database. `None` if no information was found.
     pub storage: Option<HashMap<Vec<u8>, Vec<u8>, fnv::FnvBuildHasher>>,
 }
@@ -78,6 +81,8 @@ pub(super) struct SerializedChainInformationV2 {
     babe_finalized_next_epoch_transition: Option<SerializedBabeEpochInformationV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grandpa_after_finalized_block_authorities_set_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grandpa_finality_rule: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     grandpa_finalized_triggered_authorities: Vec<SerializedGrandpaAuthorityV1>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +103,7 @@ enum SerializedConsensusV2 {
 impl SerializedChainInformationV2 {
     pub(super) fn new(
         from: chain_information::ChainInformationRef,
+        grandpa_rule: GrandpaFinalityRule,
         block_number_bytes: usize,
         finalized_storage: Option<impl Iterator<Item = (impl AsRef<[u8]>, impl AsRef<[u8]>)>>,
     ) -> Self {
@@ -176,6 +182,11 @@ impl SerializedChainInformationV2 {
                     ..
                 } => Some(after_finalized_block_authorities_set_id),
             },
+            grandpa_finality_rule: matches!(
+                from.finality,
+                chain_information::ChainInformationFinalityRef::Grandpa { .. }
+            )
+            .then_some(grandpa_rule as u8),
             grandpa_finalized_triggered_authorities: match from.finality {
                 chain_information::ChainInformationFinalityRef::Outsourced => Vec::new(),
                 chain_information::ChainInformationFinalityRef::Grandpa {
@@ -263,12 +274,25 @@ impl SerializedChainInformationV2 {
             _ => return Err(DeserializeError::ConsensusAlgorithmsMismatch),
         };
 
+        let finalized_block_header =
+            header::decode(&self.finalized_block_header, block_number_bytes)
+                .map_err(DeserializeError::Header)?;
+        let grandpa_rule = match (
+            self.grandpa_after_finalized_block_authorities_set_id,
+            self.grandpa_finality_rule,
+        ) {
+            (Some(_), Some(value)) => GrandpaFinalityRule::from_discriminant(value)
+                .filter(|rule| {
+                    finalized_block_header.number != 0 || *rule == GrandpaFinalityRule::Standard
+                })
+                .ok_or(DeserializeError::InvalidGrandpaFinalityRule)?,
+            (None, None) => GrandpaFinalityRule::Standard,
+            (Some(_), None) if finalized_block_header.number == 0 => GrandpaFinalityRule::Standard,
+            // 快照缺少非零高度的规则时，从安装包的信任锚重新同步。
+            _ => return Err(DeserializeError::InvalidGrandpaFinalityRule),
+        };
         let chain_information = chain_information::ChainInformation {
-            finalized_block_header: Box::new(
-                header::decode(&self.finalized_block_header, block_number_bytes)
-                    .map_err(DeserializeError::Header)?
-                    .into(),
-            ),
+            finalized_block_header: Box::new(finalized_block_header.into()),
             consensus,
             finality: if let Some(set_id) = self.grandpa_after_finalized_block_authorities_set_id {
                 chain_information::ChainInformationFinality::Grandpa {
@@ -309,6 +333,7 @@ impl SerializedChainInformationV2 {
 
         Ok(Decoded {
             chain_information,
+            grandpa_rule,
             storage: finalized_storage,
         })
     }

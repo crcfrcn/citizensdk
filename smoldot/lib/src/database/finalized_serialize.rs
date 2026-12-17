@@ -61,6 +61,7 @@ pub fn encode_chain_storage<'a>(
 
     let decoded = defs::SerializedChainInformation::V2(defs::SerializedChainInformationV2::new(
         information.as_ref(),
+        information.grandpa_rule(),
         block_number_bytes,
         finalized_storage,
     ));
@@ -77,6 +78,7 @@ pub fn decode_chain(encoded: &str, block_number_bytes: usize) -> Result<Decoded,
 
     let defs::Decoded {
         chain_information,
+        grandpa_rule,
         storage,
     } = encoded
         .decode(block_number_bytes)
@@ -84,7 +86,8 @@ pub fn decode_chain(encoded: &str, block_number_bytes: usize) -> Result<Decoded,
 
     let chain_information = chain_information::ValidChainInformation::try_from(chain_information)
         .map_err(CorruptedErrorInner::InvalidChain)
-        .map_err(CorruptedError)?;
+        .map_err(CorruptedError)?
+        .with_grandpa_rule(grandpa_rule);
 
     Ok(Decoded {
         chain_information,
@@ -119,6 +122,33 @@ enum CorruptedErrorInner {
 mod tests {
     use super::{decode_chain, encode_chain};
     use crate::{chain::chain_information, header};
+
+    #[test]
+    fn missing_grandpa_rule_in_non_genesis_cache_requires_resync() {
+        use chain_information::{
+            ChainInformation, ValidChainInformation, grandpa_fixture::Fixture,
+        };
+
+        let fixture = Fixture::new();
+        let genesis: header::Header = fixture.genesis.as_ref().finalized_block_header.into();
+        let omit_rule = |info: &ValidChainInformation| {
+            let mut cache: serde_json::Value =
+                serde_json::from_str(&encode_chain(info, 4)).unwrap();
+            cache
+                .as_object_mut()
+                .unwrap()
+                .remove("grandpa_finality_rule");
+            cache.to_string()
+        };
+        assert!(decode_chain(&omit_rule(&fixture.genesis), 4).is_ok());
+
+        let mut finalized: ChainInformation = fixture.genesis.clone().into();
+        finalized.finalized_block_header =
+            alloc::boxed::Box::new(fixture.block(&genesis, &[], None));
+        let finalized = ValidChainInformation::try_from(finalized).unwrap();
+        assert!(decode_chain(&encode_chain(&finalized, 4), 4).is_ok());
+        assert!(decode_chain(&omit_rule(&finalized), 4).is_err());
+    }
 
     #[test]
     fn pow_chain_information_round_trips_with_explicit_consensus() {

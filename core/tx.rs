@@ -6,7 +6,7 @@
 
 use crate::chain::AccountId32;
 use crate::chain::AccountNonce;
-use mldsa::AccountPublicKey;
+use ::runtime::extrinsic::AccountPublicKey;
 use crate::sign::AccountSignature;
 use crate::chain::ChainIdentity;
 use crate::error::ContractError;
@@ -1786,7 +1786,7 @@ pub(crate) mod prepare {
     use crate::chain::AccountNonceSource;
     use crate::chain::ChainIdentity;
 
-    use mldsa::AccountPublicKey;
+    use ::runtime::extrinsic::AccountPublicKey;
     use crate::sign::AccountSignature;
     use crate::error::ContractErrorCode;
     use crate::chain::Hash32;
@@ -1946,8 +1946,8 @@ pub(crate) mod prepare {
         pub(crate) fn signed_extrinsic_len(&self) -> usize {
             self.call_data.len()
                 + self.extension_bytes.len()
-                + mldsa::PUBLIC_KEY_BYTES
-                + mldsa::SIGNATURE_BYTES
+                + ::runtime::mldsa::PUBLIC_KEY_BYTES
+                + ::runtime::mldsa::SIGNATURE_BYTES
                 + 40
         }
         pub(crate) const fn identity(&self) -> &ChainIdentity {
@@ -1991,15 +1991,15 @@ pub(crate) mod prepare {
                 signature.algorithm(),
             )?;
             let proof = match &signature {
-                AccountSignature::Sr25519(value) => mldsa::Proof::Sr25519 {
+                AccountSignature::Sr25519(value) => ::runtime::extrinsic::Proof::Sr25519 {
                     account,
                     signature: *value.as_bytes(),
                 },
                 AccountSignature::Mldsa65(value) => {
-                    mldsa::transaction_proof(account, &value.0, &value.1, self.pq_registered)
+                    ::runtime::extrinsic::transaction_proof(account, &value.0, &value.1, self.pq_registered)
                 }
             };
-            let encoded = mldsa::encode_transaction(&proof, &self.extension_bytes, &self.call_data);
+            let encoded = ::runtime::extrinsic::encode_transaction(&proof, &self.extension_bytes, &self.call_data);
             let extrinsic = SignedExtrinsic::try_new(encoded)?;
             let signer_public_key = match &signature {
                 AccountSignature::Sr25519(_) => AccountPublicKey::Sr25519(account),
@@ -2199,12 +2199,7 @@ pub(crate) mod prepare {
         let pq_registered = match registered {
             Some(value) => value,
             None => {
-                let address = subxt_core::dynamic::storage(
-                    "Mldsa", "PqPublicKey",
-                    vec![subxt_core::dynamic::Value::from_bytes(source_account_id.as_bytes())],
-                );
-                let key = subxt_core::storage::get_address_bytes(&address, &metadata)
-                    .map_err(|e| EngineError::InvalidMetadata(e.to_string()))?;
+                let key = ::runtime::extrinsic::pq_public_key_storage_key(source_account_id.as_bytes()).to_vec();
                 let finalized = chain_client.get_finalized_head().await?;
                 chain_client.get_finalized_storage_at(finalized, key).await?.is_some()
             }
@@ -2283,19 +2278,19 @@ pub(crate) mod prepare {
         let declared = Compact::<u32>::decode(&mut body)
             .map_err(|e| EngineError::InvalidMetadata(e.to_string()))?
             .0 as usize;
-        if declared != body.len() || !body.starts_with(&[0x45, mldsa::EXTENSION_VERSION]) {
+        if declared != body.len() || !body.starts_with(&[0x45, ::runtime::extrinsic::EXTENSION_VERSION]) {
             return Err(EngineError::contract(
                 ContractErrorCode::Integrity,
                 "恢复交易不符合唯一 V5 合同",
             ));
         }
-        let proof = mldsa::Proof::decode(&mut &body[2..])
+        let proof = ::runtime::extrinsic::Proof::decode(&mut &body[2..])
             .map_err(|e| EngineError::InvalidMetadata(e.to_string()))?;
         let account = record.account_id().into_bytes();
-        let implication = mldsa::transaction_implication(record.call_data(), &explicit, &implicit);
-        let message = mldsa::transaction_message(&account, &implication);
+        let implication = ::runtime::extrinsic::transaction_implication(record.call_data(), &explicit, &implicit);
+        let message = ::runtime::extrinsic::transaction_message(&account, &implication);
         let valid = match &proof {
-            mldsa::Proof::Sr25519 {
+            ::runtime::extrinsic::Proof::Sr25519 {
                 account: signer,
                 signature,
             } => {
@@ -2306,25 +2301,19 @@ pub(crate) mod prepare {
                         AccountSignature::from_bytes(*signature),
                     )?
             }
-            mldsa::Proof::First {
+            ::runtime::extrinsic::Proof::First {
                 account: signer,
                 public,
                 signature,
             } => {
                 *signer == account
-                    && mldsa::verify_account_signature(&account, public, &message, signature)
+                    && ::runtime::mldsa::verify_account_signature(&account, public, &message, signature)
             }
-            mldsa::Proof::Stored {
+            ::runtime::extrinsic::Proof::Stored {
                 account: signer,
                 signature,
             } => {
-                let address = subxt_core::dynamic::storage(
-                    "Mldsa",
-                    "PqPublicKey",
-                    vec![subxt_core::dynamic::Value::from_bytes(account)],
-                );
-                let key = subxt_core::storage::get_address_bytes(&address, &metadata)
-                    .map_err(|e| EngineError::InvalidMetadata(e.to_string()))?;
+                let key = ::runtime::extrinsic::pq_public_key_storage_key(&account).to_vec();
                 let bytes = chain
                     .get_storage_at(runtime_context.block(), key)
                     .await?
@@ -2332,15 +2321,15 @@ pub(crate) mod prepare {
                         EngineError::contract(ContractErrorCode::Integrity, "缺少已登记 PQ 公钥")
                     })?;
                 let mut remaining = bytes.as_slice();
-                let public = mldsa::PublicKey::decode(&mut remaining)
+                let public = ::runtime::mldsa::PublicKey::decode(&mut remaining)
                     .map_err(|e| EngineError::InvalidMetadata(e.to_string()))?;
                 remaining.is_empty()
                     && *signer == account
-                    && mldsa::verify_account_signature(&account, &public, &message, signature)
+                    && ::runtime::mldsa::verify_account_signature(&account, &public, &message, signature)
             }
         };
         if !valid
-            || mldsa::encode_transaction(&proof, &explicit, record.call_data())
+            || ::runtime::extrinsic::encode_transaction(&proof, &explicit, record.call_data())
                 != record.signed_extrinsic().as_bytes()
         {
             return Err(EngineError::contract(
@@ -2374,39 +2363,39 @@ pub(crate) mod prepare {
             review.extend_from_slice(&implicit);
             assert_eq!(review, bytes("review"));
             let child: [u8; 32] = bytes("child").try_into().unwrap();
-            let public = mldsa::public_key(&child);
-            let account = mldsa::account_id(&public);
+            let public = ::runtime::mldsa::public_key(&child);
+            let account = ::runtime::mldsa::account_id(&public);
             assert_eq!(account.as_slice(), bytes("account"));
-            let message = mldsa::review_message(&account, &review);
+            let message = ::runtime::extrinsic::review_message(&account, &review);
             assert_eq!(message.as_slice(), bytes("message"));
-            let signature = mldsa::sign(&child, &message).unwrap();
-            let first = mldsa::Proof::First {
+            let signature = ::runtime::mldsa::sign(&child, &message).unwrap();
+            let first = ::runtime::extrinsic::Proof::First {
                 account,
                 public,
                 signature: signature.clone(),
             };
-            let stored = mldsa::Proof::Stored { account, signature };
+            let stored = ::runtime::extrinsic::Proof::Stored { account, signature };
             assert_eq!(
-                mldsa::encode_transaction(&first, &explicit, &call),
+                ::runtime::extrinsic::encode_transaction(&first, &explicit, &call),
                 bytes("first")
             );
             assert_eq!(
-                mldsa::encode_transaction(&stored, &explicit, &call),
+                ::runtime::extrinsic::encode_transaction(&stored, &explicit, &call),
                 bytes("stored")
             );
             let sr_account: [u8; 32] = bytes("sr_account").try_into().unwrap();
             let sr_signature: [u8; 64] = bytes("sr_signature").try_into().unwrap();
-            let sr = mldsa::Proof::Sr25519 {
+            let sr = ::runtime::extrinsic::Proof::Sr25519 {
                 account: sr_account,
                 signature: sr_signature,
             };
             assert_eq!(
-                mldsa::encode_transaction(&sr, &explicit, &call),
+                ::runtime::extrinsic::encode_transaction(&sr, &explicit, &call),
                 bytes("sr_extrinsic")
             );
             assert!(crate::sign::verify(
                 crate::chain::AccountId32::from_bytes(sr_account),
-                &mldsa::review_message(&sr_account, &review),
+                &::runtime::extrinsic::review_message(&sr_account, &review),
                 crate::sign::AccountSignature::from_bytes(sr_signature)
             )
             .unwrap());
@@ -2519,13 +2508,8 @@ pub(crate) mod prepare {
                 ).unwrap();
                 let account: [u8; 32] = bytes("account").try_into().unwrap();
                 let metadata = decode_metadata_strict(context.metadata()).unwrap();
-                let address = subxt_core::dynamic::storage(
-                    "Mldsa",
-                    "PqPublicKey",
-                    vec![subxt_core::dynamic::Value::from_bytes(account)],
-                );
-                let key = subxt_core::storage::get_address_bytes(&address, &metadata).unwrap();
-                let public = mldsa::public_key(&[7; 32]).encode();
+                let key = ::runtime::extrinsic::pq_public_key_storage_key(&account).to_vec();
+                let public = ::runtime::mldsa::public_key(&[7; 32]).encode();
                 let mut client = KeyClient {
                     block,
                     key,
@@ -2534,11 +2518,11 @@ pub(crate) mod prepare {
                 let record = |extrinsic: Vec<u8>, nonce: u64| {
                     let mut body = extrinsic.as_slice();
                     let _ = Compact::<u32>::decode(&mut body).unwrap();
-                    let proof = mldsa::Proof::decode(&mut &body[2..]).unwrap();
+                    let proof = ::runtime::extrinsic::Proof::decode(&mut &body[2..]).unwrap();
                     let signer = match proof {
-                        mldsa::Proof::Sr25519 { account, .. }
-                        | mldsa::Proof::First { account, .. }
-                        | mldsa::Proof::Stored { account, .. } => account,
+                        ::runtime::extrinsic::Proof::Sr25519 { account, .. }
+                        | ::runtime::extrinsic::Proof::First { account, .. }
+                        | ::runtime::extrinsic::Proof::Stored { account, .. } => account,
                     };
                     let call = bytes("call");
                     TransactionExecutionRecord::try_new(
@@ -3021,8 +3005,8 @@ mod build_tests {
     fn pq_payload_keeps_account_id_and_real_public_key_separate() {
         let identity = crate::chain::assets::network("CN").unwrap().config.identity().clone();
         let best = VerifiedBlockRef::best(Hash32::from_bytes([7; 32]), 51);
-        let public = mldsa::public_key(&[7; 32]);
-        let account_id = AccountId32::from_bytes(mldsa::account_id(&public));
+        let public = ::runtime::mldsa::public_key(&[7; 32]);
+        let account_id = AccountId32::from_bytes(::runtime::mldsa::account_id(&public));
         let runtime = value_or_panic(RuntimeContext::try_new(
             best,
             RuntimeVersion::new(42, 7),
@@ -3043,7 +3027,7 @@ mod build_tests {
         assert_eq!(payload.signer_public_key().as_bytes(), public.0.as_slice());
         assert_eq!(
             payload.signer_public_key().as_bytes().len(),
-            mldsa::PUBLIC_KEY_BYTES
+            ::runtime::mldsa::PUBLIC_KEY_BYTES
         );
         assert_eq!(
             payload.signer_public_key().account_id(),
@@ -3056,7 +3040,7 @@ mod build_tests {
             &runtime,
             nonce,
             account_id,
-            mldsa::public_key(&[8; 32]),
+            ::runtime::mldsa::public_key(&[8; 32]),
             vec![4, 0],
             vec![1],
         )
@@ -3649,13 +3633,7 @@ pub(crate) mod transfer {
         };
         let metadata = decode_metadata_strict(runtime.metadata())?;
         let balance = system_account_storage_key(&metadata, source)?;
-        let pq = codec(
-            runtime,
-            json!({
-                "op":"storage","pallet":"Mldsa","entry":"PqPublicKey",
-                "keys":[field("bytes", source.as_bytes())],
-            }),
-        )?;
+        let pq = ::runtime::extrinsic::pq_public_key_storage_key(source.as_bytes()).to_vec();
         let (rows, recipient) = futures_util::try_join!(
             async {
                 Ok::<_, EngineError>(super::diagnostic::measure(

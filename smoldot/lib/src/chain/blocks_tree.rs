@@ -122,6 +122,7 @@ pub struct NonFinalizedTree<T> {
     finalized_block_number: u64,
     /// State of the chain finality engine.
     finality: Finality,
+    grandpa_rule: chain_information::GrandpaFinalityRule,
     /// State of the consensus of the finalized block.
     finalized_consensus: FinalizedConsensus,
     /// Best score of the finalized block.
@@ -161,6 +162,7 @@ impl<T> NonFinalizedTree<T> {
     /// Panics if the chain information is incorrect.
     ///
     pub fn new(config: Config) -> Self {
+        let grandpa_rule = config.chain_information.grandpa_rule();
         let chain_information: chain_information::ChainInformation =
             config.chain_information.into();
 
@@ -172,6 +174,7 @@ impl<T> NonFinalizedTree<T> {
             finalized_block_header: chain_information
                 .finalized_block_header
                 .scale_encoding_vec(config.block_number_bytes),
+            grandpa_rule,
             finality: match chain_information.finality {
                 chain_information::ChainInformationFinality::Outsourced => Finality::Outsourced,
                 chain_information::ChainInformationFinality::Grandpa {
@@ -332,7 +335,9 @@ impl<T> NonFinalizedTree<T> {
             },
         };
 
-        chain_information::ValidChainInformationRef::try_from(attempt).unwrap()
+        chain_information::ValidChainInformationRef::try_from(attempt)
+            .unwrap()
+            .with_grandpa_rule(self.grandpa_rule)
     }
 
     /// Returns the header of the latest finalized block.

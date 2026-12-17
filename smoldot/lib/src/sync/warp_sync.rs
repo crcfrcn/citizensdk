@@ -94,7 +94,7 @@
 use crate::{
     chain::chain_information::{
         self, ChainInformationConsensusRef, ChainInformationFinality, ChainInformationFinalityRef,
-        ValidChainInformation, ValidChainInformationRef,
+        GrandpaFinalityRule, ValidChainInformation, ValidChainInformationRef,
     },
     executor::{
         self,
@@ -240,6 +240,7 @@ pub fn start_warp_sync<TSrc, TRq>(
         warped_header_hash: header::hash_from_scale_encoded_header(&warped_header),
         warped_header,
         warped_finality: config.start_chain_information.as_ref().finality.into(),
+        warped_grandpa_rule: config.start_chain_information.grandpa_rule(),
         warped_block_ty: WarpedBlockTy::AlreadyVerified,
         runtime_calls: runtime_calls_default_value(
             config.start_chain_information.as_ref().consensus,
@@ -337,6 +338,8 @@ pub struct WarpSync<TSrc, TRq> {
     /// Information about the finality of the chain at the point where we warp synced to.
     /// Initially identical to the value in [`WarpSync::verified_chain_information`].
     warped_finality: ChainInformationFinality,
+    /// 与 `warped_finality` 的权威集编号同时生效。
+    warped_grandpa_rule: GrandpaFinalityRule,
     /// Information about the block described by [`WarpSync::warped_header`] and
     /// [`WarpSync::warped_finality`].
     warped_block_ty: WarpedBlockTy,
@@ -413,6 +416,7 @@ enum RuntimeDownload {
     Verified {
         downloaded_runtime: DownloadedRuntime,
         chain_info_builder: chain_information::build::ChainInformationBuild,
+        grandpa_rule: GrandpaFinalityRule,
     },
 }
 
@@ -617,6 +621,7 @@ impl<TSrc, TRq> WarpSync<TSrc, TRq> {
                 .extrinsics_root;
             self.warped_header_number = chain_information.as_ref().finalized_block_header.number;
             self.warped_finality = chain_information.as_ref().finality.into();
+            self.warped_grandpa_rule = chain_information.grandpa_rule();
             self.warped_block_ty = WarpedBlockTy::AlreadyVerified;
 
             self.verified_chain_information = chain_information.into();
@@ -1587,6 +1592,137 @@ mod citizenapp_warp_policy_tests {
     }
 }
 
+#[cfg(test)]
+mod grandpa_rule_tests {
+    use super::*;
+    use crate::chain::chain_information::grandpa_fixture::{Fixture, LEGACY};
+
+    #[test]
+    fn warp_fragments_apply_grandpa_thresholds_only_after_each_cutover() {
+        let fixture = Fixture::new();
+        let genesis = fixture.genesis.as_ref().finalized_block_header.into();
+        let single_switch = fixture.block(&genesis, &[1], Some(0));
+        let operation_switch = fixture.block(&single_switch, &[2], Some(0));
+        let operation = fixture.block(&operation_switch, &[], None);
+        let voters = (0..30).collect::<Vec<_>>();
+        let fragment = |block: &header::Header, set_id, voters: &[usize]| WarpSyncFragment {
+            scale_encoded_header: block.scale_encoding_vec(4),
+            scale_encoded_justification: fixture.justification(block, block, set_id, voters),
+        };
+        let mut warp = start_warp_sync::<(), ()>(Config {
+            start_chain_information: fixture.genesis.clone(),
+            block_number_bytes: 4,
+            sources_capacity: 1,
+            requests_capacity: 1,
+            code_trie_node_hint: None,
+            num_download_ahead_fragments: 3,
+            warp_sync_minimum_gap: 0,
+            download_block_body: false,
+            download_all_chain_information_storage_proofs: false,
+        })
+        .unwrap();
+        let source = warp.add_source(());
+        let step = |warp: WarpSync<(), ()>| {
+            let ProcessOne::VerifyWarpSyncFragment(task) = warp.process_one() else {
+                panic!("expected a pending warp fragment");
+            };
+            task.verify([42; 32])
+        };
+        let feed = |warp: &mut WarpSync<(), ()>, fragments| {
+            let id = warp.add_request(
+                source,
+                (),
+                RequestDetail::WarpSyncRequest {
+                    block_hash: warp.warped_header_hash,
+                },
+            );
+            warp.warp_sync_request_response(id, fragments, true);
+        };
+
+        feed(&mut warp, vec![fragment(&single_switch, 1, &[0])]);
+        let (mut warp, result) = step(warp);
+        assert!(result.is_err());
+        assert_eq!(warp.warped_grandpa_rule, GrandpaFinalityRule::Standard);
+
+        feed(
+            &mut warp,
+            vec![
+                fragment(&single_switch, 0, &[LEGACY]),
+                fragment(&operation_switch, 1, &[17]),
+                fragment(&operation, 2, &voters[..29]),
+            ],
+        );
+        let (warp, result) = step(warp);
+        assert_eq!(result.unwrap().1, single_switch.number);
+        assert_eq!(warp.warped_grandpa_rule, GrandpaFinalityRule::Single);
+        let (warp, result) = step(warp);
+        assert_eq!(result.unwrap().1, operation_switch.number);
+        assert_eq!(warp.warped_grandpa_rule, GrandpaFinalityRule::Operation);
+        let (mut warp, result) = step(warp);
+        assert!(matches!(
+            result,
+            Err(VerifyFragmentError::JustificationVerify(
+                verify::JustificationVerifyError::NotEnoughSignatures
+            ))
+        ));
+        assert_eq!(warp.warped_header_hash, operation_switch.hash(4));
+
+        feed(&mut warp, vec![fragment(&operation, 2, &voters)]);
+        let (mut warp, result) = step(warp);
+        assert_eq!(result.unwrap(), (operation.hash(4), operation.number));
+        assert!(
+            matches!(&warp.warped_finality, ChainInformationFinality::Grandpa {
+            after_finalized_block_authorities_set_id: 2, finalized_triggered_authorities, ..
+        } if finalized_triggered_authorities.len() == 44)
+        );
+
+        // 仅提供 Core_version 的本机 Wasm，使用已经由 Warp 认证的 GRANDPA 状态。
+        let runtime = HostVmPrototype::new(host::Config {
+            module: wat::parse_str(
+                r#"(module
+                (memory (export "memory") 1)
+                (global (export "__heap_base") i32 (i32.const 64))
+                (func (export "Core_version") (param i32 i32) (result i64)
+                    i64.const 64424509440))"#,
+            )
+            .unwrap(),
+            heap_pages: host::HeapPages::new(1),
+            exec_hint: ExecHint::ValidateAndExecuteOnce,
+            allow_unresolved_imports: false,
+        })
+        .unwrap();
+        let chain_info_builder = chain_information::build::ChainInformationBuild::new(
+            chain_information::build::Config {
+                finalized_block_header: chain_information::build::ConfigFinalizedBlockHeader::Any {
+                    scale_encoded_header: warp.warped_header.clone(),
+                    known_finality: Some(warp.warped_finality.clone()),
+                },
+                block_number_bytes: 4,
+                runtime,
+            },
+        );
+        warp.runtime_download = RuntimeDownload::Verified {
+            downloaded_runtime: DownloadedRuntime {
+                storage_code: None,
+                storage_heap_pages: None,
+                code_merkle_value: None,
+                closest_ancestor_excluding: None,
+            },
+            chain_info_builder,
+            grandpa_rule: warp.warped_grandpa_rule,
+        };
+        let ProcessOne::BuildChainInformation(build) = warp.process_one() else {
+            panic!("expected to publish the authenticated warp state");
+        };
+        let (warp, result) = build.build();
+        assert!(result.is_ok(), "{:?}", result.err());
+        assert_eq!(
+            warp.as_chain_information().grandpa_rule(),
+            GrandpaFinalityRule::Operation
+        );
+    }
+}
+
 impl<TSrc, TRq> ops::Index<SourceId> for WarpSync<TSrc, TRq> {
     type Output = TSrc;
 
@@ -1842,12 +1978,31 @@ impl<TSrc, TRq> VerifyWarpSyncFragment<TSrc, TRq> {
         }
 
         // Check whether the justification is valid.
+        let authorities = finalized_triggered_authorities
+            .iter()
+            .map(|a| &a.public_key[..]);
+        let single_voter = match self
+            .inner
+            .warped_grandpa_rule
+            .justification_voter(&fragment_decoded_justification, authorities.clone())
+        {
+            Ok(voter) => voter,
+            Err(()) => {
+                self.inner.verify_queue.clear();
+                self.inner.warp_sync_fragments_download = None;
+                return (
+                    self.inner,
+                    Err(VerifyFragmentError::JustificationVerify(
+                        verify::JustificationVerifyError::InvalidFormat,
+                    )),
+                );
+            }
+        };
         if let Err(err) = verify::verify_justification(verify::JustificationVerifyConfig {
             justification: &fragment_to_verify.scale_encoded_justification,
             block_number_bytes: self.inner.block_number_bytes,
-            authorities_list: finalized_triggered_authorities
-                .iter()
-                .map(|a| &a.public_key[..]),
+            authorities_list: authorities
+                .filter(|key| single_voter.is_none_or(|voter| *key == voter)),
             authorities_set_id: *after_finalized_block_authorities_set_id,
             randomness_seed,
         }) {
@@ -1858,6 +2013,21 @@ impl<TSrc, TRq> VerifyWarpSyncFragment<TSrc, TRq> {
                 Err(VerifyFragmentError::JustificationVerify(err)),
             );
         }
+
+        let Some(next_rule) = self
+            .inner
+            .warped_grandpa_rule
+            .after_header(&fragment_decoded_header.digest, || true)
+        else {
+            self.inner.verify_queue.clear();
+            self.inner.warp_sync_fragments_download = None;
+            return (
+                self.inner,
+                Err(VerifyFragmentError::InvalidHeader(
+                    header::Error::GrandpaConsensusLogDecodeError,
+                )),
+            );
+        };
 
         // Try to grab the new list of authorities from the header.
         let new_authorities_list = fragment_decoded_header
@@ -1911,6 +2081,7 @@ impl<TSrc, TRq> VerifyWarpSyncFragment<TSrc, TRq> {
         if let Some(new_authorities_list) = new_authorities_list {
             *finalized_triggered_authorities = new_authorities_list;
             *after_finalized_block_authorities_set_id += 1;
+            self.inner.warped_grandpa_rule = next_rule;
         }
         if fragments_to_verify.next_fragment_to_verify_index == fragments_to_verify.fragments.len()
         {
@@ -2275,6 +2446,7 @@ impl<TSrc, TRq> BuildRuntime<TSrc, TRq> {
                 closest_ancestor_excluding: Some(finalized_storage_code_closest_ancestor_excluding),
             },
             chain_info_builder,
+            grandpa_rule: self.inner.warped_grandpa_rule,
         };
 
         (self.inner, Ok(()))
@@ -2284,6 +2456,8 @@ impl<TSrc, TRq> BuildRuntime<TSrc, TRq> {
 /// Problem encountered during a call to [`BuildChainInformation::build`].
 #[derive(Debug, derive_more::Display, derive_more::Error)]
 pub enum BuildChainInformationError {
+    #[display("Rebuilt GRANDPA state differs from the authenticated warp state")]
+    GrandpaSetMismatch,
     /// Error building the chain information.
     #[display("Error building the chain information: {_0}")]
     ChainInformationBuild(chain_information::build::Error),
@@ -2340,7 +2514,7 @@ impl<TSrc, TRq> BuildChainInformation<TSrc, TRq> {
         let RuntimeDownload::Verified {
             mut chain_info_builder,
             downloaded_runtime,
-            ..
+            grandpa_rule,
         } = mem::replace(
             &mut self.inner.runtime_download,
             RuntimeDownload::NotStarted {
@@ -2413,6 +2587,31 @@ impl<TSrc, TRq> BuildChainInformation<TSrc, TRq> {
                     result: Ok(chain_information),
                     virtual_machine,
                 } => {
+                    if grandpa_rule != GrandpaFinalityRule::Standard {
+                        let info = chain_information.as_ref();
+                        let matching_set = matches!((info.finality, &self.inner.warped_finality), (
+                            ChainInformationFinalityRef::Grandpa {
+                                after_finalized_block_authorities_set_id: rebuilt_id,
+                                finalized_triggered_authorities: rebuilt_authorities,
+                                ..
+                            }, ChainInformationFinality::Grandpa {
+                                after_finalized_block_authorities_set_id: verified_id,
+                                finalized_triggered_authorities: verified_authorities,
+                                ..
+                            }) if rebuilt_id == *verified_id && rebuilt_authorities == verified_authorities.as_slice());
+                        if !matching_set
+                            || info
+                                .finalized_block_header
+                                .hash(self.inner.block_number_bytes)
+                                != self.inner.warped_header_hash
+                        {
+                            self.inner.warped_block_ty = WarpedBlockTy::KnownBad;
+                            return (
+                                self.inner,
+                                Err(BuildChainInformationError::GrandpaSetMismatch),
+                            );
+                        }
+                    }
                     // This `if` is necessary as in principle we might have continued warp syncing
                     // after downloading everything needed but before building the chain
                     // information.
@@ -2427,7 +2626,8 @@ impl<TSrc, TRq> BuildChainInformation<TSrc, TRq> {
                         self.inner.body_download = BodyDownload::NotStarted;
                     }
 
-                    self.inner.verified_chain_information = chain_information;
+                    self.inner.verified_chain_information =
+                        chain_information.with_grandpa_rule(grandpa_rule);
                     self.inner.runtime_calls = runtime_calls_default_value(
                         self.inner.verified_chain_information.as_ref().consensus,
                     );

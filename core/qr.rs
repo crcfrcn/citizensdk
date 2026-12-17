@@ -499,8 +499,8 @@ pub mod session {
         #[test]
         fn pq_response_round_trips_shared_frames_and_is_consumed_once() {
             let child = [7; 32];
-            let public = mldsa::public_key(&child);
-            let account = mldsa::account_id(&public);
+            let public = ::runtime::mldsa::public_key(&child);
+            let account = ::runtime::mldsa::account_id(&public);
             let mut store = QrSessionStore::new(FixedClock(10));
             let request = store
                 .create(
@@ -510,7 +510,7 @@ pub mod session {
                     30,
                 )
                 .unwrap();
-            let message = mldsa::review_message(&account, &request.review_payload);
+            let message = ::runtime::extrinsic::review_message(&account, &request.review_payload);
             let answer = SignResponse {
                 current_account: None,
                 request_id: request.request_id.clone(),
@@ -518,7 +518,7 @@ pub mod session {
                 signer_account_id: request.require_signer().unwrap(),
                 signature: crate::sign::AccountSignature::pq(
                     public,
-                    mldsa::sign(&child, &message).unwrap(),
+                    ::runtime::mldsa::sign(&child, &message).unwrap(),
                 ),
             };
             let encoded = answer.encode().unwrap();
@@ -1119,6 +1119,11 @@ fn institution_approval_domain(action: u16) -> Option<&'static [u8]> {
     match action {
         QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL => Some(INSTITUTION_CONFIGURATION_DOMAIN),
         QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL => Some(INSTITUTION_APPOINTMENT_DOMAIN),
+        QR_ACTION_PRESIDENTIAL_CONFIGURATION_APPROVAL => Some(PRESIDENTIAL_CONFIGURATION_DOMAIN),
+        QR_ACTION_FEDERAL_REGISTRY_APPROVAL => Some(FEDERAL_REGISTRY_APPOINTMENT_DOMAIN),
+        QR_ACTION_CITY_REGISTRY_APPROVAL => Some(CITY_REGISTRY_APPOINTMENT_DOMAIN),
+        QR_ACTION_SYSTEM_APPOINTMENT_APPROVAL => Some(SYSTEM_APPOINTMENT_DOMAIN),
+        QR_ACTION_GRANDPA_KEY_APPROVAL => Some(GRANDPA_KEY_APPROVAL_DOMAIN),
         _ => None,
     }
 }
@@ -1257,7 +1262,7 @@ pub(crate) fn signing_bytes(account: &[u8; 32], review_payload: &[u8]) -> QrResu
     if review_payload.is_empty() {
         return Err(invalid_field("review_payload 不能为空"));
     }
-    Ok(mldsa::review_message(account, review_payload).to_vec())
+    Ok(::runtime::extrinsic::review_message(account, review_payload).to_vec())
 }
 
 fn parse_sign_request(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCode> {
@@ -1325,8 +1330,8 @@ fn parse_sign_response(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCo
     };
     let signature = if has_pq {
         AccountSignature::pq(
-            mldsa::PublicKey(decode_fixed::<1952>(string(body, "q")?, "PQ public key")?),
-            mldsa::Signature(decode_fixed::<3309>(string(body, "s")?, "PQ signature")?),
+            ::runtime::mldsa::PublicKey(decode_fixed::<1952>(string(body, "q")?, "PQ public key")?),
+            ::runtime::mldsa::Signature(decode_fixed::<3309>(string(body, "s")?, "PQ signature")?),
         )
     } else {
         AccountSignature::from_bytes(decode_fixed::<64>(string(body, "s")?, "signature")?)
@@ -2002,11 +2007,14 @@ mod tests {
     #[test]
     fn configuration_approval_matches_runtime_digest_and_round_trips_qr() {
         let fixtures: serde_json::Value = serde_json::from_str(include_str!(
-            "../../citizenchain/runtime/primitives/tests/fixtures/call.json"
+            "../../citizenchain/runtime/genesis/gold/call.json"
         )).unwrap();
         for (key, action) in [
             ("institution_configuration_approval", qr_protocol::sign::QR_ACTION_INSTITUTION_CONFIGURATION_APPROVAL),
             ("institution_appointment_approval", qr_protocol::sign::QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL),
+            ("presidential_configuration_approval", qr_protocol::sign::QR_ACTION_PRESIDENTIAL_CONFIGURATION_APPROVAL),
+            ("federal_registry_appointment_approval", qr_protocol::sign::QR_ACTION_FEDERAL_REGISTRY_APPROVAL),
+            ("city_registry_appointment_approval", qr_protocol::sign::QR_ACTION_CITY_REGISTRY_APPROVAL),
         ] {
             let vector = &fixtures[key];
             let bytes = |key: &str| ::hex::decode(vector[key].as_str().unwrap().trim_start_matches("0x")).unwrap();
@@ -2028,12 +2036,58 @@ mod tests {
     }
 
     #[test]
+    fn manage_approvals_match_runtime_golden_digests() {
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../citizenchain/runtime/genesis/gold/call.json"
+        )).unwrap();
+        for vector in fixtures["manage"].as_array().unwrap() {
+            let index = vector["call_index"].as_u64().unwrap();
+            let bytes = |key: &str| ::hex::decode(vector[key].as_str().unwrap().trim_start_matches("0x")).unwrap();
+            let request = SignRequest {
+                request_id: "manage-approval-fixture".into(),
+                action: if index < 2 { qr_protocol::sign::QR_ACTION_SYSTEM_APPOINTMENT_APPROVAL } else { qr_protocol::sign::QR_ACTION_GRANDPA_KEY_APPROVAL },
+                signer_account_id: Some(AccountId32::from_bytes([1;32])), algorithm_hint: 0,
+                review_payload: bytes("expected_payload_hex"), expires_at: 2_000_000_000,
+            };
+            let QrCode::SignRequest(parsed) = parse_at(&request.encode().unwrap(), request.expires_at - 1).unwrap()
+                else { panic!("system management approval request") };
+            assert_eq!(parsed.signing_message().unwrap(), bytes("expected_digest_hex"));
+        }
+    }
+
+    #[test]
+    fn grandpa_approval_matches_runtime_digest_after_qr_round_trip() {
+        let payload = ::hex::decode(concat!(
+            "0101010101010101010101010101010101010101010101010101010101010101",
+            "684c4e3030312d4e524330472d3934343830353136352d32303236084c52",
+            "0101010101010101010101010101010101010101010101010101010101010101",
+            "0202020202020202020202020202020202020202020202020202020202020202",
+            "0303030303030303030303030303030303030303030303030303030303030303",
+            "04000000000000000500000000000000060000000000",
+            "0707070707070707070707070707070707070707070707070707070707070707",
+            "084c5268434e3232302d43545a4e322d3139383830353230302d32303236",
+        )).unwrap();
+        let request = SignRequest {
+            request_id: "grandpa-approval-fixture".into(),
+            action: qr_protocol::sign::QR_ACTION_GRANDPA_KEY_APPROVAL,
+            signer_account_id: Some(AccountId32::from_bytes([1; 32])),
+            algorithm_hint: 0,
+            review_payload: payload,
+            expires_at: 2_000_000_000,
+        };
+        let parsed = parse_at(&request.encode().unwrap(), request.expires_at - 1).unwrap();
+        let QrCode::SignRequest(parsed) = parsed else { panic!("GRANDPA approval request") };
+        assert_eq!(::hex::encode(parsed.signing_message().unwrap()),
+            "078a9c6a45e018531d8af86e68b0fd1ee83ef3eb14b838a28842b2c38157b62f");
+    }
+
+    #[test]
     fn chain_review_signature_message_binds_the_exact_account_and_full_payload() {
         let account = crate::chain::AccountId32::from_bytes([7; 32]);
         let request = crate::qr::SignRequest { algorithm_hint: 0,
                 request_id: "v5-review".into(), expires_at: u64::MAX, action: 0x0400,
             signer_account_id: Some(account), review_payload: vec![3; 400] };
-        assert_eq!(request.signing_message().unwrap(), mldsa::review_message(account.as_bytes(), &request.review_payload));
+        assert_eq!(request.signing_message().unwrap(), ::runtime::extrinsic::review_message(account.as_bytes(), &request.review_payload));
         let mut changed = request.clone(); changed.signer_account_id = Some(crate::chain::AccountId32::from_bytes([8; 32]));
         assert_ne!(changed.signing_message().unwrap(), request.signing_message().unwrap());
     }
@@ -2357,12 +2411,75 @@ pub mod review {
             }
             String::from_utf8(bytes).map_err(|_| decode("配置 CID 或岗位码无效"))
         }
+        if request.action == qr_protocol::sign::QR_ACTION_GRANDPA_KEY_APPROVAL {
+            let cid = identifier(&mut rest)?;
+            let submit_role = identifier(&mut rest)?;
+            let _submitter = <[u8; 32]>::decode(&mut rest).map_err(|_| decode("GRANDPA 提交钱包缺失"))?;
+            let old = <[u8; 32]>::decode(&mut rest).map_err(|_| decode("GRANDPA 旧钥缺失"))?;
+            let new = <[u8; 32]>::decode(&mut rest).map_err(|_| decode("GRANDPA 新钥缺失"))?;
+            let set = u64::decode(&mut rest).map_err(|_| decode("GRANDPA 权威集编号缺失"))?;
+            let nonce = u64::decode(&mut rest).map_err(|_| decode("GRANDPA 持钥证明序号缺失"))?;
+            let expiry = u32::decode(&mut rest).map_err(|_| decode("GRANDPA 持钥期限缺失"))?;
+            let kind = u8::decode(&mut rest).map_err(|_| decode("GRANDPA 换钥种类缺失"))?;
+            let mode = u8::decode(&mut rest).map_err(|_| decode("GRANDPA 联署方式缺失"))?;
+            let state = <[u8; 32]>::decode(&mut rest).map_err(|_| decode("GRANDPA 联署状态缺失"))?;
+            let role = identifier(&mut rest)?;
+            let person = identifier(&mut rest)?;
+            let eligible = |role: &str| role == "SYSTEM_ADINISTRATOR" || (mode == 0 && role == "LR");
+            if !rest.is_empty() || kind > 1 || mode > 1 || old == new || u64::from(expiry) <= context.block().number()
+                || !eligible(&role) || !eligible(&submit_role)
+                || !cid.split('-').nth(1).is_some_and(|part| part.len() == 5 && (part.starts_with("NRC") || part.starts_with("PRC"))) {
+                return Err(decode("GRANDPA 换钥审阅载荷无效"));
+            }
+            let call_index = 2 + kind;
+            let call_name = if kind == 0 { "grandpakey_change" } else { "emergency_grandpakey_change" };
+            let metadata = decode_metadata_strict(context.metadata())?;
+            if !metadata.pallet_by_index(15).is_some_and(|pallet| pallet.name() == "manage"
+                && pallet.call_variant_by_index(call_index).is_some_and(|call| call.name == call_name)) {
+                return Err(decode("当前 Runtime 的 GRANDPA 换钥 ABI 不匹配"));
+            }
+            let mode = if mode == 0 { "法代参与的严格多数" } else { "全体系统管理员签署" };
+            let call_arguments = visible_review_text(&format!("{cid} {role} {person} {mode} 权威集 {set} 序号 {nonce} 截止区块 {expiry} 原钥 {} 新钥 {} 审阅状态 {}",
+                super::hex(&old), super::hex(&new), super::hex(&state)));
+            return Ok(QrReview {
+                request, metadata_digest: Sha256::digest(context.metadata()).into(), pallet_name: "manage".into(),
+                call_name: call_name.into(), call_arguments, genesis_hash: identity.genesis_hash(),
+                spec_version: context.version().spec_version(), transaction_version: context.version().transaction_version(),
+                era: "grandpa_key_approval".into(), nonce: 0, tip: 0, block_hash: identity.genesis_hash(), mortal_birth: None,
+            });
+        }
+        let system = request.action == qr_protocol::sign::QR_ACTION_SYSTEM_APPOINTMENT_APPROVAL;
+        let mode = if system {
+            let mode = u8::decode(&mut rest).map_err(|_| decode("系统岗位签署方式缺失"))?;
+            if mode > 1 { return Err(decode("系统岗位签署方式无效")); }
+            mode
+        } else { 0 };
+        let city = request.action == qr_protocol::sign::QR_ACTION_CITY_REGISTRY_APPROVAL;
+        let actor = city.then(|| identifier(&mut rest)).transpose()?;
         let cid = identifier(&mut rest)?;
-        let appointment = request.action == qr_protocol::sign::QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL;
+        if let Some(ref actor) = actor {
+            if actor == &cid || actor.split('-').next() != cid.split('-').next()
+                || !actor.split('-').nth(1).is_some_and(|part| part.len() == 5 && part.starts_with("CREG"))
+                || cid.split('-').nth(1).is_some_and(|part| part.starts_with("CREG"))
+            {
+                return Err(decode("市注册局或任免目标 CID 无效"));
+            }
+        }
+        let federal = request.action == qr_protocol::sign::QR_ACTION_FEDERAL_REGISTRY_APPROVAL;
+        let appointment = city || federal || request.action == qr_protocol::sign::QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL;
         let metadata = decode_metadata_strict(context.metadata())?;
-        let pallet = metadata.pallet_by_index(30).ok_or_else(|| decode("缺少机构实体模块"))?;
-        let call = pallet.call_variant_by_index(if appointment { 13 } else { 14 })
-            .filter(|call| call.name == if appointment { "appoint_institution" } else { "configure_institution" })
+        let pallet = metadata.pallet_by_index(if system { 15 } else { 30 })
+            .filter(|pallet| !system || pallet.name() == "manage")
+            .ok_or_else(|| decode("缺少机构治理模块"))?;
+        let presidential = request.action == qr_protocol::sign::QR_ACTION_PRESIDENTIAL_CONFIGURATION_APPROVAL;
+        let (call_index, call_name) = match (system, appointment, presidential) {
+            (true, _, _) => (mode, if mode == 0 { "lr_administrators" } else { "all_administrators" }),
+            (_, true, _) => (2, "appoint_institution"),
+            (_, _, true) => (7, "presidential_institution"),
+            _ => (3, "configure_institution"),
+        };
+        let call = pallet.call_variant_by_index(call_index)
+            .filter(|call| call.name == call_name)
             .ok_or_else(|| decode("当前 Runtime 缺少机构配置调用"))?;
         let field = call.fields.get(if appointment { 3 } else { 2 })
             .filter(|field| field.name.as_deref() == Some("request"))
@@ -2374,24 +2491,39 @@ pub mod review {
             .and_then(|bytes| bytes.try_into().ok()).ok_or_else(|| decode("配置截止时间缺失"))?);
         let role = identifier(&mut rest)?;
         let person = identifier(&mut rest)?;
-        if !rest.is_empty() || !(if appointment { matches!(role.as_str(), "LR" | "PRESIDENT") } else { matches!(role.as_str(), "LR" | "SYSTEM_ADINISTRATOR") }) ||
+        let eligible = if system {
+            role == "SYSTEM_ADINISTRATOR" || (mode == 0 && role == "LR")
+        } else if city {
+            matches!(role.as_str(), "CITY_REGISTRY_COMMISSIONER" | "SYSTEM_ADINISTRATOR")
+        } else if federal {
+            matches!(role.as_str(), "FEDERAL_REGISTRY_COMMISSIONER" | "SYSTEM_ADINISTRATOR")
+        } else if presidential {
+            matches!(role.as_str(), "LR" | "PRESIDENT")
+        } else if appointment {
+            matches!(role.as_str(), "LR" | "PRESIDENT" | "SYSTEM_ADINISTRATOR")
+        } else {
+            matches!(role.as_str(), "LR" | "SYSTEM_ADINISTRATOR")
+        };
+        if !rest.is_empty() || !eligible ||
             deadline < request.expires_at || deadline <= super::SystemQrClock.now_epoch_seconds() {
             return Err(decode("配置审批岗位、截止时间或载荷无效"));
         }
-        let call_arguments = visible_review_text(&format!("{cid} {role} {person} {configuration}"));
+        let mode_text = if system { if mode == 0 { "法代参与的严格多数 " } else { "全体系统管理员签署 " } } else { "" };
+        let call_arguments = visible_review_text(&format!("{}{cid} {role} {person} {mode_text}{configuration}",
+            actor.map(|actor| format!("{actor} → ")).unwrap_or_default()));
         if call_arguments.len() > 48 * 1024 {
             return Err(decode("配置审阅文本超过安全上限"));
         }
         Ok(QrReview {
             request,
             metadata_digest: Sha256::digest(context.metadata()).into(),
-            pallet_name: "Institution".to_owned(),
-            call_name: (if appointment { "appointment_approval" } else { "configuration_approval" }).to_owned(),
+            pallet_name: (if system { "manage" } else { "Institution" }).to_owned(),
+            call_name: (if system { call_name } else if city { "city_registry_appointment_approval" } else if presidential { "presidential_configuration_approval" } else if appointment { "appointment_approval" } else { "configuration_approval" }).to_owned(),
             call_arguments,
             genesis_hash: identity.genesis_hash(),
             spec_version: context.version().spec_version(),
             transaction_version: context.version().transaction_version(),
-            era: (if appointment { "appointment" } else { "configuration" }).to_owned(),
+            era: (if system { "system_appointment" } else if presidential { "presidential_configuration" } else if appointment { "appointment" } else { "configuration" }).to_owned(),
             nonce: 0,
             tip: 0,
             block_hash: identity.genesis_hash(),

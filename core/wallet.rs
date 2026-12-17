@@ -1121,7 +1121,7 @@ impl WalletService {
         mnemonic: &SecretBuffer,
         password: &str,
         indices: &[u32],
-        algorithm: mldsa::AccountAlgorithm,
+        algorithm: ::runtime::extrinsic::AccountAlgorithm,
     ) -> Result<WalletProfile, EngineError> {
         let _guard = self.operation_gate.lock().await;
         require_secure_device(self.vault.as_ref()).await?;
@@ -1135,7 +1135,7 @@ impl WalletService {
         &self,
         mnemonic: &SecretBuffer,
         password: &str,
-        algorithm: mldsa::AccountAlgorithm,
+        algorithm: ::runtime::extrinsic::AccountAlgorithm,
     ) -> Result<WalletProfile, EngineError> {
         let _guard = self.operation_gate.lock().await;
         require_secure_device(self.vault.as_ref()).await?;
@@ -1149,10 +1149,10 @@ impl WalletService {
         mnemonic: &SecretBuffer,
         password: &str,
         indices: Option<&[u32]>,
-        algorithm: mldsa::AccountAlgorithm,
+        algorithm: ::runtime::extrinsic::AccountAlgorithm,
         state: WalletState,
     ) -> Result<WalletProfile, EngineError> {
-        mldsa::AccountAlgorithm::from_option(algorithm as u32)
+        ::runtime::extrinsic::AccountAlgorithm::from_option(algorithm as u32)
             .map_err(|message| error(ContractErrorCode::Unsupported, message))?;
         if indices.is_some_and(|items| items.is_empty() || items.len() > 1990) {
             return Err(error(
@@ -1216,7 +1216,7 @@ impl WalletService {
                     let is_sr = classical
                         .get(&account.index())
                         .is_some_and(|key| key.as_bytes() == account.account_id().as_bytes());
-                    is_sr == (algorithm == mldsa::AccountAlgorithm::Sr25519)
+                    is_sr == (algorithm == ::runtime::extrinsic::AccountAlgorithm::Sr25519)
                 })
                 .map(WalletAccount::index)
                 .max();
@@ -1243,10 +1243,10 @@ impl WalletService {
         let mut candidates = Vec::with_capacity(derived.len());
         for child in derived {
             let account_id = match algorithm {
-                mldsa::AccountAlgorithm::Sr25519 => {
+                ::runtime::extrinsic::AccountAlgorithm::Sr25519 => {
                     AccountId32::from_bytes(*child.public_key().as_bytes())
                 }
-                mldsa::AccountAlgorithm::Mldsa65 => child.pq_account_id()?,
+                ::runtime::extrinsic::AccountAlgorithm::Mldsa65 => child.pq_account_id()?,
             };
             if profile.account_by_id(account_id).is_some() {
                 return Err(error(
@@ -1285,7 +1285,7 @@ impl WalletService {
         for ((derived, account_id), owner) in candidates.into_iter().zip(owners) {
             let secret_ref =
                 SecretRef::account_mini_secret(CITIZEN_WALLET_INDEX, generation, owner, account_id);
-            let algorithm_label = if algorithm == mldsa::AccountAlgorithm::Sr25519 {
+            let algorithm_label = if algorithm == ::runtime::extrinsic::AccountAlgorithm::Sr25519 {
                 "经典"
             } else {
                 "量子"
@@ -1592,7 +1592,7 @@ impl WalletService {
         let generation = VaultGeneration::from_bytes(generation_bytes);
         let mut forbidden = BTreeSet::from([generation_bytes]);
         let derived = derive_wallet_accounts(mnemonic, password, &[0, 1, 2])?;
-        let legacy_allowed = mldsa::legacy_derivation_allowed();
+        let legacy_allowed = ::runtime::extrinsic::legacy_derivation_allowed();
         let count = derived.len() * if legacy_allowed { 2 } else { 1 };
         let created_at = self.clock.now_millis()?;
         let mut accounts = Vec::with_capacity(count);
@@ -3340,7 +3340,7 @@ mod tests {
                 let cold_secret = SecretBuffer::try_new(vec![0x42; 32]).unwrap();
                 let account = if cold {
                     let public = crate::sign::pq_public_key(&cold_secret).unwrap();
-                    let account = AccountId32::from_bytes(mldsa::account_id(&public));
+                    let account = AccountId32::from_bytes(::runtime::mldsa::account_id(&public));
                     harness
                         .service
                         .import_cold_account(account, "冷签回归")
@@ -4022,7 +4022,7 @@ mod tests {
                 .unwrap();
             harness
                 .service
-                .add_next_account(&known_mnemonic(), "", mldsa::AccountAlgorithm::default())
+                .add_next_account(&known_mnemonic(), "", ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             assert_eq!(harness.profiles.snapshot().diagnostics(), &[raw]);
@@ -4253,7 +4253,7 @@ mod tests {
 
             let child = harness
                 .service
-                .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap()
                 .account_by_index(3)
@@ -4320,7 +4320,7 @@ mod tests {
             );
             assert_eq!(renamed.ordered_account_ids(), before.ordered_account_ids());
             assert_eq!(h.vault.open_calls.load(Ordering::SeqCst), calls);
-            let expanded = h.service.add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default()).await.unwrap();
+            let expanded = h.service.add_accounts(&mnemonic, "", &[3], ::runtime::extrinsic::AccountAlgorithm::default()).await.unwrap();
             let child = expanded.account_by_index(3).unwrap().account_id();
             assert_eq!(expanded.wallet_name(), "我的钱包");
             assert_eq!(
@@ -4579,7 +4579,7 @@ mod tests {
                     ));
                     let accounts = restored
                         .service
-                        .add_accounts(&backup, password, &[1989, 3], mldsa::AccountAlgorithm::default())
+                        .add_accounts(&backup, password, &[1989, 3], ::runtime::extrinsic::AccountAlgorithm::default())
                         .await
                         .unwrap();
                     assert_eq!(
@@ -4594,7 +4594,7 @@ mod tests {
                     let before = restored.profiles.snapshot();
                     assert!(restored
                         .service
-                        .add_accounts(&backup, "wrong!", &[4], mldsa::AccountAlgorithm::default())
+                        .add_accounts(&backup, "wrong!", &[4], ::runtime::extrinsic::AccountAlgorithm::default())
                         .await
                         .is_err());
                     assert_eq!(restored.profiles.snapshot(), before);
@@ -4623,7 +4623,7 @@ mod tests {
                 } else {
                     harness.service.import(&known_mnemonic(), "").await.unwrap()
                 };
-                let expected = if mldsa::legacy_derivation_allowed() {
+                let expected = if ::runtime::extrinsic::legacy_derivation_allowed() {
                     vec![
                         (0, "经典账户0"),
                         (0, "量子账户0"),
@@ -4700,7 +4700,7 @@ mod tests {
 
             let added = harness
                 .service
-                .add_accounts(&mnemonic, "Aa1!中华", &[4, 3], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "Aa1!中华", &[4, 3], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .expect("追加账户按 index 排序");
             assert_eq!(
@@ -4735,7 +4735,7 @@ mod tests {
             assert_contract_code(
                 harness
                     .service
-                    .add_accounts(&mnemonic, "wrong!", &[5], mldsa::AccountAlgorithm::default())
+                    .add_accounts(&mnemonic, "wrong!", &[5], ::runtime::extrinsic::AccountAlgorithm::default())
                     .await
                     .expect_err("错误 password 不得追加账户"),
                 ContractErrorCode::AuthenticationRequired,
@@ -4869,7 +4869,7 @@ mod tests {
                 let profile = harness.service.import(&mnemonic, "").await.unwrap();
                 let child = harness
                     .service
-                    .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
+                    .add_accounts(&mnemonic, "", &[3], ::runtime::extrinsic::AccountAlgorithm::default())
                     .await
                     .unwrap();
                 if missing_key {
@@ -4889,7 +4889,7 @@ mod tests {
                 assert!(harness.service.usable_profile().await.unwrap().is_none());
                 assert!(harness
                     .service
-                    .add_accounts(&mnemonic, "", &[4], mldsa::AccountAlgorithm::default())
+                    .add_accounts(&mnemonic, "", &[4], ::runtime::extrinsic::AccountAlgorithm::default())
                     .await
                     .is_err());
                 assert_eq!(harness.profiles.snapshot(), before);
@@ -5149,8 +5149,8 @@ mod tests {
             let mnemonic = known_mnemonic();
             let base = harness.service.import(&mnemonic, "").await.unwrap();
             let (first, second) = futures::join!(
-                harness.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()),
-                harness.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()),
+                harness.service.add_next_account(&mnemonic, "", ::runtime::extrinsic::AccountAlgorithm::default()),
+                harness.service.add_next_account(&mnemonic, "", ::runtime::extrinsic::AccountAlgorithm::default()),
             );
             let mut counts = [
                 first.unwrap().accounts().len(),
@@ -5166,7 +5166,7 @@ mod tests {
                 .unwrap();
             let profile = harness
                 .service
-                .add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default())
+                .add_next_account(&mnemonic, "", ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             assert!(profile.account_by_index(3).is_none());
@@ -5174,19 +5174,19 @@ mod tests {
             let before = harness.profiles.snapshot();
             assert!(harness
                 .service
-                .add_next_account(&mnemonic, "wrong!", mldsa::AccountAlgorithm::default())
+                .add_next_account(&mnemonic, "wrong!", ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .is_err());
             assert_eq!(harness.profiles.snapshot(), before);
             harness
                 .service
-                .add_accounts(&mnemonic, "", &[MAX_WALLET_ACCOUNT_INDEX], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[MAX_WALLET_ACCOUNT_INDEX], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             let before = harness.profiles.snapshot();
             assert!(harness
                 .service
-                .add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default())
+                .add_next_account(&mnemonic, "", ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .is_err());
             assert_eq!(harness.profiles.snapshot(), before);
@@ -5337,7 +5337,7 @@ mod tests {
             let profile = harness.service.import(&mnemonic, "").await.unwrap();
             let first = harness
                 .service
-                .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap()
                 .account_by_index(3)
@@ -5354,7 +5354,7 @@ mod tests {
             // 追加返回完整profile；原账户与新增账户必须同时保留。 / Add and return the full profile; the original account and the new account must be kept at the same time.
             let added = harness
                 .service
-                .add_accounts(&mnemonic, "", &[5, 4], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[5, 4], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .expect("profile/首个密文写后异常均应收敛");
             let expected_indices = profile
@@ -5402,7 +5402,7 @@ mod tests {
             let base = harness.service.import(&mnemonic, "").await.unwrap();
             let added = harness
                 .service
-                .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3, 4], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             let child_one = added.account_by_index(3).unwrap().clone();
@@ -5924,7 +5924,7 @@ mod tests {
             let profile = harness.service.import(&mnemonic, "").await.unwrap();
             let child = harness
                 .service
-                .add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap()
                 .account_by_index(3)
@@ -6115,12 +6115,12 @@ mod tests {
             assert_eq!(harness.vault.ensure_calls.load(Ordering::SeqCst), 1);
             let first = harness
                 .service
-                .add_next_account(&known_mnemonic(), "", mldsa::AccountAlgorithm::default())
+                .add_next_account(&known_mnemonic(), "", ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             let final_profile = harness
                 .service
-                .add_accounts(&known_mnemonic(), "", &[5, 9], mldsa::AccountAlgorithm::default())
+                .add_accounts(&known_mnemonic(), "", &[5, 9], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             assert_eq!(first.generation(), generation);
@@ -6151,7 +6151,7 @@ mod tests {
             let before = harness.profiles.snapshot();
             assert!(harness
                 .service
-                .add_accounts(&known_mnemonic(), "", &[5], mldsa::AccountAlgorithm::default())
+                .add_accounts(&known_mnemonic(), "", &[5], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .is_err());
             assert_eq!(harness.profiles.snapshot(), before);
@@ -6174,7 +6174,7 @@ mod tests {
             assert_contract_code(
                 harness
                     .service
-                    .add_next_account(&known_mnemonic(), "", mldsa::AccountAlgorithm::default())
+                    .add_next_account(&known_mnemonic(), "", ::runtime::extrinsic::AccountAlgorithm::default())
                     .await
                     .unwrap_err(),
                 // 追加先检查原钥是否存在，缺钥在认证和封装前即被拒绝。 / Check whether the original key exists first, and the missing key will be rejected before authentication and encapsulation.
@@ -6201,13 +6201,13 @@ mod tests {
                 .await
                 .unwrap();
             let opens = h.vault.open_calls.load(Ordering::SeqCst);
-            h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.unwrap();
+            h.service.add_next_account(&mnemonic, "", ::runtime::extrinsic::AccountAlgorithm::default()).await.unwrap();
             assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
-            h.service.add_accounts(&mnemonic, "", &[7], mldsa::AccountAlgorithm::default()).await.unwrap();
+            h.service.add_accounts(&mnemonic, "", &[7], ::runtime::extrinsic::AccountAlgorithm::default()).await.unwrap();
             assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 2);
             let profile = h
                 .service
-                .add_accounts(&mnemonic, "", &[1989, 12, 4], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[1989, 12, 4], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 3);
@@ -6248,20 +6248,20 @@ mod tests {
             ] {
                 assert!(h
                     .service
-                    .add_accounts(&mnemonic, "", indices, mldsa::AccountAlgorithm::default())
+                    .add_accounts(&mnemonic, "", indices, ::runtime::extrinsic::AccountAlgorithm::default())
                     .await
                     .is_err());
             }
             assert!(h
                 .service
-                .add_accounts(&mnemonic, "wrong!", &[3], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "wrong!", &[3], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .is_err());
             assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 0);
             *h.vault.authorize_error.lock().unwrap() = Some(ContractErrorCode::AuthenticationCancelled);
             assert_contract_code(
                 h.service
-                    .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
+                    .add_accounts(&mnemonic, "", &[3, 4], ::runtime::extrinsic::AccountAlgorithm::default())
                     .await
                     .unwrap_err(),
                 ContractErrorCode::AuthenticationCancelled,
@@ -6293,7 +6293,7 @@ mod tests {
                 let (entered, waiting) = futures::channel::oneshot::channel();
                 *h.vault.authorize_gate.lock().unwrap() = Some(gate);
                 *h.vault.authorize_entered.lock().unwrap() = Some(entered);
-                let work = Box::pin(service.add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default()));
+                let work = Box::pin(service.add_accounts(&mnemonic, "", &[3, 4], ::runtime::extrinsic::AccountAlgorithm::default()));
                 let work = match futures::future::select(work, waiting).await {
                     futures::future::Either::Right((Ok(()), work)) => work,
                     _ => panic!("必须进入追加认证"),
@@ -6331,7 +6331,7 @@ mod tests {
             let opens = h.vault.open_calls.load(Ordering::SeqCst);
             assert!(h
                 .service
-                .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3, 4], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .is_err());
             assert_eq!(h.service.profile().await.unwrap(), Some(base.clone()));
@@ -6339,7 +6339,7 @@ mod tests {
             assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
             assert_eq!(h.vault.open_calls.load(Ordering::SeqCst), opens);
             h.service
-                .add_accounts(&mnemonic, "", &[3, 4], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[3, 4], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             assert_eq!(
@@ -6357,7 +6357,7 @@ mod tests {
             let mnemonic = known_mnemonic();
             let base = h.service.import(&mnemonic, "").await.unwrap();
             h.secrets.corrupt_next_write.store(true, Ordering::SeqCst);
-            assert!(h.service.add_accounts(&mnemonic, "", &[3], mldsa::AccountAlgorithm::default()).await.is_err());
+            assert!(h.service.add_accounts(&mnemonic, "", &[3], ::runtime::extrinsic::AccountAlgorithm::default()).await.is_err());
             // 返回成功的CAS没有证明持久字节正确；损坏的新账户必须回滚。 / A successful CAS does not prove persistent bytes are correct; corrupted new accounts must be rolled back.
             assert_eq!(h.service.profile().await.unwrap(), Some(base));
             assert_eq!(h.vault.authorize_calls.load(Ordering::SeqCst), 1);
@@ -6373,18 +6373,18 @@ mod tests {
             let max = MAX_WALLET_ACCOUNT_INDEX;
             let profile = h
                 .service
-                .add_accounts(&mnemonic, "", &[max - 1, 1990, 1989], mldsa::AccountAlgorithm::default())
+                .add_accounts(&mnemonic, "", &[max - 1, 1990, 1989], ::runtime::extrinsic::AccountAlgorithm::default())
                 .await
                 .unwrap();
             assert_eq!(profile.accounts().len(), base.accounts().len() + 3);
-            let profile = h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.unwrap();
+            let profile = h.service.add_next_account(&mnemonic, "", ::runtime::extrinsic::AccountAlgorithm::default()).await.unwrap();
             assert!(profile.account_by_index(max).is_some());
             let before = h.profiles.snapshot();
-            assert!(h.service.add_next_account(&mnemonic, "", mldsa::AccountAlgorithm::default()).await.is_err());
-            assert!(h.service.add_accounts(&mnemonic, "", &[max], mldsa::AccountAlgorithm::default()).await.is_err());
+            assert!(h.service.add_next_account(&mnemonic, "", ::runtime::extrinsic::AccountAlgorithm::default()).await.is_err());
+            assert!(h.service.add_accounts(&mnemonic, "", &[max], ::runtime::extrinsic::AccountAlgorithm::default()).await.is_err());
             assert_eq!(h.profiles.snapshot(), before);
             // 到顶只禁止max+1，仍可指定空缺；回读和签名只使用实际选择的账户。 / Only max+1 is prohibited at the top, and vacancies can still be designated; only the actual selected account is used for rereading and signing.
-            h.service.add_accounts(&mnemonic, "", &[8], mldsa::AccountAlgorithm::default()).await.unwrap();
+            h.service.add_accounts(&mnemonic, "", &[8], ::runtime::extrinsic::AccountAlgorithm::default()).await.unwrap();
             let reloaded = h.service.profile().await.unwrap().unwrap();
             assert_eq!(reloaded.accounts().len(), base.accounts().len() + 5);
             for index in [8, 1989, 1990, max - 1, max] {
@@ -6415,7 +6415,7 @@ mod tests {
                 .add_next_account(
                     &known_mnemonic(),
                     "",
-                    mldsa::AccountAlgorithm::Mldsa65,
+                    ::runtime::extrinsic::AccountAlgorithm::Mldsa65,
                 )
                 .await
                 .unwrap();
@@ -6430,7 +6430,7 @@ mod tests {
                 .add_next_account(
                     &known_mnemonic(),
                     "",
-                    mldsa::AccountAlgorithm::Sr25519,
+                    ::runtime::extrinsic::AccountAlgorithm::Sr25519,
                 )
                 .await
                 .unwrap();
@@ -6444,7 +6444,7 @@ mod tests {
                     &known_mnemonic(),
                     "",
                     &[1],
-                    mldsa::AccountAlgorithm::Mldsa65
+                    ::runtime::extrinsic::AccountAlgorithm::Mldsa65
                 )
                 .await
                 .is_err());
@@ -7142,7 +7142,7 @@ pub mod input {
         }
 
         pub fn pq_account_id(&self) -> ContractResult<crate::chain::AccountId32> {
-            Ok(crate::chain::AccountId32::from_bytes(mldsa::account_id(&crate::sign::pq_public_key(&self.secret)?)))
+            Ok(crate::chain::AccountId32::from_bytes(::runtime::mldsa::account_id(&crate::sign::pq_public_key(&self.secret)?)))
         }
 
         pub fn into_secret(self) -> SecretBuffer {
@@ -13919,7 +13919,7 @@ pub mod abi {
         #[cfg(feature = "wallet")]
         {
             ffi_status(|| {
-                let algorithm = mldsa::AccountAlgorithm::from_option(algorithm)
+                let algorithm = ::runtime::extrinsic::AccountAlgorithm::from_option(algorithm)
                     .map_err(|message| FfiError::new(CitizenSdkErrorCode::Unsupported, message))?;
                 let runtime = crate::abi::ownership::get_instance(handle)?;
                 let mnemonic =
@@ -13985,7 +13985,7 @@ pub mod abi {
         #[cfg(feature = "wallet")]
         {
             ffi_status(|| {
-                let algorithm = mldsa::AccountAlgorithm::from_option(algorithm)
+                let algorithm = ::runtime::extrinsic::AccountAlgorithm::from_option(algorithm)
                     .map_err(|message| FfiError::new(CitizenSdkErrorCode::Unsupported, message))?;
                 let runtime = crate::abi::ownership::get_instance(handle)?;
                 let mnemonic =

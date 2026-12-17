@@ -38,6 +38,7 @@
 //! They also do not contain the past history of the chain. It is, however, similarly possible to
 //! for instance download the history from other nodes.
 
+use crate::finality::decode::GrandpaJustificationRef;
 use crate::header;
 
 use alloc::{boxed::Box, vec::Vec};
@@ -51,6 +52,7 @@ pub mod build;
 #[derive(Debug, Clone)]
 pub struct ValidChainInformation {
     inner: ChainInformation,
+    grandpa_rule: GrandpaFinalityRule,
 }
 
 impl From<ValidChainInformation> for ChainInformation {
@@ -64,12 +66,22 @@ impl ValidChainInformation {
     pub fn as_ref(&'_ self) -> ChainInformationRef<'_> {
         From::from(&self.inner)
     }
+
+    pub(crate) fn grandpa_rule(&self) -> GrandpaFinalityRule {
+        self.grandpa_rule
+    }
+
+    pub(crate) fn with_grandpa_rule(mut self, rule: GrandpaFinalityRule) -> Self {
+        self.grandpa_rule = rule;
+        self
+    }
 }
 
 impl<'a> From<ValidChainInformationRef<'a>> for ValidChainInformation {
     fn from(info: ValidChainInformationRef<'a>) -> ValidChainInformation {
         ValidChainInformation {
             inner: info.inner.into(),
+            grandpa_rule: info.grandpa_rule,
         }
     }
 }
@@ -79,7 +91,10 @@ impl TryFrom<ChainInformation> for ValidChainInformation {
 
     fn try_from(info: ChainInformation) -> Result<Self, Self::Error> {
         ChainInformationRef::from(&info).validate()?;
-        Ok(ValidChainInformation { inner: info })
+        Ok(ValidChainInformation {
+            inner: info,
+            grandpa_rule: GrandpaFinalityRule::Standard,
+        })
     }
 }
 
@@ -89,12 +104,14 @@ impl TryFrom<ChainInformation> for ValidChainInformation {
 #[derive(Debug, Clone)]
 pub struct ValidChainInformationRef<'a> {
     inner: ChainInformationRef<'a>,
+    grandpa_rule: GrandpaFinalityRule,
 }
 
 impl<'a> From<&'a ValidChainInformation> for ValidChainInformationRef<'a> {
     fn from(info: &'a ValidChainInformation) -> ValidChainInformationRef<'a> {
         ValidChainInformationRef {
             inner: From::from(&info.inner),
+            grandpa_rule: info.grandpa_rule,
         }
     }
 }
@@ -104,7 +121,10 @@ impl<'a> TryFrom<ChainInformationRef<'a>> for ValidChainInformationRef<'a> {
 
     fn try_from(info: ChainInformationRef<'a>) -> Result<Self, Self::Error> {
         info.validate()?;
-        Ok(ValidChainInformationRef { inner: info })
+        Ok(ValidChainInformationRef {
+            inner: info,
+            grandpa_rule: GrandpaFinalityRule::Standard,
+        })
     }
 }
 
@@ -112,6 +132,261 @@ impl<'a> ValidChainInformationRef<'a> {
     /// Gives access to the information.
     pub fn as_ref(&self) -> ChainInformationRef<'a> {
         self.inner.clone()
+    }
+
+    pub(crate) fn grandpa_rule(&self) -> GrandpaFinalityRule {
+        self.grandpa_rule
+    }
+
+    pub(crate) fn with_grandpa_rule(mut self, rule: GrandpaFinalityRule) -> Self {
+        self.grandpa_rule = rule;
+        self
+    }
+}
+
+/// 本块之后生效的 GRANDPA 规则，判别值与公民链的 CCFN 摘要一致。
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GrandpaFinalityRule {
+    Standard = 0,
+    Single = 1,
+    Operation = 2,
+}
+
+impl GrandpaFinalityRule {
+    pub(crate) fn from_discriminant(value: u8) -> Option<Self> {
+        match value {
+            0 => Some(Self::Standard),
+            1 => Some(Self::Single),
+            2 => Some(Self::Operation),
+            _ => None,
+        }
+    }
+
+    /// 变更块先用旧规则验签。调用者只在确认该块后启用返回的规则。
+    pub(crate) fn after_header(
+        self,
+        digest: &header::DigestRef<'_>,
+        applies_change: impl FnOnce() -> bool,
+    ) -> Option<Self> {
+        let mut rules = digest.logs().filter_map(|item| match item {
+            header::DigestItemRef::UnknownConsensus { engine, opaque } if engine == *b"CCFN" => {
+                Some(opaque)
+            }
+            _ => None,
+        });
+        let Some(payload) = rules.next() else {
+            return Some(self);
+        };
+        let [value] = payload else { return None };
+        let next = Self::from_discriminant(*value)?;
+        if rules.next().is_some()
+            || !matches!(
+                (self, next),
+                (Self::Standard, Self::Single) | (Self::Single, Self::Operation)
+            )
+            || !applies_change()
+        {
+            return None;
+        }
+
+        let mut change = None;
+        for item in digest.logs() {
+            match item {
+                header::DigestItemRef::GrandpaConsensus(
+                    header::GrandpaConsensusLogRef::ScheduledChange(scheduled),
+                ) if change.is_none() && scheduled.delay == 0 => {
+                    change = Some(scheduled);
+                }
+                header::DigestItemRef::GrandpaConsensus(
+                    header::GrandpaConsensusLogRef::ScheduledChange(_)
+                    | header::GrandpaConsensusLogRef::ForcedChange { .. },
+                ) => return None,
+                _ => {}
+            }
+        }
+        let mut voters = alloc::collections::BTreeSet::new();
+        if !change?
+            .next_authorities
+            .into_iter()
+            .all(|voter| voter.weight.get() == 1 && voters.insert(voter.public_key))
+            || voters.len() != 44
+        {
+            return None;
+        }
+        Some(next)
+    }
+
+    pub(crate) fn contains_single_voter<'a>(
+        authorities: impl Iterator<Item = &'a [u8]> + Clone,
+        signer: &[u8; 32],
+    ) -> bool {
+        authorities.clone().count() == 44 && authorities.into_iter().any(|key| key == signer)
+    }
+
+    /// 单签只接受有效名册中的一票，且直接投给证明目标。
+    pub(crate) fn justification_voter<'a, 'b>(
+        self,
+        justification: &GrandpaJustificationRef<'a>,
+        authorities: impl Iterator<Item = &'b [u8]> + Clone,
+    ) -> Result<Option<&'a [u8]>, ()> {
+        if self != Self::Single {
+            return Ok(None);
+        }
+        let mut precommits = justification.precommits.iter();
+        let vote = precommits.next().ok_or(())?;
+        if precommits.next().is_some()
+            || vote.target_hash != justification.target_hash
+            || vote.target_number != justification.target_number
+            || justification.votes_ancestries.len() != 0
+            || !Self::contains_single_voter(authorities, vote.authority_public_key)
+        {
+            return Err(());
+        }
+        Ok(Some(vote.authority_public_key))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod grandpa_fixture {
+    use super::*;
+    use alloc::vec;
+    use ed25519_zebra::{SigningKey, VerificationKeyBytes};
+
+    pub(crate) const LEGACY: usize = 44;
+    pub(crate) const ROUND: u64 = 1;
+
+    pub(crate) struct Fixture {
+        keys: [SigningKey; 45],
+        pub(crate) genesis: ValidChainInformation,
+    }
+
+    impl Fixture {
+        pub(crate) fn new() -> Self {
+            let keys = core::array::from_fn(|index| SigningKey::from([index as u8; 32]));
+            let genesis = ChainInformation {
+                finalized_block_header: Box::new(header::Header {
+                    parent_hash: [0; 32],
+                    number: 0,
+                    state_root: [0; 32],
+                    extrinsics_root: [0; 32],
+                    digest: header::DigestRef::empty().into(),
+                }),
+                consensus: ChainInformationConsensus::Pow,
+                finality: ChainInformationFinality::Grandpa {
+                    after_finalized_block_authorities_set_id: 0,
+                    finalized_triggered_authorities: vec![Self::authority(&keys[LEGACY])],
+                    finalized_scheduled_change: None,
+                },
+            }
+            .try_into()
+            .unwrap();
+            Self { keys, genesis }
+        }
+
+        fn authority(key: &SigningKey) -> header::GrandpaAuthority {
+            header::GrandpaAuthority {
+                public_key: VerificationKeyBytes::from(key).into(),
+                weight: NonZero::new(1).unwrap(),
+            }
+        }
+
+        pub(crate) fn block(
+            &self,
+            parent: &header::Header,
+            markers: &[u8],
+            delay: Option<u64>,
+        ) -> header::Header {
+            let mut logs = Vec::new();
+            if let Some(delay) = delay {
+                logs.push(header::DigestItem::GrandpaConsensus(
+                    header::GrandpaConsensusLog::ScheduledChange(header::GrandpaScheduledChange {
+                        next_authorities: self.keys[..44].iter().map(Self::authority).collect(),
+                        delay,
+                    }),
+                ));
+            }
+            logs.extend(
+                markers
+                    .iter()
+                    .map(|rule| header::DigestItem::UnknownConsensus {
+                        engine: *b"CCFN",
+                        opaque: vec![*rule],
+                    }),
+            );
+            logs.push(header::DigestItem::PowSeal(vec![0; 72]));
+            header::Header {
+                parent_hash: parent.hash(4),
+                number: parent.number + 1,
+                state_root: [0; 32],
+                extrinsics_root: [0; 32],
+                digest: header::DigestRef::from_slice(&logs).unwrap().into(),
+            }
+        }
+
+        fn vote_target(block: &header::Header) -> [u8; 36] {
+            let mut encoded = [0; 36];
+            encoded[..32].copy_from_slice(&block.hash(4));
+            encoded[32..].copy_from_slice(&(block.number as u32).to_le_bytes());
+            encoded
+        }
+
+        fn signatures(&self, target: &[u8; 36], set_id: u64, voters: &[usize]) -> Vec<[u8; 96]> {
+            let mut payload = vec![1];
+            payload.extend_from_slice(target);
+            payload.extend_from_slice(&ROUND.to_le_bytes());
+            payload.extend_from_slice(&set_id.to_le_bytes());
+            voters
+                .iter()
+                .map(|&index| {
+                    let mut encoded = [0; 96];
+                    let key = &self.keys[index];
+                    encoded[..64].copy_from_slice(&key.sign(&payload).to_bytes());
+                    encoded[64..].copy_from_slice(&Self::authority(key).public_key);
+                    encoded
+                })
+                .collect()
+        }
+
+        pub(crate) fn justification(
+            &self,
+            block: &header::Header,
+            vote: &header::Header,
+            set_id: u64,
+            voters: &[usize],
+        ) -> Vec<u8> {
+            let mut proof = ROUND.to_le_bytes().to_vec();
+            proof.extend_from_slice(&Self::vote_target(block));
+            proof.push((voters.len() as u8) << 2);
+            let target = Self::vote_target(vote);
+            for signed in self.signatures(&target, set_id, voters) {
+                proof.extend_from_slice(&target);
+                proof.extend_from_slice(&signed);
+            }
+            proof.push(0); // 无投票祖先区块。
+            proof
+        }
+
+        pub(crate) fn commit(
+            &self,
+            block: &header::Header,
+            set_id: u64,
+            voters: &[usize],
+        ) -> Vec<u8> {
+            let mut commit = ROUND.to_le_bytes().to_vec();
+            commit.extend_from_slice(&set_id.to_le_bytes());
+            let target = Self::vote_target(block);
+            commit.extend_from_slice(&target);
+            commit.push((voters.len() as u8) << 2);
+            for _ in voters {
+                commit.extend_from_slice(&target);
+            }
+            commit.push((voters.len() as u8) << 2);
+            for signed in self.signatures(&target, set_id, voters) {
+                commit.extend_from_slice(&signed);
+            }
+            commit
+        }
     }
 }
 
