@@ -29,7 +29,7 @@
 
 ## 构建与验收
 
-将 `citizenchain` 检出到与本仓同级的目录。使用 Rust 1.97.1 运行目标平台的核心回归，例如 `CARGO_TARGET_DIR="$(mktemp -d)" cargo +1.97.1 test --locked --manifest-path core/Cargo.toml --lib`。完整原生包由目标平台的工作流构建。各工作流在对应系统或工具链核验交付物，并生成独立的带摘要发布包。
+将 `citizenchain` 检出到与本仓同级的目录。核心回归读取公民链 `runtime/genesis/gold/` 的签名域和调用金标。Android、iOS 自动化按各自工作流声明检出对应的公民链提交。使用 Rust 1.97.1 运行目标平台的核心回归，例如 `CARGO_TARGET_DIR="$(mktemp -d)" cargo +1.97.1 test --locked --manifest-path core/Cargo.toml --lib`。完整原生包由目标平台的工作流构建。各工作流在对应系统或工具链核验交付物，并生成独立的带摘要发布包。
 
 选择目标平台和架构的正式版，并校验发布包摘要。桌面应用把 `chains/` 目录作为原生宿主配置的链规目录。Linux ARM64 使用系统 SQLite、OpenSSL、TPM2、GLib、GTK 和 GStreamer。Android 将发布包的 `maven/` 配为 Gradle 仓库，依赖 `org.citizen.sdk:citizensdk:<版本>`。Apple 应用直接链接对应平台的 XCFramework。
 

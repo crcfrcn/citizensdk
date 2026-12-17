@@ -3169,11 +3169,9 @@ pub mod engine {
             })
         }
 
-        /// 启动前恢复公开轻节点快照；异链快照仅以精确 revision CAS 作废后重新同步。
-        /// 同链快照沿用显式导入的验证、收据及单向失败规则；不触及钱包或历史数据。
-        /// Restore the public light-client snapshot before startup. Invalidate a
-        /// foreign-chain snapshot with an exact revision CAS and synchronize anew.
-        /// Matching snapshots retain explicit-import validation and failure rules.
+        /// 启动前恢复公开轻节点快照。异链快照和缺少 GRANDPA 规则的旧快照按精确修订号作废。
+        /// Restore the public light-client snapshot before startup. Invalidate foreign-chain
+        /// snapshots and snapshots missing their GRANDPA rule at the exact stored revision.
         pub fn restore_state_from_store(&self) -> EngineFuture<'_, Option<StateImportReceipt>> {
             Box::pin(async move {
                 let store = Arc::clone(self.chain_database().ok_or_else(|| {
@@ -3195,7 +3193,23 @@ pub mod engine {
                     }
                     return Ok(None);
                 };
-                if imported.identity() != &self.network()?.identity {
+                let network = self.network()?;
+                let foreign = imported.identity() != network.identity();
+                #[cfg(feature = "chain")]
+                let requires_grandpa_resync = !foreign
+                    && imported.finalized().number() != 0
+                    && smoldot_light::database_requires_grandpa_resync(
+                        imported.database(),
+                        usize::from(network.block_number_bytes),
+                        network.identity().genesis_hash().into_bytes(),
+                        (imported.finalized().number(), imported.finalized().hash().into_bytes()),
+                    );
+                #[cfg(not(feature = "chain"))]
+                let requires_grandpa_resync = false;
+                if foreign || requires_grandpa_resync {
+                    if requires_grandpa_resync {
+                        validate_persisted_chain_state(network.identity(), &stored)?;
+                    }
                     let mut reservation = {
                         let mut state = self.state.lock().map_err(|_| EngineError::StatePoisoned)?;
                         if state.lifecycle != EngineLifecycle::Created
@@ -3203,10 +3217,10 @@ pub mod engine {
                             || state.provisional_import.is_some()
                         {
                             return Err(lifecycle_error(
-                                "foreign state reset requires a never-imported, never-started Engine",
+                                "public snapshot reset requires a never-imported, never-started Engine",
                             ));
                         }
-                        require_no_inflight_history_operations(&state, "foreign state reset")?;
+                        require_no_inflight_history_operations(&state, "public snapshot reset")?;
                         state.generation = next_generation(state.generation)?;
                         state.lifecycle = EngineLifecycle::ImportingState;
                         StateImportReservation::new(Arc::clone(&self.state), state.generation)
@@ -12727,6 +12741,8 @@ pub mod chain {
             pub(crate) cc58_prefix:u16,
             pub(crate) token_symbol:String,
             pub(crate) token_decimals:u8,
+            #[cfg(feature = "chain")]
+            pub(crate) block_number_bytes: u8,
 
             properties:serde_json::Map<String,Value>,
         }
@@ -12849,6 +12865,10 @@ pub mod chain {
                 country_code:country.into(),
                 identity:ChainIdentity::try_new(id,protocol,Hash32::from_bytes(hash)).map_err(FfiError::from)?,
                 cc58_prefix:prefix,token_symbol:symbol,token_decimals:decimals,
+                #[cfg(feature = "chain")]
+                block_number_bytes: v["blockNumberBytes"].as_u64()
+                    .and_then(|bytes| u8::try_from(bytes).ok())
+                    .unwrap_or(4),
 
                 properties:p.clone(),
             };
@@ -32865,6 +32885,81 @@ mod test_engine {
 
         start_engine(&engine);
         assert_eq!(engine.lifecycle(), Ok(EngineLifecycle::Running));
+    }
+
+    #[test]
+    fn grandpa_snapshot_cold_start_rebuilds_only_a_snapshot_missing_the_rule() {
+        use citizensdk::chain::client::{SmoldotProviderConfig, SmoldotVerifiedChainClient};
+        use smoldot::chain::chain_information::{ChainInformation, ValidChainInformation};
+        use smoldot::database::finalized_serialize::encode_chain;
+        use smoldot::header::{DigestRef, Header};
+
+        let assets = citizensdk::chain::assets::network("CN").unwrap();
+        let genesis_hash = assets.config.identity().genesis_hash();
+        let mut spec: serde_json::Value = serde_json::from_str(&assets.chain_spec).unwrap();
+        spec["bootNodes"] = serde_json::json!([]);
+        let spec = spec.to_string();
+        let chain_spec = smoldot::chain_spec::ChainSpec::from_json_bytes(spec.as_bytes()).unwrap();
+        let block_number_bytes = usize::from(chain_spec.block_number_bytes());
+        let genesis = chain_spec.light_sync_state().unwrap().to_chain_information().unwrap();
+        let mut chain: ChainInformation = genesis.into();
+        chain.finalized_block_header = Box::new(Header {
+            parent_hash: genesis_hash.into_bytes(),
+            number: 1,
+            state_root: [1; 32],
+            extrinsics_root: [2; 32],
+            digest: DigestRef::empty().into(),
+        });
+        let finalized = FinalizedBlockRef::from_parts(
+            Hash32::from_bytes(chain.finalized_block_header.hash(block_number_bytes)),
+            1,
+        );
+        let chain = ValidChainInformation::try_from(chain).unwrap();
+        let current: serde_json::Value =
+            serde_json::from_str(&encode_chain(&chain, block_number_bytes)).unwrap();
+        let mut old = current.clone();
+        assert!(old.as_object_mut().unwrap().remove("grandpa_finality_rule").is_some());
+        let mut invalid = current.clone();
+        invalid["grandpa_finality_rule"] = 255.into();
+
+        for (chain, expected_anchor) in [
+            (old, Some(FinalizedBlockRef::from_parts(genesis_hash, 0))),
+            (current, Some(finalized)),
+            (invalid, None),
+        ] {
+            let snapshot = ExportedChainState::try_new(
+                assets.config.identity().clone(),
+                CHAIN_STATE_FORMAT_VERSION,
+                finalized,
+                serde_json::to_vec(&serde_json::json!({
+                    "genesisHash": hex::encode(genesis_hash.as_bytes()),
+                    "chain": chain,
+                    "nodes": {},
+                })).unwrap(),
+            ).unwrap();
+            let store = Arc::new(FakeChainDatabase::new(Some(snapshot.clone()), StoreFailure::None));
+            let config = SmoldotProviderConfig::try_new(assets.config.clone(), spec.clone(), "test", "1").unwrap();
+            let provider = SmoldotVerifiedChainClient::new(config).unwrap();
+            let engine = CitizenEngine::new(
+                Some(assets.config.clone()), Some(provider.clone()), None, Some(store.clone()),
+                None, None, None, None,
+            );
+            let restored = provider.drive(engine.restore_state_from_store()).unwrap().unwrap();
+            let retained = expected_anchor != Some(FinalizedBlockRef::from_parts(genesis_hash, 0));
+            assert_eq!(restored.map(|receipt| receipt.finalized()), retained.then_some(finalized));
+            assert_eq!(store.snapshot(), ChainDatabaseSnapshot::new(1, retained.then_some(snapshot)));
+            engine.begin_provider_start().unwrap();
+            let result = provider.drive(provider.start()).unwrap();
+            if let Some(anchor) = expected_anchor {
+                result.unwrap();
+                assert_eq!(provider.drive(engine.complete_provider_start()).unwrap().unwrap(), anchor);
+                provider.stop().unwrap();
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.code(), ContractErrorCode::Integrity);
+                assert_eq!(error.message(), "smoldot 未从导入数据库的准确 finalized 锚启动");
+            }
+        }
     }
 
     #[test]

@@ -108,6 +108,7 @@ use smoldot::{
 };
 
 mod database;
+pub use database::database_requires_grandpa_resync;
 mod json_rpc_service;
 mod runtime_service;
 mod sync_service;

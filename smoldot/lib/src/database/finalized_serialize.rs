@@ -108,6 +108,19 @@ pub struct Decoded {
 #[display("{_0}")]
 pub struct CorruptedError(CorruptedErrorInner);
 
+impl CorruptedError {
+    /// Returns the height and hash of a snapshot rejected for a missing GRANDPA rule.
+    pub fn missing_grandpa_rule_anchor(&self) -> Option<(u64, [u8; 32])> {
+        match &self.0 {
+            CorruptedErrorInner::Deserialize(defs::DeserializeError::MissingGrandpaFinalityRule(
+                height,
+                hash,
+            )) => Some((*height, *hash)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, derive_more::Display, derive_more::Error)]
 enum CorruptedErrorInner {
     #[display("{_0}")]

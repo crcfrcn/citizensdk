@@ -166,6 +166,26 @@ pub async fn encode_database<TPlat: platform::PlatformRef>(
     }
 }
 
+/// Identifies a matching snapshot that needs to be rebuilt from the trusted chain spec.
+pub fn database_requires_grandpa_resync(
+    encoded: &[u8],
+    block_number_bytes: usize,
+    genesis_hash: [u8; 32],
+    finalized: (u64, [u8; 32]),
+) -> bool {
+    let Ok(database) = serde_json::from_slice::<SerdeDatabase>(encoded) else {
+        return false;
+    };
+    if database.genesis_hash != hex::encode(genesis_hash) {
+        return false;
+    }
+    database
+        .chain
+        .and_then(|chain| finalized_serialize::decode_chain(chain.get(), block_number_bytes).err())
+        .and_then(|error| error.missing_grandpa_rule_anchor())
+        == Some(finalized)
+}
+
 /// Tries to decode the given database.
 ///
 /// An error is returned if the data is in an invalid format.

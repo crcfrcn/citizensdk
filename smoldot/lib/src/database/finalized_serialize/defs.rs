@@ -32,6 +32,8 @@ pub(super) enum DeserializeError {
     ConsensusAlgorithmsMismatch,
     /// Some Babe-related information is missing.
     MissingBabeInformation,
+    #[display("Missing GRANDPA finality rule at block {_0}")]
+    MissingGrandpaFinalityRule(u64, [u8; 32]),
     InvalidGrandpaFinalityRule,
 }
 
@@ -289,6 +291,12 @@ impl SerializedChainInformationV2 {
             (None, None) => GrandpaFinalityRule::Standard,
             (Some(_), None) if finalized_block_header.number == 0 => GrandpaFinalityRule::Standard,
             // 快照缺少非零高度的规则时，从安装包的信任锚重新同步。
+            (Some(_), None) => {
+                return Err(DeserializeError::MissingGrandpaFinalityRule(
+                    finalized_block_header.number,
+                    header::hash_from_scale_encoded_header(&self.finalized_block_header),
+                ));
+            }
             _ => return Err(DeserializeError::InvalidGrandpaFinalityRule),
         };
         let chain_information = chain_information::ChainInformation {
