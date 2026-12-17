@@ -11,7 +11,7 @@ env:
   SDK_NAME: Android
   SDK_DIR: android
   SDK_KEY: android
-  CHAIN_COMMIT: 6a4081c58a4582ed0e93c6077a83a87c73b88c6d
+  CHAIN_COMMIT: f61dc1d2f8ea510c22ebee9b0c3b83a608895790
   PYTHON: python3
 jobs:
   release:
