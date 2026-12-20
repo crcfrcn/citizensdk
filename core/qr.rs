@@ -1124,6 +1124,7 @@ fn institution_approval_domain(action: u16) -> Option<&'static [u8]> {
         QR_ACTION_CITY_REGISTRY_APPROVAL => Some(CITY_REGISTRY_APPOINTMENT_DOMAIN),
         QR_ACTION_SYSTEM_APPOINTMENT_APPROVAL => Some(SYSTEM_APPOINTMENT_DOMAIN),
         QR_ACTION_GRANDPA_KEY_APPROVAL => Some(GRANDPA_KEY_APPROVAL_DOMAIN),
+        QR_ACTION_SELF_REGISTRATION_APPROVAL => Some(SELF_REGISTRATION_APPROVAL_DOMAIN),
         _ => None,
     }
 }
@@ -2036,6 +2037,54 @@ mod tests {
     }
 
     #[test]
+    fn self_registration_approval_matches_runtime_golden_digest() {
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../citizenchain/runtime/genesis/gold/call.json"
+        )).unwrap();
+        for name in ["self_registration_approval", "self_registration_approval_minimum"] {
+            let vector = &fixtures[name];
+            let bytes = |key: &str| ::hex::decode(vector[key].as_str().unwrap().trim_start_matches("0x")).unwrap();
+            let request = SignRequest {
+                request_id: "self-approval-golden-fixture".into(),
+                action: qr_protocol::sign::QR_ACTION_SELF_REGISTRATION_APPROVAL,
+                signer_account_id: Some(AccountId32::from_bytes([0xa1; 32])), algorithm_hint: 0,
+                review_payload: bytes("expected_payload_hex"), expires_at: 2_000_000_000,
+            };
+            let QrCode::SignRequest(parsed) = parse_at(&request.encode().unwrap(), request.expires_at - 1).unwrap()
+                else { panic!("self-registration approval request") };
+            assert_eq!(parsed.signing_message().unwrap(), bytes("expected_digest_hex"));
+        }
+    }
+
+    #[cfg(feature = "chain")]
+    #[test]
+    fn self_registration_approval_reviews_a_two_administrator_roster() {
+        use crate::chain::{AccountId32, FinalizedBlockRef, Hash32, RuntimeContext, RuntimeVersion};
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../citizenchain/runtime/genesis/gold/call.json"
+        )).unwrap();
+        let mut payload = ::hex::decode(fixtures["self_registration_approval_minimum"]["expected_payload_hex"]
+            .as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let network = crate::chain::assets::network("CN").unwrap();
+        let identity = network.config.identity();
+        payload[..32].copy_from_slice(identity.genesis_hash().as_bytes());
+        let finalized = FinalizedBlockRef::from_parts(Hash32::from_bytes([0x33; 32]), 77);
+        let fixture: serde_json::Value = serde_json::from_str(crate::fixtures::FIXTURE_MLDSA_JSON).unwrap();
+        let metadata = ::hex::decode(fixture["metadata"].as_str().unwrap().trim_start_matches("0x")).unwrap();
+        let context = RuntimeContext::try_new(finalized.verified(), RuntimeVersion::new(0, 0), metadata).unwrap();
+        let request = SignRequest {
+            request_id: "self-registration-review-fixture".into(),
+            action: qr_protocol::sign::QR_ACTION_SELF_REGISTRATION_APPROVAL,
+            signer_account_id: Some(AccountId32::from_bytes([0xa1; 32])), algorithm_hint: 0,
+            review_payload: payload, expires_at: 2_000_000_000,
+        };
+        let review = review::decode_review(&identity, finalized, &context, request).unwrap();
+        assert_eq!(review.call_name(), "self_registration_approval");
+        assert!(review.call_arguments().contains("CN220-CTZN2-198805200-2026"));
+        assert!(review.call_arguments().contains("CN951-CTZN1-539598435-2026"));
+    }
+
+    #[test]
     fn manage_approvals_match_runtime_golden_digests() {
         let fixtures: serde_json::Value = serde_json::from_str(include_str!(
             "../../citizenchain/runtime/genesis/gold/call.json"
@@ -2410,6 +2459,62 @@ pub mod review {
                 return Err(decode("配置 CID 或岗位码无效"));
             }
             String::from_utf8(bytes).map_err(|_| decode("配置 CID 或岗位码无效"))
+        }
+        if request.action == qr_protocol::sign::QR_ACTION_SELF_REGISTRATION_APPROVAL {
+            fn name(input: &mut &[u8]) -> Result<String, EngineError> {
+                let before = *input;
+                let bytes = Vec::<u8>::decode(input).map_err(|_| decode("机构或法定代表人姓名无效"))?;
+                if !(1..=128).contains(&bytes.len()) || bytes.encode() != before[..before.len() - input.len()] {
+                    return Err(decode("机构或法定代表人姓名无效"));
+                }
+                let text = String::from_utf8(bytes).map_err(|_| decode("机构或法定代表人姓名无效"))?;
+                if text.trim() != text || text.chars().any(char::is_control) {
+                    return Err(decode("机构或法定代表人姓名无效"));
+                }
+                Ok(text)
+            }
+            let cid = identifier(&mut rest)?;
+            let names = (0..6).map(|_| name(&mut rest)).collect::<Result<Vec<_>, _>>()?;
+            let parent = match u8::decode(&mut rest).map_err(|_| decode("上级法人标记缺失"))? {
+                0 => None, 1 => Some(identifier(&mut rest)?),
+                _ => return Err(decode("上级法人标记无效")),
+            };
+            let family = name(&mut rest)?;
+            let given = name(&mut rest)?;
+            let representative = identifier(&mut rest)?;
+            let _wallet = <[u8; 32]>::decode(&mut rest).map_err(|_| decode("法定代表人签名钱包缺失"))?;
+            let deadline = u64::decode(&mut rest).map_err(|_| decode("登记签名期限缺失"))?;
+            let count = Compact::<u32>::decode(&mut rest).map_err(|_| decode("系统管理员名单无效"))?.0;
+            if !(qr_protocol::sign::MIN_INSTITUTION_ADMINISTRATORS..=1989).contains(&(count as usize)) {
+                return Err(decode("系统管理员人数无效"));
+            }
+            let mut roster = Vec::with_capacity(count as usize);
+            let mut people = std::collections::BTreeSet::new();
+            for _ in 0..count {
+                let person = identifier(&mut rest)?;
+                let wallet = <[u8; 32]>::decode(&mut rest).map_err(|_| decode("系统管理员钱包无效"))?;
+                if !people.insert(person.clone()) {
+                    return Err(decode("系统管理员 CID 重复"));
+                }
+                roster.push((person, wallet));
+            }
+            let index = u32::decode(&mut rest).map_err(|_| decode("系统管理员席位缺失"))?;
+            let (person, wallet) = roster.get(index as usize).ok_or_else(|| decode("系统管理员席位无效"))?;
+            if !rest.is_empty() || deadline != request.expires_at || deadline <= super::SystemQrClock.now_epoch_seconds()
+                || request.require_signer().map_err(|_| decode("系统管理员钱包缺失"))?.as_bytes() != wallet
+                || cid.split('-').nth(1).is_some_and(|part| part.starts_with("UNIN")) != parent.is_some()
+            {
+                return Err(decode("自主注册签署账户、机构或期限无效"));
+            }
+            let reviewers = roster.iter().map(|(cid, _)| cid.as_str()).collect::<Vec<_>>().join("、");
+            return Ok(QrReview {
+                request, metadata_digest: Sha256::digest(context.metadata()).into(), pallet_name: "PrivateEntity".into(),
+                call_name: "self_registration_approval".into(),
+                call_arguments: visible_review_text(&format!("{} {cid} 法定代表人 {family}{given} {representative} 系统管理员 {person} 名单 {reviewers} 截止 {deadline}", names[0])),
+                genesis_hash: identity.genesis_hash(), spec_version: context.version().spec_version(),
+                transaction_version: context.version().transaction_version(), era: "self_registration_approval".into(),
+                nonce: 0, tip: 0, block_hash: identity.genesis_hash(), mortal_birth: None,
+            });
         }
         if request.action == qr_protocol::sign::QR_ACTION_GRANDPA_KEY_APPROVAL {
             let cid = identifier(&mut rest)?;

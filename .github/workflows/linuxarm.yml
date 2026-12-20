@@ -227,9 +227,9 @@ jobs:
                   return hashlib.file_digest(handle, "sha256").hexdigest()
 
           lock = Path("core/Cargo.lock")
-          cc58 = re.search(r'\[\[package\]\]\nname = "cc58"\nversion = "([^"]+)"\nsource = "[^"]+#([a-f0-9]{40})"', lock.read_text(encoding="utf-8"))
+          cc58 = re.search(r'\[\[package\]\]\nname = "cc58"\nversion = "([^"]+)"\nsource = "git\+https://github\.com/crcfrcn/citizenchain\.git\?rev=([a-f0-9]{40})#\2"', lock.read_text(encoding="utf-8"))
           if cc58 is None:
-              raise ValueError("CC58 is missing from the platform lock")
+              raise ValueError("CC58 is not pinned to CitizenChain in the platform lock")
           receipt = dist / f"{stem}.json"
           receipt.write_text(json.dumps({
               "product_id": "citizensdk",
@@ -239,7 +239,7 @@ jobs:
               "producer_run_id": int(os.environ["GITHUB_RUN_ID"]),
               "producer_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
               "dependencies": {
-                  "cc58": {"version": cc58[1], "tag": "v" + cc58[1], "commit": cc58[2], "lock_sha256": digest(lock)},
+                  "cc58": {"repository": "crcfrcn/citizenchain", "path": "cc58", "version": cc58[1], "commit": cc58[2], "lock_sha256": digest(lock)},
                   "citizenchain": {"commit": os.environ["CHAIN_COMMIT"]},
               },
               "assets": [{"name": archive.name, "sha256": digest(archive)}],

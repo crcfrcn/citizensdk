@@ -1208,10 +1208,10 @@ citizensdk_reorder_wallet_accounts(
     citizensdk_handle_t handle, uint64_t expected_revision,
     const citizensdk_account_id_t *account_ids, uint32_t account_count,
     citizensdk_request_id_t *out_request_id);
-/* 独立于产品的签名。有效负载/域是不透明的位元组；操作是 仅由QR_V1携带，永远不会被Core解释或允许列出。 足够的 持久钱包目录选择热库签名或冷外部 会议。 TTL是1..300秒。 / Product-independent signing. payload/domain are opaque bytes; action is
+/* 独立于产品的签名。载荷和域是不透明字节，动作由 QR_V1 携带。持久钱包目录选择热签或冷签会话。有效期为 1 到 600 秒。 / Product-independent signing. payload/domain are opaque bytes; action is
  * carried only by QR_V1 and is never interpreted or allowlisted by Core. The
  * persisted wallet catalog selects hot Vault signing or a cold external
- * session. TTL is 1..300 seconds. */
+ * session. TTL is 1..600 seconds. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_begin_signing(
     citizensdk_handle_t handle, const citizensdk_account_id_t *account_id,
     citizensdk_bytes_view_t payload, citizensdk_signing_transform_t transform,

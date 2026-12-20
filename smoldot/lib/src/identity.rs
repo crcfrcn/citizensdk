@@ -37,7 +37,7 @@
 //! blockchain than the one the address was generated for.
 //!
 //! A registry of existing network identifiers can be found
-//! [here](https://github.com/crcfrcn/cc58).
+//! [here](https://github.com/crcfrcn/citizenchain/tree/main/cc58).
 //!
 //! The checksum is verified when the human-readable format is turned into a public key. Its
 //! presence guarantees that simple copying mistakes will be caught.
