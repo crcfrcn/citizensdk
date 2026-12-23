@@ -147,6 +147,21 @@ pub mod session {
                     "二维码签名期限超出协议允许范围",
                 ));
             }
+            let login = crate::sign::offbank_login(action, &review_payload, signer_account_id.as_bytes(), now)
+                .map_err(|reason| QrError::new(QrErrorCode::InvalidField, reason))?;
+            // 转交冷钱包时不得因创建会话跨秒而延长已签入的提交期限。
+            if crate::sign::is_mandate(action) {
+                let scope = crate::sign::mandate_scope(action, &review_payload)
+                    .map_err(|reason| QrError::new(QrErrorCode::InvalidField, reason))?;
+                let prefix = qr_protocol::sign::binary_domain_prefix(scope.tag);
+                if signer_account_id.as_bytes() != &scope.signer
+                    || expires_at > scope.deadline / 1000
+                    || scope.deadline / 1000 > now.saturating_add(qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS)
+                    || transform != SigningTransform::Blake2Domain(prefix.to_vec())
+                {
+                    return Err(QrError::new(QrErrorCode::InvalidField, "授权账户、期限或签名域不符"));
+                }
+            }
             self.sessions
                 .retain(|_, session| session.request.expires_at > now);
             if self.sessions.len() >= MAX_ACTIVE_SESSIONS {
@@ -155,7 +170,14 @@ pub mod session {
                     "同一实例的有效二维码签名会话超过上限",
                 ));
             }
-            let request_id = crate::qr::new_request_id("")?;
+            let (request_id, expires_at, review_payload) = if let Some((id, system, expiry)) = login {
+                if expiry > expires_at || transform != SigningTransform::Raw || self.sessions.contains_key(id) {
+                    return Err(QrError::new(QrErrorCode::InvalidField, "银行登录请求重复或期限不符"));
+                }
+                (id.to_owned(), expiry, system.as_bytes().to_vec())
+            } else {
+                (crate::qr::new_request_id("")?, expires_at, review_payload)
+            };
             let request = SignRequest {
                 algorithm_hint: 0,
                 request_id: request_id.clone(),
@@ -218,9 +240,10 @@ pub mod session {
                 return Err(QrError::new(QrErrorCode::InvalidSignature, "签名算法与原请求不一致"));
             }
             let signer_account_id = response.signer_account_id;
+            let login = request.offbank_login_message()?;
             let message = crate::sign::signing_message_for_account(
                 signer_account_id,
-                &request.review_payload,
+                login.as_deref().unwrap_or(&request.review_payload),
                 &session.transform,
                 response.signature.algorithm(),
             )
@@ -333,6 +356,73 @@ pub mod session {
             signature[0] ^= 1;
             value.signature = AccountSignature::from_bytes(signature);
             value
+        }
+
+        #[test]
+        fn offbank_login_preserves_challenge_and_verifies_original_message() {
+            let mut store = QrSessionStore::new(FixedClock(10));
+            let wallet = account();
+            let system = format!("offbank/0x{}/GD001-SFGF3-665544817-2026", "11".repeat(32));
+            let id = "ab".repeat(32);
+            let message = qr_protocol::sign::offbank_login_message(&id, &system, 40000,
+                &crate::qr::hex(wallet.as_bytes())).unwrap();
+            let req = store.create_with_transform(qr_protocol::sign::QR_ACTION_LOGIN, wallet,
+                message.clone(), SigningTransform::Raw, 31).unwrap();
+            assert_eq!(req.request_id, id);
+            assert_eq!(req.expires_at, 40);
+            assert_eq!(req.review_payload, system.as_bytes());
+            assert_eq!(req.signing_message().unwrap(), message);
+            let signed = response(&req);
+            assert!(store.verify_and_consume_response(&signed).is_ok());
+            assert!(store.verify_and_consume_response(&signed).is_err());
+        }
+
+        #[test]
+        fn malformed_funding_actions_cannot_use_generic_qr_signing() {
+            let mut store = QrSessionStore::new(FixedClock(10));
+            let login = qr_protocol::sign::QR_ACTION_LOGIN;
+            for (action, payload) in [
+                (35, vec![0; 32]),
+                (login, b"offbank/unknown/offbank".to_vec()),
+                (login, b"QR_V1|2|id|offbank/unknown/offbank|40|wallet".to_vec()),
+            ] {
+                assert!(store.create_with_transform(action, account(), payload,
+                    SigningTransform::Raw, 30).is_err());
+            }
+            assert!(store.create_with_transform(login, account(), b"onstate".to_vec(),
+                SigningTransform::Raw, 30).is_ok());
+        }
+
+        #[cfg(feature = "chain")]
+        #[test]
+        fn mandate_qr_binds_signer_domain_and_exact_deadline() {
+            use qr_protocol::sign::*;
+            use subxt_core::ext::codec::Encode;
+            let mut store = QrSessionStore::new(FixedClock(10));
+            let signer = account();
+            let data = mandate::Cancellation {
+                genesis_hash: [1; 32],
+                offbank_cid: b"GD001-SFGF3-665544817-2026".to_vec(),
+                payer_account_id: *signer.as_bytes(),
+                authorization_id: [2; 32],
+                valid_until_ms: 40_999,
+            };
+            let action = QR_ACTION_CITIZENPAY_CANCEL;
+            let correct = SigningTransform::Blake2Domain(binary_domain_prefix(OP_SIGN_CITIZENPAY_CANCEL).to_vec());
+            let wrong = SigningTransform::Blake2Domain(binary_domain_prefix(OP_SIGN_CITIZENPAY_AUTHORIZE).to_vec());
+            assert!(store.create_with_transform(action, signer, data.encode(), wrong, 30).is_err());
+            assert!(store.create_with_transform(action, signer, data.encode(), correct.clone(), 31).is_err());
+            assert!(store.create_with_transform(action, AccountId32::from_bytes([0; 32]),
+                data.encode(), correct.clone(), 30).is_err());
+            let req = store.create_with_transform(action, signer, data.encode(), correct, 30).unwrap();
+            let answer = SignResponse {
+                current_account: None, request_id: req.request_id, expires_at: req.expires_at,
+                signer_account_id: signer,
+                signature: crate::sign::sign(&SecretBuffer::try_new(vec![7; 32]).unwrap(),
+                    &data.digest()).unwrap().into(),
+            };
+            assert!(store.verify_and_consume_response(&answer).is_ok());
+            assert!(store.verify_and_consume_response(&answer).is_err());
         }
 
         #[test]
@@ -666,7 +756,7 @@ pub struct UserTransferCode {
     pub amount: String,
     pub symbol: String,
     pub memo: String,
-    pub bank_cid_number: String,
+    pub offbank_cid_number: String,
 }
 
 /// 宿主用途不是wire码型；唯一允许集在Core，语言绑定只投影位图。 / The host is not a wire code type; the only thing allowed to be set in Core, and the language binding only projects the bitmap.
@@ -711,6 +801,7 @@ pub enum QrCode {
     UserContact(UserContactCode),
     UserTransfer(UserTransferCode),
     AccountId(AccountIdCode),
+    PayAccount { genesis: String, cid: String, account: String, subject: &'static str },
 }
 
 /// 生产解析只使用 SDK 时钟；测试钟不会进入 FFI 或平台调用合同。 / Production analysis only uses the SDK clock; the test clock will not enter the FFI or platform call contract.
@@ -750,6 +841,28 @@ pub(crate) fn parse_at(raw: &str, now_epoch_seconds: u64) -> QrResult<QrCode> {
         3 => parse_user_contact(envelope),
         4 => parse_user_transfer(envelope, now_epoch_seconds),
         5 => parse_account_id(envelope),
+        8 => {
+            exact_keys(envelope, &["p", "k", "b"])?;
+            let body = object(field(envelope, "b")?, "公民付账户码缺少主体")?;
+            exact_keys(body, &["g", "c", "n", "s"])?;
+            let cid = string(body, "c")?;
+            validate_cid(cid)?;
+            let subject = match unsigned(body, "s")? {
+                0 => "institution",
+                1 => "person",
+                _ => return Err(invalid_field("公民付主体类型无效")),
+            };
+            let genesis = string(body, "g")?;
+            let account = string(body, "n")?;
+            for text in [genesis, account] {
+                if parse_account_text(text)?.to_string() != text {
+                    return Err(invalid_field("公民付账户码格式无效"));
+                }
+            }
+            Ok(QrCode::PayAccount {
+                genesis: genesis.into(), cid: cid.into(), account: account.into(), subject,
+            })
+        }
         _ => Err(QrError::new(
             QrErrorCode::UnsupportedKind,
             "CitizenSDK 不处理该二维码类型",
@@ -874,7 +987,7 @@ pub fn encode_document(input_json: &str) -> QrResult<Value> {
                     "amount",
                     "symbol",
                     "memo",
-                    "bank_cid_number",
+                    "offbank_cid_number",
                 ],
             )?;
             QrCode::UserTransfer(UserTransferCode {
@@ -884,7 +997,7 @@ pub fn encode_document(input_json: &str) -> QrResult<Value> {
                 amount: string(fields, "amount")?.to_owned(),
                 symbol: string(fields, "symbol")?.to_owned(),
                 memo: string(fields, "memo")?.to_owned(),
-                bank_cid_number: string(fields, "bank_cid_number")?.to_owned(),
+                offbank_cid_number: string(fields, "offbank_cid_number")?.to_owned(),
             })
         }
         // k5已有唯一公开入口encodeAccountId，不另加同义编码路径。 / K5 already has a unique public entrance encodeAccountId, without adding a synonymous coding path.
@@ -1050,6 +1163,7 @@ impl QrCode {
             Self::SignRequest(_) => SigningRequest.bit() | GeneralScan.bit(),
             Self::SignResponse(_) => ExternalSignature.bit(),
             Self::UserContact(_) => Contact.bit() | GeneralScan.bit(),
+            Self::PayAccount { .. } => GeneralScan.bit(),
             Self::UserTransfer(_) => TransferRecipient.bit() | GeneralScan.bit(),
             Self::AccountId(_) => {
                 ColdAccountImport.bit()
@@ -1088,11 +1202,17 @@ impl QrCode {
                 "kind": 3, "canonical_text": v.encode()?, "cid_number": v.cid_number,
                 "chain_id": v.chain_id, "genesis_hash": v.genesis_hash,
             }),
+            Self::PayAccount { genesis, cid, account, subject } => serde_json::json!({
+                "kind": 8, "genesis_hash": genesis, "cid_number": cid,
+                "account_id": account, "recipient_kind": subject,
+                "canonical_text": serde_json::json!({"p": QR_V1, "k": 8,
+                    "b": {"g": genesis, "c": cid, "n": account, "s": u8::from(*subject == "person")}}).to_string(),
+            }),
             Self::UserTransfer(v) => serde_json::json!({
                 "kind": 4, "canonical_text": v.encode()?, "request_id": v.request_id,
                 "expires_at": v.expires_at, "account_id": v.account_id.to_string(),
                 "amount": v.amount, "symbol": v.symbol, "memo": v.memo,
-                "bank_cid_number": v.bank_cid_number,
+                "offbank_cid_number": v.offbank_cid_number,
             }),
         };
         // 显式对象保证平台不必处理多种返回形状。 / The explicit object ensures that the platform does not have to handle multiple return shapes.
@@ -1130,6 +1250,17 @@ fn institution_approval_domain(action: u16) -> Option<&'static [u8]> {
 }
 
 impl SignRequest {
+    fn offbank_login_message(&self) -> QrResult<Option<Vec<u8>>> {
+        if self.action != qr_protocol::sign::QR_ACTION_LOGIN || !self.review_payload.starts_with(b"offbank/") {
+            return Ok(None);
+        }
+        let system = std::str::from_utf8(&self.review_payload).map_err(|_| invalid_field("银行对象无效"))?;
+        let wallet = hex(self.require_signer()?.as_bytes());
+        qr_protocol::sign::offbank_login_message(&self.request_id, system,
+            self.expires_at.checked_mul(1000).ok_or_else(||invalid_field("登录期限越界"))?, &wallet)
+            .map(Some).ok_or_else(||invalid_field("银行登录请求无效"))
+    }
+
     /// 读取明确签名账户；普通链签名不能对匿名模板猜默认账户。 / Read the explicit signature account; the ordinary chain signature cannot guess the default account for the anonymous template.
     pub fn require_signer(&self) -> QrResult<AccountId32> {
         self.signer_account_id
@@ -1138,6 +1269,20 @@ impl SignRequest {
     /// 仅供 SDK Rust 审阅/验签管线使用，不是公开语言绑定的拆分签名入口。 / It is only for SDK Rust review/signature verification pipeline, and it is not a split signature entrance for open language binding.
     #[doc(hidden)]
     pub fn signing_message(&self) -> QrResult<Vec<u8>> {
+        if let Some(message) = self.offbank_login_message()? { return Ok(message); }
+        if crate::sign::is_mandate(self.action) {
+            let signer = self.require_signer()?;
+            let scope = crate::sign::mandate_scope(self.action, &self.review_payload)
+                .map_err(invalid_field)?;
+            let now = crate::sign::mandate_clock().map_err(invalid_field)?;
+            if signer.as_bytes() != &scope.signer || self.expires_at <= now / 1000
+                || self.expires_at > scope.deadline / 1000 || scope.deadline <= now
+                || scope.deadline - now > qr_protocol::sign::QR_SIGN_REQUEST_LIFETIME_SECS * 1000
+            {
+                return Err(invalid_field("授权账户或期限错误"));
+            }
+            return Ok(qr_protocol::sign::signing_message(scope.tag, &self.review_payload).to_vec());
+        }
         if let Some(domain) = institution_approval_domain(self.action) {
             self.require_signer()?;
             let transform = crate::sign::SigningTransform::Blake2Domain(
@@ -1243,14 +1388,14 @@ impl UserTransferCode {
     pub fn encode(&self) -> QrResult<String> {
         validate_business_id(&self.request_id)?;
         validate_expiry_value(self.expires_at)?;
-        validate_cid(&self.bank_cid_number)?;
+        validate_cid(&self.offbank_cid_number)?;
         if self.amount.is_empty() || self.symbol.is_empty() {
             return Err(invalid_field("收款金额和币种不能为空"));
         }
         checked_json(
             serde_json::json!({"p": QR_V1, "k": 4, "i": self.request_id, "e": self.expires_at,
             "b": {"n": self.account_id.to_string(), "v": self.amount, "t": self.symbol,
-                "m": self.memo, "l": self.bank_cid_number}}),
+                "m": self.memo, "l": self.offbank_cid_number}}),
         )
     }
 }
@@ -1375,8 +1520,8 @@ fn parse_user_transfer(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCo
     let (request_id, expires_at) = parse_business_expiry(envelope, now)?;
     let body = object(field(envelope, "b")?, "收款码body必须是对象")?;
     exact_keys(body, &["n", "v", "t", "m", "l"])?;
-    let bank_cid_number = string(body, "l")?.to_owned();
-    validate_cid(&bank_cid_number)?;
+    let offbank_cid_number = string(body, "l")?.to_owned();
+    validate_cid(&offbank_cid_number)?;
     let amount = string(body, "v")?.to_owned();
     let symbol = string(body, "t")?.to_owned();
     if amount.is_empty() || symbol.is_empty() {
@@ -1387,7 +1532,7 @@ fn parse_user_transfer(envelope: &Map<String, Value>, now: u64) -> QrResult<QrCo
         expires_at,
         amount,
         symbol,
-        bank_cid_number,
+        offbank_cid_number,
         account_id: parse_account_text(string(body, "n")?)?,
         memo: string(body, "m")?.to_owned(),
     }))
@@ -1832,11 +1977,11 @@ mod tests {
     }
 
     #[test]
-    fn host_scan_purpose_does_not_allocate_a_wire_kind() {
-        let text = r#"{"p":"QR_V1","k":7,"i":"0123456789abcdef","e":100,"b":{}}"#;
+    fn fixed_pay_account_rejects_session_fields() {
+        let text = r#"{"p":"QR_V1","k":8,"i":"0123456789abcdef","e":100,"b":{}}"#;
         assert_eq!(
             parse_at(text, 99).unwrap_err().code(),
-            QrErrorCode::UnsupportedKind
+            QrErrorCode::InvalidField
         );
     }
 
@@ -1845,7 +1990,7 @@ mod tests {
         let account = format!("0x{}", "07".repeat(32));
         let contact = serde_json::json!({"p":"QR_V1","k":3,"b":{"c":"CID-7","chain_id":"citizenchain-cn","genesis_hash":hex(&[7;32])}}).to_string();
         let transfer = format!(
-            r#"{{"p":"QR_V1","k":4,"i":"original-id","e":100,"b":{{"n":"{account}","v":"1.25","t":"TEST","m":"原备注","l":"BANK-7"}}}}"#
+            r#"{{"p":"QR_V1","k":4,"i":"original-id","e":100,"b":{{"n":"{account}","v":"1.25","t":"TEST","m":"原备注","l":"OFFBANK-7"}}}}"#
         );
         for raw in [&contact, &transfer] {
             let wire: Value = serde_json::from_str(raw).unwrap();
@@ -1913,7 +2058,7 @@ mod tests {
                 amount: "1".into(),
                 symbol: "TEST".into(),
                 memo: "".into(),
-                bank_cid_number: "BANK-7".into(),
+                offbank_cid_number: "OFFBANK-7".into(),
             }),
             QrCode::AccountId(AccountIdCode {
                 account_id: AccountId32::from_bytes([7; 32]),
@@ -1923,6 +2068,19 @@ mod tests {
             codes.map(|code| code.scan_purpose_mask()),
             [80, 8, 68, 66, 195]
         );
+    }
+
+    #[test]
+    fn pay_account_is_fixed_and_only_routes_to_general_scan() {
+        let mut raw = serde_json::json!({"p": QR_V1, "k": 8,
+            "b": {"g": hex(&[1;32]), "c": "CN220-CTZN2-198805200-2026", "n": hex(&[2;32]), "s": 1}});
+        let code = parse_at(&raw.to_string(), 1_000_000).unwrap();
+        assert!(code.permits(QrScanPurpose::GeneralScan));
+        assert!(!code.permits(QrScanPurpose::TransferRecipient));
+        assert!(!code.permits(QrScanPurpose::SigningRequest));
+        assert_eq!(code.normalized().unwrap()["account_id"], hex(&[2;32]));
+        raw["b"]["s"] = serde_json::json!(2);
+        assert!(parse_at(&raw.to_string(), 1).is_err());
     }
 
     #[test]
@@ -2089,7 +2247,7 @@ mod tests {
         let fixtures: serde_json::Value = serde_json::from_str(include_str!(
             "../../citizenchain/runtime/genesis/gold/call.json"
         )).unwrap();
-        for vector in fixtures["manage"].as_array().unwrap() {
+        for vector in fixtures["Manage"].as_array().unwrap() {
             let index = vector["call_index"].as_u64().unwrap();
             let bytes = |key: &str| ::hex::decode(vector[key].as_str().unwrap().trim_start_matches("0x")).unwrap();
             let request = SignRequest {
@@ -2310,6 +2468,12 @@ pub mod review {
         }
         let metadata = decode_metadata_strict(context.metadata())?;
         crate::chain::codec::native_extensions(&metadata)?;
+        if request.action == 0x1306 {
+            return Err(decode("费率上限仅允许 Root 设置"));
+        }
+        crate::chain::codec::verify_payment_layout(
+            &metadata, (request.action >> 8) as u8, request.action as u8,
+        )?;
         let pallet = metadata
             .pallet_by_index((request.action >> 8) as u8)
             .ok_or_else(|| decode("动作 pallet 不存在"))?;
@@ -2539,7 +2703,7 @@ pub mod review {
             let call_index = 2 + kind;
             let call_name = if kind == 0 { "grandpakey_change" } else { "emergency_grandpakey_change" };
             let metadata = decode_metadata_strict(context.metadata())?;
-            if !metadata.pallet_by_index(15).is_some_and(|pallet| pallet.name() == "manage"
+            if !metadata.pallet_by_index(15).is_some_and(|pallet| pallet.name() == "Manage"
                 && pallet.call_variant_by_index(call_index).is_some_and(|call| call.name == call_name)) {
                 return Err(decode("当前 Runtime 的 GRANDPA 换钥 ABI 不匹配"));
             }
@@ -2547,7 +2711,7 @@ pub mod review {
             let call_arguments = visible_review_text(&format!("{cid} {role} {person} {mode} 权威集 {set} 序号 {nonce} 截止区块 {expiry} 原钥 {} 新钥 {} 审阅状态 {}",
                 super::hex(&old), super::hex(&new), super::hex(&state)));
             return Ok(QrReview {
-                request, metadata_digest: Sha256::digest(context.metadata()).into(), pallet_name: "manage".into(),
+                request, metadata_digest: Sha256::digest(context.metadata()).into(), pallet_name: "Manage".into(),
                 call_name: call_name.into(), call_arguments, genesis_hash: identity.genesis_hash(),
                 spec_version: context.version().spec_version(), transaction_version: context.version().transaction_version(),
                 era: "grandpa_key_approval".into(), nonce: 0, tip: 0, block_hash: identity.genesis_hash(), mortal_birth: None,
@@ -2574,7 +2738,7 @@ pub mod review {
         let appointment = city || federal || request.action == qr_protocol::sign::QR_ACTION_INSTITUTION_APPOINTMENT_APPROVAL;
         let metadata = decode_metadata_strict(context.metadata())?;
         let pallet = metadata.pallet_by_index(if system { 15 } else { 30 })
-            .filter(|pallet| !system || pallet.name() == "manage")
+            .filter(|pallet| !system || pallet.name() == "Manage")
             .ok_or_else(|| decode("缺少机构治理模块"))?;
         let presidential = request.action == qr_protocol::sign::QR_ACTION_PRESIDENTIAL_CONFIGURATION_APPROVAL;
         let (call_index, call_name) = match (system, appointment, presidential) {
@@ -2622,7 +2786,7 @@ pub mod review {
         Ok(QrReview {
             request,
             metadata_digest: Sha256::digest(context.metadata()).into(),
-            pallet_name: (if system { "manage" } else { "Institution" }).to_owned(),
+            pallet_name: (if system { "Manage" } else { "Institution" }).to_owned(),
             call_name: (if system { call_name } else if city { "city_registry_appointment_approval" } else if presidential { "presidential_configuration_approval" } else if appointment { "appointment_approval" } else { "configuration_approval" }).to_owned(),
             call_arguments,
             genesis_hash: identity.genesis_hash(),
@@ -3105,7 +3269,7 @@ pub mod abi {
             Ok(SigningCompletion::new(
                 request.require_signer().map_err(map_qr_error)?,
                 crate::chain::Hash32::from_bytes(
-                    crate::sign::blake2_256(&request.review_payload).map_err(FfiError::from)?,
+                    crate::sign::blake2_256(request.offbank_login_message().map_err(map_qr_error)?.as_deref().unwrap_or(&request.review_payload)).map_err(FfiError::from)?,
                 ),
                 signature,
             ))
@@ -3237,6 +3401,13 @@ pub mod abi {
                 let payload = copy_view(review_payload, "review_payload", MAX_QR_JSON_BYTES)?;
                 let is_payout = action == qr_protocol::sign::QR_ACTION_CITIZENPAY_PAYOUT_APPROVAL;
                 let institution_domain = crate::qr::institution_approval_domain(action);
+                let mandate = if crate::sign::is_mandate(action) {
+                    let now = crate::sign::mandate_clock().map_err(FfiError::invalid)?;
+                    let (prefix, deadline) = crate::sign::mandate_domain(action, &payload,
+                        &account_id.bytes, _runtime.engine().genesis_hash()?.as_bytes(), now)
+                        .map_err(FfiError::invalid)?;
+                    Some((prefix, (deadline / 1000).min(now / 1000 + ttl_seconds)))
+                } else { None };
                 let mut signed_deadline = None;
                 if is_payout {
                     #[cfg(feature = "chain")]
@@ -3266,7 +3437,10 @@ pub mod abi {
                     .outbound
                     .get_or_insert_with(|| QrSessionStore::new(SystemQrClock));
                 let account = AccountId32::from_bytes(account_id.bytes);
-                let request = if is_payout || institution_domain.is_some() {
+                let request = if let Some((prefix, expires)) = mandate {
+                    store.create_with_transform_until(action, account, payload,
+                        crate::sign::SigningTransform::Blake2Domain(prefix.to_vec()), expires)
+                } else if is_payout || institution_domain.is_some() {
                     let prefix = if let Some(domain) = institution_domain {
                         domain.to_vec()
                     } else {

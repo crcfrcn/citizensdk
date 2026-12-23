@@ -1466,9 +1466,9 @@ public struct CitizenQRContent: Sendable, CustomStringConvertible {
         try Self(fields: ["kind": 3, "cid_number": cidNumber, "chain_id": chainID, "genesis_hash": genesisHash])
     }
     public static func userTransfer(requestID: String, expiresAt: UInt64, accountID: String,
-                                    amount: String, symbol: String, memo: String, bankCIDNumber: String) throws -> Self {
+                                    amount: String, symbol: String, memo: String, offbankCIDNumber: String) throws -> Self {
         try Self(fields: ["kind": 4, "request_id": requestID, "expires_at": String(expiresAt),
-            "account_id": accountID, "amount": amount, "symbol": symbol, "memo": memo, "bank_cid_number": bankCIDNumber])
+            "account_id": accountID, "amount": amount, "symbol": symbol, "memo": memo, "offbank_cid_number": offbankCIDNumber])
     }
 }
 
@@ -1576,10 +1576,6 @@ public struct CitizenSigningPayload: Sendable, CustomStringConvertible {
         try Self(3, ["cid_number": cidNumber, "institution_code": codecHex(institutionCode), "kind": kind,
             "signer_public_key": codecHex(signerPublicKey), "timestamp": String(timestamp), "nonce": codecHex(nonce)])
     }
-    public static func clearingDecrypt(cidNumber: String, signerPublicKey: Data, timestamp: UInt64, nonce: Data) throws -> Self {
-        try Self(4, ["cid_number": cidNumber, "signer_public_key": codecHex(signerPublicKey),
-            "timestamp": String(timestamp), "nonce": codecHex(nonce)])
-    }
     public static func scaleString(_ value: String) throws -> Self { try Self(5, [:], Data(value.utf8)) }
     public static func u64Le(_ value: UInt64) throws -> Self { try Self(6, ["value": String(value)]) }
 }
@@ -1659,9 +1655,10 @@ public struct CitizenQRDocument: Sendable, Equatable {
                          signerAccountID: String?, reviewPayload: String)
         case signResponse(requestID: String, expiresAt: UInt64, signerAccountID: String, signature: String)
         case accountID(String)
+        case payAccount(String, String, String, String)
         case userContact(cidNumber: String, chainID: String, genesisHash: String)
         case userTransfer(requestID: String, expiresAt: UInt64, accountID: String,
-                          amount: String, symbol: String, memo: String, bankCIDNumber: String)
+                          amount: String, symbol: String, memo: String, offbankCIDNumber: String)
     }
     public let kind: UInt32
     public let canonicalText: String
@@ -1705,10 +1702,11 @@ public struct CitizenQRDocument: Sendable, Equatable {
                 signerAccountID: try value.hex(value.signer_account_id, count: 32),
                 signature: try value.signatureHex(value.signature))
         case 5: content = .accountID(try value.hex(value.account_id, count: 32))
+        case 8: content = .payAccount(try value.hex(value.genesis_hash, count: 32), try value.required(value.cid_number), try value.hex(value.account_id, count: 32), try value.required(value.recipient_kind))
         case 3: content = .userContact(cidNumber: try value.required(value.cid_number), chainID: try value.required(value.chain_id), genesisHash: try value.hex(value.genesis_hash, count: 32))
         case 4: content = .userTransfer(requestID: try value.required(value.request_id), expiresAt: try value.required(value.expires_at),
             accountID: try value.hex(value.account_id, count: 32), amount: try value.required(value.amount),
-            symbol: try value.required(value.symbol), memo: try value.required(value.memo), bankCIDNumber: try value.required(value.bank_cid_number))
+            symbol: try value.required(value.symbol), memo: try value.required(value.memo), offbankCIDNumber: try value.required(value.offbank_cid_number))
         default: throw CitizenSDKError(.integrity, "Core QR kind is invalid")
         }
     }
@@ -1719,13 +1717,14 @@ internal struct QrProjection: Decodable {
     let kind: UInt32
     let canonical_text: String
     let scan_purpose_mask: UInt8
+    let recipient_kind: String?
     let cid_number: String?
     let chain_id: String?
     let genesis_hash: String?
     let amount: String?
     let symbol: String?
     let memo: String?
-    let bank_cid_number: String?
+    let offbank_cid_number: String?
     let request_id: String?
     let expires_at: UInt64?
     let action: UInt16?
@@ -5876,9 +5875,6 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         return try await core.executePreparedTransaction(preparationID).value()
     }
 
-    public enum CitizenPayInterval: String, Codable, Sendable { case monthly, yearly }
-    public enum CitizenPayParty: String, Codable, Sendable { case payer, recipient }
-
     public struct CitizenPayActor: Codable, Sendable {
         public let cid: String
         public let role: String
@@ -5901,8 +5897,9 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         public let authorizationId: String
         public let validUntilMs: UInt64
         public let actor: CitizenPayActor?
+        public let payerCid: String?
         public init(payer: String, recipient: String, recipientSubject: CitizenPayRecipientSubject, amount: String,
-                    authorizationId: String, validUntilMs: UInt64, actor: CitizenPayActor? = nil) {
+                    authorizationId: String, validUntilMs: UInt64, actor: CitizenPayActor? = nil, payerCid: String? = nil) {
             self.payer = payer
             self.recipient = recipient
             self.recipientSubject = recipientSubject
@@ -5910,6 +5907,7 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
             self.authorizationId = authorizationId
             self.validUntilMs = validUntilMs
             self.actor = actor
+            self.payerCid = payerCid
         }
     }
 
@@ -5921,45 +5919,86 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         let op: String
         let signer: String
         let terms: CitizenPayTerms
-        let interval: CitizenPayInterval?
-    }
-    private struct CitizenPayTermination: Encodable {
-        let op = "terminate"
-        let signer: String
-        let agreementId: String
-        let payer: String
-        let recipient: String
-        let party: CitizenPayParty
-        let actor: CitizenPayActor?
     }
     private struct CitizenPayPaymentQuery: Encodable {
         let op = "payment"
-        let agreementId: String
-        let period: UInt64
+        let paymentId: String
     }
 
     public func prepareCitizenPayOnce(genesisHash: String, signer: String, terms: CitizenPayTerms)
         async throws -> CitizenPreparedTransaction {
-        let action = CitizenPayCharge(op: "payOnce", signer: signer, terms: terms, interval: nil)
+        let action = CitizenPayCharge(op: "payOnce", signer: signer, terms: terms)
         return try await prepareCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
     }
 
-    public func prepareCitizenPayRecurring(genesisHash: String, signer: String, terms: CitizenPayTerms, interval: CitizenPayInterval)
-        async throws -> CitizenPreparedTransaction {
-        let action = CitizenPayCharge(op: "startRecurring", signer: signer, terms: terms, interval: interval)
-        return try await prepareCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
+    // 链上账户只保存两项序号。清算行确认使用原始 SCALE 十六进制。
+    private func offbankRequest(_ genesisHash: String, _ offbankCid: String, _ wallet: String,
+                                 _ kind: String, amount: String? = nil, approval: String? = nil) throws -> Data {
+        var operation = ["kind": kind]
+        operation["amount"] = amount
+        operation["approval"] = approval
+        let action: [String: Any] = ["op": "offbank", "offbankCid": offbankCid,
+                                     "wallet": wallet, "operation": operation]
+        return try JSONSerialization.data(withJSONObject: ["genesisHash": genesisHash, "action": action] as [String: Any])
     }
 
-    public func prepareCitizenPayTermination(genesisHash: String, signer: String, agreementId: String,
-        payer: String, recipient: String, party: CitizenPayParty, actor: CitizenPayActor? = nil)
-        async throws -> CitizenPreparedTransaction {
-        let action = CitizenPayTermination(signer: signer, agreementId: agreementId, payer: payer,
-                                   recipient: recipient, party: party, actor: actor)
-        return try await prepareCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
+    /// 仅准备资金签名原文。authorizationId 为无前缀银行编号，撤销时沿用原号。
+    /// terms 只含 payerCid、recipientSubject、recipient、amount、maxFee、immediate。
+    /// 金额按十进制分字符串传递。签署前须核对产品返回的 digest。
+    public func reviewMandate(genesisHash: String, action: Int, wallet: String, offbankCid: String,
+                               authorizationId: String, validUntilMs: UInt64, terms: Data?) async throws -> Data {
+        guard UInt16(exactly: action) != nil, validUntilMs > 0 else {
+            throw CitizenSDKError(.invalidArgument, "授权动作或提交期限无效")
+        }
+        var body: [String: Any] = ["op": "mandate", "action": action, "wallet": wallet,
+            "offbankCid": offbankCid, "authorizationId": authorizationId, "validUntilMs": validUntilMs]
+        if let terms {
+            guard let fields = try JSONSerialization.jsonObject(with: terms) as? [String: Any] else {
+                throw CitizenSDKError(.invalidArgument, "授权条款必须为对象")
+            }
+            body["terms"] = fields
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["genesisHash": genesisHash, "action": body] as [String: Any])
+        return try await queryCitizenPay(data)
     }
 
-    public func getCitizenPayPayment(genesisHash: String, agreementId: String, period: UInt64) async throws -> Data {
-        let action = CitizenPayPaymentQuery(agreementId: agreementId, period: period)
+    /// 动作35按双方银行和钱包核对，不创建持续授权。
+    public func reviewOffbankPay(genesisHash: String, wallet: String, offbankCid: String,
+        recipientOffbankCid: String, recipientAccountId: String, amount: String, maxFee: String,
+        requestId: String, validUntilMs: UInt64) async throws -> Data {
+        let action: [String: Any] = ["op": "offbankPay", "wallet": wallet, "offbankCid": offbankCid,
+            "recipientOffbankCid": recipientOffbankCid, "recipientAccountId": recipientAccountId,
+            "amount": amount, "maxFee": maxFee, "requestId": requestId, "validUntilMs": validUntilMs]
+        let request = try JSONSerialization.data(withJSONObject: ["genesisHash": genesisHash, "action": action] as [String: Any])
+        return try await queryCitizenPay(request)
+    }
+
+    public func getOffbankAccount(genesisHash: String, offbankCid: String, wallet: String) async throws -> Data {
+        try await queryCitizenPay(offbankRequest(genesisHash, offbankCid, wallet, "account"))
+    }
+
+    public func prepareOffbankOpen(genesisHash: String, offbankCid: String, wallet: String,
+                                    amount: String = "0") async throws -> CitizenPreparedTransaction {
+        try await prepareCitizenPay(offbankRequest(genesisHash, offbankCid, wallet, "open", amount: amount))
+    }
+
+    public func prepareOffbankDeposit(genesisHash: String, offbankCid: String, wallet: String,
+                                       amount: String) async throws -> CitizenPreparedTransaction {
+        try await prepareCitizenPay(offbankRequest(genesisHash, offbankCid, wallet, "deposit", amount: amount))
+    }
+
+    public func prepareOffbankWithdraw(genesisHash: String, offbankCid: String, wallet: String,
+                                        amount: String, approval: String) async throws -> CitizenPreparedTransaction {
+        try await prepareCitizenPay(offbankRequest(genesisHash, offbankCid, wallet, "withdraw", amount: amount, approval: approval))
+    }
+
+    public func prepareOffbankClose(genesisHash: String, offbankCid: String, wallet: String,
+                                     approval: String) async throws -> CitizenPreparedTransaction {
+        try await prepareCitizenPay(offbankRequest(genesisHash, offbankCid, wallet, "close", approval: approval))
+    }
+
+    public func getCitizenPayPayment(genesisHash: String, paymentId: String) async throws -> Data {
+        let action = CitizenPayPaymentQuery(paymentId: paymentId)
         return try await queryCitizenPay(JSONEncoder().encode(CitizenPayEnvelope(genesisHash: genesisHash, action: action)))
     }
 

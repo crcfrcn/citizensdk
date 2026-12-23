@@ -10909,6 +10909,53 @@ pub mod chain {
         use subxt_core::ext::scale_encode::EncodeAsType;
         use subxt_core::ext::scale_value;
 
+        // 清算与公民付重排后，旧元数据不能用于准备交易或离线审阅。
+        pub(crate) fn verify_payment_layout(
+            metadata: &Metadata, module: u8, index: u8,
+        ) -> Result<(), EngineError> {
+            if !matches!(module, 19 | 23) {
+                return Ok(());
+            }
+            let pallet = metadata.pallet_by_index(module)
+                .ok_or_else(|| invalid_call("缺少付款或清算模块"))?;
+            // 仅允许当前正式布局。岗位业务动作码不属于 Runtime 调用索引。
+            let calls: &[(&str, &[&str])] = if module == 19 {
+                &[
+                    ("open", &["offbank_cid", "amount"]),
+                    ("deposit", &["offbank_cid", "amount"]),
+                    ("withdraw", &["offbank_cid", "amount", "approval"]),
+                    ("close", &["offbank_cid", "approval"]),
+                    ("settle", &["actor_cid_number", "actor_role_code", "institution_account_id",
+                        "batch_seq", "batch_hash", "batch", "batch_signature"]),
+                    ("fee_rate", &["actor_cid_number", "actor_role_code", "institution_account_id", "new_rate_bp"]),
+                    ("max_fee", &["new_max"]),
+                    ("register_offbank", &["actor_cid_number", "actor_role_code", "peer_id", "rpc_domain", "rpc_port", "amount", "expected", "expires_at", "approvals"]),
+                    ("update_offbank", &["actor_cid_number", "actor_role_code", "new_domain", "new_port"]),
+                    ("unregister_offbank", &["actor_cid_number", "actor_role_code", "amount", "expected", "expires_at", "approvals"]),
+                ]
+            } else {
+                &[
+                    ("pay_once", &["payer_account_id", "recipient_account_id", "recipient_subject",
+                        "amount", "authorization_id", "valid_until_ms", "actor", "payer_cid"]),
+                    ("citizenpay_perout", &["payout", "approvals"]),
+                    ("citizenpay_orgout", &["actor", "payout"]),
+                    ("sign_org_payout", &["institution", "payout_id", "payout"]),
+                ]
+            };
+            let valid = pallet.name() == (if module == 19 { "Offbank" } else { "CitizenPay" })
+                && usize::from(index) < calls.len()
+                && calls.iter().enumerate().all(|(i, (name, args))| {
+                    pallet.call_variant_by_index(i as u8).is_some_and(|v| {
+                        v.name == *name && v.fields.iter().map(|field| field.name.as_deref())
+                            .eq(args.iter().copied().map(Some))
+                    })
+                });
+            if !valid {
+                return Err(invalid_call("付款或清算动作编号与当前协议不符"));
+            }
+            Ok(())
+        }
+
         /// 通过EOF解码元数据外部RuntimeCall，并要求字节相同的重新编码。 / Decode the metadata outer RuntimeCall through EOF and require a byte-identical re-encoding.
         pub(crate) fn validate_opaque_runtime_call(
             metadata: &Metadata,
@@ -10917,6 +10964,10 @@ pub mod chain {
             let bytes = call.as_bytes();
             if bytes.len() < 2 {
                 return Err(invalid_call("callData 缺少 pallet/call index"));
+            }
+            verify_payment_layout(metadata, bytes[0], bytes[1])?;
+            if bytes[..2] == [19, 6] {
+                return Err(invalid_call("费率上限仅允许 Root 设置"));
             }
             let pallet = metadata
                 .pallet_by_index(bytes[0])
@@ -11303,10 +11354,11 @@ pub mod chain {
                     method,
                     args,
                 } => {
-                    let call = metadata
-                        .pallet_by_name(&pallet)
-                        .and_then(|p| p.call_variant_by_name(&method))
+                    let module = metadata.pallet_by_name(&pallet)
+                        .ok_or_else(|| invalid_call("metadata 没有指定模块"))?;
+                    let call = module.call_variant_by_name(&method)
                         .ok_or_else(|| invalid_call("metadata 没有指定 RuntimeCall"))?;
+                    verify_payment_layout(&metadata, module.index(), call.index)?;
                     let args = match args {
                         Field::Sequence(fields) if fields.len() == call.fields.len() => fields
                             .into_iter()
@@ -11761,13 +11813,13 @@ pub mod chain {
                 )).unwrap();
 
                 assert!(current.pallet_by_index(36).is_none());
-                let system = current.pallet_by_index(15).expect("manage metadata");
-                assert_eq!(system.name(), "manage");
+                let system = current.pallet_by_index(15).expect("Manage metadata");
+                assert_eq!(system.name(), "Manage");
                 for (index, name) in ["lr_administrators", "all_administrators", "grandpakey_change", "emergency_grandpakey_change"].into_iter().enumerate() {
                     assert_eq!(system.call_variant_by_index(index as u8).unwrap().name, name);
                 }
                 assert!(system.call_variant_by_index(4).is_none());
-                for row in fixture["manage"].as_array().unwrap() {
+                for row in fixture["Manage"].as_array().unwrap() {
                     let call = hex::decode(row["expected_call_data_hex"].as_str().unwrap().trim_start_matches("0x")).unwrap();
                     validate_opaque_runtime_call(&current, &OpaqueTransactionCall::try_new(call.clone()).unwrap()).unwrap();
                     let mut trailing = call;
@@ -11781,7 +11833,7 @@ pub mod chain {
                         "configure_institution", "institution_governance", "add_institution_account",
                         "close_institution_account",
                     ];
-                    if index == 30 { names.push("presidential_institution"); }
+                    names.push(if index == 30 { "presidential_institution" } else { "self_registration" });
                     for (call, name) in names.iter().enumerate() {
                         assert_eq!(pallet.call_variant_by_index(call as u8).unwrap().name, *name);
                     }
@@ -11799,18 +11851,17 @@ pub mod chain {
 
             #[test]
             #[ignore = "requires metadata exported from the candidate Runtime"]
-            fn candidate_metadata_rejects_retired_square_calls() {
+            fn candidate_metadata_rejects_unknown_pallets() {
                 let path = std::env::var_os("CITIZENSDK_METADATA_OUTPUT")
                     .expect("candidate Runtime metadata path");
                 let fixture = std::fs::read_to_string(path).expect("read candidate metadata");
                 let bytes = hex::decode(fixture.trim().trim_start_matches("0x")).unwrap();
                 let current = decode_metadata_strict(&bytes).expect("candidate metadata");
-                assert!(current.pallet_by_index(34).is_none());
-                assert!(current.pallet_by_name("Square").is_none());
-                for call in 0..=6 {
-                    let legacy = OpaqueTransactionCall::try_new(vec![34, call]).unwrap();
-                    assert!(validate_opaque_runtime_call(&current, &legacy).is_err());
-                }
+                let index = (0..=u8::MAX)
+                    .find(|index| current.pallet_by_index(*index).is_none())
+                    .expect("unregistered pallet");
+                let unknown = OpaqueTransactionCall::try_new(vec![index, 0]).unwrap();
+                assert!(validate_opaque_runtime_call(&current, &unknown).is_err());
 
                 let transfer = vec![4, 0]
                     .into_iter()
@@ -11823,7 +11874,20 @@ pub mod chain {
             }
 
             #[test]
-            fn chain_codec_preserves_runtime_keys_and_u128_clearing_calls() {
+            #[ignore = "需要本次 Runtime 导出的 V15 元数据"]
+            fn offbank_layout_accepts_joint_registration_and_exit() {
+                let bytes = crate::fixtures::candidate_identity_metadata().expect("缺少清算元数据");
+                let current = decode_metadata_strict(&bytes).unwrap();
+                for index in 0..10 {
+                    super::verify_payment_layout(&current, 19, index).unwrap();
+                }
+                assert!(super::verify_payment_layout(&current,19,10).is_err());
+                let old=hex::decode(crate::fixtures::FIXTURE_REVIVE_HEX.trim().trim_start_matches("0x")).unwrap();
+                assert!(super::verify_payment_layout(&decode_metadata_strict(&old).unwrap(),19,9).is_err());
+            }
+
+            #[test]
+            fn chain_codec_preserves_runtime_keys_and_rejects_legacy_offbank_calls() {
                 use serde_json::json;
                 use subxt_core::ext::codec::Encode;
                 use subxt_core::storage::{address::dynamic, get_address_root_bytes};
@@ -11839,8 +11903,7 @@ pub mod chain {
 
                 let parsed = decode_metadata_strict(&metadata).unwrap();
                 let identity = fixture_pallet_name(&parsed, 10);
-                let square = fixture_pallet_name(&parsed, 34);
-                let offchain = fixture_pallet_name(&parsed, 19);
+                let offbank = fixture_pallet_name(&parsed, 19);
                 let cid = b"CN001-TEST-2026".to_vec();
                 let cid_bytes = cid.encode();
                 let mut expected = get_address_root_bytes(&dynamic(identity.clone(), "AccountIdByCid", ()));
@@ -11869,24 +11932,11 @@ pub mod chain {
                     prefix
                 );
 
-                for (name, discriminant) in [("Freedom", 0), ("Spark", 2)] {
-                    let key = codec(json!({
-                        "op":"storage","pallet":square,"entry":"PlatformPrice",
-                        "keys":[{"kind":"variant","value":[name, []]}],
-                    }))
-                    .unwrap();
-                    assert_eq!(key.len(), 41);
-                    assert_eq!(key.last(), Some(&discriminant));
-                }
-
-                for (method, index) in [("deposit", 31), ("withdraw", 32)] {
-                    let call = codec(json!({
-                        "op":"call","pallet":offchain,"method":method,
+                for method in ["deposit", "withdraw"] {
+                    assert!(codec(json!({
+                        "op":"call","pallet":offbank,"method":method,
                         "args":{"kind":"sequence","value":[{"kind":"integer","value":"4660"}]},
-                    }))
-                    .unwrap();
-                    assert_eq!(call[..2], [19, index]);
-                    assert_eq!(call[2..], 4660_u128.to_le_bytes());
+                    })).is_err());
                 }
             }
 
@@ -13443,26 +13493,11 @@ pub mod citizenpay {
             signer: String,
             terms: Terms,
         },
-        StartRecurring {
-            signer: String,
-            terms: Terms,
-            interval: Interval,
-        },
-        Terminate {
-            signer: String,
-            agreement_id: String,
-            payer: String,
-            recipient: String,
-            party: Party,
-            actor: Option<Actor>,
-        },
-        Agreement {
-            agreement_id: String,
-        },
-        Payment {
-            agreement_id: String,
-            period: u64,
-        },
+        Payment { payment_id: String },
+        Mandate { action: u16, wallet: String, offbank_cid: String, authorization_id: String, valid_until_ms: u64, terms: Option<MandateTerms> },
+        OffbankPay { wallet: String, offbank_cid: String, recipient_offbank_cid: String,
+            recipient_account_id: String, amount: String, max_fee: String, request_id: String, valid_until_ms: u64 },
+        Offbank { offbank_cid: String, wallet: String, operation: OffbankOperation },
         Recipient {
             account: String,
             subject: Option<RecipientSubject>,
@@ -13473,14 +13508,6 @@ pub mod citizenpay {
         RecipientHistory {
             subject: Option<RecipientSubject>,
             account: Option<String>,
-            records: HistoryKind,
-            limit: u32,
-            cursor: Option<String>,
-            anchor: Option<Anchor>,
-        },
-        Agreements {
-            account: String,
-            party: Party,
             limit: u32,
             cursor: Option<String>,
             anchor: Option<Anchor>,
@@ -13516,10 +13543,11 @@ pub mod citizenpay {
         pub authorization_id: String,
         pub valid_until_ms: u64,
         pub actor: Option<Actor>,
+        pub payer_cid: Option<String>,
     }
 
     #[derive(Clone, Debug, Deserialize, Serialize)]
-    #[serde(tag = "kind", content = "cid", rename_all = "camelCase")]
+    #[serde(tag = "kind", content = "cid", rename_all = "camelCase", deny_unknown_fields)]
     pub enum RecipientSubject {
         Institution(String),
         Person(String),
@@ -13561,32 +13589,11 @@ pub mod citizenpay {
         }
     }
 
-    #[derive(Clone, Copy, Debug, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub enum HistoryKind {
-        Agreements,
-        Payments,
-    }
-
     #[derive(Clone, Debug, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct Actor {
         pub cid: String,
         pub role: String,
-    }
-
-    #[derive(Clone, Copy, Debug, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub enum Interval {
-        Monthly,
-        Yearly,
-    }
-
-    #[derive(Clone, Copy, Debug, Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    pub enum Party {
-        Payer,
-        Recipient,
     }
 
     #[derive(Debug, Deserialize)]
@@ -13661,8 +13668,6 @@ pub mod citizenpay {
         {
             return Err(unavailable());
         }
-        let payer_cid = RecipientSubject::Person(quote.payer_cid);
-        let (_, cid) = payer_cid.parts()?;
         let subject = if quote.institution {
             RecipientSubject::Institution(quote.recipient_cid)
         } else {
@@ -13673,7 +13678,6 @@ pub mod citizenpay {
             payer,
             recipient,
             u128::from(quote.amount_fen),
-            None,
             Terms {
                 payer: signing.account_id,
                 recipient: quote.recipient_account,
@@ -13681,9 +13685,9 @@ pub mod citizenpay {
                 amount: quote.amount_fen.to_string(),
                 authorization_id: quote.authorization_id,
                 valid_until_ms: quote.expires_at,
+                payer_cid: Some(quote.payer_cid.clone()),
                 actor: None,
             },
-            Some(cid),
         )?;
         validate_opaque_runtime_call(&metadata, &OpaqueTransactionCall::try_new(call.clone())?)?;
         let (explicit, implicit) = native_extension_bytes(
@@ -13697,7 +13701,7 @@ pub mod citizenpay {
             || wire_bytes(&signing.explicit)? != explicit
             || wire_bytes(&signing.implicit)? != implicit
         {
-            return Err(invalid("CitizenPay V5 call or extensions differ from the verified order"));
+            return Err(invalid("CitizenPay V5 call or extensions differ from the verified payment"));
         }
 
         let mut review = call.clone();
@@ -13713,7 +13717,7 @@ pub mod citizenpay {
             signature.algorithm(),
         )?;
         if !verify(account, &message, signature.clone())? {
-            return Err(invalid("CitizenPay V5 signature does not match the verified order"));
+            return Err(invalid("CitizenPay V5 signature does not match the verified payment"));
         }
         let proof = match signature {
             AccountSignature::Sr25519(value) => ::runtime::extrinsic::Proof::Sr25519 {
@@ -13817,18 +13821,6 @@ pub mod citizenpay {
                 .ok_or_else(malformed)?;
             value["recipient_subject"] = json!({"kind":kind,"cid":cid});
         }
-        if let Some(credited) = value.get("credited_account_id") {
-            value["credited_account_id"] = match credited["variant"].as_str() {
-                Some("None") => Value::Null,
-                Some("Some") => {
-                    let bytes = projected_bytes(&credited["fields"])
-                        .filter(|bytes| bytes.len() == 32)
-                        .ok_or_else(malformed)?;
-                    Value::String(format!("0x{}", hex::encode(bytes)))
-                }
-                _ => return Err(malformed()),
-            };
-        }
         Ok(value)
     }
 
@@ -13857,28 +13849,25 @@ pub mod citizenpay {
         Ok(value)
     }
 
-    pub fn agreement_id(payer: &str, authorization_id: &str) -> Result<String, EngineError> {
-        let bytes = (b"citizenpay/v1", hex32(payer)?, hex32(authorization_id)?).encode();
+    pub fn payment_id(payer: &str, payer_cid: Option<&str>, authorization_id: &str) -> Result<String, EngineError> {
+        let account = hex32(payer)?;
+        let id = hex32(authorization_id)?;
+        let bytes = match payer_cid {
+            Some(cid) => {
+                let subject = RecipientSubject::Person(cid.to_owned());
+                (b"citizenpay/cid/v1", subject.parts()?.1, id).encode()
+            }
+            None => (b"citizenpay/v1", account, id).encode(),
+        };
         Ok(format!("0x{}", hex::encode(blake2b::<32>(&bytes))))
     }
 
     fn coordinates(context: &RuntimeContext, name: &str, index: u8) -> Result<[u8; 2], EngineError> {
         let metadata = decode_metadata_strict(context.metadata())?;
+        crate::chain::codec::verify_payment_layout(&metadata, 23, index)?;
         let pallet = metadata.pallet_by_name(PALLET).ok_or_else(unavailable)?;
         let call = pallet.call_variant_by_name(name).ok_or_else(unavailable)?;
         if pallet.index() != 23 || call.index != index {
-            return Err(unavailable());
-        }
-        if name == "citizenpay_perout" {
-            if !call.fields.iter().map(|field| field.name.as_deref()).eq([Some("payout"), Some("approvals")]) {
-                return Err(unavailable());
-            }
-        } else if name != "terminate"
-            && !call
-                .fields
-                .iter()
-                .any(|field| field.name.as_deref() == Some("recipient_subject"))
-        {
             return Err(unavailable());
         }
         Ok([23, index])
@@ -14084,17 +14073,15 @@ pub mod citizenpay {
         context: &RuntimeContext,
         block: FinalizedBlockRef,
         subject: RecipientSubject,
-        records: HistoryKind,
         limit: u32,
         cursor: Option<String>,
     ) -> Result<Value, EngineError> {
         if !(1..=100).contains(&limit) {
             return Err(invalid("Invalid CitizenPay history limit"));
         }
-        let (index, entry, suffix_len) = match records {
-            HistoryKind::Agreements => ("AgreementsByRecipientSubject", "Agreements", 32),
-            HistoryKind::Payments => ("PaymentsByRecipientSubject", "Payments", 40),
-        };
+        let index = "PaymentsByRecipientSubject";
+        let entry = "Payments";
+        let suffix_len = 32;
         let prefix = subject_history_prefix(&subject, index)?;
         let start = cursor
             .map(|token| {
@@ -14132,18 +14119,8 @@ pub mod citizenpay {
                         "Unexpected CitizenPay history key",
                     )
                 })?;
-            let id = &suffix[..32];
-            let mut arguments = vec![encoded(id)];
-            let period = if suffix_len == 40 {
-                arguments.push(encoded(&suffix[32..]));
-                Some(u64::from_le_bytes(
-                    suffix[32..].try_into().expect("checked length"),
-                ))
-            } else {
-                None
-            };
-            keys.push(key(context, PALLET, entry, arguments)?);
-            positions.push((format!("0x{}", hex::encode(id)), period));
+            keys.push(key(context, PALLET, entry, vec![encoded(suffix)])?);
+            positions.push(format!("0x{}", hex::encode(suffix)));
         }
         let values = if keys.is_empty() {
             Vec::new()
@@ -14156,9 +14133,9 @@ pub mod citizenpay {
                 "Incomplete CitizenPay history page",
             ));
         }
-        let items = values.into_iter().zip(positions).map(|(value,(id,period))| {
-            let raw = value.ok_or_else(|| EngineError::contract(ContractErrorCode::Integrity,"Missing indexed CitizenPay history"))?;
-            Ok::<_,EngineError>(json!({"agreementId":id,"period":period,"record":storage_value(context,PALLET,entry,raw)?}))
+        let items = values.into_iter().zip(positions).map(|(value, id)| {
+            let raw = value.ok_or_else(|| EngineError::contract(ContractErrorCode::Integrity, "Missing indexed CitizenPay history"))?;
+            Ok::<_, EngineError>(json!({"paymentId":id,"record":storage_value(context,PALLET,entry,raw)?}))
         }).collect::<Result<Vec<_>,_>>()?;
         let next = if rows.len() == limit as usize {
             rows.last().map(|key| {
@@ -14250,7 +14227,7 @@ pub mod citizenpay {
         payout: &PersonalPayout,
         approvals: &[([u8; 32], Vec<u8>)],
     ) -> Result<Vec<u8>, EngineError> {
-        let coordinates = coordinates(context, "citizenpay_perout", 3)?;
+        let coordinates = coordinates(context, "citizenpay_perout", 1)?;
         let terms = payout_terms(genesis, payout)?;
         let call = codec(context, json!({
             "op":"call", "pallet":PALLET, "method":"citizenpay_perout",
@@ -14289,6 +14266,172 @@ pub mod citizenpay {
         Ok(())
     }
 
+    /// 银行按授权原文核验持续资金权限。
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct MandateTerms {
+        payer_cid: String,
+        recipient_subject: RecipientSubject,
+        recipient: String,
+        amount: String,
+        max_fee: String,
+        immediate: bool,
+    }
+
+    // 链和账户带 0x，银行授权号不带前缀。按字段分别校验，禁止自动补删前缀。
+    fn offbank_id(value: &str) -> Result<[u8; 32], EngineError> {
+        let mut id = [0; 32];
+        if value.len() != 64 || value.bytes().any(|b| b.is_ascii_uppercase())
+            || hex::decode_to_slice(value, &mut id).is_err() || id == [0; 32]
+        {
+            return Err(invalid("银行授权号必须是非零的 64 位小写十六进制"));
+        }
+        Ok(id)
+    }
+
+    fn offbank_account(value: &str) -> Result<[u8; 32], EngineError> {
+        if value.bytes().any(|b| b.is_ascii_uppercase()) {
+            return Err(invalid("链或账户必须使用小写十六进制"));
+        }
+        hex32(value)
+    }
+
+    fn fen(value: &str) -> Result<u128, EngineError> {
+        if value.len() > 39 || (value.len() > 1 && value.starts_with('0'))
+            || !value.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(invalid("金额必须是规范的十进制整数分"));
+        }
+        value.parse().map_err(|_| invalid("金额超出 u128 范围"))
+    }
+
+    fn positive_fen(value: &str) -> Result<u128, EngineError> {
+        let n = fen(value)?;
+        if n == 0 { return Err(invalid("本金必须大于零")); }
+        Ok(n)
+    }
+
+    fn encode_mandate(
+        action: u16,
+        genesis_hash: [u8; 32],
+        offbank: &str,
+        payer_account_id: [u8; 32],
+        authorization_id: [u8; 32],
+        valid_until_ms: u64,
+        terms: Option<&MandateTerms>,
+    ) -> Result<Vec<u8>, EngineError> {
+        use qr_protocol::sign::{mandate, QR_ACTION_CITIZENPAY_AUTHORIZE, QR_ACTION_CITIZENPAY_CANCEL};
+        let offbank_cid = offbank.as_bytes().to_vec();
+        match (action, terms) {
+            (QR_ACTION_CITIZENPAY_AUTHORIZE, Some(t)) => {
+                let (kind, cid) = t.recipient_subject.parts()?;
+                let authorization = mandate::Authorization {
+                    genesis_hash,
+                    offbank_cid,
+                    payer_cid: t.payer_cid.as_bytes().to_vec(),
+                    payer_account_id,
+                    recipient_subject: (kind, cid.to_vec()),
+                    recipient_account_id: offbank_account(&t.recipient)?,
+                    amount: positive_fen(&t.amount)?,
+                    max_fee: fen(&t.max_fee)?,
+                    authorization_id,
+                    immediate: t.immediate,
+                    valid_until_ms,
+                };
+                if !authorization.valid() {
+                    return Err(invalid("资金授权条款无效"));
+                }
+                Ok(authorization.encode())
+            }
+            (QR_ACTION_CITIZENPAY_CANCEL, None) => {
+                let cancellation = mandate::Cancellation {
+                    genesis_hash, offbank_cid, payer_account_id, authorization_id, valid_until_ms,
+                };
+                if !cancellation.valid() {
+                    return Err(invalid("撤销授权原文无效"));
+                }
+                Ok(cancellation.encode())
+            }
+            _ => Err(invalid("资金动作与字段不符")),
+        }
+    }
+
+    fn mandate_review(
+        action: u16, raw: &[u8], user: &[u8; 32], genesis: &[u8; 32], now_ms: u64,
+    ) -> Result<Value, EngineError> {
+        let (domain, deadline) = crate::sign::mandate_domain(action, raw, user, genesis, now_ms)
+            .map_err(invalid)?;
+        // 与银行共用同一签名原语，摘要只用于签前比对，签署仍传完整原文。
+        let digest = qr_protocol::sign::signing_message(domain[3], raw);
+        Ok(json!({
+            "domain": domain, "validUntilMs": deadline,
+            "payload": format!("0x{}", hex::encode(raw)), "digest": hex::encode(digest),
+        }))
+    }
+
+    /// 清算行确认按原始 SCALE 传入，避免宿主重编码签名字段。
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum OffbankOperation {
+        Account,
+        Open { amount: String },
+        Deposit { amount: String },
+        Withdraw { amount: String, approval: String },
+        Close { approval: String },
+    }
+
+    // 36 字节序号/费用/高度，两个有界 SCALE 向量和 32 字节岗位账户。
+    const MAX_APPROVAL: usize = 36 + 2 + 64 + 32 + 2 + ::runtime::mldsa::SIGNATURE_ENVELOPE_BYTES;
+    type OffbankApproval = (u64, u64, u128, u32, Vec<u8>, [u8; 32], Vec<u8>);
+
+    fn read_approval(raw: &str, counters: (u64, u64), withdrawal: bool)
+        -> Result<OffbankApproval, EngineError>
+    {
+        let bytes = raw.strip_prefix("0x").filter(|v| v.len() <= MAX_APPROVAL * 2 && !v.bytes().any(|b| b.is_ascii_uppercase()))
+            .and_then(|v| hex::decode(v).ok()).ok_or_else(|| invalid("清算确认格式错误"))?;
+        let a = OffbankApproval::decode_all(&mut bytes.as_slice()).map_err(|_| invalid("清算确认编码错误"))?;
+        let expected = counters.1.checked_add(u64::from(withdrawal)).ok_or_else(|| invalid("提现序号溢出"))?;
+        if a.0 != counters.0 || a.1 != expected || (!withdrawal && a.2 != 0)
+            || a.4.is_empty() || a.4.len() > 64 || a.encode() != bytes
+            || ::runtime::extrinsic::signature_parts(&a.6).is_err() {
+            return Err(invalid("清算确认序号、费用或岗位无效"));
+        }
+        Ok(a)
+    }
+
+    // 银行按当块实际手续费签发确认，拒绝不足或额外放大的额度。
+    fn check_offbank_confirmation(operator: &[u8], principal: Option<u128>, fee: u128,
+        limit: u128) -> Result<(), EngineError> {
+        if !matches!(Option::<[u8; 32]>::decode_all(&mut &operator[..]), Ok(Some(_))) {
+            return Err(invalid("清算行登记或签署岗位无效"));
+        }
+        if limit != fee || principal.unwrap_or_default().checked_add(fee).is_none() {
+            return Err(invalid("清算确认费用不符或扣款总额越界"));
+        }
+        Ok(())
+    }
+
+    // 交易执行时系统 nonce 已递增一次，签名必须绑定该值及所属银行。
+    fn verify_approval(genesis: [u8; 32], offbank: &[u8], wallet: [u8; 32], nonce: u64,
+        height: u64, principal: Option<u128>, a: &OffbankApproval) -> Result<[u8;32], EngineError> {
+        let dispatch = u32::try_from(nonce).ok().and_then(|n| n.checked_add(1))
+            .ok_or_else(|| invalid("清算交易 nonce 溢出"))?;
+        if height >= u64::from(a.3) {
+            return Err(invalid("清算确认已过期"));
+        }
+        let call = [19u8, if principal.is_some() { 2 } else { 3 }];
+        let bytes = (b"offbank/approval/v1", genesis, call, offbank, wallet, dispatch,
+            principal, a.0, a.1, a.2, a.3, &a.4, a.5).encode();
+        let digest = blake2b::<32>(&bytes);
+        let proof = crate::sign::AccountSignature::from_wire(&a.6)?;
+        if (matches!(&proof, crate::sign::AccountSignature::Sr25519(_))
+                && !::runtime::extrinsic::legacy_derivation_allowed())
+            || !crate::sign::verify(AccountId32::from_bytes(a.5), digest, proof)? {
+            return Err(invalid("清算确认与银行、账户或交易不符"));
+        }
+        Ok(digest)
+    }
+
     impl Request {
         pub(crate) async fn execute(
             self,
@@ -14296,17 +14439,17 @@ pub mod citizenpay {
             prefix: u16,
         ) -> Result<Response, EngineError> {
             let genesis = engine.genesis_hash()?;
-            if genesis.as_bytes() != &hex32(&self.genesis_hash)? {
+            let requested = match &self.action {
+                Action::Mandate { .. } | Action::OffbankPay { .. } | Action::Offbank { .. } => offbank_account(&self.genesis_hash)?,
+                _ => hex32(&self.genesis_hash)?,
+            };
+            if genesis.as_bytes() != &requested {
                 return Err(invalid(
                     "CitizenPay request targets a different genesis hash",
                 ));
             }
             let block = match &self.action {
-                Action::Agreements {
-                    anchor: Some(anchor),
-                    ..
-                }
-                | Action::RecipientHistory {
+                Action::RecipientHistory {
                     anchor: Some(anchor),
                     ..
                 } => {
@@ -14320,7 +14463,68 @@ pub mod citizenpay {
                 _ => engine.finalized_head().await?,
             };
             let context = engine.runtime_context_at(block.into()).await?;
-            coordinates(&context, "pay_once", 0)?;
+            if let Action::OffbankPay { wallet, offbank_cid, recipient_offbank_cid, recipient_account_id,
+                amount, max_fee, request_id, valid_until_ms } = &self.action {
+                use qr_protocol::sign::{mandate::OffbankPay, QR_ACTION_OFFBANK_PAY};
+                let pay = OffbankPay {
+                    genesis_hash: *genesis.as_bytes(),
+                    offbank_cid: offbank_cid.as_bytes().to_vec(),
+                    payer_account_id: offbank_account(wallet)?,
+                    recipient_offbank_cid: recipient_offbank_cid.as_bytes().to_vec(),
+                    recipient_account_id: offbank_account(recipient_account_id)?,
+                    amount: positive_fen(amount)?,
+                    max_fee: fen(max_fee)?,
+                    request_id: offbank_id(request_id)?,
+                    valid_until_ms: *valid_until_ms,
+                };
+                if !pay.valid() { return Err(invalid("单次付款原文无效")); }
+                // 付款和收款必须在同一最终块核对开户状态，不能跨行借用账户。
+                let mut keys = Vec::with_capacity(4);
+                for (offbank, account) in [(&pay.offbank_cid, &pay.payer_account_id),
+                    (&pay.recipient_offbank_cid, &pay.recipient_account_id)] {
+                    keys.push(key(&context, "Offbank", "Accounts", vec![encoded(&offbank.encode()), encoded(account)])?);
+                    keys.push(key(&context, "Offbank", "OffbankNodes", vec![encoded(&offbank.encode())])?);
+                }
+                let facts = engine.storage_batch_at(block.into(), keys).await?;
+                if facts.len() != 4 || !facts.chunks_exact(2).all(|pair|
+                    matches!(pair, [Some(account), Some(node)] if account.len() == 16 && !node.is_empty())) {
+                    return Err(invalid("付款或收款银行登记与开户关系无效"));
+                }
+                return Ok(Response::Finalized(mandate_review(QR_ACTION_OFFBANK_PAY,
+                    &pay.encode(), &pay.payer_account_id, &pay.genesis_hash,
+                    crate::sign::mandate_clock().map_err(invalid)?)?));
+            }
+            if let Action::Mandate { action, wallet, offbank_cid, authorization_id, valid_until_ms, terms } = &self.action {
+                let user = offbank_account(wallet)?;
+                let raw = encode_mandate(*action, *genesis.as_bytes(), offbank_cid, user,
+                    offbank_id(authorization_id)?, *valid_until_ms, terms.as_ref())?;
+                let review = mandate_review(*action, &raw, &user, genesis.as_bytes(),
+                    crate::sign::mandate_clock().map_err(invalid)?)?;
+                if let Some(t) = terms {
+                    let reverse = key(&context, "Identity", "CidByAccountId", vec![encoded(&user)])?;
+                    let row = engine.storage_at(block.into(), reverse).await?;
+                    if !crate::transaction::transfer::verify_cid_reverse(&t.payer_cid, 1, &[row])? {
+                        return Err(invalid("授权钱包与付款 CID 不一致"));
+                    }
+                    if !recipient_registered(engine, &context, block, hex32(&t.recipient)?,
+                        prefix, Some(&t.recipient_subject)).await? { return Err(invalid("收款账户不匹配")); }
+                }
+                let offbank = offbank_cid.as_bytes();
+                let keys = vec![
+                    key(&context, "Offbank", "Accounts", vec![encoded(&offbank.encode()), encoded(&user)])?,
+                    key(&context, "Offbank", "OffbankNodes", vec![encoded(&offbank.encode())])?,
+                ];
+                let facts = engine.storage_batch_at(block.into(), keys).await?;
+                if !matches!(facts.as_slice(), [Some(account), Some(node)] if account.len() == 16 && !node.is_empty()) {
+                    return Err(invalid("缺少有效开户记录或清算行登记"));
+                }
+                return Ok(Response::Finalized(review));
+            }
+            if matches!(&self.action, Action::Offbank { .. }) {
+                crate::chain::codec::verify_payment_layout(&decode_metadata_strict(context.metadata())?, 19, 0)?;
+            } else {
+                coordinates(&context, "pay_once", 0)?;
+            }
             let chain_id = engine.network_identity()?.chain_id().to_owned();
             let payload = |value: Value| {
                 Response::Finalized(json!({
@@ -14331,8 +14535,75 @@ pub mod citizenpay {
                 }))
             };
             match self.action {
+                Action::Mandate { .. } | Action::OffbankPay { .. } => Err(unavailable()),
+                Action::Offbank { offbank_cid, wallet, operation } => {
+                    use OffbankOperation::*;
+                    let user = offbank_account(&wallet)?;
+                    let subject = RecipientSubject::Institution(offbank_cid.clone());
+                    let offbank = subject.parts()?.1;
+                    let account = key(&context, "Offbank", "Accounts",
+                        vec![encoded(&offbank.encode()), encoded(&user)])?;
+                    let state = engine.storage_at(block.into(), account).await?
+                        .map(|bytes| <(u64, u64)>::decode_all(&mut bytes.as_slice())
+                            .map_err(|_| invalid("清算账户序号格式错误"))).transpose()?;
+                    if matches!(operation, Account) {
+                        return Ok(payload(json!(state.map(|(d,w)| json!({
+                            "offbankCid":offbank_cid, "wallet":wallet,
+                            "depositId":d.to_string(), "withdrawId":w.to_string()
+                        })))));
+                    }
+                    if matches!(operation, Open { .. }) == state.is_some() {
+                        return Err(invalid("该行账户状态与操作不符"));
+                    }
+                    let (index, principal, approval) = match operation {
+                        Open { amount: value } => (0u8, Some(fen(&value)?), None),
+                        Deposit { amount: value } => (1, Some(positive_fen(&value)?), None),
+                        Withdraw { amount: value, approval } => (2, Some(positive_fen(&value)?),
+                            Some(read_approval(&approval, state.ok_or_else(unavailable)?, true)?)),
+                        Close { approval } => (3, None,
+                            Some(read_approval(&approval, state.ok_or_else(unavailable)?, false)?)),
+                        Account => return Err(unavailable()),
+                    };
+                    if let Some(a) = &approval {
+                        // 与账户序号使用同一最终块，岗位任职和节点双向登记由 Runtime 裁决。
+                        let node = key(&context, "Offbank", "OffbankNodes", vec![encoded(&offbank.encode())])?;
+                        let raw = engine.storage_at(block.into(), node).await?
+                            .ok_or_else(|| invalid("清算行节点未登记"))?;
+                        type NodeInfo = (Vec<u8>, Vec<u8>, u16, u32, [u8; 32]);
+                        let (peer, ..) = NodeInfo::decode_all(&mut raw.as_slice())
+                            .map_err(|_| invalid("清算行节点登记格式无效"))?;
+                        let operator = engine.call_runtime_api(block.into(), "OffbankApi_offbank_operator".into(),
+                            (offbank, peer, &a.4, a.5).encode()).await?;
+                        let fee = match principal {
+                            Some(amount) => payout_fee(&context, amount)?.0,
+                            None => 0,
+                        };
+                        check_offbank_confirmation(&operator, principal, fee, a.2)?;
+                    }
+                    let mut call = (19u8, index, offbank).encode();
+                    if let Some(value) = principal { call.extend(value.encode()); }
+                    if let Some(a) = &approval { call.extend(a.encode()); }
+                    let prepared = engine.prepare_transaction(AccountId32::from_bytes(user), call).await?;
+                    if let Some(a) = &approval {
+                        let checked = async {
+                            let digest = verify_approval(*genesis.as_bytes(), offbank, user,
+                                prepared.nonce(), prepared.best_block().number(), principal, a)?;
+                            let decision = engine.call_runtime_api(block.into(), "OffbankApi_offbank_signature".into(),
+                                (a.5, digest, &a.6).encode()).await?;
+                            if decision.as_slice() != [1] {
+                                return Err(invalid("当前链阶段或岗位账户不接受该签名"));
+                            }
+                            Ok::<(), EngineError>(())
+                        }.await;
+                        if let Err(error) = checked {
+                            engine.cancel_prepared_transaction(prepared.preparation_id())?;
+                            return Err(error);
+                        }
+                    }
+                    Ok(Response::Prepared(prepared))
+                }
                 Action::PayoutApprovalReview { wallet, scale } => {
-                    coordinates(&context, "citizenpay_perout", 3)?;
+                    coordinates(&context, "citizenpay_perout", 1)?;
                     let bytes = hex::decode(scale.strip_prefix("0x").ok_or_else(|| invalid("Invalid payout approval"))?)
                         .map_err(|_| invalid("Invalid payout approval"))?;
                     let payout = decode_personal_payout(*genesis.as_bytes(), &bytes)?;
@@ -14430,80 +14701,14 @@ pub mod citizenpay {
                     }))
                 }
                 Action::PayOnce { signer, terms } => {
-                    Self::prepare(engine, &context, block, signer, terms, None, prefix).await
+                    Self::prepare(engine, &context, block, signer, terms, prefix).await
                 }
-                Action::StartRecurring {
-                    signer,
-                    terms,
-                    interval,
-                } => {
-                    Self::prepare(
-                        engine,
-                        &context,
-                        block,
-                        signer,
-                        terms,
-                        Some(interval),
-                        prefix,
-                    )
-                    .await
-                }
-                Action::Terminate {
-                    signer,
-                    agreement_id,
-                    payer,
-                    recipient,
-                    party,
-                    actor,
-                } => {
-                    let payer = hex32(&payer)?;
-                    let recipient = hex32(&recipient)?;
-                    let signer = hex32(&signer)?;
-                    let account = match party {
-                        Party::Payer => payer,
-                        Party::Recipient => recipient,
-                    };
-                    if payer == recipient || (actor.is_none() && signer != account) {
-                        return Err(invalid("Invalid CitizenPay termination signer or parties"));
-                    }
-                    let coordinates = coordinates(&context, "terminate", 2)?;
-                    let call = termination_call(
-                        coordinates,
-                        hex32(&agreement_id)?,
-                        payer,
-                        recipient,
-                        party,
-                        actor,
-                    )?;
-                    Ok(Response::Prepared(
-                        engine
-                            .prepare_transaction(AccountId32::from_bytes(signer), call)
-                            .await?,
-                    ))
-                }
-                Action::Agreement { agreement_id } => {
-                    let key = key(
-                        &context,
-                        PALLET,
-                        "Agreements",
-                        vec![encoded(&hex32(&agreement_id)?)],
-                    )?;
-                    let value = engine
-                        .storage_at(block.into(), key)
-                        .await?
-                        .map(|bytes| storage_value(&context, PALLET, "Agreements", bytes))
-                        .transpose()?;
-                    Ok(payload(json!(value)))
-                }
-                Action::Payment {
-                    agreement_id,
-                    period,
-                } => {
+                Action::Payment { payment_id } => {
                     let key = key(
                         &context,
                         PALLET,
                         "Payments",
-                        vec![encoded(&hex32(&agreement_id)?), encoded(&period.encode())],
+                        vec![encoded(&hex32(&payment_id)?)],
                     )?;
                     let value = engine
                         .storage_at(block.into(), key)
@@ -14535,7 +14740,6 @@ pub mod citizenpay {
                 Action::RecipientHistory {
                     subject,
                     account,
-                    records,
                     limit,
                     cursor,
                     anchor,
@@ -14568,81 +14772,9 @@ pub mod citizenpay {
                         }
                     };
                     Ok(payload(
-                        subject_history(engine, &context, block, subject, records, limit, cursor)
+                        subject_history(engine, &context, block, subject, limit, cursor)
                             .await?,
                     ))
-                }
-                Action::Agreements {
-                    account,
-                    party,
-                    limit,
-                    cursor,
-                    anchor,
-                } => {
-                    if !(1..=100).contains(&limit) || cursor.is_some() != anchor.is_some() {
-                        return Err(invalid("CitizenPay page requires a bounded limit and an anchor for each continuation"));
-                    }
-                    let account = hex32(&account)?;
-                    let entry = match party {
-                        Party::Payer => "AgreementsByPayer",
-                        Party::Recipient => "AgreementsByRecipient",
-                    };
-                    let root = subxt_core::storage::get_address_root_bytes(
-                        &subxt_core::dynamic::storage(PALLET, entry, ()),
-                    );
-                    let prefix: Vec<_> = root
-                        .into_iter()
-                        .chain(blake2b::<16>(&account))
-                        .chain(account)
-                        .collect();
-                    let cursor = cursor
-                        .map(|cursor| {
-                            let id = hex32(&cursor)?;
-                            Ok::<_, EngineError>([prefix.as_slice(), id.as_slice()].concat())
-                        })
-                        .transpose()?;
-                    let keys = engine
-                        .storage_keys_paged(block, prefix.clone(), cursor, limit)
-                        .await?;
-                    let ids = keys
-                        .iter()
-                        .map(|key| {
-                            let id: [u8; 32] = key
-                                .strip_prefix(prefix.as_slice())
-                                .and_then(|tail| tail.try_into().ok())
-                                .ok_or_else(|| {
-                                    EngineError::contract(
-                                        ContractErrorCode::Integrity,
-                                        "Unexpected CitizenPay page key",
-                                    )
-                                })?;
-                            Ok::<_, EngineError>(id)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let keys = ids
-                        .iter()
-                        .map(|id| key(&context, PALLET, "Agreements", vec![encoded(id)]))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let rows = if keys.is_empty() {
-                        Vec::new()
-                    } else {
-                        engine.storage_batch_at(block.into(), keys).await?
-                    };
-                    if rows.len() != ids.len() {
-                        return Err(EngineError::contract(
-                            ContractErrorCode::Integrity,
-                            "Incomplete CitizenPay page proof",
-                        ));
-                    }
-                    let items = ids.iter().zip(rows).map(|(id,row)| {
-                        let row = row.ok_or_else(|| EngineError::contract(ContractErrorCode::Integrity,"Missing indexed CitizenPay agreement"))?;
-                        Ok::<_,EngineError>(json!({"agreementId":format!("0x{}",hex::encode(id)),"agreement":storage_value(&context,PALLET,"Agreements",row)?}))
-                    }).collect::<Result<Vec<_>,_>>()?;
-                    let next = (ids.len() == limit as usize)
-                        .then(|| ids.last())
-                        .flatten()
-                        .map(|id| format!("0x{}", hex::encode(id)));
-                    Ok(payload(json!({"items":items,"cursor":next})))
                 }
             }
         }
@@ -14653,15 +14785,32 @@ pub mod citizenpay {
             block: FinalizedBlockRef,
             signer: String,
             terms: Terms,
-            interval: Option<Interval>,
             prefix: u16,
         ) -> Result<Response, EngineError> {
             let payer = hex32(&terms.payer)?;
             let signer = hex32(&signer)?;
             let recipient = hex32(&terms.recipient)?;
             let amount = amount(&terms.amount)?;
-            if payer == recipient || (terms.actor.is_none() && payer != signer) {
+            if payer == recipient || terms.actor.is_some() || payer != signer {
                 return Err(invalid("Invalid CitizenPay signer or payment accounts"));
+            }
+            if let Some(cid) = terms.payer_cid.as_deref() {
+                let reverse = key(context, "Identity", "CidByAccountId", vec![encoded(&payer)])?;
+                let row = engine.storage_at(block.into(), reverse).await?;
+                if !crate::transaction::transfer::verify_cid_reverse(cid, 1, &[row])? {
+                    return Err(invalid("付款钱包未绑定指定 CID"));
+                }
+            }
+            let clock = key(context, "Timestamp", "Now", vec![])?;
+            let now = engine.storage_at(block.into(), clock).await?.ok_or_else(unavailable)?;
+            let now = u64::decode_all(&mut now.as_slice()).map_err(|_| unavailable())?;
+            if terms.valid_until_ms <= now {
+                return Err(invalid("付款授权已过期"));
+            }
+            let id = payment_id(&terms.payer, terms.payer_cid.as_deref(), &terms.authorization_id)?;
+            let paid = key(context, PALLET, "Payments", vec![encoded(&hex32(&id)?)])?;
+            if engine.storage_at(block.into(), paid).await?.is_some() {
+                return Err(invalid("该授权已付款"));
             }
             if !recipient_registered(
                 engine,
@@ -14677,19 +14826,12 @@ pub mod citizenpay {
                     "CitizenPay recipient CID and account are not eligible",
                 ));
             }
-            let (name, index) = if interval.is_some() {
-                ("start_recurring", 1)
-            } else {
-                ("pay_once", 0)
-            };
             let call = payment_call(
-                coordinates(context, name, index)?,
+                coordinates(context, "pay_once", 0)?,
                 payer,
                 recipient,
                 amount,
-                interval,
                 terms,
-                None,
             )?;
             Ok(Response::Prepared(
                 engine
@@ -14699,35 +14841,17 @@ pub mod citizenpay {
         }
     }
 
-    fn termination_call(
-        coordinates: [u8; 2],
-        id: [u8; 32],
-        payer: [u8; 32],
-        recipient: [u8; 32],
-        party: Party,
-        actor: Option<Actor>,
-    ) -> Result<Vec<u8>, EngineError> {
-        let mut call = coordinates.to_vec();
-        call.extend((id, payer, recipient, party as u8, encode_actor(actor)?).encode());
-        Ok(call)
-    }
-
     fn payment_call(
         coordinates: [u8; 2],
         payer: [u8; 32],
         recipient: [u8; 32],
         amount: u128,
-        interval: Option<Interval>,
         terms: Terms,
-        payer_cid: Option<&[u8]>,
     ) -> Result<Vec<u8>, EngineError> {
         let mut call = coordinates.to_vec();
         call.extend((payer, recipient).encode());
         call.extend(terms.recipient_subject.encode_scale()?);
         call.extend(amount.encode());
-        if let Some(interval) = interval {
-            call.push(interval as u8);
-        }
         call.extend(
             (
                 hex32(&terms.authorization_id)?,
@@ -14736,15 +14860,236 @@ pub mod citizenpay {
             )
                 .encode(),
         );
-        if interval.is_none() {
-            call.extend(payer_cid.encode());
-        }
+        let subject = terms.payer_cid.map(RecipientSubject::Person);
+        let cid = subject.as_ref().map(|value| value.parts().map(|(_, cid)| cid)).transpose()?;
+        call.extend(cid.encode());
         Ok(call)
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn offbank_confirmation_requires_current_operator_and_exact_fee() {
+            let operator = Some([7u8; 32]).encode();
+            assert!(check_offbank_confirmation(&operator, Some(500), 10, 10).is_ok());
+            assert!(check_offbank_confirmation(&operator, None, 0, 0).is_ok());
+            for invalid in [vec![0], vec![1], [operator.clone(), vec![0]].concat()] {
+                assert!(check_offbank_confirmation(&invalid, Some(500), 10, 10).is_err());
+            }
+            for limit in [9, 11] {
+                assert!(check_offbank_confirmation(&operator, Some(500), 10, limit).is_err());
+            }
+            assert!(check_offbank_confirmation(&operator, Some(u128::MAX), 10, 10).is_err());
+        }
+
+        #[test]
+        fn offbank_approval_binds_offbank_nonce_sequence_and_operation() {
+            let kp = schnorrkel::MiniSecretKey::from_bytes(&[42; 32]).unwrap()
+                .expand_to_keypair(schnorrkel::ExpansionMode::Ed25519);
+            let offbank = b"AH001-SCB0N-202605010-2026".as_slice();
+            for (index, value, seq) in [(2u8, Some(500u128), 8u64), (3, None, 7)] {
+                let mut a: OffbankApproval = (12, seq, 0, 100, b"OFFBANK_OPERATOR".to_vec(),
+                    kp.public.to_bytes(), Vec::new());
+                let payload = (b"offbank/approval/v1", [1u8;32], [19u8,index], offbank,
+                    [2u8;32], 11u32, value, 12u64, seq, 0u128, 100u32, &a.4, a.5).encode();
+                a.6 = kp.sign_simple(b"substrate", &blake2b::<32>(&payload)).to_bytes().to_vec();
+                let raw = format!("0x{}", hex::encode(a.encode()));
+                assert!(read_approval(&raw, (12,7), index == 2).is_ok());
+                assert!(read_approval(&raw, (13,7), index == 2).is_err());
+                assert!(read_approval(&format!("{raw}00"), (12,7), index == 2).is_err());
+                let check = |offbank: &[u8], nonce, height, amount| verify_approval(
+                    [1;32], offbank, [2;32], nonce, height, amount, &a);
+                assert_eq!(check(offbank, 10, 99, value).is_ok(), ::runtime::extrinsic::legacy_derivation_allowed());
+                assert!(check(offbank, 11, 99, value).is_err());
+                assert!(check(offbank, 10, 100, value).is_err());
+                assert!(check(b"other", 10, 99, value).is_err());
+                assert!(check(offbank, 10, 99, Some(501)).is_err());
+                assert!(check(offbank, 10, 99, if value.is_some() { None } else { Some(500) }).is_err());
+            }
+        }
+
+        #[test]
+        fn offbank_pq_approval_requires_complete_bound_envelope() {
+            let child = [39;32];
+            let public = ::runtime::mldsa::public_key(&child);
+            let account = ::runtime::mldsa::account_id(&public);
+            let offbank = b"AH001-SCB0N-202605010-2026".as_slice();
+            for (index, amount, seq) in [(2u8, Some(500u128), 8u64), (3, None, 7)] {
+                let mut a: OffbankApproval = (12,seq,0,100,vec![b'R';64],account,Vec::new());
+                let payload = (b"offbank/approval/v1", [1u8;32], [19u8,index], offbank,
+                    [2u8;32], 11u32, amount, 12u64, seq, 0u128, 100u32, &a.4, a.5).encode();
+                let sig = ::runtime::mldsa::sign(&child, &blake2b::<32>(&payload)).unwrap();
+                a.6 = ::runtime::mldsa::encode_pq_signature(&public, &sig);
+                let raw = |a:&OffbankApproval| format!("0x{}",hex::encode(a.encode()));
+                let check = |a:&OffbankApproval| verify_approval([1;32],offbank,[2;32],10,99,amount,a);
+                assert_eq!(a.encode().len(), MAX_APPROVAL);
+                assert!(read_approval(&raw(&a),(12,7),index==2).is_ok());
+                assert!(check(&a).is_ok());
+                a.5[0] ^= 1;
+                assert!(check(&a).is_err());
+                a.5[0] ^= 1;
+                a.6[0] ^= 1;
+                assert!(check(&a).is_err());
+                a.6.remove(0);
+                assert!(read_approval(&raw(&a),(12,7),index==2).is_err());
+            }
+        }
+
+        #[test]
+        fn citizenpay_only_accepts_single_payment_lookup() {
+            use serde_json::{from_value, json};
+            let id = format!("0x{}", "ab".repeat(32));
+            assert!(matches!(from_value::<Action>(json!({"op":"payment","paymentId":id})),
+                Ok(Action::Payment { payment_id }) if payment_id == id));
+        }
+
+        #[test]
+        fn offbank_wire_rejects_invalid_amounts_and_unknown_fields() {
+            let id = "ab".repeat(32);
+            let account = format!("0x{id}");
+            assert_eq!(offbank_id(&id).unwrap(), offbank_account(&account).unwrap());
+            for bad in [&account, &id.to_uppercase(), &"0".repeat(64), &"f".repeat(63)] {
+                assert!(offbank_id(bad).is_err());
+            }
+            assert!(offbank_account(&id).is_err());
+            assert!(offbank_account(&format!("0x{}", id.to_uppercase())).is_err());
+            assert_eq!(fen("0").unwrap(), 0);
+            assert_eq!(fen(&u128::MAX.to_string()).unwrap(), u128::MAX);
+            for bad in ["", "0", "01", "+1", "-1", "1.0", " 1", "340282366920938463463374607431768211456"] {
+                assert!(positive_fen(bad).is_err(), "{bad}");
+            }
+            let terms = json!({
+                "payerCid":"CN220-CTZN2-198805200-2026",
+                "recipientSubject":{"kind":"institution","cid":"ZS001-FRG07-249474503-2026"},
+                "recipient":account, "amount":"500", "maxFee":"10", "immediate":true
+            });
+            assert!(serde_json::from_value::<MandateTerms>(terms.clone()).is_ok());
+            for field in ["amount", "maxFee", "immediate"] {
+                let mut bad = terms.clone();
+                bad[field] = json!(1);
+                assert!(serde_json::from_value::<MandateTerms>(bad).is_err(), "{field}");
+            }
+            let mut extra = terms;
+            extra["recipientSubject"]["unknown"] = json!(1);
+            assert!(serde_json::from_value::<MandateTerms>(extra).is_err());
+        }
+
+        #[test]
+        fn offbank_payment_and_login_use_shared_vectors() {
+            use qr_protocol::sign::{mandate::OffbankPay, QR_ACTION_OFFBANK_PAY as PAY};
+            let doc: Value = serde_json::from_str(include_str!(
+                "../../citizenchain/runtime/genesis/gold/domain.json")).unwrap();
+            let login = &doc["offbank_login"];
+            let message = qr_protocol::sign::offbank_login_message(login["login_id"].as_str().unwrap(),
+                login["system"].as_str().unwrap(), login["expires_at_ms"].as_u64().unwrap(),
+                login["wallet"].as_str().unwrap()).unwrap();
+            assert_eq!(hex::encode(&message), login["message_hex"]);
+            let wallet = offbank_account(login["wallet"].as_str().unwrap()).unwrap();
+            let now = login["expires_at_ms"].as_u64().unwrap()/1000 - 600;
+            assert!(crate::sign::offbank_login(1,&message,&wallet,now).unwrap().is_some());
+            assert!(crate::sign::offbank_login(1,&message,&[0;32],now).is_err());
+            assert!(crate::sign::offbank_login(1,&message,&wallet,now+600).is_err());
+            let mut count = 0;
+            for row in doc["vectors"].as_array().unwrap().iter()
+                .chain(doc["payment_vectors"].as_array().unwrap()) {
+                if row["op_tag"] != "0x29" { continue; }
+                let bytes = hex::decode(row["scale_payload_hex"].as_str().unwrap()).unwrap();
+                let mut pay = OffbankPay::parse(&bytes).unwrap();
+                assert_eq!(pay.offbank_cid != pay.recipient_offbank_cid, row["name"] == "cross_offbank");
+                assert_eq!(pay.encode(), bytes);
+                let review = mandate_review(PAY,&bytes,&pay.payer_account_id,&pay.genesis_hash,pay.valid_until_ms-1).unwrap();
+                assert_eq!(review["digest"],row["message_hex"]);
+                assert_eq!(hex::encode(pay.digest()),row["message_hex"]);
+                assert!(mandate_review(PAY,&bytes,&wallet,&[0;32],now*1000).is_err());
+                assert!(mandate_review(PAY,&bytes,&[0;32],&pay.genesis_hash,pay.valid_until_ms-1).is_err());
+                assert!(mandate_review(33,&bytes,&pay.payer_account_id,&pay.genesis_hash,pay.valid_until_ms-1).is_err());
+                pay.request_id = [0;32];
+                assert!(OffbankPay::parse(&pay.encode()).is_err());
+                count += 1;
+            }
+            assert_eq!(count,2);
+        }
+
+        #[test]
+        fn citizenpay_mandate_vectors_and_signing_boundaries() {
+            use crate::sign::{mandate_domain, SigningTransform, apply_signing_transform};
+            use qr_protocol::sign::{mandate, QR_ACTION_CITIZENPAY_AUTHORIZE as AUTH,
+                QR_ACTION_CITIZENPAY_CANCEL as CANCEL};
+            let gold: Value = serde_json::from_str(include_str!(
+                "../../citizenchain/runtime/genesis/gold/domain.json")).unwrap();
+            let mut count = 0;
+            for row in gold["vectors"].as_array().unwrap().iter()
+                .chain(gold["mandate_vectors"].as_array().unwrap()) {
+                let action = match row["op_tag"].as_str() {
+                    Some("0x27") => AUTH, Some("0x28") => CANCEL, _ => continue,
+                };
+                let bytes = hex::decode(row["scale_payload_hex"].as_str().unwrap()).unwrap();
+                let (wallet, genesis, expiry, digest) = if action == AUTH {
+                    let a = mandate::Authorization::parse(&bytes).unwrap();
+                    assert_eq!(a.encode(), bytes);
+                    let terms = MandateTerms {
+                        payer_cid: String::from_utf8(a.payer_cid.clone()).unwrap(),
+                        recipient_subject: if a.recipient_subject.0 == mandate::ORGANIZATION {
+                            RecipientSubject::Institution(String::from_utf8(a.recipient_subject.1.clone()).unwrap())
+                        } else {
+                            RecipientSubject::Person(String::from_utf8(a.recipient_subject.1.clone()).unwrap())
+                        },
+                        recipient: format!("0x{}", hex::encode(a.recipient_account_id)),
+                        amount: a.amount.to_string(),
+                        max_fee: a.max_fee.to_string(),
+                        immediate: a.immediate,
+                    };
+                    let offbank = std::str::from_utf8(&a.offbank_cid).unwrap();
+                    assert_eq!(encode_mandate(action, a.genesis_hash, offbank, a.payer_account_id,
+                        a.authorization_id, a.valid_until_ms, Some(&terms)).unwrap(), bytes);
+                    let expected = match row["name"].as_str().unwrap() {
+                        "personal_deferred" => (mandate::PERSON, false),
+                        "personal_immediate" => (mandate::PERSON, true),
+                        "OP_SIGN_CITIZENPAY_AUTHORIZE" => (mandate::ORGANIZATION, true),
+                        other => panic!("未核对的授权向量 {other}"),
+                    };
+                    assert_eq!((a.recipient_subject.0, a.immediate), expected);
+                    assert!(encode_mandate(action, a.genesis_hash, offbank, a.payer_account_id,
+                        a.authorization_id, a.valid_until_ms, None).is_err());
+                    let mut bad = a.clone();
+                    bad.amount = u128::MAX;
+                    bad.max_fee = 1;
+                    assert!(mandate::Authorization::parse(&bad.encode()).is_err());
+                    bad = a.clone();
+                    bad.offbank_cid = a.payer_cid.clone();
+                    assert!(mandate::Authorization::parse(&bad.encode()).is_err());
+                    (a.payer_account_id, a.genesis_hash, a.valid_until_ms, a.digest())
+                } else {
+                    let c = mandate::Cancellation::parse(&bytes).unwrap();
+                    assert_eq!(encode_mandate(action,c.genesis_hash,std::str::from_utf8(&c.offbank_cid).unwrap(),
+                        c.payer_account_id,c.authorization_id,c.valid_until_ms,None).unwrap(), bytes);
+                    (c.payer_account_id, c.genesis_hash, c.valid_until_ms, c.digest())
+                };
+                let now = expiry - 600000;
+                let review = mandate_review(action, &bytes, &wallet, &genesis, now).unwrap();
+                assert_eq!(review["payload"], format!("0x{}", row["scale_payload_hex"].as_str().unwrap()));
+                assert_eq!(review["digest"], row["message_hex"]);
+                assert_eq!(review["validUntilMs"], expiry);
+                assert!(mandate_domain(action, &bytes[..bytes.len()-1], &wallet, &genesis, now).is_err());
+                assert!(mandate_domain(action, &digest, &wallet, &genesis, now).is_err());
+                let (domain, _) = mandate_domain(action,&bytes,&wallet,&genesis,now).unwrap();
+                let signed = apply_signing_transform(&bytes, &SigningTransform::Blake2Domain(domain.to_vec())).unwrap();
+                assert_eq!(signed, digest);
+                assert_eq!(hex::encode(digest), row["message_hex"]);
+                assert!(mandate_domain(action,&bytes,&wallet,&genesis,now-1).is_err());
+                assert!(mandate_domain(action,&bytes,&wallet,&genesis,expiry).is_err());
+                assert!(mandate_domain(action,&bytes,&[0;32],&genesis,now).is_err());
+                assert!(mandate_domain(action,&bytes,&wallet,&[0;32],now).is_err());
+                assert!(mandate_domain(if action==AUTH {CANCEL} else {AUTH},&bytes,&wallet,&genesis,now).is_err());
+                let mut trailing = bytes;
+                trailing.push(0);
+                assert!(mandate_domain(action,&trailing,&wallet,&genesis,now).is_err());
+                count += 1;
+            }
+            assert_eq!(count, 4);
+        }
 
         #[test]
         fn citizenpay_payout_approval_matches_runtime_domain_golden() {
@@ -14882,8 +15227,8 @@ pub mod citizenpay {
         }
 
         #[test]
-        #[ignore = "requires candidate Runtime metadata and isolated Wasm receipt"]
-        fn citizenpay_candidate_metadata_proves_hook_receipt() {
+        #[ignore = "requires candidate Wasm metadata and isolated Runtime receipt"]
+        fn citizenpay_candidate_metadata_proves_single_receipt() {
             use crate::chain::{RuntimeVersion, VerifiedBlockRef};
             let path =
                 std::env::var_os("CITIZENPAY_TEST_METADATA").expect("candidate V15 metadata path");
@@ -14894,13 +15239,14 @@ pub mod citizenpay {
                 hex::decode(metadata.trim().trim_start_matches("0x")).unwrap(),
             )
             .unwrap();
-            for (name, index) in [("pay_once", 0), ("start_recurring", 1), ("terminate", 2)] {
+            for (name, index) in [("pay_once", 0), ("citizenpay_perout", 1),
+                ("citizenpay_orgout", 2), ("sign_org_payout", 3)] {
                 assert_eq!(coordinates(&context, name, index).unwrap(), [23, index]);
             }
             let cid = "CN220-CTZN2-198805200-2026";
             let address = RecipientSubject::Person(cid.into()).address(2027).unwrap();
             let receipt =
-                std::env::var_os("CITIZENPAY_TEST_RECEIPT").expect("actual isolated Wasm receipt path");
+                std::env::var_os("CITIZENPAY_TEST_RECEIPT").expect("isolated Runtime receipt path");
             let payment = std::fs::read(receipt).unwrap();
             let decoded = storage_value(&context, PALLET, "Payments", payment).unwrap();
             assert_eq!(
@@ -14915,16 +15261,11 @@ pub mod citizenpay {
                 decoded["recipient_subject"],
                 json!({"kind":"person","cid":"CN220-CTZN2-198805200-2026"})
             );
-            assert_eq!(
-                decoded["credited_account_id"],
-                decoded["recipient_account_id"]
-            );
             assert_eq!(decoded["amount"], "100000");
             assert_eq!(decoded["block_number"], "2");
-            assert_eq!(decoded["status"]["variant"], "Paid");
-            assert_eq!(decoded["status"]["fields"]["fee"], "100");
+            assert_eq!(decoded["fee"], "100");
             let subject = RecipientSubject::Person(cid.into());
-            let position = ([7u8; 32], 1u64).encode();
+            let position = [7u8; 32];
             let index = "PaymentsByRecipientSubject";
             let indexed_key = key(
                 &context,
@@ -14948,15 +15289,8 @@ pub mod citizenpay {
             let fixture: Value = serde_json::from_str(source).unwrap();
             let payer = format!("0x{}", "11".repeat(32));
             let authorization = format!("0x{}", "33".repeat(32));
-            let agreement = hex32(&agreement_id(&payer, &authorization).unwrap()).unwrap();
-            let actor = || {
-                Some(Actor {
-                    cid: "LN001-NRC0G-944805165-2026".into(),
-                    role: "RCHAIR".into(),
-                })
-            };
             let rows = fixture["citizenpay"].as_array().unwrap();
-            assert_eq!(rows.len(), 6);
+            assert_eq!(rows.len(), 3);
             for row in rows {
                 let cid = row["recipient_cid"].as_str().unwrap().to_owned();
                 let institution = row["recipient_kind"] == "institution";
@@ -14971,41 +15305,26 @@ pub mod citizenpay {
                     row["recipient_account_id"]
                 );
                 let index = row["call_index"].as_u64().unwrap() as u8;
-                let encoded = if index == 2 {
-                    termination_call(
-                        [23, index],
-                        agreement,
-                        [0x11; 32],
-                        recipient,
-                        Party::Recipient,
-                        actor(),
-                    )
-                    .unwrap()
-                } else {
-                    let terms = Terms {
-                        payer: payer.clone(),
-                        recipient: format!("0x{}", hex::encode(recipient)),
-                        recipient_subject: subject,
-                        amount: "10000".into(),
-                        authorization_id: authorization.clone(),
-                        valid_until_ms: 1_800_000_000_000,
-                        actor: if index == 1 && institution {
-                            actor()
-                        } else {
-                            None
-                        },
-                    };
-                    payment_call(
-                        [23, index],
-                        [0x11; 32],
-                        recipient,
-                        10_000,
-                        (index == 1).then_some(Interval::Yearly),
-                        terms,
-                        row["payer_cid"].as_str().map(str::as_bytes),
-                    )
-                    .unwrap()
+                assert_eq!(index, 0);
+                let terms = Terms {
+                    payer: payer.clone(),
+                    recipient: format!("0x{}", hex::encode(recipient)),
+                    recipient_subject: subject,
+                    amount: "10000".into(),
+                    authorization_id: authorization.clone(),
+                    valid_until_ms: 1_800_000_000_000,
+                    payer_cid: row["payer_cid"].as_str().map(String::from),
+                    actor: None,
                 };
+                if let Some(cid) = terms.payer_cid.as_deref() {
+                    for wallet in [&payer, &format!("0x{}", "42".repeat(32))] {
+                        assert_eq!(payment_id(wallet, Some(cid), &authorization).unwrap(), row["cid_payment_id_hex"]);
+                    }
+                    assert_ne!(payment_id(&payer, None, &authorization).unwrap(), row["cid_payment_id_hex"]);
+                }
+                let encoded = payment_call(
+                    [23, index], [0x11; 32], recipient, 10_000, terms,
+                ).unwrap();
                 assert_eq!(
                     format!("0x{}", hex::encode(encoded)),
                     row["expected_call_data_hex"]

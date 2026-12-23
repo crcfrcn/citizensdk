@@ -853,7 +853,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_create(
  * account is 32 bytes, signature exactly 64 bytes and message at most 16 MiB.
  * On OK out_valid is 0 or 1; malformed encodings return INVALID_ARGUMENT.
  * No output is written on error. Excluded signing builds return UNSUPPORTED. */
-/* 纯载荷编码：kind 1=消息摘要、2=二进制前缀、3=管理员激活、4=管理员解密、 / Pure load coding: kind 1 = message summary, 2 = binary prefix, 3 = administrator activation, 4 = administrator decryption,
+/* 纯载荷编码：kind 1=消息摘要、2=二进制前缀、3=岗位访问。 / Payload kinds: 1 message digest, 2 binary prefix, 3 role access.
  * 5=SCALE字符串、6=u64小端。fields_json最多4096字节，大载荷单独传入。 / 5=SCALE string, 6=u64 small end. Fields_json has a maximum of 4096 bytes, and the large load is transmitted separately.
  * 无实例、无设备认证；buffer=NULL/capacity=0仅查询长度，不输出秘密。 / No instance, no device authentication; buffer=NULL/capacity=0 only queries the length and does not output secrets. */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_encode_signing_payload(
@@ -1304,13 +1304,18 @@ CITIZENSDK_API citizensdk_error_code_t
 citizensdk_prepared_transaction_release(
     citizensdk_handle_t handle,
     citizensdk_prepared_transaction_handle_t prepared_transaction);
-/* 公民付请求绑定 genesisHash。付款/签约/终止返回 PREPARED_TRANSACTION；
- * 协议、期次、账户资格及分页查询返回带最终块锚点的 JSON STORAGE。
- * Requests pin genesisHash. Writes return PREPARED_TRANSACTION; reads return
- * JSON STORAGE with a verified finalized block anchor.
- * payOnce/startRecurring bind terms.recipientSubject {kind,cid} and terms.recipient.
- * resolveRecipient checks a CID and returns its registered/derived address.
- * recipientHistory pages an immutable subject or indexed personal address at one anchor. */
+/* 公民付请求绑定 genesisHash。单笔支付及出款准备返回 PREPARED_TRANSACTION。
+ * mandate 核对 action、wallet、offbankCid、authorizationId 和 validUntilMs。33 的 terms 仅含
+ * payerCid、recipientSubject、recipient、amount、maxFee、immediate。34 不传 terms。
+ * 链、钱包、收款账户和返回的完整 SCALE payload 使用 0x 前缀小写十六进制。
+ * 银行 authorizationId 与返回的 digest 为无前缀 64 字符小写十六进制，domain 为四个字节。
+ * validUntilMs 只限制本次提交；签前必须比对已锁定的摘要，不得将 digest 当作原文再次签署。
+ * offbankPay 只生成动作 35 单次付款原文；requestId 为用途 35 的无前缀银行挑战号。
+ * 付款与收款的银行和钱包均须按同一最终块核验。银行登录复用动作 1 原会话。
+ * offbank 按 offbankCid、wallet 和 operation.kind 查询 account 或准备 open、deposit、withdraw、close。
+ * amount 使用十进制分，approval 使用带 0x 前缀的原始 SCALE。
+ * payment 按 paymentId 查询，recipientHistory 固定最终块和收款主体分页。
+ * resolveRecipient 核对个人或机构的固定公民付地址。 */
 CITIZENSDK_API citizensdk_error_code_t citizensdk_citizenpay(
     citizensdk_handle_t handle, citizensdk_bytes_view_t request,
     citizensdk_request_id_t *out_request_id);

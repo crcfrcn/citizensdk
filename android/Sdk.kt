@@ -1555,9 +1555,9 @@ class CitizenQrContent internal constructor(internal val inputJson: String) {
         fun userContact(cidNumber: String, chainId: String, genesisHash: String) =
             content("kind" to 3, "cid_number" to cidNumber, "chain_id" to chainId, "genesis_hash" to genesisHash)
         fun userTransfer(requestId: String, expiresAt: ULong, accountId: String, amount: String,
-                         symbol: String, memo: String, bankCidNumber: String) =
+                         symbol: String, memo: String, offbankCidNumber: String) =
             content("kind" to 4, "request_id" to requestId, "expires_at" to expiresAt.toString(),
-                "account_id" to accountId, "amount" to amount, "symbol" to symbol, "memo" to memo, "bank_cid_number" to bankCidNumber)
+                "account_id" to accountId, "amount" to amount, "symbol" to symbol, "memo" to memo, "offbank_cid_number" to offbankCidNumber)
     }
 }
 
@@ -1625,9 +1625,6 @@ class CitizenSigningPayload internal constructor(internal val kind: Int, interna
         fun roleAccess(cidNumber: String, institutionCode: ByteArray, kind: Int, signerPublicKey: ByteArray, timestamp: ULong, nonce: ByteArray) =
             CitizenSigningPayload(3, JSONObject(mapOf("cid_number" to cidNumber, "institution_code" to hex(institutionCode),
                 "kind" to kind, "signer_public_key" to hex(signerPublicKey), "timestamp" to timestamp.toString(), "nonce" to hex(nonce))).toString(), byteArrayOf())
-        fun clearingDecrypt(cidNumber: String, signerPublicKey: ByteArray, timestamp: ULong, nonce: ByteArray) =
-            CitizenSigningPayload(4, JSONObject(mapOf("cid_number" to cidNumber, "signer_public_key" to hex(signerPublicKey),
-                "timestamp" to timestamp.toString(), "nonce" to hex(nonce))).toString(), byteArrayOf())
         fun scaleString(value: String) = CitizenSigningPayload(5, "{}", value.toByteArray(Charsets.UTF_8))
         fun u64Le(value: ULong) = CitizenSigningPayload(6, JSONObject(mapOf("value" to value.toString())).toString(), byteArrayOf())
     }
@@ -1666,9 +1663,10 @@ class CitizenQrDocument internal constructor(
             val signerAccountId: String, val signature: String,
             val currentAccountId: String? = null, val currentAccountSignature: String? = null) : Content()
         data class AccountId(val accountId: String) : Content()
+        data class PayAccount(val genesisHash: String, val cidNumber: String, val accountId: String, val recipientKind: String) : Content()
         data class UserContact(val cidNumber: String, val chainId: String, val genesisHash: String) : Content()
         data class UserTransfer(val requestId: String, val expiresAt: Long, val accountId: String,
-            val amount: String, val symbol: String, val memo: String, val bankCidNumber: String) : Content()
+            val amount: String, val symbol: String, val memo: String, val offbankCidNumber: String) : Content()
     }
     val algorithmHint: Int? get() = (content as? Content.SignRequest)?.algorithmHint
 
@@ -1691,8 +1689,9 @@ class CitizenQrDocument internal constructor(
                     }
                 3 -> Content.UserContact(value.text("cid_number"), value.text("chain_id"), value.hex("genesis_hash", 32))
                 4 -> Content.UserTransfer(value.text("request_id"), value.expiration(), value.hex("account_id", 32),
-                    value.text("amount"), value.text("symbol"), value.text("memo"), value.text("bank_cid_number"))
+                    value.text("amount"), value.text("symbol"), value.text("memo"), value.text("offbank_cid_number"))
                 5 -> Content.AccountId(value.hex("account_id", 32))
+                8 -> Content.PayAccount(value.hex("genesis_hash", 32), value.text("cid_number"), value.hex("account_id", 32), value.text("recipient_kind"))
                 else -> error("unsupported Core QR kind")
             }
             val mask = value.getInt("scan_purpose_mask").also { check(it in 1..255) }
@@ -3145,8 +3144,6 @@ class CitizenSdk private constructor(
         }
     }
 
-    enum class CitizenPayInterval(val wire: String) { MONTHLY("monthly"), YEARLY("yearly") }
-    enum class CitizenPayParty(val wire: String) { PAYER("payer"), RECIPIENT("recipient") }
     data class CitizenPayActor(val cid: String, val role: String) {
         internal fun wire() = JSONObject().put("cid", cid).put("role", role)
     }
@@ -3157,33 +3154,74 @@ class CitizenSdk private constructor(
     data class CitizenPayTerms(
         val payer: String, val recipient: String, val recipientSubject: CitizenPayRecipientSubject,
         val amount: java.math.BigInteger,
-        val authorizationId: String, val validUntilMs: Long, val actor: CitizenPayActor? = null,
+        val authorizationId: String, val validUntilMs: Long, val actor: CitizenPayActor? = null, val payerCid: String? = null,
     ) {
         internal fun wire() = JSONObject().put("payer", payer).put("recipient", recipient)
             .put("recipientSubject", recipientSubject.wire()).put("amount", amount.toString()).put("authorizationId", authorizationId)
-            .put("validUntilMs", validUntilMs).put("actor", actor?.wire())
+            .put("validUntilMs", validUntilMs).put("actor", actor?.wire()).put("payerCid", payerCid)
     }
 
     fun prepareCitizenPayOnce(genesisHash: String, signer: String, terms: CitizenPayTerms) =
         prepareCitizenPay(genesisHash, JSONObject().put("op", "payOnce").put("signer", signer).put("terms", terms.wire()))
 
-    fun prepareCitizenPayRecurring(genesisHash: String, signer: String, terms: CitizenPayTerms, interval: CitizenPayInterval) =
-        prepareCitizenPay(genesisHash, JSONObject().put("op", "startRecurring").put("signer", signer)
-            .put("terms", terms.wire()).put("interval", interval.wire))
+    /** 以清算行和钱包定位链上账户。返回充值、提现序号，余额由清算行提供。 */
+    private fun offbankAction(offbankCid: String, wallet: String, kind: String,
+        amount: java.math.BigInteger? = null, approval: String? = null) =
+        JSONObject().put("op", "offbank").put("offbankCid", offbankCid).put("wallet", wallet)
+            .put("operation", JSONObject().put("kind", kind)
+                .put("amount", amount?.toString()).put("approval", approval))
 
-    fun prepareCitizenPayTermination(genesisHash: String, signer: String, agreementId: String,
-        payer: String, recipient: String, party: CitizenPayParty, actor: CitizenPayActor? = null) =
-        prepareCitizenPay(genesisHash, JSONObject().put("op", "terminate").put("signer", signer)
-            .put("agreementId", agreementId).put("payer", payer).put("recipient", recipient)
-            .put("party", party.wire).put("actor", actor?.wire()))
+    /**
+     * 仅准备资金签名原文。authorizationId 为银行给出的无前缀编号，撤销时沿用原号。
+     * terms 只含 payerCid、recipientSubject、recipient、amount、maxFee、immediate。
+     * 金额按十进制分字符串传递。调用方须将返回的 digest 与签前绑定结果逐字节比对。
+     */
+    fun reviewMandate(
+        genesisHash: String, action: Int, wallet: String, offbankCid: String,
+        authorizationId: String, validUntilMs: Long, terms: JSONObject?,
+    ): CompletableFuture<JSONObject> {
+        require(action in 0..65535 && validUntilMs > 0) { "授权动作或提交期限无效" }
+        val request = JSONObject().put("op", "mandate").put("action", action)
+            .put("wallet", wallet).put("offbankCid", offbankCid)
+            .put("authorizationId", authorizationId).put("validUntilMs", validUntilMs)
+        if (terms != null) request.put("terms", terms)
+        return queryCitizenPay(genesisHash, request)
+    }
 
-    fun getCitizenPayPayment(genesisHash: String, agreementId: String, period: Long) =
-        queryCitizenPay(genesisHash, JSONObject().put("op", "payment").put("agreementId", agreementId).put("period", period))
+    /** 动作35使用本行挑战号，金额和最高费用均为整数分。 */
+    fun reviewOffbankPay(genesisHash: String, wallet: String, offbankCid: String,
+        recipientOffbankCid: String, recipientAccountId: String, amount: String, maxFee: String,
+        requestId: String, validUntilMs: Long) = queryCitizenPay(genesisHash,
+        JSONObject().put("op", "offbankPay").put("wallet", wallet).put("offbankCid", offbankCid)
+            .put("recipientOffbankCid", recipientOffbankCid).put("recipientAccountId", recipientAccountId)
+            .put("amount", amount).put("maxFee", maxFee).put("requestId", requestId)
+            .put("validUntilMs", validUntilMs))
+
+    fun getOffbankAccount(genesisHash: String, offbankCid: String, wallet: String) =
+        queryCitizenPay(genesisHash, offbankAction(offbankCid, wallet, "account"))
+
+    fun prepareOffbankOpen(genesisHash: String, offbankCid: String, wallet: String,
+        amount: java.math.BigInteger = java.math.BigInteger.ZERO) =
+        prepareCitizenPay(genesisHash, offbankAction(offbankCid, wallet, "open", amount))
+
+    fun prepareOffbankDeposit(genesisHash: String, offbankCid: String, wallet: String,
+        amount: java.math.BigInteger) =
+        prepareCitizenPay(genesisHash, offbankAction(offbankCid, wallet, "deposit", amount))
+
+    fun prepareOffbankWithdraw(genesisHash: String, offbankCid: String, wallet: String,
+        amount: java.math.BigInteger, approval: String) =
+        prepareCitizenPay(genesisHash, offbankAction(offbankCid, wallet, "withdraw", amount, approval))
+
+    fun prepareOffbankClose(genesisHash: String, offbankCid: String, wallet: String, approval: String) =
+        prepareCitizenPay(genesisHash, offbankAction(offbankCid, wallet, "close", approval = approval))
+
+    fun getCitizenPayPayment(genesisHash: String, paymentId: String) =
+        queryCitizenPay(genesisHash, JSONObject().put("op", "payment").put("paymentId", paymentId))
 
     fun resolveCitizenPayRecipient(genesisHash: String, subject: CitizenPayRecipientSubject) =
         queryCitizenPay(genesisHash, JSONObject().put("op", "resolveRecipient").put("subject", subject.wire()))
 
-    /** Prepare a CitizenPay payment, agreement, or termination for the existing signing flow. */
+    /** Prepare a CitizenPay single payment or payout for the existing signing flow. */
     fun prepareCitizenPay(genesisHash: String, action: JSONObject): CompletableFuture<CitizenPreparedTransaction> {
         val input = JSONObject().put("genesisHash", genesisHash).put("action", action)
             .toString().toByteArray(Charsets.UTF_8)

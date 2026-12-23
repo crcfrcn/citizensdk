@@ -2507,7 +2507,7 @@ pub(crate) mod prepare {
                     "test-chain", "test-chain", Hash32::from_bytes(bytes("genesis").try_into().unwrap())
                 ).unwrap();
                 let account: [u8; 32] = bytes("account").try_into().unwrap();
-                let metadata = decode_metadata_strict(context.metadata()).unwrap();
+                decode_metadata_strict(context.metadata()).expect("测试元数据必须可完整解码");
                 let key = ::runtime::extrinsic::pq_public_key_storage_key(&account).to_vec();
                 let public = ::runtime::mldsa::public_key(&[7; 32]).encode();
                 let mut client = KeyClient {

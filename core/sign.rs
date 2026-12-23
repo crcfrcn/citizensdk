@@ -172,6 +172,75 @@ pub enum SigningTransform {
     Blake2Domain(Vec<u8>),
 }
 
+/// 共享协议严格解码并检查全部字节，二维码和本机签署共用同一组资金字段。
+pub(crate) struct MandateScope {
+    pub(crate) tag: u8,
+    pub(crate) genesis: [u8; 32],
+    pub(crate) signer: [u8; 32],
+    pub(crate) deadline: u64,
+}
+
+pub(crate) fn mandate_scope(action: u16, bytes: &[u8]) -> Result<MandateScope, &'static str> {
+    use qr_protocol::sign::*;
+    match action {
+        QR_ACTION_CITIZENPAY_AUTHORIZE => {
+            let v = mandate::Authorization::parse(bytes).map_err(|_| "资金授权原文无效")?;
+            Ok(MandateScope { tag: OP_SIGN_CITIZENPAY_AUTHORIZE, genesis: v.genesis_hash,
+                signer: v.payer_account_id, deadline: v.valid_until_ms })
+        }
+        QR_ACTION_CITIZENPAY_CANCEL => {
+            let v = mandate::Cancellation::parse(bytes).map_err(|_| "撤销原文无效")?;
+            Ok(MandateScope { tag: OP_SIGN_CITIZENPAY_CANCEL, genesis: v.genesis_hash,
+                signer: v.payer_account_id, deadline: v.valid_until_ms })
+        }
+        QR_ACTION_OFFBANK_PAY => {
+            let v = mandate::OffbankPay::parse(bytes).map_err(|_| "单次付款原文无效")?;
+            Ok(MandateScope { tag: OP_SIGN_OFFBANK_PAY, genesis: v.genesis_hash,
+                signer: v.payer_account_id, deadline: v.valid_until_ms })
+        }
+        _ => Err("未知资金动作"),
+    }
+}
+
+pub(crate) fn mandate_domain(
+    action: u16, bytes: &[u8], wallet: &[u8; 32], genesis: &[u8; 32], now_ms: u64,
+) -> Result<([u8; 4], u64), &'static str> {
+    let scope = mandate_scope(action, bytes)?;
+    if &scope.genesis != genesis || &scope.signer != wallet || now_ms == 0 || scope.deadline <= now_ms
+        || scope.deadline - now_ms > MAX_EXTERNAL_SIGNING_TTL_SECONDS * 1000 {
+        return Err("授权链、钱包或提交期限不符");
+    }
+    Ok((qr_protocol::sign::binary_domain_prefix(scope.tag), scope.deadline))
+}
+
+pub(crate) fn is_mandate(action: u16) -> bool {
+    matches!(action, qr_protocol::sign::QR_ACTION_CITIZENPAY_AUTHORIZE |
+        qr_protocol::sign::QR_ACTION_CITIZENPAY_CANCEL | qr_protocol::sign::QR_ACTION_OFFBANK_PAY)
+}
+
+/// 银行登录只接受共享协议生成的完整原文，绑定原登录 ID 和截止秒数。
+pub(crate) fn offbank_login<'a>(action: u16, bytes: &'a [u8], wallet: &[u8;32],
+    now: u64) -> Result<Option<(&'a str, &'a str, u64)>, &'static str> {
+    use qr_protocol::sign::*;
+    if action != QR_ACTION_LOGIN { return Ok(None); }
+    if bytes.starts_with(b"offbank/") { return Err("银行登录缺少会话原文"); }
+    let Some(raw) = std::str::from_utf8(bytes).ok() else { return Ok(None) };
+    let mut fields = raw.split('|');
+    let Some(id) = fields.nth(2) else { return Ok(None) };
+    let Some(system) = fields.next().filter(|s| s.starts_with("offbank/")) else { return Ok(None) };
+    let expires = fields.next().and_then(|s| s.parse::<u64>().ok()).ok_or("银行登录期限无效")?;
+    if expires <= now || expires - now > QR_SIGN_REQUEST_LIFETIME_SECS {return Err("银行登录已过期或期限过长");}
+    let message = offbank_login_message(id, system, expires.checked_mul(1000).ok_or("银行登录时间越界")?,
+        &format!("0x{}", hex::encode(wallet))).ok_or("银行登录字段无效")?;
+    if message != bytes {return Err("银行登录原文不符");}
+    Ok(Some((id,system,expires)))
+}
+
+pub(crate) fn mandate_clock() -> Result<u64, &'static str> {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| "时钟不可用")?.as_millis().try_into().map_err(|_| "时间越界")
+}
+
 impl SigningTransform {
     pub fn validate(&self) -> ContractResult<()> {
         if let Self::Blake2Domain(domain) = self {
@@ -308,17 +377,11 @@ pub enum SigningPayload<'a> {
         timestamp: u64,
         nonce: [u8; 16],
     },
-    ClearingDecrypt {
-        cid_number: &'a str,
-        signer_public_key: [u8; 32],
-        timestamp: u64,
-        nonce: [u8; 16],
-    },
     ScaleString(&'a str),
     U64Le(u64),
 }
 
-/// 六种原语共用现有Rust哈希/SCALE实现，绑定层不保留第二份算法。 / Six original languages share the existing Rust hash/SCALE implementation, and the binding layer does not retain the second algorithm.
+/// 签名原语共用 Rust 哈希与 SCALE 编码实现。
 pub fn encode_signing_payload(input: SigningPayload<'_>) -> ContractResult<Vec<u8>> {
     fn prefix(tag: u8) -> Vec<u8> {
         vec![b'G', b'M', b'B', tag]
@@ -370,12 +433,6 @@ pub fn encode_signing_payload(input: SigningPayload<'_>) -> ContractResult<Vec<u
             fields.extend_from_slice(&signer_public_key);
             binary_payload(0x18, cid_number, &fields, timestamp, nonce)
         }
-        SigningPayload::ClearingDecrypt {
-            cid_number,
-            signer_public_key,
-            timestamp,
-            nonce,
-        } => binary_payload(0x19, cid_number, &signer_public_key, timestamp, nonce),
         SigningPayload::ScaleString(value) => {
             if value.len() > MAX_SIGNING_PAYLOAD_BYTES - 5 {
                 return Err(invalid("SCALE字符串超过载荷上限"));
@@ -472,29 +529,6 @@ mod tests {
         assert_eq!(&role_access[41..73], &[7; 32]);
         assert_eq!(&role_access[73..81], &[1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(&role_access[81..], &[8; 16]);
-        let clearing_decrypt = encode_signing_payload(SigningPayload::ClearingDecrypt {
-            cid_number: "C",
-            signer_public_key: [7; 32],
-            timestamp: 1,
-            nonce: [8; 16],
-        })
-        .unwrap();
-        assert_eq!(clearing_decrypt.len(), 92);
-        assert_eq!(&clearing_decrypt[..5], b"GMB\x19C");
-        assert!(encode_signing_payload(SigningPayload::ClearingDecrypt {
-            cid_number: "",
-            signer_public_key: [7; 32],
-            timestamp: 1,
-            nonce: [8; 16],
-        })
-        .is_err());
-        assert!(encode_signing_payload(SigningPayload::ClearingDecrypt {
-            cid_number: &"x".repeat(33),
-            signer_public_key: [7; 32],
-            timestamp: 1,
-            nonce: [8; 16],
-        })
-        .is_err());
     }
 
     fn account(byte: u8) -> AccountId32 {
@@ -604,18 +638,6 @@ mod tests {
         assert_eq!(&role_access[41..73], &[7; 32]);
         assert_eq!(&role_access[73..81], &123u64.to_le_bytes());
         assert_eq!(&role_access[81..97], &[8; 16]);
-        let clearing_decrypt = encode_signing_payload(SigningPayload::ClearingDecrypt {
-            cid_number: cid,
-            signer_public_key: [7; 32],
-            timestamp: 123,
-            nonce: [8; 16],
-        })
-        .unwrap();
-        assert_eq!(clearing_decrypt.len(), 92);
-        assert_eq!(&clearing_decrypt[4..36], cid.as_bytes());
-        assert_eq!(&clearing_decrypt[36..68], &[7; 32]);
-        assert_eq!(&clearing_decrypt[68..76], &123u64.to_le_bytes());
-        assert_eq!(&clearing_decrypt[76..92], &[8; 16]);
     }
 
     #[test]
@@ -1019,14 +1041,6 @@ pub(crate) mod abi {
     }
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct PayloadClearingDecryptFields {
-        cid_number: String,
-        signer_public_key: String,
-        timestamp: String,
-        nonce: String,
-    }
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct PayloadEmptyFields {}
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1089,15 +1103,6 @@ pub(crate) mod abi {
                     cid_number: &f.cid_number,
                     institution_code: payload_hex(&f.institution_code)?,
                     kind: f.kind,
-                    signer_public_key: payload_hex(&f.signer_public_key)?,
-                    timestamp: payload_u64(&f.timestamp)?,
-                    nonce: payload_hex(&f.nonce)?,
-                })?
-            }
-            4 => {
-                let f: PayloadClearingDecryptFields = payload_fields(fields)?;
-                encode_signing_payload(SigningPayload::ClearingDecrypt {
-                    cid_number: &f.cid_number,
                     signer_public_key: payload_hex(&f.signer_public_key)?,
                     timestamp: payload_u64(&f.timestamp)?,
                     nonce: payload_hex(&f.nonce)?,
@@ -1244,6 +1249,7 @@ pub(crate) mod abi {
                 let runtime = crate::abi::ownership::get_instance(handle)?;
                 let account_id = account_id_from_pointer(account_id, "account_id")?;
                 let payload = copy_view(payload, "opaque signing payload", MAX_ABI_INPUT_BYTES)?;
+
                 let domain = copy_view(
                     domain,
                     "signing domain",
@@ -1254,6 +1260,40 @@ pub(crate) mod abi {
                 if ttl_seconds == 0 || ttl_seconds > crate::sign::MAX_EXTERNAL_SIGNING_TTL_SECONDS {
                     return Err(FfiError::invalid("签名期限超出协议允许范围"));
                 }
+                if opaque_action == qr_protocol::sign::QR_ACTION_LOGIN {
+                    let now = super::mandate_clock().map_err(FfiError::invalid)? / 1000;
+                    if let Some((_, system, expiry)) = super::offbank_login(opaque_action, &payload,
+                        account_id.as_bytes(), now).map_err(FfiError::invalid)? {
+                        let chain = qr_protocol::sign::offbank_login_parts(system).ok_or_else(|| FfiError::invalid("银行对象错误"))?.0;
+                        if chain != format!("0x{}", hex::encode(runtime.engine().genesis_hash()?.as_bytes()))
+                            || transform != SigningTransform::Raw || expiry > now + ttl_seconds {
+                            return Err(FfiError::invalid("银行登录链、期限或签名方式不符"));
+                        }
+                    }
+                }
+                let (transform, ttl_seconds) = if super::is_mandate(opaque_action) {
+                    let now = super::mandate_clock().map_err(FfiError::invalid)?;
+                    let (prefix, deadline) = super::mandate_domain(opaque_action, &payload,
+                        account_id.as_bytes(), runtime.engine().genesis_hash()?.as_bytes(), now)
+                        .map_err(FfiError::invalid)?;
+                    // 外部扫码交付完整原文。动作确定唯一签名域，绝不直接签原始字节或二次摘要。
+                    let expected = SigningTransform::Blake2Domain(prefix.to_vec());
+                    if transform != SigningTransform::Raw && transform != expected {
+                        return Err(FfiError::invalid("授权或撤销的签名域错误"));
+                    }
+                    let ttl = ttl_seconds.min(deadline / 1000 - now / 1000);
+                    if ttl == 0 { return Err(FfiError::invalid("授权签名期限不足")); }
+                    (expected, ttl)
+                } else {
+                    if let SigningTransform::Blake2Domain(domain) = &transform {
+                        use qr_protocol::sign::*;
+                        if [OP_SIGN_CITIZENPAY_AUTHORIZE, OP_SIGN_CITIZENPAY_CANCEL, OP_SIGN_OFFBANK_PAY].iter()
+                            .any(|tag| domain.as_slice() == binary_domain_prefix(*tag)) {
+                            return Err(FfiError::invalid("签名域与授权动作不匹配"));
+                        }
+                    }
+                    (transform, ttl_seconds)
+                };
                 let intent = SigningIntent::try_new(account_id, payload, transform)?;
                 accept_and_write(runtime, out_request_id, move |runtime, _, _| {
                     runtime.refresh_local_wallet_capabilities()?;
