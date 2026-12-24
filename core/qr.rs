@@ -662,6 +662,37 @@ pub const MAX_QR_JSON_BYTES: usize = qr_protocol::transport::MAX_MESSAGE_BYTES;
 /// 公开投影包含规范文本及十六进制载荷，容量不同于线上消息。
 /// Public projection contains canonical text plus hex payload, not another wire message.
 pub const MAX_QR_PROJECTION_BYTES: usize = 3 * MAX_QR_JSON_BYTES;
+/// 跨语言扫码与签名结果的容量只由 Core 交付。
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn citizensdk_signing_text_limit(field: u32) -> u64 {
+    match field {
+        0 => MAX_QR_TEXT_BYTES as u64,
+        1 => MAX_QR_JSON_BYTES as u64,
+        2 => 128,
+        3 => crate::transaction::MAX_TRANSACTION_POOL_REASON_BYTES as u64,
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn signing_text_limits_follow_core_contract() {
+    assert_eq!(citizensdk_signing_text_limit(0), 2331);
+    assert_eq!(citizensdk_signing_text_limit(1), qr_protocol::transport::MAX_MESSAGE_BYTES as u64);
+    assert_eq!(citizensdk_signing_text_limit(2), MAX_REQUEST_ID_BYTES as u64);
+    assert_eq!(citizensdk_signing_text_limit(3), crate::transaction::MAX_TRANSACTION_POOL_REASON_BYTES as u64);
+    assert_eq!(citizensdk_signing_text_limit(99), 0);
+    // 两端普通签名与交易执行均消费同一 Core 容量，禁止恢复单码上限。
+    let apple = include_str!("../apple/apple.swift");
+    let android = include_str!("../android/sdk.cc");
+    assert_eq!(apple.matches("requestRequired <= citizensdk_signing_text_limit(1)").count(), 2);
+    assert_eq!(android.matches("requestSize > citizensdk_signing_text_limit(1)").count(), 2);
+    assert!(apple.contains("reasonRequired <= citizensdk_signing_text_limit(3)"));
+    assert!(android.contains("reasonSize > citizensdk_signing_text_limit(3)"));
+    assert!(checked_json(serde_json::json!({"text": "x".repeat(2332)})).is_ok());
+    assert!(checked_json(serde_json::json!({"text": "x".repeat(MAX_QR_JSON_BYTES)})).is_err());
+}
 const MAX_REVIEW_PAYLOAD_BYTES: usize = MAX_QR_JSON_BYTES;
 const MAX_REQUEST_ID_BYTES: usize = 128;
 

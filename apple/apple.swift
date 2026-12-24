@@ -2526,7 +2526,7 @@ internal enum Read {
                     &sessionRequired, nil, 0, &requestRequired),
                 "Core signing outcome size query failed"
             )
-            guard signatureRequired <= 5261, sessionRequired <= 128, requestRequired <= 2_331 else {
+            guard signatureRequired <= 5261, sessionRequired <= citizensdk_signing_text_limit(2), requestRequired <= citizensdk_signing_text_limit(1) else {
                 throw CitizenSDKError(.integrity, "Core signing outcome exceeds its limits")
             }
             let values = try copyThree(signatureRequired, sessionRequired, requestRequired) {
@@ -2617,7 +2617,7 @@ internal enum Read {
                     nil, 0, &reasonRequired),
                 "Core transaction execution size query failed"
             )
-            guard sessionRequired <= 128, requestRequired <= 2_331, reasonRequired <= 4_096 else {
+            guard sessionRequired <= citizensdk_signing_text_limit(2), requestRequired <= citizensdk_signing_text_limit(1), reasonRequired <= citizensdk_signing_text_limit(3) else {
                 throw CitizenSDKError(.integrity, "Core transaction execution text exceeds limits")
             }
             let textValues = try copyThree(sessionRequired, requestRequired, reasonRequired) {
@@ -2807,7 +2807,7 @@ internal enum Read {
                 result, index, &info, nil, 0, &reasonRequired),
             "Core transaction history record size query failed"
         )
-        guard reasonRequired <= 4_096 else {
+        guard reasonRequired <= citizensdk_signing_text_limit(3) else {
             throw CitizenSDKError(.integrity, "Core transaction history reason exceeds the public contract")
         }
         let reason = try copy(reasonRequired) { pointer, capacity, outRequired in

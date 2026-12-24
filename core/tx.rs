@@ -97,7 +97,7 @@ pub enum ExtrinsicWatchEvent {
     Retracted { block: VerifiedBlockRef },
     FinalityTimeout { block: Option<VerifiedBlockRef> },
     Dropped,
-    Invalid,
+    Invalid { reason: String },
     Usurped { replacement_hash: Hash32 },
 }
 
@@ -1558,7 +1558,7 @@ pub mod execution {
                 ExtrinsicWatchEvent::Broadcast { .. } => "watch_broadcast",
                 ExtrinsicWatchEvent::Future => "watch_future",
                 ExtrinsicWatchEvent::InBlock { .. } => "watch_in_block",
-                ExtrinsicWatchEvent::Invalid => "watch_invalid",
+                ExtrinsicWatchEvent::Invalid { .. } => "watch_invalid",
                 ExtrinsicWatchEvent::Usurped { .. } => "watch_usurped",
                 ExtrinsicWatchEvent::Finalized { .. } => "watch_finalized",
                 _ => "watch_other",
@@ -1576,9 +1576,9 @@ pub mod execution {
                         .await?;
                     ensure_active(cancellation)?;
                 }
-                event @ (ExtrinsicWatchEvent::Invalid | ExtrinsicWatchEvent::Usurped { .. }) => {
+                event @ (ExtrinsicWatchEvent::Invalid { .. } | ExtrinsicWatchEvent::Usurped { .. }) => {
                     let (reason, replacement_hash) = match event {
-                        ExtrinsicWatchEvent::Invalid => ("invalid".to_owned(), None),
+                        ExtrinsicWatchEvent::Invalid { reason } => (reason.to_owned(), None),
                         ExtrinsicWatchEvent::Usurped { replacement_hash } => {
                             ("usurped".to_owned(), Some(replacement_hash))
                         }
@@ -1607,11 +1607,33 @@ pub mod execution {
                 }
                 ExtrinsicWatchEvent::Finalized { block } => {
                     let proof_span = crate::transaction::diagnostic::Span::start("finalized_proof");
-                    let canonical = provider(
+                    // 已观察到原交易入块，先持久化，恢复时禁止再次广播。
+                    history.update_execution_status(
+                        execution_id, HistoryTransactionStatus::InBlock { block: block.verified() },
+                    ).await?;
+                    let ancestry_span = crate::transaction::diagnostic::Span::start("finalized_ancestry");
+                    let canonical = match provider(
                         cancellation,
                         chain.resolve_finalized_block(block.hash(), block.number()),
-                    )
-                    .await??;
+                    ).await? {
+                        Ok(canonical) => { ancestry_span.finish(); canonical }
+                        Err(error) if error.code() == ContractErrorCode::Network => {
+                            drop(ancestry_span);
+                            crate::transaction::diagnostic::event("finalized_ancestry_pending");
+                            drop(watch);
+                            if let Some(conclusion) = provider(cancellation,
+                                history.wait_for_finalized_execution(execution_id, transaction_hash, block),
+                            ).await?? {
+                                return Ok(TransactionExecutionCompleted::new(
+                                    execution_id, source, call_data_hash, transaction_hash,
+                                    TransactionExecutionResolution::Finalized(conclusion),
+                                ));
+                            }
+                            return Err(EngineError::contract(ContractErrorCode::Network,
+                                "transaction_receipt_pending:finalized_ancestry"));
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
                     if canonical != block {
                         return Err(integrity("provider finalized block 与 canonical 锚不一致"));
                     }
@@ -3258,6 +3280,27 @@ mod prepare_tests {
         assert!(finalized
             .try_with_status(HistoryTransactionStatus::Pending, 14)
             .is_err());
+    }
+
+    #[test]
+    fn finalized_ancestry_pending_keeps_original_authorization_and_blocks_rebroadcast() {
+        let original = execution_record([1; 16], [2; 32]);
+        let block = VerifiedBlockRef::finalized(Hash32::from_bytes([3; 32]), 1685);
+        let pending = original.try_with_status(
+            HistoryTransactionStatus::InBlock { block }, 20,
+        ).expect("persist observed inclusion");
+        assert_eq!(pending.execution_id(), original.execution_id());
+        assert_eq!(pending.transaction_hash(), original.transaction_hash());
+        assert_eq!(pending.signed_extrinsic(), original.signed_extrinsic());
+        assert_eq!(pending.status().finalized_inclusion(), Some(block));
+        assert!(pending.try_with_status(HistoryTransactionStatus::Pending, 21).is_err());
+        let recovered = pending.try_with_status(
+            HistoryTransactionStatus::Execution(ExecutionConclusion::Success {
+                block, extrinsic_index: 1,
+            }), 22,
+        ).expect("original execution proof recovered");
+        assert_eq!(recovered.execution_id(), original.execution_id());
+        assert_eq!(recovered.transaction_hash(), original.transaction_hash());
     }
 
     #[test]

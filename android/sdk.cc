@@ -1738,7 +1738,7 @@ jobject signing(JNIEnv *env, uint64_t result) {
   require(env, citizensdk_result_get_signing_outcome(
                    result, &value, nullptr, 0, &signatureSize, nullptr, 0,
                    &sessionSize, nullptr, 0, &requestSize));
-  if (signatureSize > 5261 || sessionSize > 128 || requestSize > 2331) {
+  if (signatureSize > 5261 || sessionSize > citizensdk_signing_text_limit(2) || requestSize > citizensdk_signing_text_limit(1)) {
     throw_sdk(env, CITIZENSDK_ERROR_INTEGRITY, "Core签名文本超界");
     throw JavaFailure{};
   }
@@ -1809,7 +1809,7 @@ jobject transaction(JNIEnv *env, uint64_t result) {
   require(env, citizensdk_result_get_transaction_execution(
                    result, &value, nullptr, 0, &sessionSize, nullptr, 0,
                    &requestSize, nullptr, 0, &reasonSize));
-  if (sessionSize > 128 || requestSize > 2331 || reasonSize > 4096) {
+  if (sessionSize > citizensdk_signing_text_limit(2) || requestSize > citizensdk_signing_text_limit(1) || reasonSize > citizensdk_signing_text_limit(3)) {
     throw_sdk(env, CITIZENSDK_ERROR_INTEGRITY, "Core交易文本超界");
     throw JavaFailure{};
   }

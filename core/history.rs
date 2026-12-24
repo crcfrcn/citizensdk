@@ -915,7 +915,9 @@ impl FinalizedHistoryRuntime {
             ) {
                 continue;
             }
-            if record.status().finalized_inclusion().is_some()
+            // 已经观察到入块的原交易只补回执，证明下载中断也不能触发重投。
+            if matches!(record.status(), HistoryTransactionStatus::InBlock { .. })
+                || record.status().finalized_inclusion().is_some()
                 || rebroadcasted.contains(&record.execution_id())
                 || self.history.coordination.as_ref().is_some_and(|coordination| {
                     coordination.watching.lock().contains(&record.execution_id())

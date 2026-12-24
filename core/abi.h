@@ -811,6 +811,8 @@ extern "C" {
 #endif
 
 CITIZENSDK_API uint32_t citizensdk_abi_version(void);
+/* Core 容量字段：0 单码，1 完整请求，2 会话标识，3 拒绝原因。 */
+CITIZENSDK_API uint64_t citizensdk_signing_text_limit(uint32_t field);
 CITIZENSDK_API uint32_t citizensdk_create_options_size(void);
 
 /* 无状态账户编解码。解码仅在成功后写入非空输出，NULL 只校验。 / No-state account code and decode. Decoding is only written to non-empty output after success, and NULL only checks.

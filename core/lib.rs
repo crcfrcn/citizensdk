@@ -7825,7 +7825,24 @@ pub mod chain {
                             let Some(status) = subscription_result(&value, &subscription) else {
                                 continue;
                             };
-                            match parse_watch_event(&running, status, &mut last_included).await {
+                            // 同一 finalized 通知的祖先证明可重读，绝不重新订阅或广播交易。
+                            let mut attempts = 0;
+                            let parsed = loop {
+                                let result = parse_watch_event(&running, status, &mut last_included).await;
+                                match result {
+                                    Err(error) if error.code() == ContractErrorCode::Network
+                                        && status.get("event").and_then(Value::as_str) == Some("finalized") => {
+                                        crate::transaction::diagnostic::event("finalized_ancestry_retry");
+                                        attempts += 1;
+                                        if attempts >= 3 || lease.stopping() || sender.is_closed() {
+                                            break Err(contract_error(ContractErrorCode::Network,
+                                                "transaction_receipt_pending:finalized_ancestry"));
+                                        }
+                                    }
+                                    result => break result,
+                                }
+                            };
+                            match parsed {
                                 Ok((event, terminal)) => {
                                     if !send_watch_event(&mut sender, &mut overflow, Ok(event)) || terminal {
                                         break;
@@ -8700,7 +8717,7 @@ pub mod chain {
                             transaction_invalid_category(error),
                             std::time::Duration::ZERO,
                         );
-                        Ok((ExtrinsicWatchEvent::Invalid, true))
+                        Ok((ExtrinsicWatchEvent::Invalid { reason: transaction_invalid_reason(error) }, true))
                     }
                     "dropped" => {
                         validate_transaction_watch_error(map.get("error"), "dropped")?;
@@ -8727,6 +8744,18 @@ pub mod chain {
             }
 
             /// 原始错误可能携带节点自由文本；诊断仅保留与随包 smoldot 官方枚举一致的闭集。 / Raw errors may contain arbitrary node text; diagnostics retain only the closed set matching the bundled official smoldot enumeration.
+            // 只保留协议固定类别与有界自定义数值，不持久化节点自由文本。
+            fn transaction_invalid_reason(error: &str) -> String {
+                if let Some(number) = error.strip_prefix("Invalid transaction: Other reason (code: ").and_then(|s| s.strip_suffix(')')).and_then(|s| s.parse::<u8>().ok()) {
+                    return if number == ::runtime::extrinsic::SENDER_BALANCE_ZERO {
+                        "sender_balance_zero".to_owned()
+                    } else {
+                        format!("invalid_custom_{number}")
+                    };
+                }
+                transaction_invalid_category(error).to_owned()
+            }
+
             fn transaction_invalid_category(error: &str) -> &'static str {
                 match error {
                     "Invalid transaction: Stale" => "invalid_stale",
@@ -9105,6 +9134,16 @@ pub mod chain {
 
                 #[test]
                 fn transaction_diagnostics_only_expose_fixed_categories() {
+                    assert_eq!(transaction_invalid_reason("Invalid transaction: Other reason (code: 1)"), "sender_balance_zero");
+                    assert_eq!(transaction_invalid_reason("Invalid transaction: Other reason (code: 255)"), "invalid_custom_255");
+                    assert_eq!(transaction_invalid_reason("Invalid transaction: Other reason (code: 256)"), "invalid_other");
+
+                    for (raw, expected) in [("Invalid transaction: Stale", "invalid_stale"), ("Invalid transaction: BadProof", "invalid_bad_proof"), ("Invalid transaction: AncientBirthBlock", "invalid_ancient_birth_block")] {
+                        let event = ExtrinsicWatchEvent::Invalid { reason: transaction_invalid_reason(raw) };
+                        let ExtrinsicWatchEvent::Invalid { reason } = event else { panic!("invalid event expected") };
+                        let status = crate::transaction::HistoryTransactionStatus::try_pool_rejected(reason).unwrap();
+                        assert_eq!(status.pool_rejection_reason(), Some(expected));
+                    }
                     // 成功分类、未知内容、伪装前缀和超长输入都不能透传任意描述。 / Successful classification, unknown content, disguised prefix and ultra-long input cannot be transmitted arbitrarily.
                     assert_eq!(
                         transaction_invalid_category("Invalid transaction: Stale"),
@@ -27274,7 +27313,7 @@ pub mod abi {
         matches!(
             event,
             ExtrinsicWatchEvent::Finalized { .. }
-                | ExtrinsicWatchEvent::Invalid
+                | ExtrinsicWatchEvent::Invalid { .. }
                 | ExtrinsicWatchEvent::Usurped { .. }
         )
     }
@@ -27321,7 +27360,7 @@ pub mod abi {
                 }
             }
             ExtrinsicWatchEvent::Dropped => output.status = CitizenSdkWatchStatus::Dropped as u32,
-            ExtrinsicWatchEvent::Invalid => output.status = CitizenSdkWatchStatus::Invalid as u32,
+            ExtrinsicWatchEvent::Invalid { .. } => output.status = CitizenSdkWatchStatus::Invalid as u32,
             ExtrinsicWatchEvent::Usurped { replacement_hash } => {
                 output.status = CitizenSdkWatchStatus::Usurped as u32;
                 output.has_replacement_hash = 1;
@@ -27878,7 +27917,7 @@ pub mod abi {
         fn watch_terminal_policy_does_not_confuse_network_loss_with_finality() {
             let block = crate::chain::FinalizedBlockRef::from_parts(Hash32::from_bytes([0x44; 32]), 44);
             assert!(watch_is_terminal(&ExtrinsicWatchEvent::Finalized { block }));
-            assert!(watch_is_terminal(&ExtrinsicWatchEvent::Invalid));
+            assert!(watch_is_terminal(&ExtrinsicWatchEvent::Invalid { reason: "invalid_stale".to_owned() }));
             assert!(watch_is_terminal(&ExtrinsicWatchEvent::Usurped {
                 replacement_hash: Hash32::from_bytes([0x55; 32]),
             }));
@@ -43121,6 +43160,7 @@ mod test_public_exports {
     // Expected API names come from the prior native ABI, with the retired transport
     // entry points removed. A new declaration has to be reviewed independently.
     const EXPECTED: &[&str] = &[
+            "citizensdk_signing_text_limit",
             "citizensdk_abi_version",
             "citizensdk_account_id_decode",
             "citizensdk_account_id_encode",
