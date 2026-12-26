@@ -117,6 +117,13 @@ jobs:
           "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $compiler = Join-Path $env:VCToolsInstallDir 'bin/Hostx64/x64/cl.exe'
           "SDK_CL=$($compiler.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # 将开发者环境选中的 Windows SDK 工具显式传给后续 CMake 步骤。 / Pass the Windows SDK tools selected by the developer shell explicitly to later CMake steps.
+          $sdkBin = Join-Path (Join-Path (Join-Path $env:WindowsSdkDir 'bin') $env:WindowsSDKVersion.TrimEnd('\','/')) 'x64'
+          foreach ($tool in @('rc', 'mt')) {
+              $path = Join-Path $sdkBin "$tool.exe"
+              if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Windows SDK tool is missing: $path" }
+              "SDK_$($tool.ToUpperInvariant())=$($path.Replace('\','/'))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
           "RUSTFLAGS=-L native=$($env:SDK_BUILD)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Split-Path -Parent $compiler | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: 运行 Rust 回归
@@ -133,8 +140,10 @@ jobs:
       - name: 构建 Windows x64 原生库
         run: |
           set -euo pipefail
+          sdk_tools=("-DCMAKE_RC_COMPILER:FILEPATH=$SDK_RC" "-DCMAKE_MT:FILEPATH=$SDK_MT")
           qr="$SDK_BUILD/zxing"
           cmake -S "$SDK_BUILD/zxing-cpp-3.1.1/core" -B "$qr" -G Ninja \
+            "${sdk_tools[@]}" \
             "-DCMAKE_C_COMPILER:FILEPATH=$SDK_CL" "-DCMAKE_CXX_COMPILER:FILEPATH=$SDK_CL" \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
             -DZXING_C_API=ON -DZXING_READERS=ON -DZXING_WRITERS=NEW -DZXING_USE_BUNDLED_ZINT=ON \
@@ -207,6 +216,7 @@ jobs:
           (root / "exports.def").write_text("LIBRARY citizensdk\nEXPORTS\n" + "\n".join(api) + "\n")
           PYTHON
           cmake -S "$project" -B "$SDK_BUILD/native-build" -G Ninja \
+            "${sdk_tools[@]}" \
             "-DCMAKE_CXX_COMPILER:FILEPATH=$SDK_CL" -DCMAKE_BUILD_TYPE=Release "-DSDK_BUILD=$SDK_BUILD"
           cmake --build "$SDK_BUILD/native-build" --parallel
           ctest --test-dir "$SDK_BUILD/native-build" --output-on-failure --no-tests=error
