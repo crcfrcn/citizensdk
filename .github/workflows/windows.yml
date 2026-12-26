@@ -15,7 +15,7 @@ permissions:
 env:
   SDK_NAME: Windows
   SDK_KEY: windows
-  CHAIN_COMMIT: 3b939a19c53d3693868818d3f67c47948d2f2f58
+  CHAIN_COMMIT: a29f0cb0567b57d89440a1c0c97e591d673ed6b6
   PYTHON: python
 jobs:
   build:

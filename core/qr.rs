@@ -2269,6 +2269,7 @@ mod tests {
         };
         let review = review::decode_review(&identity, finalized, &context, request).unwrap();
         assert_eq!(review.call_name(), "self_registration_approval");
+        assert!(review.call_arguments().contains("样本商号"));
         assert!(review.call_arguments().contains("CN220-CTZN2-198805200-2026"));
         assert!(review.call_arguments().contains("CN951-CTZN1-539598435-2026"));
     }
@@ -2693,6 +2694,27 @@ pub mod review {
                 }
                 roster.push((person, wallet));
             }
+            // 链端登记授权在管理员名单后编码商号，再编码签署席位。
+            let trade_name = match u8::decode(&mut rest).map_err(|_| decode("商号标记无效"))? {
+                0 => String::new(),
+                1 => {
+                    let area = match u8::decode(&mut rest).map_err(|_| decode("商号区域无效"))? {
+                        0 => "省市", 1 => "省", 2 => "市",
+                        _ => return Err(decode("商号区域无效")),
+                    };
+                    let trade = name(&mut rest)?;
+                    match u8::decode(&mut rest).map_err(|_| decode("商号证明标记无效"))? {
+                        0 => format!(" 商号 {trade}（{area}）"),
+                        1 => {
+                            let root = name(&mut rest)?;
+                            <[u8; 96]>::decode(&mut rest).map_err(|_| decode("商号证明不完整"))?;
+                            format!(" 商号 {trade}（{area}，注册商号 {root}）")
+                        }
+                        _ => return Err(decode("商号证明标记无效")),
+                    }
+                }
+                _ => return Err(decode("商号标记无效")),
+            };
             let index = u32::decode(&mut rest).map_err(|_| decode("系统管理员席位缺失"))?;
             let (person, wallet) = roster.get(index as usize).ok_or_else(|| decode("系统管理员席位无效"))?;
             if !rest.is_empty() || deadline != request.expires_at || deadline <= super::SystemQrClock.now_epoch_seconds()
@@ -2705,7 +2727,7 @@ pub mod review {
             return Ok(QrReview {
                 request, metadata_digest: Sha256::digest(context.metadata()).into(), pallet_name: "PrivateEntity".into(),
                 call_name: "self_registration_approval".into(),
-                call_arguments: visible_review_text(&format!("{} {cid} 法定代表人 {family}{given} {representative} 系统管理员 {person} 名单 {reviewers} 截止 {deadline}", names[0])),
+                call_arguments: visible_review_text(&format!("{} {cid} 法定代表人 {family}{given} {representative} 系统管理员 {person} 名单 {reviewers}{trade_name} 截止 {deadline}", names[0])),
                 genesis_hash: identity.genesis_hash(), spec_version: context.version().spec_version(),
                 transaction_version: context.version().transaction_version(), era: "self_registration_approval".into(),
                 nonce: 0, tip: 0, block_hash: identity.genesis_hash(), mortal_birth: None,
