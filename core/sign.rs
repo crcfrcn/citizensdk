@@ -188,11 +188,6 @@ pub(crate) fn mandate_scope(action: u16, bytes: &[u8]) -> Result<MandateScope, &
             Ok(MandateScope { tag: OP_SIGN_CITIZENPAY_AUTHORIZE, genesis: v.genesis_hash,
                 signer: v.payer_account_id, deadline: v.valid_until_ms })
         }
-        QR_ACTION_CITIZENPAY_CANCEL => {
-            let v = mandate::Cancellation::parse(bytes).map_err(|_| "撤销原文无效")?;
-            Ok(MandateScope { tag: OP_SIGN_CITIZENPAY_CANCEL, genesis: v.genesis_hash,
-                signer: v.payer_account_id, deadline: v.valid_until_ms })
-        }
         QR_ACTION_OFFBANK_PAY => {
             let v = mandate::OffbankPay::parse(bytes).map_err(|_| "单次付款原文无效")?;
             Ok(MandateScope { tag: OP_SIGN_OFFBANK_PAY, genesis: v.genesis_hash,
@@ -215,7 +210,7 @@ pub(crate) fn mandate_domain(
 
 pub(crate) fn is_mandate(action: u16) -> bool {
     matches!(action, qr_protocol::sign::QR_ACTION_CITIZENPAY_AUTHORIZE |
-        qr_protocol::sign::QR_ACTION_CITIZENPAY_CANCEL | qr_protocol::sign::QR_ACTION_OFFBANK_PAY)
+        qr_protocol::sign::QR_ACTION_OFFBANK_PAY | 34)
 }
 
 /// 银行登录只接受共享协议生成的完整原文，绑定原登录 ID 和截止秒数。
@@ -1279,7 +1274,7 @@ pub(crate) mod abi {
                     // 外部扫码交付完整原文。动作确定唯一签名域，绝不直接签原始字节或二次摘要。
                     let expected = SigningTransform::Blake2Domain(prefix.to_vec());
                     if transform != SigningTransform::Raw && transform != expected {
-                        return Err(FfiError::invalid("授权或撤销的签名域错误"));
+                        return Err(FfiError::invalid("资金授权或付款的签名域错误"));
                     }
                     let ttl = ttl_seconds.min(deadline / 1000 - now / 1000);
                     if ttl == 0 { return Err(FfiError::invalid("授权签名期限不足")); }
@@ -1287,7 +1282,7 @@ pub(crate) mod abi {
                 } else {
                     if let SigningTransform::Blake2Domain(domain) = &transform {
                         use qr_protocol::sign::*;
-                        if [OP_SIGN_CITIZENPAY_AUTHORIZE, OP_SIGN_CITIZENPAY_CANCEL, OP_SIGN_OFFBANK_PAY].iter()
+                        if [OP_SIGN_CITIZENPAY_AUTHORIZE, 0x28, OP_SIGN_OFFBANK_PAY].iter()
                             .any(|tag| domain.as_slice() == binary_domain_prefix(*tag)) {
                             return Err(FfiError::invalid("签名域与授权动作不匹配"));
                         }

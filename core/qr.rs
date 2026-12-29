@@ -400,17 +400,20 @@ pub mod session {
             use subxt_core::ext::codec::Encode;
             let mut store = QrSessionStore::new(FixedClock(10));
             let signer = account();
-            let data = mandate::Cancellation {
+            let data = mandate::OffbankPay {
                 genesis_hash: [1; 32],
                 offbank_cid: b"GD001-SFGF3-665544817-2026".to_vec(),
                 payer_account_id: *signer.as_bytes(),
-                authorization_id: [2; 32],
+                recipient_offbank_cid: b"GD001-SFGF3-665544817-2026".to_vec(),
+                recipient_account_id: [3; 32], amount: 100, max_fee: 1, request_id: [2; 32],
                 valid_until_ms: 40_999,
+                registration_id: [4; 32], expires_at_ms: 60_000,
             };
-            let action = QR_ACTION_CITIZENPAY_CANCEL;
-            let correct = SigningTransform::Blake2Domain(binary_domain_prefix(OP_SIGN_CITIZENPAY_CANCEL).to_vec());
+            let action = QR_ACTION_OFFBANK_PAY;
+            let correct = SigningTransform::Blake2Domain(binary_domain_prefix(OP_SIGN_OFFBANK_PAY).to_vec());
             let wrong = SigningTransform::Blake2Domain(binary_domain_prefix(OP_SIGN_CITIZENPAY_AUTHORIZE).to_vec());
             assert!(store.create_with_transform(action, signer, data.encode(), wrong, 30).is_err());
+            assert!(store.create_with_transform(34, signer, data.encode(), SigningTransform::Raw, 30).is_err());
             assert!(store.create_with_transform(action, signer, data.encode(), correct.clone(), 31).is_err());
             assert!(store.create_with_transform(action, AccountId32::from_bytes([0; 32]),
                 data.encode(), correct.clone(), 30).is_err());
