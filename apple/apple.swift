@@ -5977,6 +5977,24 @@ var sourceAccount = try core.cAccount((InputLimits.accountID(sourceAccountID, la
         try await queryCitizenPay(offbankRequest(genesisHash, offbankCid, wallet, "account"))
     }
 
+    public static func offbankRequest(_ request: String) throws -> String {
+        var input = Array(request.utf8)
+        var output = [UInt8](repeating: 0, count: 524288)
+        defer {
+            input.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+            output.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+        }
+        let count = input.withUnsafeBufferPointer { bytes in
+            output.withUnsafeMutableBufferPointer { target in
+                citizensdk_offbank_request(bytes.baseAddress, bytes.count, target.baseAddress, target.count)
+            }
+        }
+        guard count > 0, count <= output.count else {
+            throw CitizenSDKError(.integrity, "Invalid offbank response")
+        }
+        return String(decoding: output.prefix(count), as: UTF8.self)
+    }
+
     public func prepareOffbankOpen(genesisHash: String, offbankCid: String, wallet: String,
                                     amount: String = "0") async throws -> CitizenPreparedTransaction {
         try await prepareCitizenPay(offbankRequest(genesisHash, offbankCid, wallet, "open", amount: amount))

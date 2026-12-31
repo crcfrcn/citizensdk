@@ -3855,6 +3855,25 @@ jlong native_qr_transport_open(JNIEnv *env, jobject, jint mode, jbyteArray input
   if (!take_bytes(env, input, &bytes) || bytes.size() > 2U * 1024U * 1024U) return 0;
   return static_cast<jlong>(citizensdk_qr_transport_open(static_cast<uint32_t>(mode), bytes.data(), bytes.size()));
 }
+jbyteArray native_offbank_request(JNIEnv *env, jobject, jbyteArray input) {
+  std::vector<uint8_t> bytes;
+  if (!take_bytes(env, input, &bytes) || bytes.size() > 98304) {
+    throw_sdk(env, CITIZENSDK_ERROR_INVALID_ARGUMENT, "Invalid offbank request");
+    return nullptr;
+  }
+  std::vector<uint8_t> output(524288);
+  const auto count = citizensdk_offbank_request(bytes.data(), bytes.size(), output.data(), output.size());
+  std::fill(bytes.begin(), bytes.end(), 0);
+  if (count <= 0 || static_cast<size_t>(count) > output.size()) {
+    throw_sdk(env, CITIZENSDK_ERROR_INTEGRITY, "Invalid offbank response");
+    return nullptr;
+  }
+  output.resize(static_cast<size_t>(count));
+  auto result = to_byte_array(env, output);
+  std::fill(output.begin(), output.end(), 0);
+  return result;
+}
+
 jbyteArray native_qr_transport_step(JNIEnv *env, jobject, jlong handle, jbyteArray input) {
   std::vector<uint8_t> bytes;
   if (handle < 0 || static_cast<uint64_t>(handle) > UINT32_MAX || !take_bytes(env, input, &bytes) || bytes.size() > 2048) {
@@ -4291,6 +4310,7 @@ const JNINativeMethod kMethods[] = {
      const_cast<char *>("(J[B)Z"),
      reinterpret_cast<void *>(native_cancel_signing_session)},
     {const_cast<char *>("nativeQrTransportOpen"), const_cast<char *>("(I[B)J"), reinterpret_cast<void *>(native_qr_transport_open)},
+    {const_cast<char *>("nativeOffbankRequest"), const_cast<char *>("([B)[B"), reinterpret_cast<void *>(native_offbank_request)},
     {const_cast<char *>("nativeQrTransportStep"), const_cast<char *>("(J[B)[B"), reinterpret_cast<void *>(native_qr_transport_step)},
     {const_cast<char *>("nativeQrTransportClose"), const_cast<char *>("(J)V"), reinterpret_cast<void *>(native_qr_transport_close)},
     {const_cast<char *>("nativeQrResetScan"), const_cast<char *>("(J)V"), reinterpret_cast<void *>(native_qr_reset_scan)},

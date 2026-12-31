@@ -880,6 +880,7 @@ CITIZENSDK_API citizensdk_error_code_t citizensdk_verify_signature(
  * is the required capacity; retrying does not advance the encoder/decoder.
  * Handle zero reads the shared display profile. No signing operation is exposed. */
 CITIZENSDK_API uint32_t citizensdk_qr_transport_open(uint32_t mode, const uint8_t *input, size_t length);
+CITIZENSDK_API intptr_t citizensdk_offbank_request(const uint8_t *input, size_t length, uint8_t *output, size_t capacity);
 CITIZENSDK_API intptr_t citizensdk_qr_transport_step(uint32_t handle, const uint8_t *input, size_t length, uint8_t *output, size_t capacity);
 CITIZENSDK_API void citizensdk_qr_transport_close(uint32_t handle);
 /* 仅清除实例的图像/文本片段缓冲区，切勿签名会话。 / Clear only the instance's image/text fragment buffer, never signing sessions. */

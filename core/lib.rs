@@ -1,5 +1,274 @@
 //! 公民SDK唯一Rust库入口；业务定义按真实功能模块公开。 / CitizenSDK is the only Rust library entrance; the business definition is published according to the real function module.
 #![deny(unsafe_code)]
+mod offbank {
+    //! 依据已验证端点发送单次资金请求。默认入口只承载内层 TLS 记录。
+    use parity_scale_codec::Encode;
+    use rustls::pki_types::{CertificateDer,ServerName};
+    use rustls_platform_verifier::BuilderVerifierExt;
+    use serde::{Deserialize,Serialize};
+    use sha2::{Digest,Sha256};
+    use std::{io::{self,Read,Write},net::{TcpStream,ToSocketAddrs},sync::Arc,time::Duration};
+    use tungstenite::{Message,WebSocket,stream::MaybeTlsStream};
+
+    const HOST:&str="offbanks.crcfrcn.com";
+    const LIMIT:usize=65536;
+    const WAIT:Duration=Duration::from_secs(8);
+    type Result<T>=std::result::Result<T,String>;
+    type Socket=WebSocket<MaybeTlsStream<TcpStream>>;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all="camelCase",deny_unknown_fields)]
+    struct Request {
+        identity:Identity,
+        registration_id:String,
+        domain:String,
+        port:u16,
+        path:String,
+        body:String,
+        token:Option<String>,
+        cookie:Option<String>,
+        proof:Option<String>,
+    }
+    #[derive(Serialize,Deserialize)]
+    #[serde(rename_all="camelCase",deny_unknown_fields)]
+    struct Identity {
+        genesis_hash:String,
+        offbank_cid:String,
+        peer_id:String,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Proof {leaf:String,key:String,signature:String}
+    #[derive(Serialize)]
+    struct Reply {status:u16,body:String,cookie:Option<String>}
+
+    fn identity_message(id:&Identity,authority:&str,registration:[u8;32],nonce:[u8;32],hash:[u8;32])->Vec<u8>{
+        (b"offbank/transport/v2","server",&id.genesis_hash,&id.offbank_cid,&id.peer_id,authority,Some(registration),nonce,hash).encode()
+    }
+
+    fn verify(id:&Identity,authority:&str,registration:[u8;32],nonce:[u8;32],proof:Proof)->Result<CertificateDer<'static>>{
+        if proof.leaf.len()>32768 || proof.key.len()>512 || proof.signature.len()>512 {
+            return Err("清算行身份证明过大".into());
+        }
+        let leaf=hex::decode(proof.leaf).map_err(|_|"清算行证书无效")?;
+        let key=libp2p_identity::PublicKey::try_decode_protobuf(
+            &hex::decode(proof.key).map_err(|_|"清算行公钥无效")?
+        ).map_err(|_|"清算行公钥无效")?;
+        let signature=hex::decode(proof.signature).map_err(|_|"清算行签名无效")?;
+        let hash:[u8;32]=Sha256::digest(&leaf).into();
+        let message=identity_message(id,authority,registration,nonce,hash);
+        if key.to_peer_id().to_string()!=id.peer_id || !key.verify(&message,&signature) {
+            return Err("清算行节点身份不符".into());
+        }
+        Ok(CertificateDer::from(leaf))
+    }
+
+    fn socket(domain:&str,port:u16)->Result<TcpStream>{
+        let s=(domain,port).to_socket_addrs().map_err(|_|"无法解析清算行域名")?
+            .take(8).find_map(|addr|TcpStream::connect_timeout(&addr,WAIT).ok()).ok_or("无法连接清算行")?;
+        s.set_read_timeout(Some(WAIT)).map_err(|e|e.to_string())?;
+        s.set_write_timeout(Some(WAIT)).map_err(|e|e.to_string())?;
+        Ok(s)
+    }
+
+    fn tls_config(leaf:Option<&CertificateDer<'static>>)->Result<rustls::ClientConfig>{
+        let builder=rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions().map_err(|e|e.to_string())?;
+        if let Some(leaf)=leaf {
+            // 只信任本次已经由链上 PeerId 证明的证书；继续验证域名和握手签名。
+            let mut roots=rustls::RootCertStore::empty();
+            roots.add(leaf.clone()).map_err(|_|"清算行证书不可用")?;
+            Ok(builder.with_root_certificates(roots).with_no_client_auth())
+        } else {
+            Ok(builder.with_platform_verifier().map_err(|_|"系统证书校验不可用")?.with_no_client_auth())
+        }
+    }
+
+    fn tls<S:Read+Write>(mut stream:S,domain:&str,anchor:Option<&CertificateDer<'static>>,
+        expected:Option<&CertificateDer<'static>>)->Result<rustls::StreamOwned<rustls::ClientConnection,S>>{
+        let host=ServerName::try_from(domain.to_owned()).map_err(|_|"清算行域名无效")?;
+        let mut tls=rustls::ClientConnection::new(Arc::new(tls_config(anchor)?),host).map_err(|e|e.to_string())?;
+        while tls.is_handshaking() {tls.complete_io(&mut stream).map_err(|_|"清算行 TLS 连接失败")?;}
+        if expected.is_some_and(|leaf|tls.peer_certificates().and_then(|chain|chain.first())!=Some(leaf)) {
+            return Err("清算行握手证书与节点证明不一致".into());
+        }
+        Ok(rustls::StreamOwned::new(tls,stream))
+    }
+
+    struct Pipe(Socket,io::Cursor<tungstenite::Bytes>);
+    impl Read for Pipe {
+        fn read(&mut self,out:&mut[u8])->io::Result<usize>{
+            if out.is_empty(){return Ok(0);}
+            loop {
+                let size=self.1.read(out)?;
+                if size>0 {return Ok(size);}
+                match self.0.read().map_err(io::Error::other)? {
+                    Message::Binary(data)=>self.1=io::Cursor::new(data),
+                    Message::Close(_)=>return Ok(0),
+                    Message::Ping(_) | Message::Pong(_)=>self.0.flush().map_err(io::Error::other)?,
+                    _=>return Err(io::Error::other("资金通道帧无效")),
+                }
+            }
+        }
+    }
+    impl Write for Pipe {
+        fn write(&mut self,data:&[u8])->io::Result<usize>{
+            let n=data.len().min(LIMIT);
+            if n>0 {self.0.send(Message::Binary(data[..n].to_vec().into())).map_err(io::Error::other)?;}
+            Ok(n)
+        }
+        fn flush(&mut self)->io::Result<()> {self.0.flush().map_err(io::Error::other)}
+    }
+
+    fn relay(id:&Identity,registration:[u8;32],nonce:[u8;32])->Result<(Pipe,CertificateDer<'static>)>{
+        let url=format!("wss://{HOST}/offbank/connect");
+        let limits=tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(LIMIT)).max_frame_size(Some(LIMIT));
+        let (mut ws,_)=tungstenite::client_tls_with_config(url.as_str(),socket(HOST,443)?,Some(limits),
+            Some(tungstenite::Connector::Rustls(Arc::new(tls_config(None)?))))
+            .map_err(|_|"默认清算行入口不可用")?;
+        for value in [serde_json::json!({"identity":id,"mode":"client","registration_id":registration}),serde_json::json!(nonce)] {
+            ws.send(Message::Text(value.to_string().into())).map_err(|_|"默认清算行入口不可用")?;
+        }
+        let proof=loop {
+            match ws.read().map_err(|_|"未取得清算行身份证明")? {
+                Message::Text(text)=>break serde_json::from_str(&text).map_err(|_|"清算行身份证明无效")?,
+                Message::Ping(_) | Message::Pong(_)=>ws.flush().map_err(|_|"默认清算行入口不可用")?,
+                _=>return Err("清算行身份证明无效".into()),
+            }
+        };
+        Ok((Pipe(ws,io::Cursor::new(tungstenite::Bytes::new())),verify(id,HOST,registration,nonce,proof)?))
+    }
+
+    fn header(value:Option<&str>)->Result<&str>{
+        let value=value.unwrap_or("");
+        if value.len()>8192 || !value.bytes().all(|b|matches!(b,32..=126)){
+            return Err("银行会话头无效".into());
+        }
+        Ok(value)
+    }
+
+    fn post(mut stream:impl Read+Write,authority:&str,path:&str,body:&str,
+        token:Option<&str>,cookie:Option<&str>,proof:Option<&str>,registration:Option<&str>)->Result<Reply>{
+        let payload=body.as_bytes();
+        if payload.len()>LIMIT{return Err("银行请求过大".into());}
+        write!(stream,"POST {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n",payload.len()).map_err(|_|"清算行发送失败")?;
+        for (field,value,prefix) in [("Authorization",token,"Bearer "),("Cookie",cookie,""),("Offbank-Proof",proof,""),("Offbank-Registration",registration,"")] {
+            let value=header(value)?;
+            if !value.is_empty() {
+                write!(stream,"{field}: {prefix}{value}\r\n").map_err(|_|"清算行发送失败")?;
+            }
+        }
+        stream.write_all(b"\r\n").and_then(|_|stream.write_all(payload))
+            .and_then(|_|stream.flush()).map_err(|_|"清算行发送失败")?;
+        let mut reader=io::BufReader::new(stream);
+        let mut head=Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            if head.len()>=16384{return Err("清算行响应头过大".into());}
+            let mut byte=[0];reader.read_exact(&mut byte).map_err(|_|"清算行响应中断")?;head.push(byte[0]);
+        }
+        let text=std::str::from_utf8(&head).map_err(|_|"清算行响应无效")?;
+        let mut lines=text.split("\r\n");
+        let mut status_line=lines.next().ok_or("清算行响应无效")?.split_whitespace();
+        if status_line.next()!=Some("HTTP/1.1"){return Err("清算行响应无效".into());}
+        let status=status_line.next().and_then(|n|n.parse::<u16>().ok()).ok_or("清算行响应无效")?;
+        let mut size=None;
+        let mut cookie=None;
+        for line in lines.take_while(|line|!line.is_empty()){
+            let (name,value)=line.split_once(':').ok_or("清算行响应无效")?;
+            let value=value.trim();
+            if name.eq_ignore_ascii_case("content-length") {
+                if size.is_some(){return Err("清算行响应长度重复".into());}
+                size=Some(value.parse::<usize>().map_err(|_|"清算行响应长度无效")?);
+            } else if name.eq_ignore_ascii_case("transfer-encoding") {
+                return Err("不支持的清算行响应".into());
+            } else if name.eq_ignore_ascii_case("set-cookie") {
+                if cookie.is_some(){return Err("清算行会话 Cookie 重复".into());}
+                let flow=value.split(';').next().ok_or("清算行会话 Cookie 无效")?;
+                if !flow.starts_with("__Host-offbank-flow="){return Err("清算行会话 Cookie 无效".into());}
+                cookie=Some(header(Some(flow))?.to_owned());
+            }
+        }
+        let size=size.filter(|size|*size<=LIMIT).ok_or("清算行响应长度无效")?;
+        let mut body=vec![0;size];reader.read_exact(&mut body).map_err(|_|"清算行响应中断")?;
+        Ok(Reply{status,body:String::from_utf8(body).map_err(|_|"清算行响应无效")?,cookie})
+    }
+
+    fn execute(req:Request)->Result<Reply>{
+        if req.identity.genesis_hash.len()!=64 || !req.identity.genesis_hash.bytes().all(|b|b.is_ascii_hexdigit())
+            || req.identity.offbank_cid.len()>64 || req.identity.peer_id.len()>64
+            || req.domain.len()>128 || !req.domain.contains('.') || !req.domain.bytes().all(|b|b.is_ascii_lowercase() || b.is_ascii_digit() || b==b'.' || b==b'-')
+            || !(req.port==443 || req.port>=1024) || req.domain=="offbank.crcfrcn.com"
+            || !matches!(req.path.as_str(),"/"|"/session")
+        {return Err("清算行登记端点无效".into());}
+        for v in [req.token.as_deref(),req.cookie.as_deref(),req.proof.as_deref()] {header(v)?;}
+        let registration:[u8;32]=hex::decode(&req.registration_id).ok()
+            .and_then(|raw|raw.try_into().ok()).ok_or("清算行登记编号无效")?;
+        let registration_hex=hex::encode(registration);
+        let authority=if req.port==443 {req.domain.clone()} else {format!("{}:{}",req.domain,req.port)};
+        let mut nonce=[0u8;32]; getrandom::fill(&mut nonce).map_err(|_|"无法生成清算行挑战")?;
+        let token=req.token.as_deref();
+        let cookie=req.cookie.as_deref();
+        let proof=req.proof.as_deref();
+        if req.domain==HOST {
+            if req.port!=443 {return Err("默认清算行端口无效".into());}
+            let (pipe,leaf)=relay(&req.identity,registration,nonce)?;
+            post(tls(pipe,HOST,Some(&leaf),Some(&leaf))?,HOST,&req.path,&req.body,token,cookie,proof,Some(&registration_hex))
+        } else {
+            let probe=tls(socket(&req.domain,req.port)?,&req.domain,None,None)?;
+            let handshake=probe.conn.peer_certificates().and_then(|chain|chain.first()).cloned().ok_or("缺少清算行证书")?;
+            let reply=post(probe,&authority,"/offbank/verify",&serde_json::json!({"challenge":hex::encode(nonce),"registrationId":registration_hex}).to_string(),None,None,None,None)?;
+            if reply.status!=200{return Err("清算行身份校验失败".into());}
+            let leaf=verify(&req.identity,&authority,registration,nonce,serde_json::from_str(&reply.body).map_err(|_|"清算行身份证明无效")?)?;
+            if leaf!=handshake{return Err("清算行握手证书与节点证明不一致".into());}
+            post(tls(socket(&req.domain,req.port)?,&req.domain,None,Some(&leaf))?,&authority,&req.path,&req.body,token,cookie,proof,Some(&registration_hex))
+        }
+    }
+
+    pub(super) fn request(input:&[u8])->Vec<u8>{
+        let result=serde_json::from_slice(input).map_err(|_|"清算行请求无效".into()).and_then(execute);
+        serde_json::to_vec(&match result {
+            Ok(reply)=>serde_json::json!({"reply":reply}),
+            Err(error)=>serde_json::json!({"error":error}),
+        }).unwrap_or_default()
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn offbank_transport_epoch_wire_golden() {
+            let fixture=Identity{genesis_hash:"21".repeat(32),
+                offbank_cid:"GD001-SFGF3-665544817-2026".into(),peer_id:"fixture-peer".into()};
+            let bytes=identity_message(&fixture,HOST,[2;32],[3;32],Sha256::digest(b"fixture-leaf").into());
+            assert_eq!(hex::encode(Sha256::digest(bytes)),
+                "09aca0cfe9ee0e0ea6329a076727ad4989626a67bb3b6762dd2b494887829a98");
+        }
+
+        #[test]
+        fn offbank_transport_epoch_rejects_wrong_bank_before_any_funding_request() {
+            let identity_key=libp2p_identity::Keypair::ed25519_from_bytes([9;32]).unwrap();
+            let identity=Identity{genesis_hash:"21".repeat(32),offbank_cid:"fixture-bank".into(),
+                peer_id:identity_key.public().to_peer_id().to_string()};
+            let nonce=[3;32];
+            let registration=[2;32];
+            let leaf=b"fixture-leaf";
+            let sha:[u8;32]=Sha256::digest(leaf).into();
+            let message=(b"offbank/transport/v2","server",&identity.genesis_hash,&identity.offbank_cid,
+                &identity.peer_id,HOST,Some(registration),nonce,sha).encode();
+            let make=||Proof{leaf:hex::encode(leaf),key:hex::encode(identity_key.public().encode_protobuf()),
+                signature:hex::encode(identity_key.sign(&message).unwrap())};
+            assert_eq!(verify(&identity,HOST,registration,nonce,make()).unwrap().as_ref(),leaf);
+            assert!(verify(&identity,HOST,registration,[4;32],make()).is_err());
+            assert!(verify(&identity,"offbank.example:9443",registration,nonce,make()).is_err());
+            let wrong=Identity{offbank_cid:"another-bank".into(),genesis_hash:identity.genesis_hash.clone(),peer_id:identity.peer_id.clone()};
+            assert!(verify(&wrong,HOST,registration,nonce,make()).is_err());
+            assert!(verify(&identity,HOST,[5;32],nonce,make()).is_err());
+        }
+    }
+
+}
+
 pub mod capability {
     //! 定义模块和能力事实，并按实际资源计算能力状态。 / Define the module and capability facts, and calculate the capacity status according to the actual resources.
 
@@ -25817,6 +26086,17 @@ pub mod abi {
                 })
             })
         }
+    }
+
+    /// 一次调用只发送一次银行请求，调用方提供固定上限的响应缓冲区。
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn citizensdk_offbank_request(input:*const u8,len:usize,out:*mut u8,cap:usize)->isize{
+        if input.is_null() || out.is_null() || len>98304 || cap<524288 {return -1;}
+        let result=std::panic::catch_unwind(||crate::offbank::request(unsafe{std::slice::from_raw_parts(input,len)}));
+        let Ok(bytes)=result else{return -1;};
+        if bytes.is_empty() || bytes.len()>cap {return -1;}
+        unsafe{std::ptr::copy_nonoverlapping(bytes.as_ptr(),out,bytes.len());}
+        bytes.len() as isize
     }
 
     #[no_mangle]

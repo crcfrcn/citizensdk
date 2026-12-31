@@ -213,6 +213,7 @@ internal object Bindings {
     ): Long
     @JvmStatic external fun nativeCancelSigningSession(bridge: Long, sessionId: ByteArray): Boolean
     @JvmStatic external fun nativeQrTransportOpen(mode: Int, text: ByteArray): Long
+    @JvmStatic external fun nativeOffbankRequest(input: ByteArray): ByteArray
     @JvmStatic external fun nativeQrTransportStep(handle: Long, text: ByteArray): ByteArray
     @JvmStatic external fun nativeQrTransportClose(handle: Long)
     @JvmStatic external fun nativeQrResetScan(bridge: Long)
@@ -3199,6 +3200,17 @@ class CitizenSdk private constructor(
 
     fun getOffbankAccount(genesisHash: String, offbankCid: String, wallet: String) =
         queryCitizenPay(genesisHash, offbankAction(offbankCid, wallet, "account"))
+
+    fun offbankRequest(request: String): CompletableFuture<String> =
+        CompletableFuture.supplyAsync {
+            val input = request.toByteArray(Charsets.UTF_8)
+            try {
+                val result = call { Bindings.nativeOffbankRequest(input) }
+                try { result.toString(Charsets.UTF_8) } finally { result.fill(0) }
+            } finally {
+                input.fill(0)
+            }
+        }
 
     fun prepareOffbankOpen(genesisHash: String, offbankCid: String, wallet: String,
         amount: java.math.BigInteger = java.math.BigInteger.ZERO) =
