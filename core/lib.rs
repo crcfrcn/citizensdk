@@ -11234,11 +11234,11 @@ pub mod chain {
                     ("withdraw", &["offbank_cid", "amount", "approval"]),
                     ("close", &["offbank_cid", "approval"]),
                     ("settle", &["actor_cid_number", "actor_role_code", "institution_account_id",
-                        "batch_seq", "batch_hash", "batch", "batch_signature"]),
+                        "batch_seq", "batch_hash", "batch", "debits", "proofs", "batch_signature"]),
                     ("fee_rate", &["actor_cid_number", "actor_role_code", "institution_account_id", "new_rate_bp"]),
                     ("max_fee", &["new_max"]),
                     ("register_offbank", &["actor_cid_number", "actor_role_code", "peer_id", "rpc_domain", "rpc_port", "amount", "expected", "expires_at", "approvals"]),
-                    ("update_offbank", &["actor_cid_number", "actor_role_code", "new_domain", "new_port"]),
+                    ("update_offbank", &["actor_cid_number", "actor_role_code", "new_domain", "new_port", "expected", "expires_at", "approvals"]),
                     ("unregister_offbank", &["actor_cid_number", "actor_role_code", "amount", "expected", "expires_at", "approvals"]),
                 ]
             } else {
@@ -12183,15 +12183,19 @@ pub mod chain {
 
             #[test]
             #[ignore = "需要本次 Runtime 导出的 V15 元数据"]
-            fn offbank_layout_accepts_joint_registration_and_exit() {
+            fn offbank_layout_accepts_joint_registration_update_and_exit() {
                 let bytes = crate::fixtures::candidate_identity_metadata().expect("缺少清算元数据");
                 let current = decode_metadata_strict(&bytes).unwrap();
                 for index in 0..10 {
-                    super::verify_payment_layout(&current, 19, index).unwrap();
+                    super::verify_payment_layout(&current, 19, index)
+                        .unwrap_or_else(|error| panic!("清算调用 19:{index} 与当前元数据不符：{error:?}"));
                 }
                 assert!(super::verify_payment_layout(&current,19,10).is_err());
                 let old=hex::decode(crate::fixtures::FIXTURE_REVIVE_HEX.trim().trim_start_matches("0x")).unwrap();
-                assert!(super::verify_payment_layout(&decode_metadata_strict(&old).unwrap(),19,9).is_err());
+                let old=decode_metadata_strict(&old).unwrap();
+                for index in [8,9] {
+                    assert!(super::verify_payment_layout(&old,19,index).is_err());
+                }
             }
 
             #[test]
